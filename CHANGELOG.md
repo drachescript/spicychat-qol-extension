@@ -4,7 +4,6 @@
 - Made Auto Voice and TTS controls easier to find in Settings.
 - Improved voice controls for detached native audio and made Skip advance to the next queued or loaded reply.
 - Moved Saved Rulebooks to Saved Bots & Lists and improved the Later buttons on public Rulebook cards.
-
 - Fixed Saved Rulebooks setting persistence, added profile Later buttons, and grouped saved Rulebooks with status and history.
 - Added local Rulebook observation history and bulk selection for public Lorebooks and Rulebooks.
 - Improved detection of short Portuguese and Spanish descriptions across creation listings.
