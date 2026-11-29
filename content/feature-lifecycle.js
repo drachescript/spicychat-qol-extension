@@ -130,7 +130,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "creation audit": ["enableCreationAudit"],
       "creator writing assistant": ["enableCreatorWritingAssistant"],
       "persona organizer": ["enablePersonaOrganizer"],
-      "public rulebook blocking": ["rulebookBlockingEnabled", "enableLanguageFilter", "languageFilterRulebooks"],
+      "public rulebook blocking": ["saveRulebooksEnabled", "rulebookBlockingEnabled", "enableLanguageFilter", "languageFilterRulebooks"],
       "rulebook listing tools": ["showRulebookFilters"],
       "lorebook listing tools": ["showLorebookFilters"],
       "lorebook search filter": ["showLorebookFilters"],
@@ -156,6 +156,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("soundscape cleanup", () => DS.removeSoundscapes?.());
     await runStep("chat background cleanup", () => DS.removeChatBackgrounds?.());
     await runStep("rulebook diagnostics cleanup", () => DS.removeRulebookDiagnostics?.());
+    await runStep("public rulebook cleanup", () => DS.removePublicRulebookQoL?.());
     await runStep("unhide disabled cleanup", () => DS.unhideAllDragonScriptElements?.());
     await runStep("card hide watchdog cleanup", () => DS.removeCardHideSafetyWatchdog?.());
     await runStep("top bar native restore", () => DS.applyTopBarCleanup?.());

@@ -272,16 +272,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("persona-full-backup",PERSONAS.test(path) && settings.personaFullBackupEnabled === true);
     add("profile-export",PROFILES.test(path) && settings.enableProfileExport === true);
     add("creator-writing-assistant",(botEditor||lorebookEditor) && settings.enableCreatorWritingAssistant === true);
-    add("character-token-optimizer",botEditor && settings.enableCharacterTokenOptimizer === true);
+    add("character-token-optimizer",(botEditor || lorebookEditor || /^\/(?:[a-z]{2}\/)?personas?\/(?:create|edit)(?:\/|$)/i.test(path)) && settings.enableCharacterTokenOptimizer === true);
     add("chat-continuation",chat && settings.enableChatContinuationAssistant === true);
     add("chat-scene-notes",(chat||botEditor) && settings.enableChatSceneNotes === true);
     add("lorebook-consistency",chat && any(settings,["enableLorebookConsistency","enableCreatorTriggerPreview"]));
     add("smart-filter-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.enableSmartFilterPresets === true);
     add("wiki-lorebook-importer",lorebookEditor && settings.enableWikiLorebookImporter === true);
-    add("persona-organizer",settings.enablePersonaOrganizer === true);
+    add("persona-organizer",settings.enablePersonaOrganizer === true || (settings.personaFullBackupEnabled === true && (PERSONAS.test(path) || /^\/personas?\/(?:edit|create)(?:\/|$)/i.test(path))) || params.has("dsPersonaRefresh"));
     add("private-lorebook-bridge",(chat||lorebookEditor) && settings.enablePrivateLorebookBridge === true);
     add("archive-community-themes",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.archiveCommunityThemesEnabled === true);
-    add("archive-blocking-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.archiveBlockingPresetsEnabled === true);
+    add("archive-blocking-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing"||page.isRulebookExplorePage||page.isLorebookExplorePage) && settings.archiveBlockingPresetsEnabled === true);
     // Stage 17 continuation: feature-owned tools no longer parse on every
     // navigation. The critical/slow pass already gates their actual work.
     add("chat-organizer", CHATS.test(path) && settings.enableChatOrganizer === true);

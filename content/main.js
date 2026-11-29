@@ -17,6 +17,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // startup diagnostics. Without this binding, the first startup status
     // update throws ReferenceError and prevents QoL from booting on every page.
     const DS = window.DragonScriptQoL;
+    // The static bot-backup module registers its read-only capture listener
+    // independently. Avoid loading full history/list stores or building lanes.
+    if (DS?.state?.qolBackgroundWorker === "bot-backup") {
+      mainBootstrapStarted = true;
+      DS.markRuntimeStartup?.("worker");
+      return;
+    }
     const missing = mainFactories.filter(([name]) => typeof DS?.[name] !== "function");
     if (missing.length) {
       if (!mainBootstrapRetries) DS?.markRuntimeStartup?.("waiting-for-modules", {

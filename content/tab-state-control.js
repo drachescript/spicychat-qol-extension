@@ -7,6 +7,7 @@
     get paused() { try { return sessionStorage.getItem(KEY) === "1" && !this.worker; } catch { return false; } },
     get worker() {
       try {
+        if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) && new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return true;
         if (/dsQol(?:BotStatusWorker|RecommendationWorker|LorebookBackupWorker|ListingRefillWorker|QuickDislikeWorker|QuickLessLikeWorker)=1/i.test(location.search)) return true;
         return /^(?:bot-status|lorebook-backup|recommendation|listing-refill|quick-dislike|less-like)$/.test(String(sessionStorage.getItem("dsQolBackgroundWorkerKind") || ""));
       } catch { return false; }

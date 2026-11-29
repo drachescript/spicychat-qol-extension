@@ -3059,13 +3059,24 @@ async function applyPreset(name) {
 }
 
 async function applyOptInBaseline({ showStatus = false } = {}) {
-  OPTIONAL_FEATURE_KEYS.forEach(key => setPageSetting(key, false));
-  BASELINE_SAFETY_ON_KEYS.forEach(key => setPageSetting(key, true));
-  setPageSetting("enabled", true);
-  await save();
+  // Explicit reset/first run, not a migration of existing preferences.
+  if (!settingsAutosaveReady) throw new Error("Settings are still loading.");
+  const environment = PLATFORM_API?.detectEnvironment?.();
+  const baseline = new Set(BASELINE_SAFETY_ON_KEYS);
+  for (const key of new Set([...OPTIONAL_FEATURE_KEYS, ...baseline, "enabled"])) {
+    if (typeof DEFAULT_SETTINGS[key] !== "boolean" || isSettingOwnedByExcludedFeature(key)) continue;
+    const next = key === "enabled" || baseline.has(key);
+    if (PLATFORM_API?.settingCompatibility?.(key, environment)?.supported === false) continue;
+    setPageSetting(key, next);
+    queueSettingsAutosaveValue(key, next, { delay: 0 });
+  }
+  if (!await flushSettingsAutosave({ force: true })) throw new Error("Could not verify default settings save.");
+  updateSettingDependencies();
+  applySettingsEnabledOnlyFilter();
+  DS_FEATURE_INDEX_REFRESH?.();
   if (showStatus) {
     const status = $("presetStatus");
-    if (status) status.textContent = "Optional features turned off. Your saved lists and presets were kept.";
+    if (status) status.textContent = "Extra features turned off. Default protections, saved lists and presets were kept.";
   }
 }
 

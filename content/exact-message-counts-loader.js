@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  // The dedicated owner-editor backup reads native hydrated controls only.
+  // Do not start unrelated bridges or settings listeners on every editor load.
+  if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&
+      new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return;
+
+
   const bootstrapParams = new URLSearchParams(location.search || "");
   const botStatusBootstrap = bootstrapParams.get("dsQolBotStatusWorker") === "1";
   if (botStatusBootstrap) {

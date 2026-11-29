@@ -21,7 +21,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const text = String(card?.querySelector("span.line-clamp-3,span[class*='line-clamp-3']")?.textContent || saved.highlights || saved.description || "").trim();
       const image = String(card?.querySelector("img[src]")?.src || saved.avatar || "");
       const defaultBadge = [...(card?.querySelectorAll("span,button") || [])].some(el => /^default$/i.test(clean(el.textContent)));
-      result.push({ id, name, description: text, highlights: text, avatar: image, avatarDataUrl: saved.avatarDataUrl || "", isDefault: defaultBadge });
+      const badge = card?.querySelector('[data-testid="PersonaLorebookBadge"][aria-label="Lorebook attached"]');
+      const listAttachment = badge ? { status: "attached", name: clean(badge.getAttribute("title")), id: null, source: "native-persona-list" } : null;
+      result.push({ id, name, description: text, highlights: text, avatar: image, avatarDataUrl: saved.avatarDataUrl || "", isDefault: defaultBadge, listAttachment });
     }
     return result;
   }
@@ -114,13 +116,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             description: String(live.highlights ?? live.description ?? ""),
             isDefaultOnList: item.isDefault,
             avatar: avatarUrl, avatarDataUrl,
+            lorebookAttachment: live.lorebookAttachment || { status: "unavailable" },
+            ...(item.listAttachment ? { lorebookListObservation: item.listAttachment } : {}),
             source: "current-persona-editor", exportedAt: manifest.exportedAt,
-            completeness: { editor: true, avatar: imageComplete }
+            completeness: { editor: true, avatar: imageComplete, lorebookAssociation: live.lorebookAttachment?.status === "none" || !!live.lorebookAttachment?.id }
           };
           files.push({ name: `personas/${item.id}.json`, content: JSON.stringify(record, null, 2) + "\n" });
-          const status = imageComplete ? "complete" : "partial-avatar";
+          const associationComplete = ["none", "unavailable"].includes(live.lorebookAttachment?.status) || !!live.lorebookAttachment?.id;
+          const status = !imageComplete ? "partial-avatar" : !associationComplete ? "partial-lorebook-id" : "complete";
           manifest.personas.push({ id: item.id, name: live.name, status });
-          if (imageComplete) manifest.complete++; else manifest.partial++;
+          if (status === "complete") manifest.complete++; else manifest.partial++;
         } catch (error) {
           manifest.failed++;
           manifest.personas.push({ id: item.id, name: item.name, status: "failed", reason: String(error?.message || error).slice(0, 180) });
@@ -133,7 +138,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       files.unshift({ name: "manifest.json", content: JSON.stringify(manifest, null, 2) + "\n" });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       download(zipBlob(files), `spicychat-personas-${stamp}.zip`);
-      const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} missing avatar data, ${manifest.failed} failed. See manifest.json.`;
+      const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} partial (avatar or Lorebook ID), ${manifest.failed} failed. See manifest.json.`;
       DS.setQuickStatus?.(msg);
       button.title = msg;
     } finally {

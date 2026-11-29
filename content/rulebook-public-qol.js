@@ -73,6 +73,121 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const PICKER_CARD = '[data-testid^="RulebookDiscoverTab-Card-"][data-rulebook-id]';
   const PICKER = '[data-testid="ConversationRulebookPicker-Modal"] [data-testid="RulebookDiscoverTab"]';
   const BUTTON = '.ds-rulebook-block-button';
+  // User-managed bookmarks, separate from native Rulebooks and blocking data.
+  const SAVED_KEY = 'qolSavedRulebooksV1';
+  const SAVE_BUTTON = '.ds-rulebook-save-button';
+  const SAVE_OPEN = 'ds-saved-rulebooks-open', SAVE_DIALOG = 'ds-saved-rulebooks-dialog';
+  let savedRecords = null, savedIds = new Set(), savedLoad = null, savedWrite = Promise.resolve(), savedRevision = 0;
+  const capText = (v, n) => text(v).slice(0,n);
+  function cleanSaved(input) {
+    const map = new Map();
+    for(const item of (Array.isArray(input) ? input : [])) {
+      const id = text(item?.id).toLowerCase(); if(!UUID.test(id)) continue;
+      map.set(id,{id,name:capText(item.name,200)||id,description:capText(item.description,1000),creator:capText(item.creator,160),savedAt:Number.isFinite(item.savedAt)?item.savedAt:Date.now()});
+    }
+    return [...map.values()];
+  }
+  function refreshSavedUI() {
+    savedIds = new Set((savedRecords || []).map(item=>item.id));
+    savedRevision++; fullExploreRefresh=true;
+    const open=document.getElementById(SAVE_OPEN); if(open) open.textContent=`Saved Rulebooks (${savedRecords?.length || 0})`;
+    for(const b of document.querySelectorAll(SAVE_BUTTON)) {
+      const checked=savedIds.has(b.dataset.rulebookId);
+      paintSavedButton(b,checked);
+    }
+    const dialog=document.getElementById(SAVE_DIALOG); if(dialog) renderSavedList(dialog);
+  }
+  function strictLocal(method, arg) {
+    return new Promise((resolve,reject)=>{
+      const api=globalThis.chrome?.storage?.local;
+      if(!api?.[method]) { reject(Error('Saved Rulebook storage unavailable')); return; }
+      try {
+        const result=api[method](arg, value=>{
+          const failure=globalThis.chrome?.runtime?.lastError;
+          if(failure) reject(Error(failure.message || 'Saved Rulebook storage failed')); else resolve(value);
+        });
+        if(result?.then) result.then(resolve,reject);
+      } catch(e) { reject(e); }
+    });
+  }
+  function validateSaved(input) {
+    if(input === undefined) return [];
+    if(!Array.isArray(input) || input.length>5000) throw Error('Invalid saved Rulebook storage');
+    const rows=cleanSaved(input);
+    if(rows.length!==input.length) throw Error('Invalid or duplicate saved Rulebook IDs');
+    return rows;
+  }
+  async function readSaved(){const result=await strictLocal('get',[SAVED_KEY]); if(!result || typeof result!=='object')throw Error('Could not read saved Rulebooks'); return validateSaved(result[SAVED_KEY]);}
+  async function ensureSaved() {
+    if(savedRecords!==null) return savedRecords;
+    if(!savedLoad) savedLoad=(async()=>{savedRecords=await readSaved();refreshSavedUI();return savedRecords;})().finally(()=>savedLoad=null);
+    return savedLoad;
+  }
+  function updateSaved(transform) {
+    const work=async()=>{
+      const next=cleanSaved(transform(await readSaved()));
+      if(next.length>5000)throw Error('Saved Rulebook limit reached (5,000). Remove records before adding more.');
+      await strictLocal('set',{[SAVED_KEY]:next});
+      savedRecords=next;refreshSavedUI();return next;
+    };
+    const queued=savedWrite.catch(()=>{}).then(()=>navigator.locks?.request?navigator.locks.request('dsq-saved-rulebooks-v1',work):work());
+    savedWrite=queued;return queued;
+  }
+  function paintSavedButton(button,checked){const pressed=String(checked),label=checked?'Remove from Saved Rulebooks':'Save Rulebook for later',glyph=checked?'★':'☆';if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);if(button.textContent!==glyph)button.textContent=glyph;if(button.title!==label)button.title=label;if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);}
+  function saveButtonFor(card,meta) {
+    let button=card.querySelector(SAVE_BUTTON);
+    if(button && button.dataset.rulebookId!==meta.id){button.remove();button=null;}
+    if(!button){
+      button=document.createElement('button');button.type='button';button.className=SAVE_BUTTON.slice(1);button.dataset.dsOwned='1';button.dataset.rulebookId=meta.id;
+      Object.assign(button.style,{position:'absolute',top:'8px',left:'8px',zIndex:'12',width:'30px',height:'30px',borderRadius:'999px',border:'0',background:'rgba(0,0,0,.78)',color:'#fff',fontSize:'22px',cursor:'pointer',padding:'0'});
+      button.addEventListener('click',async event=>{event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();button.disabled=true;
+        try{const wanted=button.getAttribute('aria-pressed')!=='true';await updateSaved(records=>wanted?(records.some(x=>x.id===meta.id)?records:[...records,{id:meta.id,name:meta.name,description:meta.description,creator:meta.creators?.[0],savedAt:Date.now()}]):records.filter(x=>x.id!==meta.id));DS.setQuickStatus?.(wanted?'Rulebook saved for later':'Rulebook removed from saved list');}catch(e){DS.setQuickStatus?.(String(e.message||e));}finally{button.disabled=false;}
+      },true);
+      card.append(button);
+    }
+    const checked=savedIds.has(meta.id);
+    paintSavedButton(button,checked);button.disabled=savedRecords===null;
+  }
+  function savedNode(tag,label,click){const el=document.createElement(tag);if(label!=null)el.textContent=label;if(tag==='button'){el.type='button';el.style.cssText='padding:6px 10px;border:1px solid #64748b;border-radius:7px;background:transparent;color:inherit;cursor:pointer';if(click)el.addEventListener('click',click);}return el;}
+  function exportSaved(){const blob=new Blob([JSON.stringify({format:'spicychat-qol-saved-rulebooks',version:1,records:savedRecords||[]},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='spicychat-saved-rulebooks.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  function renderSavedList(dialog){
+    const host=dialog.querySelector('[data-saved-rulebook-list]'), query=dialog.querySelector('input[type=search]')?.value.toLowerCase()||'', status=dialog.querySelector('[data-saved-rulebook-status]'); if(!host)return;
+    const records=(savedRecords||[]).filter(x=>`${x.name} ${x.creator} ${x.description} ${x.id}`.toLowerCase().includes(query)).sort((a,b)=>b.savedAt-a.savedAt);
+    host.replaceChildren();if(!records.length)host.append(savedNode('p',savedRecords===null?'Loading…':'No matching saved Rulebooks.'));
+    for(const record of records.slice(0,200)){
+      const row=savedNode('div');row.style.cssText='padding:10px 0;border-bottom:1px solid #64748b;display:grid;gap:6px';
+      row.append(savedNode('strong',record.name),savedNode('small',record.creator),savedNode('p',record.description));
+      const actions=savedNode('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+      actions.append(savedNode('button','Open / find',()=>{
+        const native=[...document.querySelectorAll(EXPLORE_CARD)].find(c=>c.getAttribute('data-rulebook-id')?.toLowerCase()===record.id && !c.closest('[data-ds-hidden="1"]'));
+        const open=native?.querySelector('[data-testid="RulebookListCard-OpenButton"]');
+        if(open){dialog.close();open.click();return;}
+        const input=document.querySelector('[data-testid="SearchClientCharacterListingToolbar"] input:not([type=checkbox])');
+        if(input){dialog.close();const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;setter?.call(input,record.name);input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();DS.setQuickStatus?.('Searching for saved Rulebook: '+record.name);}
+        else status.textContent='Native search is not available. Search for '+record.name+' manually.';
+      }),savedNode('button','Copy UUID',()=>navigator.clipboard?.writeText(record.id).then(()=>status.textContent='UUID copied').catch(()=>status.textContent=record.id)),savedNode('button','Remove',()=>updateSaved(rows=>rows.filter(x=>x.id!==record.id)).catch(e=>status.textContent=e.message)));
+      row.append(actions);host.append(row);
+    }
+    if(records.length>200)host.append(savedNode('p','Showing first 200 matches. Narrow the search to see more.'));
+  }
+  function openSaved(){
+    if(!isExplore() || DS.state?.settings?.saveRulebooksEnabled!==true)return;
+    document.getElementById(SAVE_DIALOG)?.remove();const dialog=savedNode('dialog');dialog.id=SAVE_DIALOG;dialog.dataset.dsOwned='1';dialog.style.cssText='width:min(740px,92vw);max-height:86vh;overflow:auto;background:Canvas;color:CanvasText;border:1px solid #64748b;border-radius:12px;padding:16px';
+    const close=savedNode('button','Close',()=>dialog.close()),status=savedNode('p');status.dataset.savedRulebookStatus='1';status.setAttribute('role','status');
+    const search=savedNode('input');search.type='search';search.placeholder='Search saved Rulebooks';search.setAttribute('aria-label','Search saved Rulebooks');search.style.cssText='width:100%;padding:8px;margin:8px 0;border:1px solid #64748b';search.addEventListener('input',()=>renderSavedList(dialog));
+    const importFile=savedNode('input');importFile.type='file';importFile.accept='.json,application/json';importFile.hidden=true;importFile.addEventListener('change',async()=>{try{const file=importFile.files?.[0];if(!file)return;if(file.size>8*1024*1024)throw Error('Backup exceeds 8 MiB');const data=JSON.parse(await file.text());if(data.format!=='spicychat-qol-saved-rulebooks'||data.version!==1||!Array.isArray(data.records)||data.records.length>5000)throw Error('Invalid saved Rulebook backup');const incoming=cleanSaved(data.records);if(incoming.length!==data.records.length)throw Error('Backup has invalid or duplicate UUIDs');await updateSaved(rows=>[...incoming,...rows]);status.textContent=`Merged ${incoming.length} saved records (existing records preserved).`;}catch(e){status.textContent=e.message;}finally{importFile.value='';}});
+    const host=savedNode('div');host.dataset.savedRulebookList='1';dialog.append(savedNode('h2','Saved Rulebooks'),close,savedNode('button','Export JSON',exportSaved),savedNode('button','Import JSON',()=>importFile.click()),importFile,search,status,host);document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();renderSavedList(dialog);
+  }
+  function cleanupSavedUI(){document.querySelectorAll(SAVE_BUTTON).forEach(b=>b.remove());document.getElementById(SAVE_OPEN)?.remove();document.getElementById(SAVE_DIALOG)?.remove();}
+  function reconcileSavedToolbar(enabled){
+    if(!enabled){cleanupSavedUI();return;}
+    const toolbar=document.querySelector('[data-testid="SearchClientCharacterListingToolbar"]');if(!toolbar)return;
+    if(!document.getElementById(SAVE_OPEN)){const button=savedNode('button',`Saved Rulebooks (${savedRecords?.length || 0})`,openSaved);button.id=SAVE_OPEN;button.dataset.dsOwned='1';toolbar.append(button);}
+    if(savedRecords===null&&!savedLoad)ensureSaved().then(()=>DS.scheduleRun?.({priority:'slow',source:'saved-rulebooks-loaded'})).catch(e=>DS.setQuickStatus?.(String(e.message||e)));
+  }
+  // Reuse the extension storage event, no page observer or polling.
+  try{chrome.storage.onChanged.addListener(changes=>{if(!changes[SAVED_KEY])return;try{savedRecords=validateSaved(changes[SAVED_KEY].newValue);}catch(e){savedRecords=null;savedIds.clear();DS.setQuickStatus?.(e.message);return;}if(isExplore()&&DS.state?.settings?.saveRulebooksEnabled===true)refreshSavedUI();});}catch{}
+
   const REASON = 'rulebook:block:';
   const LANGUAGE_REASON = 'rulebook:language:';
   // Reuse the existing page observer. No extra MutationObserver or polling.
@@ -101,13 +216,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!rules?.length || !values?.length) return '';
     const prepared = values.map(value => ({ normalized: norm(value), compact: compact(value) }));
     for (const rule of rules) {
+      if (DS.isTaskForce141Rule?.(rule.value)) { if (values.some(value => DS.matchesTaskForce141Alias(value,rule.value))) return rule.value; continue; }
       if (prepared.some(value => value.normalized.includes(rule.normalized) ||
           (rule.compact.length >= 3 && value.compact.includes(rule.compact)))) return rule.value;
     }
     return '';
   }
   function isExplore() {
-    return /^\/rulebooks\/explore(?:\/|$)/i.test(String(location.pathname || ''));
+    return /^\/rulebooks\/explore(?:\/|$)/i.test(DS.normalizedRoutePath?.() || String(location.pathname || ''));
   }
   function metaFor(card) {
     const id = text(card?.getAttribute('data-rulebook-id')).toLowerCase();
@@ -142,6 +258,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function reasonFor(meta, settings, rules = compiledRules(settings)) {
     if (meta.id && rules.ids.has(meta.id)) return `id:${meta.id}`;
+    if (settings.applyBotBlockingToRulebooks === true) { const preset = DS.getArchiveBlockingPresetTitleMatch?.(meta.name, settings); if (preset?.hide) return `preset:${preset.reason}`; }
     if (!(settings.applyBotBlockingToRulebooks === true && settings.blockCards === true)) return '';
     const word = firstMatch([meta.name, meta.description], rules.words);
     if (word) return `word:${word}`;
@@ -160,6 +277,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return wrapper && wrapper.children.length === 1 && grid?.classList?.contains('grid') ? wrapper : card;
   }
   function restore() {
+    cleanupSavedUI();
     if (activeLastTime) {
       document.querySelectorAll(`[data-ds-reason^="${REASON}"], [data-ds-reason^="${LANGUAGE_REASON}"]`).forEach(el => DS.unhideElement?.(el));
       document.querySelectorAll(BUTTON).forEach(el => el.remove());
@@ -231,10 +349,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const target = mutation.target?.nodeType === 1 ? mutation.target : mutation.target?.parentElement;
       // Button/badge animation inside our own card controls cannot alter
       // native Rulebook metadata and must not trigger another processing pass.
-      if (target?.closest?.(BUTTON)) continue;
+      if (target?.closest?.(`${BUTTON},${SAVE_BUTTON},#${SAVE_DIALOG},#${SAVE_OPEN}`)) continue;
       mark(target?.closest?.(EXPLORE_CARD));
       for (const node of mutation.addedNodes || []) {
-        if (node?.nodeType !== 1) continue;
+        if (node?.nodeType !== 1 || node.matches?.(`${BUTTON},${SAVE_BUTTON},#${SAVE_DIALOG},#${SAVE_OPEN}`)) continue;
         if (node.matches?.(EXPLORE_CARD)) mark(node);
         else if (node.childElementCount > 0) {
           // Only inspect the actual newly added subtree, never the page/root.
@@ -272,19 +390,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const explore = isExplore();
     const picker = explore ? null : document.querySelector(PICKER);
     const languageActive = settings.enableLanguageFilter === true && settings.languageFilterRulebooks === true;
-    if ((!explore && !picker) || settings.enabled !== true || (settings.rulebookBlockingEnabled !== true && !languageActive)) {
-      if (activeLastTime) restore();
+    const saveActive = explore && settings.saveRulebooksEnabled === true && settings.enabled === true;
+    if ((!explore && !picker) || settings.enabled !== true || (settings.rulebookBlockingEnabled !== true && !languageActive && !saveActive)) {
+      if (activeLastTime || document.getElementById(SAVE_OPEN)) restore();
       return;
     }
+    reconcileSavedToolbar(saveActive);
     const mode = explore ? 'explore' : 'picker';
     const route = String(location.pathname || '');
     // Settings may be patched in place, so reference equality alone is not
     // sufficient. The small relevant-rule signature prevents stale filtering.
     const configSignature = JSON.stringify([
-      settings.enabled, settings.rulebookBlockingEnabled,
+      settings.enabled, settings.rulebookBlockingEnabled, saveActive, savedRevision,
       settings.applyBotBlockingToRulebooks, settings.blockCards,
       settings.showRulebookBlockButtons, settings.rulebookBlockedIds,
-      settings.blockedWords, settings.blockedCreators, settings.blockedTags,
+      settings.blockedWords, settings.blockedCreators, settings.blockedTags, settings.archiveBlockingPresetsEnabled, settings.archiveBlockingPresetsSelection, DS.state.archiveBlockingRevision,
       settings.enableLanguageFilter, settings.languageFilterRulebooks,
       settings.allowedLanguages, settings.languageSelectionMode
     ]);
@@ -322,6 +442,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const meta = metaFor(card);
       if (!UUID.test(meta.id)) continue;
       const target = targetFor(card);
+      if (saveActive) saveButtonFor(card,meta);
       const signature = JSON.stringify(meta);
       const currentReason = String(target?.dataset?.dsReason || '');
       const wantsButton = settings.rulebookBlockingEnabled === true && settings.showRulebookBlockButtons === true;

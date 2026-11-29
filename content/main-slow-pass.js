@@ -59,7 +59,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     if (slowDirtyHas(dirty, "rulebook-picker")) {
       await runFeatureStep("public rulebook blocking",
-        !!settings.rulebookBlockingEnabled || (!!settings.enableLanguageFilter && !!settings.languageFilterRulebooks) || !!document.querySelector('[data-ds-reason^="rulebook:block:"], [data-ds-reason^="rulebook:language:"], .ds-rulebook-block-button'),
+        !!settings.rulebookBlockingEnabled || (!!settings.enableLanguageFilter && !!settings.languageFilterRulebooks) || !!document.querySelector('[data-ds-reason^="rulebook:block:"], [data-ds-reason^="rulebook:language:"], .ds-rulebook-block-button, .ds-rulebook-save-button, #ds-saved-rulebooks-open'),
         () => DS.applyPublicRulebookQoL?.());
     }
 
@@ -317,8 +317,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       // Rulebooks Explore uses its own route, not the normal bot listing route.
       await runFeatureStep("public rulebook blocking",
-        ((page.isRulebookExplorePage || (singleChat && !!document.querySelector('[data-testid="ConversationRulebookPicker-Modal"] [data-testid="RulebookDiscoverTab"]'))) && (settings.rulebookBlockingEnabled === true || (settings.enableLanguageFilter === true && settings.languageFilterRulebooks === true)))
-          || !!document.querySelector('[data-ds-reason^="rulebook:block:"], [data-ds-reason^="rulebook:language:"], .ds-rulebook-block-button'),
+        ((page.isRulebookExplorePage || (singleChat && !!document.querySelector('[data-testid="ConversationRulebookPicker-Modal"] [data-testid="RulebookDiscoverTab"]'))) && (settings.rulebookBlockingEnabled === true || (page.isRulebookExplorePage && settings.saveRulebooksEnabled === true) || (settings.enableLanguageFilter === true && settings.languageFilterRulebooks === true)))
+          || !!document.querySelector('[data-ds-reason^="rulebook:block:"], [data-ds-reason^="rulebook:language:"], .ds-rulebook-block-button, .ds-rulebook-save-button, #ds-saved-rulebooks-open'),
         () => DS.applyPublicRulebookQoL?.());
 
       if (listing) {

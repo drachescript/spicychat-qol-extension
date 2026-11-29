@@ -541,7 +541,19 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
   if (!largeStatsValue) partialSources.push("large-data counts");
 
   const settings = { ...DEFAULT_SETTINGS, ...(result.settings || {}) };
-  const enabledFeatures = OPTIONAL_FEATURE_KEYS.filter(key => settings[key] === true);
+  const availableFeatureKeys = [...new Set(OPTIONAL_FEATURE_KEYS)].filter(key => !isSettingOwnedByExcludedFeature(key));
+  const configuredFeatures = availableFeatureKeys.filter(key => settings[key] === true);
+  const device = PLATFORM_API?.detectEnvironment?.() || detectSettingsEnvironment();
+  const effective = PLATFORM_API?.applyEffectiveSettings?.(settings, DEFAULT_SETTINGS, device)?.settings || settings;
+  const isSupported = key => PLATFORM_API?.settingCompatibility?.(key, device)?.supported !== false;
+  const featureActive = (key, seen = new Set()) => {
+    if (seen.has(key) || settings.enabled === false || effective[key] !== true || !isSupported(key)) return false;
+    const parent = dependencyParentFor(key)?.parent;
+    return !parent || featureActive(parent, new Set([...seen, key]));
+  };
+  const enabledFeatures = configuredFeatures.filter(key => featureActive(key));
+  const inactiveFeatures = configuredFeatures.filter(key => !featureActive(key));
+  const unavailableFeatures = availableFeatureKeys.filter(key => !isSupported(key));
   const personas = Array.isArray(result[PERSONAS_KEY]) ? result[PERSONAS_KEY] : result[LEGACY_PERSONAS_KEY];
 
   const diagnosticLines = [
@@ -601,8 +613,9 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
         ? String(current) : "unavailable (no confirmed current-chat bookmark scope)";
       return [`Message bookmarks: ${total} across ${values.length} chats; current chat: ${currentText}`];
     })(),
-    `Enabled optional features: ${enabledFeatures.length} of ${OPTIONAL_FEATURE_KEYS.length} available; ${supportFeatureCounts(enabledFeatures)}`,
-    ...(supportIncludeFeatureNames() ? [`Enabled feature names (sharing enabled): ${enabledFeatures.join(", ") || "none"}`] : []),
+    `Configured feature switches: ${configuredFeatures.length} of ${availableFeatureKeys.length} included; active by settings ${enabledFeatures.length}; enabled but inactive ${inactiveFeatures.length}; unsupported on device ${unavailableFeatures.length} (not a live runtime feature count).`,
+    `Active setting categories: ${supportFeatureCounts(enabledFeatures)}`,
+    ...(supportIncludeFeatureNames() ? [`Active setting names (sharing enabled): ${enabledFeatures.join(", ") || "none"}`, `Inactive enabled setting names: ${inactiveFeatures.join(", ") || "none"}`] : []),
     ...(partialSources.length ? [`Partial diagnostics: ${partialSources.join(", ")} timed out or were unavailable; the rest of this section is still valid.`] : [])
   ];
 

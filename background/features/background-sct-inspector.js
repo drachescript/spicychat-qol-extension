@@ -127,7 +127,7 @@ globalThis.DSQSctManagedFactory=()=>{
  const nextCheck=r=>Date.now()+interval(r,r?.workerEnabled===true);
  const rotationAllowed=r=>controlValid(r?.control)&&(!negotiated(r)||r.backendCapabilities.includes('managed-rotation'));
  const safeList=(v,allowed,max=32)=>Array.isArray(v)&&v.length<=max?[...new Set(v.filter(x=>allowed.includes(x)))]:null;
- const serverCaps=['batch-receipts','request-status','extended-diagnostics','manual-transfer-grants','managed-rotation','managed-controls','managed-recordings','synthetic-worker'];
+ const serverCaps=['batch-receipts','request-status','extended-diagnostics','manual-transfer-grants','managed-rotation','managed-controls','managed-recordings','synthetic-worker','managed-health-detail-v1'];
  const limitKeys=['maxBatchEvents','maxBatchBytes','maxRecordingEvents','maxRetainedEvents','maxActiveRequests','maxReceiptsPerInstallation','maxRetentionDays','manualGrantSeconds'];
  const limitBounds=[200,524288,5000,50000,10,10000,30,3600];
  function negotiate(result){
@@ -166,7 +166,18 @@ globalThis.DSQSctManagedFactory=()=>{
   dbKnown=true;
   try{return await new Promise((resolve,reject)=>{const tx=db.transaction('private',write?'readwrite':'readonly'), store=tx.objectStore('private');const r=write?(value===null?store.delete(key):store.put(value,key)):store.get(key);tx.oncomplete=()=>resolve(write?null:r.result||null);tx.onabort=tx.onerror=()=>reject(Error('storage'));});}finally{db.close();}
  }
- const read=()=>dbCall(false),save=r=>dbCall(true,r);
+ // The key is non-extractable and structured-cloned into the extension-private DB.
+ // This protects raw connection records, not a compromised browser profile.
+ const KEY_RECORD='credential-key-v1', ENC='aes-gcm-v1';let credentialKeyPromise=null, lastEncrypted=null;
+ async function credentialKey(create){
+  if(credentialKeyPromise)return credentialKeyPromise;
+  const pending=(async()=>{let key=await dbCall(false,null,KEY_RECORD);if(!key&&create){key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);await dbCall(true,key,KEY_RECORD);}if(!key||key.type!=='secret'||key.extractable||key.algorithm?.name!=='AES-GCM')throw Error('credential-key-unavailable');return key;})();
+  credentialKeyPromise=pending;try{return await pending;}catch(e){if(credentialKeyPromise===pending)credentialKeyPromise=null;throw e;}
+ }
+ const credentialAAD=new TextEncoder().encode('dsq-sct-managed-private-v1:connection');
+ async function read(){const raw=await dbCall(false);if(!raw)return null;if(!raw.credentialEnvelope)return raw;const box=raw.credentialEnvelope;if(box.format!==ENC||!(box.iv instanceof Uint8Array)||box.iv.length!==12||!(box.ciphertext instanceof ArrayBuffer)||box.ciphertext.byteLength>1024)throw Error('credential-envelope-invalid');const key=await credentialKey(false);const secrets=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:box.iv,additionalData:credentialAAD},key,box.ciphertext)));if(!secrets||!(secrets.token===null||TOKEN.test(secrets.token||''))||!(secrets.pendingToken===null||TOKEN.test(secrets.pendingToken||'')))throw Error('credential-envelope-invalid');const {credentialEnvelope,...rest}=raw;lastEncrypted={token:secrets.token,pendingToken:secrets.pendingToken,box:credentialEnvelope};return {...rest,...secrets};}
+ async function save(r){const {token,pendingToken,credentialEnvelope:unused,...rest}=r;const secrets={token:token||null,pendingToken:pendingToken||null};let box=lastEncrypted?.token===secrets.token&&lastEncrypted?.pendingToken===secrets.pendingToken?lastEncrypted.box:null;if(!box){const key=await credentialKey(true);const iv=crypto.getRandomValues(new Uint8Array(12));const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:credentialAAD},key,new TextEncoder().encode(JSON.stringify(secrets)));box={format:ENC,iv,ciphertext};}await dbCall(true,{...rest,credentialEnvelope:box});lastEncrypted={...secrets,box};}
+
  // Managed synthetic evidence is a separate background-only path. No native tab,
  // publication identity, credentials, entry values or backend upload authority.
  const PEER_KEY='managed-peer-evidence-v1', PEER_PROTOCOL='sct.community.v1';
@@ -213,13 +224,14 @@ globalThis.DSQSctManagedFactory=()=>{
  async function syntheticPeer(before,after){
   const config=await dsqSctConfig();if(!config.enabled||!peerId(config.inspectorId))return {status:'disabled'};
   const dest=config.inspectorId,s=await peerRead(),j=after.workerJob,installationId=after.installationId;if(!uuid(installationId))return {status:'installation-unconfirmed'};
-  let c=null,stream=null,dirty=false;
+  let c=null,stream=null,dirty=false,healthObservation=null;
   if(j&&uuid(j.jobId)&&uuid(j.operationId)&&int(j.total,1,5000)&&int(j.processed,0,j.total)){
    const previous=before.workerJob,obs=after.workerObservation||{},changed=previous?.jobId!==j.jobId||previous?.leaseId!==j.leaseId||previous?.processed!==j.processed||before.workerStatus!==after.workerStatus||before.workerObservation?.batches!==obs.batches;
    // One context discovery per changed worker snapshot. No polling on ordinary installations.
    if(changed){
     dirty=true;c=await peerContext(dest,j);
     if(c&&await peerCurrent(dest)){
+     healthObservation={status:'managed-recording-ready',observedAt:Date.now(),validUntil:c.expiresAt,...(ver(c.inspectorVersion)?{version:c.inspectorVersion}:{})};
      stream=s.streams.find(x=>x.dest===dest&&x.installationId===installationId&&peerMatch(x,c));
      const existingOwner=s.streams.find(x=>x.contextId===c.recordingContextId||x.recordingId===c.recordingId||x.streamId===c.streamId);
      if(!stream&&!existingOwner&&s.streams.length<32){stream={dest,installationId,contextId:c.recordingContextId,recordingId:c.recordingId,streamId:c.streamId,jobId:j.jobId,operationId:j.operationId,expiresAt:c.expiresAt,next:c.nextSequenceHint,allocated:0,rows:[],last:null};s.streams.push(stream);}
@@ -238,7 +250,7 @@ globalThis.DSQSctManagedFactory=()=>{
        await peerSave(s);
       }
      }else{s.unresolved++;s.status=existingOwner?'context-owner-changed':'local-context-capacity';}
-    }else{s.status='managed-context-unavailable';}
+    }else{s.status='managed-context-unavailable';healthObservation={status:'unknown',observedAt:Date.now()};}
    }
   }
   // Retry only the original recording; never redirect to ordinary or another managed context.
@@ -248,7 +260,7 @@ globalThis.DSQSctManagedFactory=()=>{
    dirty=true;if(pending.expiresAt<=Date.now()){for(const row of pending.rows)if(row.status==='pending')row.status='expired';s.status='recording-expired';}
    else{
     const cx=stream===pending&&c?c:await peerContext(dest,{jobId:pending.jobId,operationId:pending.operationId});
-    if(cx&&peerMatch(pending,cx)){pending.retryAfter=0;
+    if(cx&&peerMatch(pending,cx)&&await peerCurrent(dest)){pending.retryAfter=0;healthObservation={status:'managed-recording-ready',observedAt:Date.now(),validUntil:cx.expiresAt,...(ver(cx.inspectorVersion)?{version:cx.inspectorVersion}:{})};
      for(const row of pending.rows.filter(y=>y.status==='pending').slice(0,2)){
       if(!await peerCurrent(dest)||cx.expiresAt<=Date.now())break;
       if(!peerWireAllowed(row.message,pending,cx)){s.status='pending-evidence-not-negotiated';pending.retryAfter=Date.now()+300000;break;}
@@ -260,20 +272,62 @@ globalThis.DSQSctManagedFactory=()=>{
    }
   }
   // Keep unresolved wire evidence, and prune only expired, fully acknowledged stream counters.
-  const retained=s.streams.filter(x=>x.rows.length||x.expiresAt>Date.now());if(retained.length!==s.streams.length){s.streams=retained;dirty=true;}if(dirty)await peerSave(s);return peerView(s);
+  const retained=s.streams.filter(x=>x.rows.length||x.expiresAt>Date.now());if(retained.length!==s.streams.length){s.streams=retained;dirty=true;}if(dirty)await peerSave(s);return {...peerView(s),...(healthObservation?{healthObservation}:{})};
  }
 
  const chunkKey=offset=>'synthetic:'+String(offset/200).padStart(2,'0');
  const readChunk=offset=>dbCall(false,null,chunkKey(offset));
  const saveChunk=(j,offset,values)=>dbCall(true,{jobId:j.jobId,operationId:j.operationId,total:j.total,values},chunkKey(offset));
  const clearChunks=()=>dbCall(true,null,IDBKeyRange.bound('synthetic:00','synthetic:24'));
- async function eraseConnection(){const db=await new Promise((resolve,reject)=>{const req=indexedDB.open(DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('private');req.onsuccess=()=>resolve(req.result);req.onerror=req.onblocked=()=>reject(Error('storage'));});try{await new Promise((resolve,reject)=>{const tx=db.transaction('private','readwrite'),store=tx.objectStore('private');store.delete('connection');store.delete(IDBKeyRange.bound('synthetic:00','synthetic:24'));tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(Error('storage'));});}finally{db.close();}}
+ async function eraseConnection(){const db=await new Promise((resolve,reject)=>{const req=indexedDB.open(DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('private');req.onsuccess=()=>resolve(req.result);req.onerror=req.onblocked=()=>reject(Error('storage'));});try{await new Promise((resolve,reject)=>{const tx=db.transaction('private','readwrite'),store=tx.objectStore('private');store.delete('connection');store.delete(HEALTH_REJECTION_KEY);store.delete(IDBKeyRange.bound('synthetic:00','synthetic:24'));tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(Error('storage'));});}finally{db.close();}}
  const permission=()=>chrome.permissions.contains({origins:[HOST]});
  const clear=()=>chrome.alarms.clear(ALARM);
  async function arm(r){if((r?.auto||r?.pendingToken)&&TOKEN.test(r.token||'')&&!['authorization-rejected','scope-forbidden','incompatible','permission-required'].includes(r.status)){// Creating an alarm with the same name replaces it atomically; never clear first.
   await chrome.alarms.create(ALARM,{when:Math.max(Date.now()+60000,r.nextAt||Date.now()+300000)});
  }else await clear();}
- function projection(r){return {ok:true,status:r?.status||'not-configured',configured:!!r?.token,auto:!!r?.auto,installationId:uuid(r?.installationId)?r.installationId:null,projectId:uuid(r?.projectId)?r.projectId:null,backendVersion:ver(r?.backendVersion),lastSuccess:Number.isFinite(r?.lastSuccess)?r.lastSuccess:null,lastChecked:Number.isFinite(r?.lastChecked)?r.lastChecked:null,authorization:r?.expiresAt&&r.expiresAt<=Date.now()?'expired':r?.status==='authorized'&&r.lastSuccess&&Date.now()-r.lastSuccess<600000?'last-check-authorized':r?.status==='authorization-rejected'?'rejected':'unconfirmed',expiresAt:r?.expiresAt||null,expiryWarning:r?.expiresAt?(r.expiresAt<=Date.now()?'expired':r.expiresAt-Date.now()<=7*86400000?'expires-within-7-days':r.expiresAt-Date.now()<=30*86400000?'renewal-window':null):null,rotationDue:r?.rotationDue===true,rotationPending:!!r?.pendingToken,control:controlValid(r?.control)?{...r.control}:null,clientCapabilities:capabilities(r),supportedEndpoints:['heartbeat','context',...(controlValid(r?.control)?['rotate',...workerPaths]:[])],backendCapabilities:r?.backendCapabilities||null,managed:r?.managed??null,authorizedProjectIds:r?.authorizedProjectIds||[],protocolVersions:r?.protocolVersions||null,diagnosticSchemaVersions:r?.diagnosticSchemaVersions||null,diagnosticMetadata:r?.diagnosticMetadata||null,limits:r?.limits||null,heartbeatIntervalSeconds:r?.heartbeatIntervalSeconds||null,pollIntervalSeconds:r?.pollIntervalSeconds||null,sharingModes:r?.sharingModes||null,credentialStatus:r?.status==='authorization-rejected'?'rejected':r?.credentialStatus||null,worker:workerState(r),workerObservation:observationView(r),managedPeer:r?.managedPeer||null,executionAuthorized:false,nativeSession:'unknown',inspectorHealth:'unknown',health:{browser:'running',qol:'running'},retryNotBefore:r?.retryNotBefore>Date.now()?r.retryNotBefore:null,nextHeartbeat:(r?.auto||r?.pendingToken)&&r?.token?r.nextAt||null:null};}
+ const SESSION_STATES=['authenticated-operational','authentication-required','unexpected-account','native-website-unavailable','native-application-not-ready','session-verification-unavailable','unknown'];
+ const INSPECTOR_STATES=['not-configured','disabled','unresponsive','responsive-authorization-unconfirmed','authorized-recording-ready','managed-recording-ready','unknown'];
+ const HEALTH_INTERVAL=300000,HEALTH_TTL=360000,NATIVE_HEALTH_FLAG='dsSctNativeHealthEnabledV1';
+ async function syncNativeHealthFlag(r){try{await chrome.storage.local.set({[NATIVE_HEALTH_FLAG]:!!r?.token&&!!handle(r.expectedAccount)});}catch{}}
+ const handle=v=>typeof v==='string'&&/^[a-z0-9_.-]{1,64}$/.test(v.trim().replace(/^@/,'').toLowerCase())?v.trim().replace(/^@/,'').toLowerCase():null;
+ const fresh=(state,allowed)=>state&&allowed.includes(state.status)&&Number.isFinite(state.observedAt)&&state.observedAt<=Date.now()&&Date.now()-state.observedAt<=HEALTH_TTL&&(!state.validUntil||state.validUntil>Date.now())?state:{status:'unknown',observedAt:null};
+ const sessionLegacy=s=>s==='authenticated-operational'?'ready':['authentication-required','unexpected-account','native-website-unavailable'].includes(s)?'unavailable':'unknown';
+ const inspectorLegacy=s=>s==='managed-recording-ready'?'ready':s==='unresponsive'?'unavailable':'unknown';
+ const localHealth=(r)=>({session:fresh(r?.nativeHealth,SESSION_STATES),inspector:fresh(r?.peerHealth,INSPECTOR_STATES)});
+ function sendHealth(tabId,expectedHash){return new Promise(resolve=>{let done=false;const finish=v=>{if(done)return;done=true;clearTimeout(timer);resolve(v);};const timer=setTimeout(()=>finish(null),4700);try{chrome.tabs.sendMessage(tabId,{type:'DS_SCT_NATIVE_HEALTH_READ',expectedHash},{frameId:0},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});}
+ async function sampleSession(r){const observedAt=Date.now(),result=status=>({status,observedAt});if(!handle(r.expectedAccount))return result('session-verification-unavailable');
+  try{const tabs=await chrome.tabs.query({url:'https://spicychat.ai/*'});const candidates=tabs.filter(t=>Number.isInteger(t.id)&&!t.incognito&&!t.discarded&&!/dsQol(?:BotStatusWorker|RecommendationWorker|LorebookBackupWorker|ListingRefillWorker|QuickDislikeWorker|QuickLessLikeWorker)=1/i.test(t.url||''));
+   candidates.sort((a,b)=>Number(b.active)-Number(a.active)||(b.lastAccessed||0)-(a.lastAccessed||0));const tab=candidates[0];if(!tab)return result('session-verification-unavailable');if(tab.status==='loading')return result('native-application-not-ready');
+   const expectedHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-sct-expected-account-v1:'+handle(r.expectedAccount)))),x=>x.toString(16).padStart(2,'0')).join('');
+   const sample=await sendHealth(tab.id,expectedHash);if(!sample||!SESSION_STATES.includes(sample.status)||!Number.isFinite(sample.observedAt)||Math.abs(Date.now()-sample.observedAt)>10000)return result('session-verification-unavailable');return {status:sample.status,observedAt:sample.observedAt};
+  }catch{return result('session-verification-unavailable');}}
+ async function sampleInspector(r){const observedAt=Date.now(),result=(status,version=null,validUntil=null)=>({status,observedAt,...(ver(version)?{version}: {}),...(Number.isFinite(validUntil)?{validUntil}:{})});try{const c=await dsqSctConfig();if(!peerId(c.inspectorId))return result('not-configured');if(c.enabled!==true)return result('disabled');const j=r.workerJob;
+   const response=await peerSend(c.inspectorId,j&&uuid(j.operationId)&&uuid(j.jobId)?{protocol:PEER_PROTOCOL,type:'SCT_GET_CONTEXT',managedRecordingContext:true,operationId:j.operationId}:{protocol:PEER_PROTOCOL,type:'SCT_GET_CONTEXT'});
+   if(!await peerCurrent(c.inspectorId))return result('unknown');if(!response)return result('unresponsive');
+   if(j&&managedContext(response,j))return result('managed-recording-ready',response.inspectorVersion,response.expiresAt);
+   if(response.ok===true&&response.protocol===PEER_PROTOCOL&&response.transfer==='disabled'&&uuid(response.recordingId)&&Number.isFinite(response.expiresAt)&&response.expiresAt>Date.now()&&['publication','editor','errors','full'].includes(response.mode)&&ver(response.inspectorVersion))return result('authorized-recording-ready',response.inspectorVersion,response.expiresAt);
+   return result('responsive-authorization-unconfirmed');
+  }catch{return result('unknown');}}
+ async function sampleHealth(r){if(!r?.token)return r;const now=Date.now();const due=x=>!Number.isFinite(x?.observedAt)||x.observedAt>now||now-x.observedAt>=HEALTH_INTERVAL;const [nativeHealth,peerHealth]=await Promise.all([due(r.nativeHealth)?sampleSession(r):r.nativeHealth,due(r.peerHealth)?sampleInspector(r):r.peerHealth]);return {...r,nativeHealth,peerHealth};}
+ // Only a server advertising the additive contract receives the richer health detail.
+ // Detailed health requires a validated negotiation in this worker lifetime.
+ // Keep a separate non-secret rejection record so suspension cannot cause a
+ // recurring rejected-detail/legacy pair on every wake. Never save connection
+ // state here: a heartbeat may be proving a pending rotation credential.
+ const HEALTH_DETAIL_CAP='managed-health-detail-v1', HEALTH_REJECTION_KEY='health-detail-rejection-v1';
+ let healthNegotiation=null, healthRejection;
+ async function rememberHealthNegotiation(r,negotiation,result){
+  const version=ver(result.backendVersion), advertised=negotiation.backendCapabilities?.includes(HEALTH_DETAIL_CAP)===true;
+  try{
+   if(healthRejection===undefined)healthRejection=await dbCall(false,null,HEALTH_REJECTION_KEY);
+   if(healthRejection&&(healthRejection.installationId!==result.installationId||!advertised||healthRejection.backendVersion!==version)){
+    await dbCall(true,null,HEALTH_REJECTION_KEY);healthRejection=null;
+   }
+  }catch{return;} // No proven compatibility state: keep the next heartbeat legacy.
+  if(advertised&&version&&!healthRejection)healthNegotiation={installationId:result.installationId,backendVersion:version,token:r.token};
+ }
+ function healthDetail(r,observed){if(!healthNegotiation||healthNegotiation.installationId!==r?.installationId||healthNegotiation.token!==r.token||healthRejection)return {};return {healthDetail:{schemaVersion:1,session:{state:observed.session.status,observedAt:observed.session.observedAt,expectedAccountConfigured:!!handle(r.expectedAccount)},inspector:{state:observed.inspector.status,observedAt:observed.inspector.observedAt}}};}
+ function projection(r){return {ok:true,status:r?.status||'not-configured',configured:!!r?.token,auto:!!r?.auto,installationId:uuid(r?.installationId)?r.installationId:null,projectId:uuid(r?.projectId)?r.projectId:null,backendVersion:ver(r?.backendVersion),lastSuccess:Number.isFinite(r?.lastSuccess)?r.lastSuccess:null,lastChecked:Number.isFinite(r?.lastChecked)?r.lastChecked:null,authorization:r?.expiresAt&&r.expiresAt<=Date.now()?'expired':r?.status==='authorized'&&r.lastSuccess&&Date.now()-r.lastSuccess<600000?'last-check-authorized':r?.status==='authorization-rejected'?'rejected':'unconfirmed',expiresAt:r?.expiresAt||null,expiryWarning:r?.expiresAt?(r.expiresAt<=Date.now()?'expired':r.expiresAt-Date.now()<=7*86400000?'expires-within-7-days':r.expiresAt-Date.now()<=30*86400000?'renewal-window':null):null,rotationDue:r?.rotationDue===true,rotationPending:!!r?.pendingToken,control:controlValid(r?.control)?{...r.control}:null,clientCapabilities:capabilities(r),supportedEndpoints:['heartbeat','context',...(controlValid(r?.control)?['rotate',...workerPaths]:[])],backendCapabilities:r?.backendCapabilities||null,managed:r?.managed??null,authorizedProjectIds:r?.authorizedProjectIds||[],protocolVersions:r?.protocolVersions||null,diagnosticSchemaVersions:r?.diagnosticSchemaVersions||null,diagnosticMetadata:r?.diagnosticMetadata||null,limits:r?.limits||null,heartbeatIntervalSeconds:r?.heartbeatIntervalSeconds||null,pollIntervalSeconds:r?.pollIntervalSeconds||null,sharingModes:r?.sharingModes||null,credentialStatus:r?.status==='authorization-rejected'?'rejected':r?.credentialStatus||null,worker:workerState(r),workerObservation:observationView(r),managedPeer:r?.managedPeer||null,executionAuthorized:false,nativeSession:localHealth(r).session.status,inspectorHealth:localHealth(r).inspector.status,health:{browser:'running',qol:'running',sessionObservedAt:localHealth(r).session.observedAt,inspectorObservedAt:localHealth(r).inspector.observedAt},expectedAccount:handle(r?.expectedAccount)||'',retryNotBefore:r?.retryNotBefore>Date.now()?r.retryNotBefore:null,nextHeartbeat:(r?.auto||r?.pendingToken)&&r?.token?r.nextAt||null:null};}
  const fault=(status,retryAt)=>Object.assign(Error(status),{status,retryAt});
  async function request(path,token,body){
   // Fixed, non-redirecting HTTPS endpoint allowlist. Never send credentials to healthz.
@@ -284,16 +338,29 @@ globalThis.DSQSctManagedFactory=()=>{
    const health=path==='healthz';if(!health&&!TOKEN.test(token||''))throw fault('authorization-rejected');
    const response=await fetch(ORIGIN+(health?'/healthz':'/api/integration/v1/'+path),{method:health?'GET':'POST',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal,headers:health?{'Accept':'application/json'}:{'Accept':'application/json','Content-Type':'application/json','Authorization':'Bearer '+token},...(health?{}:{body:JSON.stringify({protocol:'sct.integration.v1',...body})})});
    if(!response.ok){const ra=response.headers.get('Retry-After');const n=ra===null?NaN:Number(ra), t=Number.isFinite(n)?Date.now()+Math.max(0,n)*1000:Date.parse(ra);let status=response.status===401?'authorization-rejected':response.status===403?'scope-forbidden':response.status===404?'not-found':response.status===409?'conflict':response.status===429||response.status===503?'backoff':'backend-unavailable';
-    if(response.status===409||response.status===404){try{const body=await readResponse(response);if(response.status===409&&['managed-emergency-stop','worker-lease-inactive'].includes(body.error))status=body.error;else if(response.status===404&&body.error==='worker-lease-not-found')status=body.error;}catch{}}
+    if(response.status===409||response.status===404||response.status===400&&path==='heartbeat'&&Object.hasOwn(body||{},'healthDetail')){try{const parsed=await readResponse(response);if(response.status===409&&['managed-emergency-stop','worker-lease-inactive'].includes(parsed.error))status=parsed.error;else if(response.status===404&&parsed.error==='worker-lease-not-found')status=parsed.error;else if(response.status===400&&['invalid-managed-health-detail','invalid-installation-heartbeat'].includes(parsed.error))status='health-detail-incompatible';}catch{}}
     throw fault(status,Number.isFinite(t)?Math.min(Date.now()+3600000,t):undefined);}
    return await readResponse(response);
-  }catch(e){throw fault(['authorization-rejected','scope-forbidden','not-found','conflict','managed-emergency-stop','worker-lease-inactive','worker-lease-not-found','backoff','backend-unavailable','incompatible','permission-required'].includes(e?.status)?e.status:'network-unavailable',e?.retryAt);}finally{clearTimeout(timer);}
+  }catch(e){throw fault(['authorization-rejected','scope-forbidden','not-found','conflict','managed-emergency-stop','worker-lease-inactive','worker-lease-not-found','backoff','backend-unavailable','incompatible','permission-required','health-detail-incompatible'].includes(e?.status)?e.status:'network-unavailable',e?.retryAt);}finally{clearTimeout(timer);}
  }
  async function readResponse(response){
    const reader=response.body?.getReader();if(!reader)throw fault('incompatible');let size=0,parts=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16384){await reader.cancel();throw fault('incompatible');}parts.push(value);}}finally{reader.releaseLock();}const data=new Uint8Array(size);let at=0;for(const p of parts){data.set(p,at);at+=p.byteLength;}let result;try{result=JSON.parse(new TextDecoder().decode(data));}catch{throw fault('incompatible');}if(!result||typeof result!=='object'||Array.isArray(result))throw fault('incompatible');return result;
  }
  async function heartbeat(r,manual){
-  const now=Date.now();const result=await request('heartbeat',r.token,{version:ownVersion(),capabilities:capabilities(r),health:{browser:'running',qol:'running',qolVersion:ownVersion(),session:'unknown',inspector:'unknown'}});
+  const now=Date.now(),observed=localHealth(r),detail=healthDetail(r,observed),previousNegotiation=healthNegotiation;
+  // Invalidate before I/O; only a fully validated success can negotiate again.
+  healthNegotiation=null;
+  const legacy={version:ownVersion(),capabilities:capabilities(r),health:{browser:'running',qol:'running',qolVersion:ownVersion(),session:sessionLegacy(observed.session.status),inspector:inspectorLegacy(observed.inspector.status),...(ver(observed.inspector.version)?{inspectorVersion:observed.inspector.version}:{})}};
+  let result;
+  try{result=await request('heartbeat',r.token,{...legacy,...detail});}
+  catch(e){
+   if(e.status!=='health-detail-incompatible'||!Object.hasOwn(detail,'healthDetail'))throw e;
+   healthRejection={installationId:previousNegotiation.installationId,backendVersion:previousNegotiation.backendVersion};
+   try{await dbCall(true,healthRejection,HEALTH_REJECTION_KEY);}catch{} // Memory suppression still applies if storage is temporarily unavailable.
+   // Exactly one retry, with the same credential and legacy payload. All errors
+   // from this retry follow the existing authorization/backoff handling.
+   result=await request('heartbeat',r.token,legacy);
+  }
   if(result.revoked===true||['revoked','expired'].includes(result.credentialStatus))throw fault('authorization-rejected');
   if(result.kind!=='qol'||(result.managed!==undefined&&result.managed!==true)||!uuid(result.installationId)||!(result.projectId===null||uuid(result.projectId))||result.executionAuthorized!==false||typeof result.automaticSharing!=='boolean'||!Number.isInteger(result.retentionDays)||result.retentionDays<1||result.retentionDays>30||r.installationId&&r.installationId!==result.installationId)throw fault('incompatible');
   // Alpha.7 has no expiry/control. Alpha.8 must return well-formed controls before worker or renewal.
@@ -301,6 +368,7 @@ globalThis.DSQSctManagedFactory=()=>{
   if(result.expiresAt!==undefined&&!expiry(result.expiresAt))throw fault('incompatible');
   if(result.rotationDue!==undefined&&typeof result.rotationDue!=='boolean')throw fault('incompatible');
   const negotiation=negotiate(result);if(negotiation.managed===true&&(!controlValid(result.control)||!expiry(result.expiresAt)||typeof result.rotationDue!=='boolean'))throw fault('incompatible');const updated={...r,...negotiation,status:'authorized',installationId:result.installationId,projectId:result.projectId,expiresAt:expiry(result.expiresAt),rotationDue:result.rotationDue===true,control:controlValid(result.control)?{maintenance:result.control.maintenance,emergency_stop:result.control.emergency_stop}:null,lastChecked:now,lastSuccess:Date.now(),nextAt:Date.now()+interval(negotiation,r.workerEnabled===true),retryNotBefore:0,failures:0};
+  await rememberHealthNegotiation(r,negotiation,result);
   // Public version probe is independent of authorization; no bearer on this request.
   if(negotiation.managed===true){updated.backendVersion=ver(result.backendVersion);updated.healthAt=now;}else if(manual||!r.healthAt||now-r.healthAt>=3600000){try{const h=await request('healthz',null);updated.backendVersion=h.ok===true&&h.service==='creator-tools'?ver(h.version):null;updated.healthAt=Date.now();}catch{updated.backendVersion=null;updated.healthAt=Date.now();}}
   return updated;
@@ -398,23 +466,27 @@ globalThis.DSQSctManagedFactory=()=>{
   if(!r?.token)return projection(r);if(r.retryNotBefore>Date.now()){await arm(r);return projection(r);}if(!manual&&((!r.auto&&!r.pendingToken)||r.nextAt>Date.now())){await arm(r);return projection(r);}
   // A crash before the next state commit must still leave a recovery alarm.
   await arm({...r,nextAt:Date.now()+60000});let next;
-  try{next=await authenticatedHeartbeat(r,manual);if(next.workerEnabled&&next.auto)next=await runWorker(next);}catch(e){next=failed(await read()||r,e);}
-  await save(next);if(next.status==='authorization-rejected')await clearChunks();await arm(next);
+  try{if(!r.workerEnabled&&!r.pendingToken){const sampled=await sampleHealth(r);if(sampled.nativeHealth!==r.nativeHealth||sampled.peerHealth!==r.peerHealth){r=sampled;await save(r);}}next=await authenticatedHeartbeat(r,manual);if(next.workerEnabled&&next.auto)next=await runWorker(next);}catch(e){next=failed(await read()||r,e);}
+  await save(next);if(next.status==='authorization-rejected'){await clearChunks();await syncNativeHealthFlag(next);}await arm(next);
   // Observation failure must never alter a job, lease, credential or native action.
-  if(next.status==='authorized'&&(next.workerEnabled||r.workerEnabled)&&next.auto){try{const managedPeer=await syntheticPeer(r,next);next={...next,managedPeer};await save(next);}catch{next={...next,managedPeer:{status:'local-evidence-unavailable'}};await save(next);}}
+  if(next.status==='authorized'&&(next.workerEnabled||r.workerEnabled)&&next.auto){try{const {healthObservation,...managedPeer}=await syntheticPeer(r,next);next={...next,managedPeer,...(healthObservation?{peerHealth:healthObservation}:managedPeer.status==='disabled'?{peerHealth:{status:'disabled',observedAt:Date.now()}}:{})};await save(next);}catch{next={...next,managedPeer:{status:'local-evidence-unavailable'}};await save(next);}}
+  // Do not add health probes to an active synthetic lease. Once idle, the next
+  // heartbeat can publish a fresh local sample without changing worker semantics.
+  if(next.status==='authorized'&&next.workerEnabled&&!next.workerJob?.leaseId&&!next.pendingToken){try{const sampled=await sampleHealth(next);if(sampled.nativeHealth!==next.nativeHealth||sampled.peerHealth!==next.peerHealth){next=sampled;await save(next);}}catch{}}
   return projection(next);
  }
- async function context(r,id){if(!uuid(id)||!r?.token||r.pendingToken||r.expiresAt&&r.expiresAt<=Date.now()||r.retryNotBefore>Date.now()||r.status!=='authorized'||!uuid(r.projectId))return {...projection(r),ok:false,operationStatus:'authorized-project-required'};try{const c=await request('context',r.token,{operationId:id.toLowerCase()});if(c.executionAuthorized!==false||c.operation_id!==id.toLowerCase()||c.project_id!==r.projectId||!uuid(c.job_id)||!uuid(c.release_id)||!['chatbot','lorebook','rulebook','group'].includes(c.creationType))throw fault('incompatible');const next={...r,lastSuccess:Date.now(),lastChecked:Date.now()};await save(next);return {...projection(next),operation:{operationId:c.operation_id,projectId:c.project_id,releaseId:c.release_id,publicationJobId:c.job_id,creationType:c.creationType,projectVersion:Number.isSafeInteger(c.projectVersion)?c.projectVersion:null,state:typeof c.state==='string'&&/^[a-z][a-z0-9_-]{0,39}$/.test(c.state)?c.state:null,executionAuthorized:false}};}catch(e){if(['authorization-rejected','permission-required','backoff'].includes(e.status)){const next=failed(r,e);await save(next);if(next.status==='authorization-rejected')await clearChunks();await arm(next);return {...projection(next),ok:false,operationStatus:e.status};}return {...projection(r),ok:false,operationStatus:e.status||'unavailable'};}}
+ async function context(r,id){if(!uuid(id)||!r?.token||r.pendingToken||r.expiresAt&&r.expiresAt<=Date.now()||r.retryNotBefore>Date.now()||r.status!=='authorized'||!uuid(r.projectId))return {...projection(r),ok:false,operationStatus:'authorized-project-required'};try{const c=await request('context',r.token,{operationId:id.toLowerCase()});if(c.executionAuthorized!==false||c.operation_id!==id.toLowerCase()||c.project_id!==r.projectId||!uuid(c.job_id)||!uuid(c.release_id)||!['chatbot','lorebook','rulebook','group'].includes(c.creationType))throw fault('incompatible');const next={...r,lastSuccess:Date.now(),lastChecked:Date.now()};await save(next);return {...projection(next),operation:{operationId:c.operation_id,projectId:c.project_id,releaseId:c.release_id,publicationJobId:c.job_id,creationType:c.creationType,projectVersion:Number.isSafeInteger(c.projectVersion)?c.projectVersion:null,state:typeof c.state==='string'&&/^[a-z][a-z0-9_-]{0,39}$/.test(c.state)?c.state:null,executionAuthorized:false}};}catch(e){if(['authorization-rejected','permission-required','backoff'].includes(e.status)){const next=failed(r,e);await save(next);if(next.status==='authorization-rejected'){await clearChunks();await syncNativeHealthFlag(next);}await arm(next);return {...projection(next),ok:false,operationStatus:e.status};}return {...projection(r),ok:false,operationStatus:e.status||'unavailable'};}}
  async function settings(m){return serial(async()=>{const r=await read();switch(m.type){
   case 'DS_SCT_MANAGED_STATUS':return projection(r);
-  case 'DS_SCT_MANAGED_CONNECT':{if(m.confirmed!==true||!TOKEN.test(m.credential||''))return {...projection(r),ok:false,attemptStatus:'invalid-credential-or-consent'};if(!await permission())return {...projection(r),ok:false,attemptStatus:'permission-required'};let next;try{next=await heartbeat({token:m.credential,auto:m.auto===true},true);}catch(e){return {...projection(r),ok:false,attemptStatus:e.status||'unavailable'};}await clearChunks();await save(next);await arm(next);if(next.rotationDue&&rotationAllowed(next)){try{next=await renew(next);}catch(e){next=failed(await read()||next,e);}await save(next);await arm(next);}return projection(next);}
+  case 'DS_SCT_MANAGED_EXPECTED_ACCOUNT':{if(!r?.token)return {...projection(r),ok:false,attemptStatus:'not-configured'};const expected=m.expectedAccount===''?null:handle(m.expectedAccount);if(m.confirmed!==true||m.expectedAccount!==''&&!expected)return {...projection(r),ok:false,attemptStatus:'invalid-expected-account-or-consent'};const next={...r,expectedAccount:expected,nativeHealth:null};await save(next);await syncNativeHealthFlag(next);return projection(next);}
+  case 'DS_SCT_MANAGED_CONNECT':{if(m.confirmed!==true||!TOKEN.test(m.credential||''))return {...projection(r),ok:false,attemptStatus:'invalid-credential-or-consent'};if(!await permission())return {...projection(r),ok:false,attemptStatus:'permission-required'};let next;try{next=await heartbeat({token:m.credential,auto:m.auto===true},true);}catch(e){return {...projection(r),ok:false,attemptStatus:e.status||'unavailable'};}if(r?.installationId===next.installationId)next={...next,expectedAccount:r.expectedAccount};await clearChunks();await save(next);await syncNativeHealthFlag(next);await arm(next);if(next.rotationDue&&rotationAllowed(next)){try{next=await renew(next);}catch(e){next=failed(await read()||next,e);}await save(next);await arm(next);}return projection(next);}
   case 'DS_SCT_MANAGED_VALIDATE':return validate(r,true);
   case 'DS_SCT_MANAGED_AUTO':{if(!r?.token)return {...projection(r),ok:false,attemptStatus:'not-configured'};if(m.enabled===true&&r.status!=='authorized')return {...projection(r),ok:false,attemptStatus:'validate-first'};const next={...r,auto:m.enabled===true,...(m.enabled!==true?{workerEnabled:false,workerStatus:'disabled'}:{}),nextAt:Date.now()+interval(r)};await save(next);await arm(next);return projection(next);}
   case 'DS_SCT_MANAGED_WORKER':{if(!r?.token)return {...projection(r),ok:false,attemptStatus:'not-configured'};if(m.enabled===true&&(m.confirmed!==true||!r.auto||r.status!=='authorized'||r.pendingToken||!r.expiresAt||r.expiresAt<=Date.now()||!supportsWorker(r)))return {...projection(r),ok:false,attemptStatus:'validate-managed-worker-and-enable-heartbeat-first'};const next={...r,workerEnabled:m.enabled===true,workerStatus:m.enabled===true?'waiting':'disabled',nextAt:Date.now()+interval(r,m.enabled===true)};await save(next);await arm(next);return projection(next);}
   case 'DS_SCT_MANAGED_CONTEXT':return context(r,m.operationId);
-  case 'DS_SCT_MANAGED_DISCONNECT':if(r)await eraseConnection();await clear();return projection(null);
+  case 'DS_SCT_MANAGED_DISCONNECT':if(r)await eraseConnection();lastEncrypted=null;healthNegotiation=null;healthRejection=undefined;await syncNativeHealthFlag(null);await clear();return projection(null);
   default:return {ok:false,status:'unsupported'};
  }});}
- function wake(){return serial(async()=>{const r=await read();if(r?.auto||r?.pendingToken)return validate(r,false);await clear();});}
+ function wake(reason){return serial(async()=>{let r=await read();if(reason==='startup'||reason==='update')healthNegotiation=null;if(r&&(reason==='startup'||reason==='update')){r={...r,nativeHealth:null,peerHealth:null};await save(r);await syncNativeHealthFlag(r);}if(r?.auto||r?.pendingToken)return validate(r,false);await clear();});}
  return Object.freeze({settings,wake});
 };

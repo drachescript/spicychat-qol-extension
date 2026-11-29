@@ -1,3 +1,19 @@
+## 0.3.5
+- Changed redesigned navigation settings to start disabled and improved dependent controls.
+- Fixed Lorebooks incorrectly disappearing from Persona attachment pickers.
+- Improved Persona editor and backup support for Lorebook attachments.
+- Improved Character Token Optimizer with native token counts, Example Dialogue, Persona support and editable previews.
+- Added Archive optimization guide downloads, JSON import, cached recommendations and local review hints.
+- Added Saved Rulebooks with search and JSON backup support.
+- Improved language filtering for public Lorebooks and Rulebooks.
+- Improved blocking and Archive preset matching across creation types.
+- Updated default protections and performance settings, expanded Creator Setup and added a dedicated Creator Tools setup.
+- Improved preset previews and support reports to distinguish enabled and inactive settings.
+- Improved managed Creator Tools connection health, local credential protection and recovery, and kept its setup lightweight.
+- Improved Creator Tools heartbeat compatibility when backend health reporting changes.
+- Reduced unnecessary QoL startup work in chatbot backup helpers and improved helper cleanup.
+- Improved Group Chat membership and first-speaker comparisons, added local text review, and improved Persona Lorebook backup observations.
+
 ## 0.3.4
 - Made Lorebook backups smaller and improved checks for conflicting entries in older backups.
 - Improved Chatbot, Lorebook, Rulebook and Group Chat editor support.

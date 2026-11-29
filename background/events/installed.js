@@ -3,7 +3,7 @@
 function registerQolBackgroundInstalled() {
 chrome.runtime.onInstalled.addListener(details => {
   dsqSctWake();
-  dsqSctManagedWake();
+  dsqSctManagedWake(details?.reason==='update'?'update':'install');
   rememberReleaseNotice(details)
     .catch(() => {})
     .finally(() => {

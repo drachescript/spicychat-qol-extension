@@ -6,7 +6,8 @@ let botExportHelperQueue = Promise.resolve();
 let botExportHelperIdleTimer = null;
 const BOT_EXPORT_PARAM = "dsQolBotBackupWorker";
 const BOT_EXPORT_TAB_IDLE_MS = 30000;
-const BOT_EXPORT_ID_RE = /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i;
+const BOT_EXPORT_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+let botExportCloseGeneration = 0;
 
 function botExportUrl(id) {
   return `https://spicychat.ai/chatbot/edit/${encodeURIComponent(id)}?${BOT_EXPORT_PARAM}=1`;
@@ -14,44 +15,52 @@ function botExportUrl(id) {
 function isBotExportWorkerUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || ""));
-    return u.hostname.replace(/^www\./, "") === "spicychat.ai" &&
+    return u.protocol === "https:" && u.hostname.replace(/^www\./, "") === "spicychat.ai" &&
+      /^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(u.pathname) &&
       u.searchParams.get(BOT_EXPORT_PARAM) === "1";
   } catch { return false; }
+}
+function reusableBotExportTab(tab) {
+  if (!tab?.id || tab.active || tab.pinned || tab.discarded) return false;
+  // A pending navigation to an ordinary page transfers ownership back to the user.
+  return isBotExportWorkerUrl(tab.url || tab.pendingUrl) && (!tab.pendingUrl || isBotExportWorkerUrl(tab.pendingUrl));
 }
 function validBotExportTab(tab, id) {
   try {
     const target = new URL(botExportUrl(id));
     const current = new URL(String(tab?.url || ""));
     const pending = tab?.pendingUrl ? new URL(String(tab.pendingUrl)) : null;
-    const matches = url => url.hostname.replace(/^www\./, "") === "spicychat.ai" &&
+    const matches = url => isBotExportWorkerUrl(url.href) &&
       url.pathname.replace(/\/+$/, "") === target.pathname && url.searchParams.get(BOT_EXPORT_PARAM) === "1";
     return matches(current) && (!pending || matches(pending));
   } catch { return false; }
 }
-async function closeBotExportTab() {
+async function closeBotExportTab(generation = botExportCloseGeneration) {
+  if (generation !== botExportCloseGeneration) return;
   if (botExportHelperIdleTimer) clearTimeout(botExportHelperIdleTimer);
   botExportHelperIdleTimer = null;
   const id = botExportHelperTabId;
+  const tab = id ? await tabsGet(id) : null;
+  if (generation !== botExportCloseGeneration || botExportHelperTabId !== id) return;
   botExportHelperTabId = 0;
-  if (id) await tabsRemove(id);
+  if (reusableBotExportTab(tab)) await tabsRemove(id);
 }
 function scheduleBotExportClose() {
   if (botExportHelperIdleTimer) clearTimeout(botExportHelperIdleTimer);
-  botExportHelperIdleTimer = setTimeout(() => { closeBotExportTab().catch(() => {}); }, BOT_EXPORT_TAB_IDLE_MS);
+  const generation = ++botExportCloseGeneration;
+  botExportHelperIdleTimer = setTimeout(() => { closeBotExportTab(generation).catch(() => {}); }, BOT_EXPORT_TAB_IDLE_MS);
 }
 async function requestFreshBotEditor(message) {
   const id = String(message?.id || "").trim().toLowerCase();
   if (!BOT_EXPORT_ID_RE.test(id)) return { ok: false, error: "Invalid owned chatbot ID." };
   if (botExportHelperIdleTimer) clearTimeout(botExportHelperIdleTimer);
   botExportHelperIdleTimer = null;
+  ++botExportCloseGeneration;
   const url = botExportUrl(id);
   let tab = botExportHelperTabId ? await tabsGet(botExportHelperTabId) : null;
-  if (!tab) {
-    // An MV3 worker can restart between records. Recover a leftover helper.
-    const existing = (await tabsQuery({})).find(t => {
-      try { const u = new URL(t.url || t.pendingUrl || ""); return u.hostname.replace(/^www\./, "") === "spicychat.ai" && u.searchParams.get(BOT_EXPORT_PARAM) === "1";
-      } catch { return false; }
-    });
+  if (!reusableBotExportTab(tab)) {
+    // An MV3 worker can restart between records. Recover an inactive marked editor only.
+    const existing = (await tabsQuery({url:["https://spicychat.ai/chatbot/edit/*","https://www.spicychat.ai/chatbot/edit/*"]})).find(reusableBotExportTab);
     tab = existing || null;
     botExportHelperTabId = tab?.id || 0;
   }
@@ -73,6 +82,11 @@ async function requestFreshBotEditor(message) {
   while (Date.now() < deadline) {
     tab = await tabsGet(tabId);
     if (!tab) throw new Error("Owner editor helper tab closed before verification.");
+    if (tab.active || tab.pinned || (tab.pendingUrl && !isBotExportWorkerUrl(tab.pendingUrl)) ||
+        (tab.status === "complete" && !tab.pendingUrl && !isBotExportWorkerUrl(tab.url))) {
+      botExportHelperTabId = 0;
+      return { ok: false, error: "Owner editor helper was opened or navigated by the user; retry the backup." };
+    }
     if (!validBotExportTab(tab, id) || tab.status !== "complete") {
       readyAt = 0;
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -85,6 +99,11 @@ async function requestFreshBotEditor(message) {
     }
     const response = await tabsSendMessageWithTimeout(tabId, { type: "DS_BOT_EXPORT_RUN", id }, 33000);
     if (response?.ok && response.id === id && response.fields) {
+      const confirmed = await tabsGet(tabId);
+      if (!reusableBotExportTab(confirmed) || !validBotExportTab(confirmed, id)) {
+        botExportHelperTabId = 0;
+        return { ok: false, error: "Owner editor helper changed during verification; retry the backup." };
+      }
       qolBackgroundTrace?.("worker", "bot-backup", { action: "verified-editor-fields", durationMs: Date.now() - jobStartedAt, status: "verified" });
       return response;
     }

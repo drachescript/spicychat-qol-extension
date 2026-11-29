@@ -53,10 +53,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return raw.replace(/^\/[a-z]{2}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?(?=\/|$)/i, "") || "/";
   }
   DS.normalizedRoutePath = normalizedRoutePath;
+  DS.isTaskForce141Rule = rule => /^(?:tf141|taskforce141)$/.test(String(rule || "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, ""));
+  DS.matchesTaskForce141Alias = (value, rule) => {
+    if (!DS.isTaskForce141Rule(rule)) return false;
+    return /(?:^|[^\p{L}\p{N}])(?:t[\s_\p{Pd}]*f|task[\s_\p{Pd}]*force)[\s_\p{Pd}]*141(?![\p{L}\p{N}])/iu.test(String(value || "").normalize("NFKC"));
+  };
 
   // Native selection surfaces are not discovery cards or advertisements.
   // Only use this at existing decoration/hide boundaries; no new observer.
-  const NATIVE_PICKER = "form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i]";
+  const NATIVE_PICKER = "form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i], [data-testid='PersonaForm-LorebookSection-Picker'], [data-testid^='PersonaForm-LorebookSection-Picker-']";
   // The chatbot editor's attachment chooser can be an ordinary portal div,
   // not a role=dialog or form. Recognize the actual chooser, not its launch
   // button or the editor's entire form. This is deliberately editor-only:
@@ -71,7 +76,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let attachmentCountSamples = 0;
   function attachmentEditorRoute() {
     const path = normalizedRoutePath();
-    return /^\/chatbot\/(?:create(?:\/|$)|edit(?:\/|$)|[^/]+\/edit(?:\/|$))/i.test(path) || /^\/(?:create|create\/chatbot)$/i.test(path) || /^\/group\/(?:create|edit)(?:\/|$)/i.test(path);
+    return /^\/chatbot\/(?:create(?:\/|$)|edit(?:\/|$)|[^/]+\/edit(?:\/|$))/i.test(path) || /^\/(?:create|create\/chatbot)$/i.test(path) || /^\/group\/(?:create|edit)(?:\/|$)/i.test(path) || /^\/personas?\/(?:create|edit)(?:\/|$)/i.test(path);
   }
   function visibleAttachmentRoot(node) {
     if (!node?.isConnected || node.closest?.("[hidden],[aria-hidden='true'],.hidden") || node.closest?.(ATTACH_OWNED)) return false;
@@ -104,7 +109,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function explicitAttachmentModal(node) {
     const key = String(node?.getAttribute?.("data-testid") || "");
-    return /(?:lorebook|rulebook)/i.test(key) && /(?:picker|attach|select)/i.test(key) && /(?:modal|dialog)$/i.test(key);
+    return key === "PersonaForm-LorebookSection-Picker" || /(?:lorebook|rulebook)/i.test(key) && /(?:picker|attach|select)/i.test(key) && /(?:modal|dialog)$/i.test(key);
   }
   function hasChooserControls(node) {
     return node.matches?.("dialog,[role='dialog'],[aria-modal='true']") || Array.from(node.querySelectorAll?.("button,[role='button']") || []).some(button => {

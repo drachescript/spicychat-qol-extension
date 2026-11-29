@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  // The dedicated owner-editor backup reads native hydrated controls only.
+  // Do not start unrelated bridges or settings listeners on every editor load.
+  if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&
+      new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return;
+
+
   // Keep the MAIN-world auth bridge limited to features that need authenticated
   // SpicyChat API access. Chat/Lorebook editor routes get a very early one-shot
   // start so the bridge cannot miss SpicyChat's first authenticated API request.
@@ -156,6 +162,7 @@ if (!(() => { try {
     // itself just used instead of falling back to a cookie-only request.
     const lorebookEditorNeedsAuthBridge = isLorebookEditorRoute();
     const enabled = !!(settings && settings.enabled !== false && (
+      (managedNativeHealthEnabled && managedNativeHealthPlatform()) ||
       settings.showCardGreetingTokenInfo ||
       publicArchiveNeedsProfileBridge ||
       chatExportNeedsAuthBridge ||
@@ -184,6 +191,8 @@ if (!(() => { try {
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
   const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "passiveFavoritesIdBackup"];
   const watchedSettings = {};
+  const MANAGED_HEALTH_FLAG="dsSctNativeHealthEnabledV1";let managedNativeHealthEnabled=false;
+  function managedNativeHealthPlatform(){try{return !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'')&&/^chrome-extension:\/\/[a-p]{32}\/$/.test(globalThis.chrome?.runtime?.getURL?.('')||'');}catch{return false;}}
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }
 
@@ -193,12 +202,14 @@ if (!(() => { try {
       const key = settingStorageKey(name);
       if (Object.prototype.hasOwnProperty.call(result, key)) next[name] = result[key];
     }
+    if(Object.prototype.hasOwnProperty.call(result,MANAGED_HEALTH_FLAG))managedNativeHealthEnabled=result[MANAGED_HEALTH_FLAG]===true;
     Object.assign(watchedSettings, next);
     return watchedSettings;
   }
 
   function applyWatchedChanges(changes = {}) {
     let changed = false;
+    if(changes[MANAGED_HEALTH_FLAG]){managedNativeHealthEnabled=changes[MANAGED_HEALTH_FLAG].newValue===true;changed=true;}
     if (changes.settings) { Object.assign(watchedSettings, changes.settings.newValue || {}); changed = true; }
     for (const name of watchedSettingNames) {
       const change = changes[settingStorageKey(name)];
@@ -211,13 +222,39 @@ if (!(() => { try {
   }
 
   const compat = globalThis.DSQBrowserApiCompat;
-  void compat?.readLocal?.(["settings", ...watchedSettingNames.map(settingStorageKey)]).then(result => {
+  void compat?.readLocal?.(["settings", MANAGED_HEALTH_FLAG, ...watchedSettingNames.map(settingStorageKey)]).then(result => {
     if (result) syncFromSettings(hydrateWatchedSettings(result));
   }).catch(() => {});
   compat?.watchLocal?.((changes, area) => {
     if (area !== "local" || !applyWatchedChanges(changes)) return;
     syncFromSettings(watchedSettings);
   });
+  // Only a background heartbeat for an explicitly configured managed connection
+  // can ask for health. No polling, observer, storage or page navigation here.
+  if(managedNativeHealthPlatform()){
+    chrome.runtime.onMessage.addListener((m,s,reply)=>{
+      if(m?.type!=='DS_SCT_NATIVE_HEALTH_READ'||s?.id!==chrome.runtime.id||s.tab||(s.url&&!s.url.startsWith(chrome.runtime.getURL('')))||(s.origin&&s.origin!==chrome.runtime.getURL('').replace(/\/$/,''))||location.origin!=='https://spicychat.ai'||window.top!==window||!/^[a-f0-9]{64}$/.test(m.expectedHash||''))return false;
+      const result=status=>reply({status,observedAt:Date.now()});
+      if(!managedNativeHealthEnabled||watchedSettings.enabled===false){result('session-verification-unavailable');return false;}
+      try{if(sessionStorage.getItem('dsQolBackgroundWorkerKind')||window.__DSQ_TAB_GATE__?.worker){result('session-verification-unavailable');return false;}}catch{result('session-verification-unavailable');return false;}
+      const nav=document.querySelector('[data-testid="Navigation"]');
+      if(!nav){result('native-application-not-ready');return false;}
+      const account=document.querySelector('[data-testid="UserAccountLink"]');
+      if(!account){
+        const signIn=[...nav.querySelectorAll('button,a')].some(el=>/^(sign in|log in|login)$/i.test((el.getAttribute('aria-label')||el.textContent||'').trim()));
+        result(signIn?'authentication-required':'session-verification-unavailable');return false;
+      }
+      if(document.documentElement?.getAttribute('data-ds-card-token-main-active')!=='1'){result('session-verification-unavailable');return false;}
+      const requestId=crypto.randomUUID(),path=location.pathname;
+      let settled=false;
+      const finish=status=>{if(settled)return;settled=true;clearTimeout(timer);window.removeEventListener('ds-qol-managed-health-result-v1',receive);result(status);};
+      const receive=e=>{if(e.detail?.requestId!==requestId)return;const status=e.detail.status;finish(location.pathname!==path||!account.isConnected||!['authenticated-operational','authentication-required','unexpected-account','native-website-unavailable','session-verification-unavailable'].includes(status)?'session-verification-unavailable':status);};
+      const timer=setTimeout(()=>finish('session-verification-unavailable'),4200);
+      window.addEventListener('ds-qol-managed-health-result-v1',receive);
+      try{window.dispatchEvent(new CustomEvent('ds-qol-managed-health-read-v1',{detail:{requestId,expectedHash:m.expectedHash}}));}catch{finish('session-verification-unavailable');}
+      return true;
+    });
+  }
   // Without verifiable settings, retain only the already-required early
   // authenticated route bridge; do not manufacture enabled settings.
 })();

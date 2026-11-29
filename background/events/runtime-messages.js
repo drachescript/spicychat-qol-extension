@@ -84,14 +84,39 @@ function dsReportLinkMessage(message, sender, sendResponse) {
 }
 
 // Feature/event-owned registration; invoked in original order by background-events.js.
+// Public data only: fixed endpoint, no editor content, credentials or redirects.
+let dsqOptimizationGuidePending = null;
+async function dsqFetchOptimizationGuide() {
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(),12000);
+  const max=1024*1024;
+  try {
+    const res=await fetch("https://spicychatarchive.drache.uk/data/character-optimization-guide.json",{method:"GET",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-cache",headers:{Accept:"application/json"},signal:controller.signal});
+    if(!res.ok)throw Error(`Archive HTTP ${res.status}`);
+    if(Number(res.headers.get("content-length"))>max)throw Error("Guide exceeds 1 MiB");
+    if(!res.body?.getReader)throw Error("Bounded response streaming unavailable");
+    const reader=res.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});let bytes=0,raw="";
+    try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>max){await reader.cancel();throw Error("Guide exceeds 1 MiB");}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}
+    finally{reader.releaseLock();}
+    return {ok:true,raw};
+  }finally{clearTimeout(timeout);}
+}
+function dsqOptimizationGuideMessage(message,sender,respond){
+  let allowed=false;
+  try{const u=new URL(sender?.url||sender?.tab?.url||"");allowed=u.protocol==="https:"&&/^(?:www\.)?spicychat\.ai$/i.test(u.hostname)&&/^\/(?:[a-z]{2}\/)?(?:chatbot\/(?:create|edit|[^/]+\/edit)|personas?\/(?:create|edit)|lorebooks?\/(?:create|edit|[^/]+\/edit))(?:\/|$)/i.test(u.pathname);}catch{}
+  if(!allowed||!dsqBackgroundHasFeature("character-token-optimizer")||Object.keys(message||{}).some(k=>k!=="type")){respond({ok:false,error:"Guide request is not from a supported editor"});return false;}
+  if(!dsqOptimizationGuidePending)dsqOptimizationGuidePending=dsqFetchOptimizationGuide().finally(()=>{dsqOptimizationGuidePending=null;});
+  dsqOptimizationGuidePending.then(respond,e=>respond({ok:false,error:String(e?.message||e).slice(0,160)}));return true;
+}
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);
+  if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_EXPECTED_ACCOUNT","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);
   if (["DS_SCT_INSPECTOR_CONFIG","DS_SCT_INSPECTOR_STATUS","DS_SCT_INSPECTOR_EVENT","DS_SCT_INSPECTOR_TEST"].includes(message?.type)) return dsqSctMessage(message,sender,sendResponse);
   if (!dsqBackgroundMessageAllowed(message?.type)) {
     sendResponse({ ok: false, error: "This feature is not installed in this build." });
     return false;
   }
+  if (message?.type === "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH") return dsqOptimizationGuideMessage(message,sender,sendResponse);
   if (["DS_REPORT_LINK_ADD", "DS_REPORT_LINK_GET", "DS_REPORT_LINK_CLEAR"].includes(message?.type)) {
     return dsReportLinkMessage(message, sender, sendResponse);
   }

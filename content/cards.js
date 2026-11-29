@@ -250,6 +250,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // words. Split into tokens only once per field, not once per matcher.
     let hayTokens = null;
     for (const matcher of matchers) {
+      if (DS.isTaskForce141Rule?.(matcher.raw || matcher.needle)) { if (DS.matchesTaskForce141Alias(normalizedHaystack, matcher.raw || matcher.needle)) return matcher; continue; }
       const variants = [matcher?.needle, matcher?.flexibleNeedle].filter(Boolean).map(value => String(value).toLocaleLowerCase());
       if (variants.some(needle => padded.includes(` ${needle} `))) {
         return matcher;

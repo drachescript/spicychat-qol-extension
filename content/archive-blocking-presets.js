@@ -49,7 +49,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return aliases.filter(alias => {
       const term = typeof alias === 'string' ? alias : alias?.text;
       const strength = typeof alias === 'string' ? 'strong' : alias?.strength;
-      return (strength === 'strong' || (strength === 'contextual' && context)) && includesPhrase(text, term);
+      return (strength === 'strong' || (strength === 'contextual' && context)) && (includesPhrase(text, term) || DS.matchesTaskForce141Alias?.(text, term));
     });
   }
   const isVariant = text => /\b(?:gender ?bent|gender ?bend|gender ?swap|gender ?flipped|fem(?:ale)? version|male version|female oc|male oc|fem ?ghost|female ghost|male katara|female price|fem ?soap)\b/.test(text);
@@ -137,6 +137,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (publicTitle && publicTitle.length <= 180) names.push(publicTitle);
     return [...new Set(names.map(n=>String(n).trim()).filter(n=>n && n.length <= 240))];
   }
+  DS.getArchiveBlockingPresetTitleMatch = (title, settings = DS.state?.settings || {}) => settings.enabled && settings.archiveBlockingPresetsEnabled && catalog ? matchTitle(title, settings, catalog) : null;
   DS.getArchiveBlockingPresetMatch = (card, settings = DS.state?.settings || {}) => {
     if (!settings?.enabled || !settings.archiveBlockingPresetsEnabled || !catalog) return null;
     for (const name of cardNames(card)) {

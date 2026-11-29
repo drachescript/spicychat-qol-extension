@@ -69,7 +69,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function settingEnabled() {
     const settings = DS.state?.settings || {};
-    return settings.hideAdvertBanners !== false;
+    return settings.hideAdvertBanners === true;
   }
 
   function queryWithin(scope, selector) {
@@ -627,7 +627,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // These routes contain real product/editor UI whose words overlap with
       // promotional banners. Only perform the one-time cleanup when the route
       // or setting actually changes; never scan them because a chat message did.
-      if (DS.getPageState?.()?.isBotEditor || DS.getPageState?.()?.isRulebookEditor || DS.isSubscribePage?.() || DS.isLorebookPage?.() || /^\/group\/create(?:\/|$)/i.test(String(location.pathname || "")) || !enabled) {
+      if (DS.getPageState?.()?.isBotEditor || DS.getPageState?.()?.isRulebookEditor || DS.isSubscribePage?.() || DS.isLorebookPage?.() || /^\/personas?\/(?:create|edit)(?:\/|$)/i.test(DS.normalizedRoutePath?.() || location.pathname) || /^\/group\/create(?:\/|$)/i.test(String(location.pathname || "")) || !enabled) {
         if (routeChanged || settingChanged || document.querySelector("[data-ds-reason^='ad-banner']")) unhideOldAdvertBanners();
         bannerRouteKey = currentRoute;
         bannerSettingState = enabled;

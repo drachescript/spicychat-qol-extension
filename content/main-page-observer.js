@@ -341,9 +341,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const nonMessageMutations = isChatPage ? mutations.filter(mutation => !mutationIsMessageScoped(mutation)) : mutations;
       // Rulebook Explore and language-only filtering share the same card
       // invalidation path. Only native card changes need a card reconcile.
-      const rulebookExplore = !isChatPage && /^\/rulebooks\/explore(?:\/|$)/i.test(location.pathname);
+      const rulebookExplore = !isChatPage && /^\/rulebooks\/explore(?:\/|$)/i.test(DS.normalizedRoutePath?.() || location.pathname);
       const rulebookRelevant = rulebookExplore &&
-        (DS.state?.settings?.rulebookBlockingEnabled === true ||
+        (DS.state?.settings?.rulebookBlockingEnabled === true || DS.state?.settings?.saveRulebooksEnabled === true ||
          (DS.state?.settings?.enableLanguageFilter === true && DS.state?.settings?.languageFilterRulebooks === true)) &&
         !!DS.rulebookExploreMutationsRelevant?.(nonMessageMutations);
       // Model/banner invalidation is intentionally evaluated only against

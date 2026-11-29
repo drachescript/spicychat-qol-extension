@@ -334,18 +334,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.capturePersonaAvatarDataUrl = captureAvatarDataUrl;
 
+  function personaAttachment(form, kind) {
+    const section = form?.querySelector(`[data-testid="PersonaForm-${kind}Section"]`);
+    if (!section) return { status: "unavailable" };
+    const closed = section.querySelector(`[data-testid="PersonaForm-${kind}Section-Section"]`) || section;
+    const card = [...closed.querySelectorAll(`[data-testid="${kind.toLowerCase()}-card"], [data-${kind.toLowerCase()}-id]`)].find(el => !el.closest('[data-testid="PersonaForm-LorebookSection-Picker"]'));
+    if (!card) return { status: [...closed.querySelectorAll("button")].some(b => !b.closest('[data-testid="PersonaForm-LorebookSection-Picker"]') && (/^attach lorebook$/i.test(cleanText(b.textContent || "")) || !!b.querySelector('[data-translate-key="chatbot:form.section.lorebook.button.attach"]'))) ? "none" : "unknown" };
+    const name = cleanText(card.querySelector("img[alt]")?.getAttribute("alt") || card.querySelector("p")?.textContent || "");
+    const candidate = card.getAttribute(`data-${kind.toLowerCase()}-id`) || card.querySelector(`a[href*='/${kind.toLowerCase()}/']`)?.getAttribute("href")?.match(/\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1] || "";
+    const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidate) ? candidate : null;
+    return { status: "attached", name, id };
+  }
   function renderedPersonaSnapshot() {
     const match = String(location.pathname || "").match(/^\/personas\/edit\/([^/?#]+)/i);
     if (!match) return null;
-    const form = document.querySelector("form");
+    const form = document.querySelector('[data-testid="PersonaForm-Form"]') || document.querySelector("form");
     const nameField = form?.querySelector("input[name='name']");
-    const highlightsField = form?.querySelector("textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
-    if (!form || !nameField) return null;
+    const highlightsField = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
+    if (!form || !nameField || !highlightsField) return null;
     const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src], img[src]");
     return {
       id: cleanText(match[1]),
       name: cleanText(nameField.value || ""),
-      highlights: String(highlightsField?.value || "").trim(),
+      highlights: highlightsField ? String(highlightsField.value || "") : null,
+      lorebookAttachment: personaAttachment(form, "Lorebook"),
       avatar: String(preview?.currentSrc || preview?.src || "").trim()
     };
   }
@@ -377,15 +389,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       if (response.ok) {
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-        const form = doc.querySelector("form");
+        const form = doc.querySelector('[data-testid="PersonaForm-Form"]') || doc.querySelector("form");
         const nameField = form?.querySelector("input[name='name']");
         if (form && nameField) {
-          const highlightsField = form.querySelector("textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
+          const highlightsField = form.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
           const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src], img[src]");
           snapshot = {
             id,
             name: cleanText(nameField.value || ""),
-            highlights: String(highlightsField?.value || "").trim(),
+            highlights: highlightsField ? String(highlightsField.value || "") : null,
+      lorebookAttachment: personaAttachment(form, "Lorebook"),
             avatar: String(preview?.getAttribute("src") || "").trim()
           };
         }
@@ -395,12 +408,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // SpicyChat's Persona editor is client-rendered on some builds, so raw
     // fetches can contain only the app shell. Fall back to one inactive
     // rendered helper tab and read the actual form values from there.
-    if (!snapshot?.name || (!snapshot.highlights && !snapshot.avatar)) {
+    if (!snapshot?.name || snapshot.highlights == null) {
       const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id });
-      if (response?.ok && response.persona) snapshot = response.persona;
+      if (response?.ok && response.persona?.id === id) snapshot = response.persona;
     }
 
-    if (!snapshot) return source;
+    if (!snapshot?.name || snapshot.highlights == null) return { ...source, source: "current-persona-editor-unavailable" };
     let avatar = String(snapshot.avatar || source.avatar || "").trim();
     if (avatar && !avatar.startsWith("data:")) {
       try { avatar = new URL(avatar, location.origin).href; } catch {}
@@ -411,7 +424,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // the previous picture. Re-capture when the Persona image changed.
     let avatarDataUrl = avatarChanged ? "" : String(source.avatarDataUrl || "");
     if ((!avatarDataUrl || !avatarDataUrl.startsWith("data:image/")) && avatar) avatarDataUrl = await captureAvatarDataUrl(avatar);
-    const text = String(snapshot.highlights || personaDescription(source) || "").trim();
+    const text = String(snapshot.highlights ?? personaDescription(source) ?? "");
 
     return {
       ...source,
@@ -420,6 +433,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       highlights: text,
       avatar: avatar || source.avatar || "",
       avatarDataUrl: avatarDataUrl || "",
+      lorebookAttachment: snapshot.lorebookAttachment || { status: "unavailable" },
       source: "/personas/edit",
       localCopyVersion: Math.max(5, Number(source.localCopyVersion) || 0),
       capturedFields: {
@@ -547,6 +561,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       highlights: source.description,
       avatar: source.avatar,
       avatarDataUrl,
+      lorebookAttachment: source.lorebookAttachment,
       mode: "duplicate",
       createdAt: Date.now()
     };
@@ -565,6 +580,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       highlights: personaDescription(persona).slice(0, 1000),
       avatar: String(persona.avatar || ""),
       avatarDataUrl: String(persona.avatarDataUrl || ""),
+      lorebookAttachment: persona.lorebookAttachment,
       mode: "restore",
       createdAt: Date.now()
     };
@@ -680,15 +696,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try { sessionDraft = JSON.parse(sessionStorage.getItem(DUPLICATE_SESSION_KEY) || "null"); } catch {}
       const draft = result?.[DUPLICATE_DRAFT_KEY] || sessionDraft;
       if (!draft || Date.now() - Number(draft.createdAt || 0) > DUPLICATE_MAX_AGE) {
-        setDuplicateNotice(document.querySelector("form"), "QoL duplicate data expired. Open the source persona and choose Duplicate again.", "warning");
+        setDuplicateNotice(document.querySelector('[data-testid="PersonaForm-Form"]') || document.querySelector("form"), "QoL duplicate data expired. Open the source persona and choose Duplicate again.", "warning");
         await storageRemove([DUPLICATE_DRAFT_KEY]);
         try { sessionStorage.removeItem(DUPLICATE_SESSION_KEY); } catch {}
         return;
       }
 
-      const form = document.querySelector("form");
+      const form = document.querySelector('[data-testid="PersonaForm-Form"]') || document.querySelector("form");
       const name = form?.querySelector("input[name='name']");
-      const highlights = form?.querySelector("textarea[name='highlights']");
+      const highlights = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'],textarea[name='highlights']");
       if (!form || !name || !highlights) return;
       if (form.dataset.dsPersonaDuplicateApplied === "1") return;
 
@@ -699,11 +715,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"} — review the copy before pressing Create Persona.`, "info");
 
       const avatarResult = await tryCopyAvatar(form, draft);
+      const attachmentReminder = draft.lorebookAttachment?.status === "attached" ? ` Reattach Lorebook manually: ${draft.lorebookAttachment.name || "saved Lorebook"}.` : "";
       if (avatarResult.ok) {
-        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled and the avatar file was attached; review everything before creating it.`, "success");
+        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled and the avatar file was attached; review everything before creating it.${attachmentReminder}`, "success");
       } else {
         const avatarDetail = draft.avatarDataUrl ? "A local avatar copy exists, but SpicyChat did not accept it automatically." : (draft.avatar ? "Only the old avatar URL was available and it could not be restored." : "No saved avatar was available.");
-        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled. ${avatarDetail} Upload the picture manually if needed.`, "warning");
+        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled. ${avatarDetail} Upload the picture manually if needed.${attachmentReminder}`, "warning");
       }
 
       await storageRemove([DUPLICATE_DRAFT_KEY]);

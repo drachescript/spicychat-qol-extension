@@ -22,7 +22,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     pt: "Portuguese",
     nl: "Dutch",
     pl: "Polish",
-    tr: "Turkish"
+    tr: "Turkish",
+    ms: "Malay / Indonesian",
+    vi: "Vietnamese"
   };
 
   const LANGUAGE_CACHE_KEY = "detectedBotLanguagesV1";
@@ -43,6 +45,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     pt: ["o","a","os","as","uma","um","com","para","que","você","voce","vc","está","esta","não","nao","mas","como","quando","onde","seu","sua","versão","versao","português","portugues","feito","feita","fazem","fazer","bebida","competição","competicao","agora","quer","mãe","mae","voces","vocês","minha","meu","pra","tá","ta"],
     nl: ["de","het","een","en","met","voor","van","dat","dit","niet","jij","je","zij","hij","maar","als","waar","heeft","zijn","haar"],
     pl: ["jest","nie","dla","oraz","ale","jak","kiedy","gdzie","jego","jej","się","sie","ten","ta","to","który","ktory","przez","zawsze","może","moze"],
+    ms: ["yang","dan","dengan","untuk","dalam","adalah","ini","itu","tidak","bukan","akan","boleh","bisa","sudah","telah","saya","anda","kamu","mereka","dia","seorang","sebuah","kisah","gadis","lelaki","perempuan","dunia","cerita","tentang","daripada","kepada","sebagai","sangat","hingga","kerana","karena","bagaimana","hidup","tersebut","setiap","hingga"],
+    vi: ["của","và","trong","người","những","được","không","một","này","bạn","với","có","cho","là","như","khi","đến","các","nếu","tại","thế","giới","nhân","vật"],
     tr: ["bir","ve","ile","için","icin","bu","şu","su","değil","degil","sen","siz","o","ama","gibi","zaman","nerede","onun","var","olan"]
   };
 
@@ -108,7 +112,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const matchCount = regex => (value.match(regex) || []).length;
 
     return {
-      latin: matchCount(/[A-Za-zÀ-ÖØ-öø-ÿ]/g),
+      latin: matchCount(/\p{Script=Latin}/gu),
       cyrillic: matchCount(/[\u0400-\u04FF]/g),
       greek: matchCount(/[\u0370-\u03FF]/g),
       hiraganaKatakana: matchCount(/[\u3040-\u30FF]/g),
@@ -131,6 +135,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function scriptToLanguage(counts) {
+    if (counts.hiraganaKatakana >= 2 && counts.hiraganaKatakana + counts.cjk > counts.latin) return "ja";
     const entries = [
       ["ru", counts.cyrillic], ["ja", counts.hiraganaKatakana], ["zh", counts.cjk],
       ["ko", counts.hangul], ["ar", counts.arabic], ["he", counts.hebrew],
@@ -167,6 +172,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!value) return { code: "", confidence: 0 };
     const words = value.match(/[\p{L}]{2,}/gu) || [];
     const letters = (value.match(/[\p{L}]/gu) || []).length;
+    const scriptCounts = getScriptCounts(value);
+    const nonLatin = Object.entries(scriptCounts).filter(([key]) => key !== "latin").reduce((n,[,count]) => n+count,0);
+    if (nonLatin >= 3 && nonLatin > scriptCounts.latin * 2) return { code: scriptToLanguage(scriptCounts), confidence: 0.8, source: "title-script" };
     const sentenceLike = words.length >= 4 && letters >= 18 && (/[¿¡!?…,:;.]/u.test(value) || value.length >= 30);
     if (!sentenceLike) return { code: "", confidence: 0 };
     const detected = detectLikelyLanguage(value);
@@ -206,7 +214,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     })?.[0] || "";
     const description = detectLikelyLanguage(meta?.description || "");
     const title = detectSentenceLikeTitleLanguage(meta?.name || "");
-    const codes = [explicit, title.code, description.code].filter(Boolean);
+    const combined = !title.code && !description.code ? detectLikelyLanguage(`${meta?.name || ""} ${meta?.description || ""}`) : {code:""};
+    const codes = [explicit, title.code, description.code, combined.code].filter(Boolean);
     const hiddenCode = codes.find(code => selectedLanguageShouldHide(code, selected));
     if (!hiddenCode) return ""; // Unknown/ambiguous language stays visible.
     const mode = getLanguageSelectionMode() === "exclude" ? "excluded" : "outside selected languages";

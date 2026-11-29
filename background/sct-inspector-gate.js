@@ -2,7 +2,7 @@
 const DSQ_SCT_CONFIG = 'dsSctInspectorLocalConfigV1';
 const DSQ_SCT_ALARM = 'ds-sct-inspector-delivery-v1';
 let dsqSctConfigPromise, dsqSctConfigValue;
-function dsqSctSupported(){try{return typeof importScripts==='function' && /^chrome-extension:\/\/[a-p]{32}\/$/.test(chrome.runtime.getURL('')) && !!chrome.runtime.getManifest().background?.service_worker;}catch{return false;}}
+function dsqSctSupported(){try{return !/Android|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgent||'')&&typeof importScripts==='function' && /^chrome-extension:\/\/[a-p]{32}\/$/.test(chrome.runtime.getURL('')) && !!chrome.runtime.getManifest().background?.service_worker;}catch{return false;}}
 function dsqSctConfig(){return dsqSctConfigPromise ||= chrome.storage.local.get(DSQ_SCT_CONFIG).then(r=>dsqSctConfigValue=r[DSQ_SCT_CONFIG]||{}).catch(()=>dsqSctConfigValue={});}
 function dsqSctLoad(){return globalThis.DSQSctInspector ||= globalThis.DSQSctInspectorFactory();}
 function dsqSctSettingsSender(s){return s?.id===chrome.runtime.id && typeof s.url==='string' && s.url.split(/[?#]/,1)[0]===chrome.runtime.getURL('options.html');}
@@ -26,4 +26,4 @@ function dsqSctConfigChanged(changes){if(changes[DSQ_SCT_CONFIG])dsqSctConfigPro
 const DSQ_SCT_MANAGED_ALARM='ds-sct-managed-heartbeat-v1';
 function dsqSctManagedLoad(){return globalThis.DSQSctManaged ||= globalThis.DSQSctManagedFactory();}
 function dsqSctManagedMessage(m,s,reply){if(!dsqSctSupported()||!dsqBackgroundHasFeature('creator-tools-integration')||!dsqSctSettingsSender(s)||s.tab?.incognito){reply({ok:false,status:'unsupported-or-ineligible'});return false;}dsqSctManagedLoad().settings(m).then(reply,()=>reply({ok:false,status:'storage-unavailable'}));return true;}
-function dsqSctManagedWake(){if(!dsqSctSupported()||!dsqBackgroundHasFeature('creator-tools-integration'))return;void dsqSctManagedLoad().wake().catch(()=>{});}
+function dsqSctManagedWake(reason){if(!dsqSctSupported()||!dsqBackgroundHasFeature('creator-tools-integration'))return;void dsqSctManagedLoad().wake(reason).catch(()=>{try{void chrome.alarms.create(DSQ_SCT_MANAGED_ALARM,{when:Date.now()+300000});}catch{}});}

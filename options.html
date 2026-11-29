@@ -121,7 +121,7 @@
 <section class="card" id="controlSupportCard">
 <h2>Performance & support</h2>
 <p class="hint">Save a performance snapshot to compare later, or download one report if something is broken. Your chat messages aren't included.</p>
-<label class="setting-inline" style="display:flex;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" data-ds-support-feature-names> Include enabled feature names in support reports (off by default)</label>
+<label class="setting-inline" style="display:flex;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" data-ds-support-feature-names> Include enabled and inactive setting names in support reports (off by default)</label>
 <div class="button-row"><button id="savePerformanceBaseline" type="button">Save performance baseline</button><button id="comparePerformanceBaseline" type="button">Compare to baseline</button><button id="controlCopySupport" type="button">Copy full support check</button><button id="controlDownloadSupport" type="button">Download full support check</button></div>
 <p class="hint" id="controlSupportStatus"></p>
 <div class="control-performance-diff" id="controlPerformanceDiff"></div>
@@ -173,7 +173,7 @@
 </section>
 <section class="card" id="quickSetupCard">
 <h2>Quick setup</h2>
-<p class="hint">New installs start with extra features off. Presets add their recommended features without turning off existing features or replacing custom values. Use Turn extra features off for an explicit reset.</p>
+<p class="hint">New installs start with basic safety and performance protections, local Undo and update notifications on. Other extra features start off. Presets add their recommended features without turning off existing features or replacing custom values. Use Turn extra features off for an explicit reset.</p>
 <div class="button-row">
 <button id="applyMinimalPreset" type="button">Apply minimal</button>
 <button id="applyRecommendedPreset" type="button">Apply recommended</button>
@@ -181,20 +181,20 @@
 <button id="startCustomSetup" type="button">Run easy setup</button>
 <button id="disableOptionalFeatures" type="button">Turn extra features off</button>
 </div>
-<p class="hint">Creator setup turns on the editing, backup and My Creations tools. It won't publish bots, change their visibility or enable community wording warnings for you.</p>
-<div class="button-row"><label>More additive presets <select id="settingsExtraPreset"><option value="performance">Performance</option><option value="mobile">Mobile</option><option value="archive">Archive &amp; Recovery</option><option value="research">Research</option><option value="roleplay">Roleplay</option><option value="privacy">Privacy / local controls</option></select></label><button id="settingsPreviewPreset" type="button">Preview preset</button></div>
+<p class="hint">Creator setup includes editor, Persona, local backup and My Creations tools. It does not agree to guidelines, publish creations or connect external services. Managed SCT setup is available below for dedicated installations.</p>
+<div class="button-row"><label>More additive presets <select id="settingsExtraPreset"><option value="managed-sct">Creator Tools — Managed Installation</option><option value="performance">Performance</option><option value="mobile">Mobile</option><option value="archive">Archive &amp; Recovery</option><option value="research">Research</option><option value="roleplay">Roleplay</option><option value="privacy">Privacy / local controls</option></select></label><button id="settingsPreviewPreset" type="button">Preview preset</button></div>
 <details id="settingsPresetReview" class="sub-card" hidden><summary>Review changes</summary><p class="hint" id="settingsPresetReviewSummary"></p><ul id="settingsPresetReviewList"></ul><button id="settingsPresetConfirm" type="button">Add these settings</button></details>
 <p class="hint" id="presetStatus" role="status"></p>
 </section>
 <dialog id="firstRunSetupDialog" class="first-run-setup-dialog" aria-labelledby="firstRunSetupTitle">
 <div class="first-run-setup-shell">
 <h2 id="firstRunSetupTitle">What are you using SpicyChat QoL for?</h2>
-<p>Fresh installs start with extra features off. Pick a starting setup, or turn on features yourself later.</p>
+<p>Fresh installs keep basic protections, local Undo and update notifications on. Pick a starting setup, or turn on features yourself later.</p>
 <div class="first-run-setup-grid">
 <button type="button" data-first-run-choice="chatting"><strong>Chatting / roleplay</strong><span>Useful chat navigation, draft protection, Later/Favorites and a few everyday helpers.</span></button>
 <button type="button" data-first-run-choice="creator"><strong>Creating bots &amp; Lorebooks</strong><span>Creator/editor, Lorebook, My Creations and backup tools.</span></button>
 <button type="button" data-first-run-choice="both"><strong>Both</strong><span>Combine the chatting and creator starting setups.</span></button>
-<button type="button" data-first-run-choice="off"><strong>Start clean</strong><span>Leave extra features off and choose what you want later.</span></button>
+<button type="button" data-first-run-choice="off"><strong>Start clean</strong><span>Keep the default protections and choose other features later.</span></button>
 </div>
 <div class="button-row first-run-setup-footer"><button id="firstRunCustomize" type="button">Choose manually</button></div>
 <p class="hint">Nothing is published or sent anywhere by these setup choices. They only change local QoL settings.</p>
@@ -1576,7 +1576,9 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input id="showLorebookBlockButtons" type="checkbox"/><span>Show a quick Block × on Lorebook cards</span></label>
 <label>Blocked Lorebook UUIDs, one per line<textarea id="lorebookBlockedIds" placeholder="01a0fb21-3f8e-7171-a7e1-f869236bea19" spellcheck="false"></textarea></label>
 <div class="sub-card" id="rulebookBlockingCard">
-<h3>Public Rulebook blocking</h3>
+<h3>Public Rulebook tools</h3>
+<label class="row"><input id="saveRulebooksEnabled" type="checkbox"/><span>Save Rulebooks for later</span></label>
+<p class="hint">Bookmark public Rulebooks on Explore. Open Saved Rulebooks there to manage or export your list.</p>
 <label class="row"><input id="rulebookBlockingEnabled" type="checkbox"/><span>Block Rulebook cards with QoL rules</span></label>
 <label class="row"><input id="applyBotBlockingToRulebooks" type="checkbox"/><span>Use my normal blocked words, tags, and creators for Rulebooks too</span></label>
 <label class="row"><input id="showRulebookBlockButtons" type="checkbox"/><span>Show a quick Block × on Rulebook cards</span></label>
@@ -2204,7 +2206,7 @@ step sister" spellcheck="false"></textarea></label>
 <section class="card" id="diagnosticsCard">
 <h2>Quick diagnostics</h2>
 <p class="hint">Copy version, browser, enabled features and storage counts for support. No chat text, memories or private lists.</p>
-<label class="setting-inline" style="display:flex;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" data-ds-support-feature-names> Include enabled feature names in support reports (off by default)</label>
+<label class="setting-inline" style="display:flex;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" data-ds-support-feature-names> Include enabled and inactive setting names in support reports (off by default)</label>
 <details id="settingsPerformanceCenter" class="sub-card"><summary>Performance Center</summary><p class="hint">On-demand local snapshot. Timings are wall time unless explicitly named processing; frame proxies are not measured input latency.</p><div class="button-row"><button id="settingsPerfRefresh" type="button">Refresh Settings snapshot</button><button id="settingsPerfRuntime" type="button">Read live runtime &amp; queues</button><button id="settingsPerfCopy" type="button">Copy snapshot</button></div><div id="settingsPerfSummary" role="status"></div><p id="settingsPerfRuntimeSummary" class="hint" role="status">Live runtime and queue counts load only on request.</p><div id="settingsPerfOperations"></div></details>
 <div class="button-row"><button id="copyAllSupportInfo" title="Use this if someone asks for diagnostics and a performance report" type="button">Copy all support info</button><button id="downloadAllSupportInfo" type="button">Download all support info</button><button id="copyDiagnostics" type="button">Copy diagnostic info</button><button id="downloadDiagnostics" type="button">Download diagnostic info</button><button id="copyPerformanceReport" type="button">Copy performance report</button><button id="downloadPerformanceReport" type="button">Download performance report</button><button id="runPerformanceSelfCheck" type="button">Run performance self-check</button><button id="downloadPerformanceSelfCheck" type="button">Download self-check</button><button id="resetPerformanceCounters" type="button">Reset performance counters</button><button id="releaseOptionsTemporaryMemory" type="button">Release temporary Settings memory</button></div>
 <p class="hint">Use Copy all or Download all for a complete support report, or export individual parts. Chat text is excluded.</p>

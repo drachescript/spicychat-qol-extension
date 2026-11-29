@@ -34,7 +34,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "scroll-to-top": ["showScrollToTopButton", "showScrollToBottomButton", "showSwipeJumpButtons", "showSwipeJumpToNumber", "restoreFirstSwipeOnLoad", "scrollNavOnHome", "scrollNavOnChats", "scrollNavOnChat", "scrollNavOnCreation", "scrollNavOnProfiles", "scrollNavOnOther", "scrollTopLoadPreviousMessages", "scrollTopLoadPreviousMode", "scrollTopLoadPreviousTiming"],
   "text-replacements": ["enableChatTextReplacements", "chatTextReplacementScope", "chatTextReplacementMode", "chatTextReplacementPreview", "chatTextReplacementRules", "enableChatWordCensor", "chatWordCensorList", "chatWordCensorMask", "chatWordCensorCustom", "chatWordCensorScope", "chatWordCensorReveal", "chatWordCensorShowChatToggle", "enableChatMutedWords", "chatMutedWords", "chatTextReplacementPresets", "chatTextReplacementShowChatPresetControl"],
   "premium-notifications": ["hideNotifications", "hideFeatureReleasePopups", "hideTabNotificationBadge", "autoReadNotifications"],
-  "rulebook-public-qol": ["rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
+  "rulebook-public-qol": ["saveRulebooksEnabled", "rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
   "chat-pins": ["enableChatPins"],
   "bulk-chat-research": ["showBulkChatResearchExport"],
   "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],

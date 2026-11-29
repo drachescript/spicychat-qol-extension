@@ -2,6 +2,7 @@
 // The canonical background message router retains protocol/response behavior.
 // Feature recipes may reject messages for services not installed in Custom.
 const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
+  "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH": "character-token-optimizer",
   "DS_AUTO_AFK_ACTIVITY": "performance-mode",
   "DS_AUTO_AFK_RUN_NOW": "performance-mode",
   "DS_BACKGROUND_JOB_ACQUIRE": "core",

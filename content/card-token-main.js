@@ -817,6 +817,42 @@ if (!(() => { try {
     } finally { clearTimeout(timer); }
   });
 
+  // Managed health: one bounded, read-only profile observation, on demand.
+  // This is not an authorization proof and never returns a token, account name or ID.
+  let managedHealthLastAt=0, managedHealthBusy=false;
+  window.addEventListener('ds-qol-managed-health-read-v1', async event => {
+    const {requestId,expectedHash}=event?.detail||{};
+    if(!/^[a-f0-9-]{36}$/i.test(requestId||'')||!/^[a-f0-9]{64}$/.test(expectedHash||''))return;
+    const send=status=>window.dispatchEvent(new CustomEvent('ds-qol-managed-health-result-v1',{detail:{requestId,status}}));
+    if(!active||!nativeFetch||managedHealthBusy||Date.now()-managedHealthLastAt<60000){send('session-verification-unavailable');return;}
+    if(!isJwt(capturedToken)){send('session-verification-unavailable');return;}
+    const token=capturedToken;
+    managedHealthBusy=true;managedHealthLastAt=Date.now();
+    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),3500);
+    try{
+      const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');
+      if(version&&version.length<80)headers['x-app-version']=version;
+      if(capturedCountry)headers['x-country']=capturedCountry;
+      if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      const response=await nativeFetch('https://prod.nd-api.com/v2/users',{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
+      if(token!==capturedToken){send('session-verification-unavailable');return;}
+      if(response.status===401){send('authentication-required');return;}
+      if(response.status>=500){send('native-website-unavailable');return;}
+      if(!response.ok){send('session-verification-unavailable');return;}
+      const reader=response.body?.getReader();if(!reader){send('session-verification-unavailable');return;}
+      let size=0,parts=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>262144){void reader.cancel().catch(()=>{});send('session-verification-unavailable');return;}parts.push(value);}}finally{reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}
+      const data=JSON.parse(new TextDecoder().decode(bytes));
+      const user=data?.user||data?.data?.user||data?.data||data;
+      const handle=typeof user?.username==='string'?user.username.trim().replace(/^@/,'').toLowerCase():'';
+      if(typeof user?.id!=='string'||!user.id||!/^[a-z0-9_.-]{1,64}$/.test(handle)){send('session-verification-unavailable');return;}
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-sct-expected-account-v1:'+handle))),x=>x.toString(16).padStart(2,'0')).join('');
+      send(token!==capturedToken?'session-verification-unavailable':digest===expectedHash?'authenticated-operational':'unexpected-account');
+    }catch(e){send(e?.name==='AbortError'?'session-verification-unavailable':e instanceof SyntaxError?'session-verification-unavailable':'native-website-unavailable');}
+    finally{clearTimeout(timer);managedHealthBusy=false;}
+  });
+
   // Read-only, allowlisted native-auth bridge. It does not expose the Bearer
   // token or support writes; the isolated-world bridge still verifies ownership.
   window.addEventListener(PRIVATE_READ_REQUEST, async event => {
