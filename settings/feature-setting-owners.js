@@ -1,5 +1,6 @@
 // Small feature -> Settings ownership map. Values remain untouched when omitted.
 window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
+  "auto-voice": ["quickPanelShowAutoVoice"],
   "archive-website-link": ["showArchiveWebsiteLinks"],
   "accessibility": ["qolInterfaceScale", "chatTextScale", "chatLineSpacing", "settingsReadingFont", "settingsReadingSize", "settingsReadingLineSpacing", "settingsReadingLetterSpacing", "settingsReadingContrast", "settingsReadingLargerControls"],
   "chat-width-controls": ["enableChatWidthControls", "chatStreamWidth", "chatBubbleMaxWidth", "chatComposerWidth"],
@@ -34,7 +35,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "scroll-to-top": ["showScrollToTopButton", "showScrollToBottomButton", "showSwipeJumpButtons", "showSwipeJumpToNumber", "restoreFirstSwipeOnLoad", "scrollNavOnHome", "scrollNavOnChats", "scrollNavOnChat", "scrollNavOnCreation", "scrollNavOnProfiles", "scrollNavOnOther", "scrollTopLoadPreviousMessages", "scrollTopLoadPreviousMode", "scrollTopLoadPreviousTiming"],
   "text-replacements": ["enableChatTextReplacements", "chatTextReplacementScope", "chatTextReplacementMode", "chatTextReplacementPreview", "chatTextReplacementRules", "enableChatWordCensor", "chatWordCensorList", "chatWordCensorMask", "chatWordCensorCustom", "chatWordCensorScope", "chatWordCensorReveal", "chatWordCensorShowChatToggle", "enableChatMutedWords", "chatMutedWords", "chatTextReplacementPresets", "chatTextReplacementShowChatPresetControl"],
   "premium-notifications": ["hideNotifications", "hideFeatureReleasePopups", "hideTabNotificationBadge", "autoReadNotifications"],
-  "rulebook-public-qol": ["saveRulebooksEnabled", "rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
+  "rulebook-public-qol": ["saveRulebooksEnabled", "rulebookTrackHistory", "rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
   "chat-pins": ["enableChatPins"],
   "bulk-chat-research": ["showBulkChatResearchExport"],
   "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],

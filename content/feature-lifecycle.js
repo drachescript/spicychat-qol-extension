@@ -130,7 +130,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "creation audit": ["enableCreationAudit"],
       "creator writing assistant": ["enableCreatorWritingAssistant"],
       "persona organizer": ["enablePersonaOrganizer"],
-      "public rulebook blocking": ["saveRulebooksEnabled", "rulebookBlockingEnabled", "enableLanguageFilter", "languageFilterRulebooks"],
+      "public rulebook blocking": ["saveRulebooksEnabled", "rulebookTrackHistory", "rulebookBlockingEnabled", "enableLanguageFilter", "languageFilterRulebooks"],
       "rulebook listing tools": ["showRulebookFilters"],
       "lorebook listing tools": ["showLorebookFilters"],
       "lorebook search filter": ["showLorebookFilters"],
@@ -157,6 +157,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("chat background cleanup", () => DS.removeChatBackgrounds?.());
     await runStep("rulebook diagnostics cleanup", () => DS.removeRulebookDiagnostics?.());
     await runStep("public rulebook cleanup", () => DS.removePublicRulebookQoL?.());
+    document.querySelectorAll('[data-ds-reason^="rulebook-linked-language:"]').forEach(el=>DS.unhideElement?.(el));
     await runStep("unhide disabled cleanup", () => DS.unhideAllDragonScriptElements?.());
     await runStep("card hide watchdog cleanup", () => DS.removeCardHideSafetyWatchdog?.());
     await runStep("top bar native restore", () => DS.applyTopBarCleanup?.());

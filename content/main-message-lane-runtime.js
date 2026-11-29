@@ -167,7 +167,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (settings.enableSelectionRemember || DS.state.selectionRememberWasActive) await runStep("selection remember", () => DS.applySelectionRemember?.());
       if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await runStep("chat text replacements", () => DS.applyChatTextReplacements?.());
       if (settings.enableTranslation || DS.state.translationWasActive) await runStep("translation", () => DS.applyTranslationTools?.());
-      await runFeatureStep("auto voice", !!DS.isAutoVoiceEnabled?.(), () => DS.applyAutoVoice?.());
+      await runFeatureStep("auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
       await runStep("auto images", () => DS.applyAutoImage?.());
       DS.markMessageEnhancerVisited?.(laneRoots);
 

@@ -668,6 +668,8 @@ async function load() {
   setValue("blockedTags", arrayToLines(settings.blockedTags));
   setValue("blockedWords", arrayToLines(settings.blockedWords));
   setValue("blockedCreators", arrayToLines(settings.blockedCreators));
+  setChecked("saveRulebooksEnabled", settings.saveRulebooksEnabled === true);
+  setChecked("rulebookTrackHistory", settings.rulebookTrackHistory === true);
   setChecked("rulebookBlockingEnabled", settings.rulebookBlockingEnabled === true);
   setChecked("applyBotBlockingToRulebooks", settings.applyBotBlockingToRulebooks === true);
   setChecked("showRulebookBlockButtons", settings.showRulebookBlockButtons === true);

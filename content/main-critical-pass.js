@@ -249,7 +249,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settings.enableContextKeeper || DS.state.contextKeeperWasActive) await runStep("context keeper", () => DS.applyContextKeeper?.());
           if (settings.enableChatNudges || DS.state.chatNudgesWasActive) await runStep("chat nudges", () => DS.applyChatNudges?.());
           if (settings.enableSelectionRemember || DS.state.selectionRememberWasActive) await runStep("selection remember", () => DS.applySelectionRemember?.());
-          await runFeatureStep("auto voice", !!DS.isAutoVoiceEnabled?.(), () => DS.applyAutoVoice?.());
+          await runFeatureStep("auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
           await runStep("auto images", () => DS.applyAutoImage?.());
           if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await runStep("chat text replacements", () => DS.applyChatTextReplacements?.());
           if (settings.enableTranslation || DS.state.translationWasActive) await runStep("translation", () => DS.applyTranslationTools?.());
@@ -304,7 +304,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (DS.state.selectionRememberWasActive) {
           await runStep("selection remember cleanup", () => DS.removeSelectionRemember?.());
         }
-        await runFeatureStep("auto voice cleanup", !!DS.isAutoVoiceEnabled?.(), () => DS.applyAutoVoice?.());
+        await runFeatureStep("auto voice cleanup", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
         await runStep("auto images cleanup", () => DS.applyAutoImage?.());
         if (DS.state.chatTextReplacementsWasActive) {
           await runStep("chat text replacements cleanup", () => DS.removeChatTextReplacements?.());

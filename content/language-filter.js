@@ -39,10 +39,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const LATIN_WORDS = {
     en: ["the","and","you","your","with","for","from","this","that","are","was","have","has","they","their","about","into","would","could","should","when","where"],
     de: ["der","die","das","und","ist","nicht","mit","für","ich","du","sie","wir","ein","eine","auf","aus","dem","den","aber","auch","oder","wenn"],
-    es: ["el","la","los","las","que","de","del","con","para","por","una","uno","eres","está","esta","como","pero","cuando","donde","tiene","sus","muy","más","mas","sin","sobre","entre","ella","él","hombre","mujer","chica","chico","cuerpo","suave","pesado","pesada","obsceno","obscena","pervertido","pervertida","extremadamente","caótico","caótica","caotico","caotica","quiere","quiero","quieres","puede","puedo","puedes","tengo","tienes","dormir","contigo","conmigo","temo","miedo","oscuridad","porque","porqué","siempre","nunca","solo","sola","corrupción","corrupcion","femenina","femenino","novio","novia","ciudad","chico","chica","hacia","desde","vida","amor"],
+    es: ["el","la","los","las","que","de","del","con","para","por","una","uno","eres","está","esta","como","pero","cuando","donde","tiene","sus","muy","más","mas","sin","sobre","entre","ella","él","hombre","mujer","chica","chico","cuerpo","suave","pesado","pesada","obsceno","obscena","pervertido","pervertida","extremadamente","caótico","caótica","caotico","caotica","quiere","quiero","quieres","puede","puedo","puedes","tengo","tienes","dormir","contigo","conmigo","temo","miedo","oscuridad","porque","porqué","siempre","nunca","solo","sola","corrupción","corrupcion","femenina","femenino","novio","novia","ciudad","chico","chica","hacia","desde","vida","amor","este","esta","libro","tradición","tradicion","explicación","explicacion","fusiona","embriagador","embriagadora","acaba","salvar","están","estan","tejado","techo","culona","dicho","dicha","encuentra","sucede","historia","personaje"],
     fr: ["le","la","les","des","une","un","avec","pour","dans","est","vous","tu","elle","il","mais","comme","quand","où","sur","pas","son"],
     it: ["il","lo","la","gli","le","una","uno","con","per","che","sei","è","sono","ma","come","quando","dove","non","suo","sua","nel"],
-    pt: ["o","a","os","as","uma","um","com","para","que","você","voce","vc","está","esta","não","nao","mas","como","quando","onde","seu","sua","versão","versao","português","portugues","feito","feita","fazem","fazer","bebida","competição","competicao","agora","quer","mãe","mae","voces","vocês","minha","meu","pra","tá","ta"],
+    pt: ["o","a","os","as","uma","um","com","para","que","você","voce","vc","está","esta","não","nao","mas","como","quando","onde","seu","sua","versão","versao","português","portugues","feito","feita","fazem","fazer","bebida","competição","competicao","agora","quer","mãe","mae","voces","vocês","minha","meu","pra","tá","ta","coisas","estranhas","estranhos","acontece","acontecem","aconteceu","história","historia","personagem","também","tambem","vocês","enquanto","mesmo","mesma"],
     nl: ["de","het","een","en","met","voor","van","dat","dit","niet","jij","je","zij","hij","maar","als","waar","heeft","zijn","haar"],
     pl: ["jest","nie","dla","oraz","ale","jak","kiedy","gdzie","jego","jej","się","sie","ten","ta","to","który","ktory","przez","zawsze","może","moze"],
     ms: ["yang","dan","dengan","untuk","dalam","adalah","ini","itu","tidak","bukan","akan","boleh","bisa","sudah","telah","saya","anda","kamu","mereka","dia","seorang","sebuah","kisah","gadis","lelaki","perempuan","dunia","cerita","tentang","daripada","kepada","sebagai","sangat","hingga","kerana","karena","bagaimana","hidup","tersebut","setiap","hingga"],
@@ -451,6 +451,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.getCardDescriptionText = function getCardDescriptionText(card) {
     const root = findCardRootFromAnyElement(card);
+    const native = root?.querySelector?.('div.line-clamp-3 > p, [data-testid="CharacterCard-Description"]');
+    if (native && isUsableDescriptionElement(native)) { const value = cleanText(native.textContent); if (value) return value; }
     const candidates = getDescriptionCandidates(root);
     return candidates[0]?.text || "";
   };
@@ -529,6 +531,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.getLanguageHideReason(card);
   };
 
+  DS.applyRulebookProfileBotLanguages = function(){
+    if(!/^\/rulebook\/[0-9a-f-]+\/?$/i.test(location.pathname))return;
+    const root=document.querySelector('[data-testid="RulebookProfile-Bots-Cards"]');if(!root)return;
+    for(const card of root.querySelectorAll('[data-testid="CharacterCard"]')){
+      // The horizontal card wrapper is the layout unit; do not hide the whole carousel.
+      const target=card.parentElement?.parentElement===root?card.parentElement:card;
+      const old=String(target.dataset.dsReason||'');
+      const reason=DS.state?.settings?.enabled&&languageFilterEnabled()?DS.getLanguageHideReason(card):'';
+      if(reason&&(!old||old.startsWith('rulebook-linked-language:')))DS.hideElement?.(target,'rulebook-linked-language:'+reason);
+      else if(old.startsWith('rulebook-linked-language:'))DS.unhideElement?.(target);
+    }
+  };
   DS.applyLanguageFilterToCards = function applyLanguageFilterToCards() {
     if (DS.isMyCreationsPage?.()) {
       document.querySelectorAll(".ds-detected-language-badge").forEach(node => node.remove());

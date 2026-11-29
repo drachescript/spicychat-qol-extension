@@ -108,6 +108,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     lorebookExpandTags: false,
     rulebookBlockingEnabled: false,
     saveRulebooksEnabled: false,
+    rulebookTrackHistory: false,
     applyBotBlockingToRulebooks: false,
     showRulebookBlockButtons: false,
     rulebookBlockedIds: [],

@@ -741,6 +741,7 @@ Testing"></textarea></label>
 <button id="laterBotCollapse" type="button">Show 100</button>
 </div>
 </section>
+
 <section class="card" id="botAvailabilityCard">
 <h2>Bot Status Center</h2>
 <div class="button-row"><button id="openBotStatusWorkspace" type="button">Open dedicated scan workspace</button></div><p class="hint" id="botStatusWorkspaceHint">Keep a separate Settings tab open for long scans while closing or using this one. Closing the scan tab stops the run; Resume uses its durable checkpoint.</p>
@@ -1078,6 +1079,23 @@ Testing"></textarea></label>
 </div>
 </fieldset>
 </section>
+<section class="card" id="savedRulebooksCard">
+<h2>Rulebook Status &amp; History</h2>
+<h3>Saved Rulebooks</h3>
+<label class="row"><input id="saveRulebooksEnabled" type="checkbox"/><span>Save Rulebooks for later</span></label>
+<p class="hint">Use the clock on public Rulebook covers and profiles to save it for later. Open Saved Rulebooks on Explore to manage or export your list.</p>
+<p><a href="https://spicychat.ai/rulebooks/explore" target="_blank" rel="noopener noreferrer">Open Rulebooks Explore</a></p>
+<div class="button-row"><button type="button" id="savedRulebooksLoad">Load saved Rulebooks</button><span id="savedRulebooksStatus" role="status" class="hint"></span></div>
+<input id="savedRulebooksSearch" type="search" placeholder="Search saved Rulebooks" aria-label="Search saved Rulebooks"/>
+<div id="savedRulebooksRows" class="bot-manager-list"></div>
+<fieldset><legend>Observed Rulebook history</legend>
+<label class="row"><input id="rulebookTrackHistory" type="checkbox"/><span>Track encountered public Rulebooks</span></label>
+<p class="hint">Save visible metadata and meaningful changes by exact UUID. Listing observations are not independent availability checks or complete definition backups.</p>
+<div class="button-row"><button type="button" id="rulebookHistoryLoad">Load / refresh history</button><button type="button" id="rulebookHistoryExport">Export observed history</button><span id="rulebookHistoryStatus" role="status" class="hint"></span></div>
+<input id="rulebookHistorySearch" type="search" placeholder="Search tracked Rulebooks" aria-label="Search tracked Rulebooks"/>
+<div id="rulebookHistoryRows" class="bot-manager-list"></div>
+<button type="button" id="rulebookHistoryMore" hidden>Next page</button>
+</fieldset></section>
 </div>
 <div class="tab-page" data-page="writing"><p class="page-intro">Composer helpers, generation controls, translation, OOC presets, and reusable text tools.</p>
 <div id="ds-feature-panel-daily-message-limit"></div><div id="ds-feature-panel-model-selector" data-dsq-feature-panel="model-selector"></div><div id="ds-feature-panel-model-quick-access" data-dsq-feature-panel="model-quick-access"></div><div id="ds-feature-panel-chat-lorebook-manager" data-dsq-feature-panel="chat-lorebook-manager"></div><div id="ds-feature-panel-chat-lorebook-recall" data-dsq-feature-panel="chat-lorebook-recall"></div><div id="ds-feature-panel-private-lorebook-bridge" data-dsq-feature-panel="private-lorebook-bridge"></div>
@@ -1548,7 +1566,7 @@ Testing" spellcheck="false"></textarea></label>
 <p class="hint">Off by default: your own bots on /my-creations/chatbots do not need a block shortcut. Enable this only if you intentionally want the block control there too.</p>
 <div class="sub-card" id="selectBotsSettings">
 <h3>Select bots / bulk blocking</h3>
-<label class="row"><input id="enableBulkCardBlocking" type="checkbox"/><span>Select bots — enable bulk selection on Home, Recommendations, and creator pages</span></label>
+<label class="row"><input id="enableBulkCardBlocking" type="checkbox"/><span>Select creations — enable bulk selection on bot listings and public Lorebook / Rulebook Explore</span></label>
 <label class="row"><input id="bulkCardBlockingSidebarLauncher" type="checkbox"/><span>Place Select bots below Narrow by Group Size instead of beside Search</span></label>
 <p class="hint">By default, Select bots sits in the main listing controls between the search area and SpicyChat's NSFW/sort controls. Enable the placement option above if you prefer the older location below Narrow by Group Size. The Mini Panel shortcut remains available either way. While Select mode is active, click bot cards to select/unselect them, then block the selection together.</p>
 </div>
@@ -1576,9 +1594,7 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input id="showLorebookBlockButtons" type="checkbox"/><span>Show a quick Block × on Lorebook cards</span></label>
 <label>Blocked Lorebook UUIDs, one per line<textarea id="lorebookBlockedIds" placeholder="01a0fb21-3f8e-7171-a7e1-f869236bea19" spellcheck="false"></textarea></label>
 <div class="sub-card" id="rulebookBlockingCard">
-<h3>Public Rulebook tools</h3>
-<label class="row"><input id="saveRulebooksEnabled" type="checkbox"/><span>Save Rulebooks for later</span></label>
-<p class="hint">Bookmark public Rulebooks on Explore. Open Saved Rulebooks there to manage or export your list.</p>
+<h3>Public Rulebook blocking</h3>
 <label class="row"><input id="rulebookBlockingEnabled" type="checkbox"/><span>Block Rulebook cards with QoL rules</span></label>
 <label class="row"><input id="applyBotBlockingToRulebooks" type="checkbox"/><span>Use my normal blocked words, tags, and creators for Rulebooks too</span></label>
 <label class="row"><input id="showRulebookBlockButtons" type="checkbox"/><span>Show a quick Block × on Rulebook cards</span></label>

@@ -600,6 +600,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "creatorToolsIntegrationEnabled",
   "creatorToolsDiagnostics",
   "saveRulebooksEnabled",
+  "rulebookTrackHistory",
   "redesignedSidebarEnabled"
 ];
 

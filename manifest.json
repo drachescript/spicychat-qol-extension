@@ -1,7 +1,7 @@
 {
     "manifest_version":  3,
     "name":  "SpicyChat QoL",
-    "version":  "0.3.5",
+    "version":  "0.3.6",
     "description":  "Configurable quality-of-life tools for SpicyChat: chat helpers, filters, saved lists, creator tools, backups, and UI cleanup.",
     "permissions":  [
                         "storage",
@@ -234,7 +234,8 @@
     "web_accessible_resources":  [
                                      {
                                          "resources":  [
-                                                           "content/bulk-chat-research-worker.js",
+                                                           "content/auto-voice.js",
+        "content/bulk-chat-research-worker.js",
                                                            "content/generation-metadata-bridge.js",
                                                            "content/card-token-main.js",
                                                            "content/exact-message-counts-bridge.js",

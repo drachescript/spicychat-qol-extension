@@ -238,7 +238,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return qsa("div[id^='message-']", root)
       .filter(el => !el.parentElement?.closest?.("div[id^='message-']"))
-      .filter(el => cleanText(el.textContent).length > 0)
+      .filter(el => cleanText(el.textContent).length > 0 || !!el.querySelector('img[data-testid="ChatBubbleImage-Image"]'))
       .sort((a, b) => {
         if (a === b) return 0;
         return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
@@ -246,6 +246,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function findMessageTextContainer(bubble) {
+    const nativeBody = bubble.querySelector('[data-testid="ChatBubble-Content"]');
+    if (nativeBody) return nativeBody;
     const candidates = qsa("div, p", bubble)
       .filter(isVisible)
       .filter(el => {
@@ -262,6 +264,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function findMessageBubble(root) {
+    const nativeBubble = root.querySelector('[data-testid="ChatBubble-Column"]');
+    if (nativeBubble) return nativeBubble;
     const candidates = qsa("div", root)
       .filter(isVisible)
       .filter(el => {
@@ -379,6 +383,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function findSpeakerName(root, bubble, textContainer) {
+    const nativeName = cleanText(bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] p')?.textContent || "");
+    if (nativeName) return nativeName;
     const botName = getBotName();
     const contentTop = textContainer?.getBoundingClientRect?.().top || Infinity;
 
@@ -403,8 +409,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function findSpeakerAvatar(root, textContainer) {
+    const nativeAvatar = root.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img');
+    if (nativeAvatar) return nativeAvatar.currentSrc || nativeAvatar.src || "";
     const contentTop = textContainer?.getBoundingClientRect?.().top || Infinity;
     const candidates = qsa("img", root)
+      .filter(img => !img.matches('[data-testid="ChatBubbleImage-Image"]'))
       .filter(isVisible)
       .filter(img => img.getBoundingClientRect().top <= contentTop + 4)
       .filter(img => {
@@ -500,23 +509,56 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return cleanMessageText(pieces.join("\n\n"));
   }
 
-  // Keep original image links in exports when SpicyChat exposes them. Do not
-  // fetch, embed, or guess media IDs; never collect unrelated profile avatars.
+  // Native conversation image storage path verified against a successful CDN
+  // response. Do not resolve arbitrary relative paths, or guess image IDs.
+  const NATIVE_IMAGE_PATH = /^conversations\/kp:[a-f0-9]{32}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.webp$/i;
+  const NATIVE_IMAGE_ORIGIN = 'https://cdn.nd-api.com';
   function safeExportImageUrl(raw) {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > 4096) return '';
+    const value = raw.trim().replace(/&amp;/g, '&');
+    if (NATIVE_IMAGE_PATH.test(value)) return `${NATIVE_IMAGE_ORIGIN}/${value}`;
+    if (!/^https?:\/\//i.test(value)) return '';
     try {
-      const url = new URL(raw.trim().replace(/&amp;/g, '&'), location.origin);
+      const url = new URL(value);
       if (!['https:', 'http:'].includes(url.protocol) || !url.hostname || url.username || url.password) return '';
+      // Repair existing checkpoints produced by the old location.origin
+      // resolver only when the path matches the verified native format.
+      if (['spicychat.ai','www.spicychat.ai'].includes(url.hostname) && !url.search && !url.hash && NATIVE_IMAGE_PATH.test(url.pathname.slice(1))) return `${NATIVE_IMAGE_ORIGIN}${url.pathname}`;
+      if (/(?:^|\/)avatars?\//i.test(url.pathname) || /\b(?:class|type)=avatar/i.test(url.search)) return '';
       return url.href;
     } catch { return ''; }
+  }
+
+  function exportImageUrls(message, opts) {
+    if (!opts.includeImageLinks || !Array.isArray(message.images)) return [];
+    return [...new Set(message.images.map(safeExportImageUrl).filter(Boolean))];
+  }
+  function nativeImageMetadata(row) {
+    if (typeof row?.image_url !== 'string' || !row.image_url.trim()) return undefined;
+    const url = safeExportImageUrl(row.image_url);
+    const storagePath = NATIVE_IMAGE_PATH.test(row.image_url) ? row.image_url : undefined;
+    const result = { source: 'native-message-field', status: url ? 'link-observed' : 'link-unresolved', url: url || undefined, storagePath,
+      mediaFileId: typeof row.media_file_id === 'string' && row.media_file_id.length <= 200 ? row.media_file_id : undefined,
+      isNsfw: typeof row.is_nsfw === 'boolean' ? row.is_nsfw : undefined };
+    if (typeof row.image_prompt === 'string' && row.image_prompt.length <= 20000) result.imagePrompt = row.image_prompt;
+    return [result];
+  }
+  function exportImageMetadata(message, opts) {
+    if (!opts.includeImageLinks || !Array.isArray(message.imageMetadata)) return undefined;
+    return message.imageMetadata.map(item => {
+      const {imagePrompt,...meta}=item;
+      return {...meta,url:safeExportImageUrl(item.url)||undefined,...(!opts.censored&&typeof imagePrompt==='string'?{imagePrompt}:{} )};
+    });
+  }
+  function unresolvedImageNote(message, opts) {
+    return opts.includeImageLinks && Array.isArray(message.imageMetadata) && message.imageMetadata.some(item=>item.status==='link-unresolved') ? 'Generated image link unavailable in this capture.' : '';
   }
 
   function imageLikeUrl(raw) {
     try {
       const url = new URL(raw, location.origin);
       return /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)(?:$|[?#])/i.test(url.pathname) ||
-        /(?:^|\/)images?\//i.test(url.pathname) ||
-        /\b(?:class|type)=avatar/i.test(url.search);
+        /(?:^|\/)images?\//i.test(url.pathname);
     } catch { return false; }
   }
 
@@ -553,10 +595,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     // Limit DOM lookup to actual message body, excluding chat header/avatar.
     if (textContainer?.querySelectorAll) {
-      for (const img of textContainer.querySelectorAll('img[src]')) add(img.currentSrc || img.getAttribute('src'), true);
-      for (const link of textContainer.querySelectorAll('a[href]')) add(link.getAttribute('href'), false);
+      const body = textContainer.matches?.('[data-testid="ChatBubble-Content"]') ? textContainer : textContainer.querySelector('[data-testid="ChatBubble-Content"]');
+      const scope = body || textContainer;
+      for (const img of scope.querySelectorAll('img[src]')) {
+        if (img.closest('[data-testid="ChatBubbleHeader"],[data-testid="Avatar"],[data-testid="Avatar-Button"],button,[data-ds-owned="1"]')) continue;
+        add(img.currentSrc || img.getAttribute('src'), true);
+      }
+      for (const link of scope.querySelectorAll('a[href]')) {
+        if (!link.closest('[data-testid="ChatBubbleHeader"],button,[data-ds-owned="1"]')) add(link.getAttribute('href'), false);
+      }
     }
     return urls;
+  }
+
+  function domGeneratedImageMetadata(textContainer) {
+    const body = textContainer?.matches?.('[data-testid="ChatBubble-Content"]') ? textContainer : textContainer?.querySelector?.('[data-testid="ChatBubble-Content"]');
+    const nativeImages = body ? Array.from(body.querySelectorAll('img[data-testid="ChatBubbleImage-Image"]')).slice(0,20) : [];
+    return nativeImages.length ? nativeImages.map(img=>{const url=safeExportImageUrl(img.currentSrc||img.getAttribute('src'));return {source:'native-message-image',status:url?'link-observed':'link-unresolved',url:url||undefined};}) : undefined;
   }
 
   function collectMessagesFast(settings = DS.state?.settings || {}, rootsOverride = []) {
@@ -571,7 +626,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const root of roots) {
       const rawId = String(root?.id || "");
       if (!rawId) continue;
-      const bubble = root.querySelector("div[class*='m-[0_10px_0_53px]'], div[class*='m-[0_32px_0_10px]']") ||
+      const bubble = root.querySelector('[data-testid="ChatBubble-Column"]') || root.querySelector("div[class*='m-[0_10px_0_53px]'], div[class*='m-[0_32px_0_10px]']") ||
         root.querySelector("div[class*='bg-blumine'], div[class~='bg-gray-4']");
       if (!bubble) {
         messages.push(...collectMessages(settings, [root]));
@@ -579,26 +634,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       const bubbleClass = classText(bubble);
-      const isUser = bubbleClass.includes("m-[0_10px_0_53px]") || bubbleClass.includes("bg-blumine");
-      const textContainer = bubble.querySelector("div[class*='overflow-wrap']") || bubble.querySelector("div.flex.flex-col.w-full");
+      const isUser = bubble.getAttribute("data-chat-bubble-side") === "user" || bubbleClass.includes("m-[0_10px_0_53px]") || bubbleClass.includes("bg-blumine");
+      const textContainer = bubble.querySelector('[data-testid="ChatBubble-Content"]') || bubble.querySelector("div[class*='overflow-wrap']") || bubble.querySelector("div.flex.flex-col.w-full");
       if (!textContainer) {
         messages.push(...collectMessages(settings, [root]));
         continue;
       }
 
-      const named = cleanText(bubble.querySelector("p")?.textContent || "");
+      const named = cleanText(bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] p')?.textContent || bubble.querySelector("p")?.textContent || "");
       const speaker = named && !looksLikeUiText(named) ? named : (isUser ? "You" : botName);
       const text = cleanMessageBody(extractMessageTextFast(textContainer, settings), speaker, botName);
       const images = collectExportImageLinks(null, text, textContainer);
-      if ((!text && !images.length) || (text && looksLikeUiText(text))) continue;
+      const imageMetadata = domGeneratedImageMetadata(textContainer);
+      if ((!text && !images.length && !imageMetadata?.length) || (text && looksLikeUiText(text) && !imageMetadata?.length)) continue;
 
       messages.push({
         id: rawId.replace(/^message-/, ""),
         speaker,
         text,
         role: isUser ? "user" : "bot",
-        avatar: bubble.querySelector("img")?.src || "",
-        images
+        avatar: bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img')?.src || findSpeakerAvatar(root,textContainer),
+        images, imageMetadata
       });
     }
     return messages;
@@ -624,16 +680,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const speaker = findSpeakerName(root, bubble, textContainer);
       const bubbleClass = classText(bubble);
-      const isUser = bubbleClass.includes("m-[0_10px_0_53px]") || bubbleClass.includes("bg-blumine") || speaker === "You";
+      const isUser = bubble.getAttribute("data-chat-bubble-side") === "user" || bubbleClass.includes("m-[0_10px_0_53px]") || bubbleClass.includes("bg-blumine") || speaker === "You";
       const text = cleanMessageBody(extractMessageText(textContainer, settings), speaker, botName);
       const images = collectExportImageLinks(null, text, textContainer);
+      const imageMetadata = domGeneratedImageMetadata(textContainer);
 
-      if ((!text && !images.length) || (text && looksLikeUiText(text))) continue;
+      if ((!text && !images.length && !imageMetadata?.length) || (text && looksLikeUiText(text) && !imageMetadata?.length)) continue;
 
       // SpicyChat can briefly render two copies of the same row during a rerender.
       // Only drop copies that occupy the same place on screen. Identical messages
       // later in the conversation are kept.
-      const bodyKey = norm(`${speaker}\n${text}`);
+      const bodyKey = norm(`${speaker}\n${text}\n${images.join("\n")}\n${imageMetadata?.length && !images.length ? rawId : ""}`);
       const rect = rectSnapshot(root);
       const copies = renderedCopies.get(bodyKey) || [];
       if (copies.some(copy => (rawId && copy.id === rawId) || rectsOverlap(rect, copy.rect))) continue;
@@ -646,7 +703,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         text,
         role: isUser ? "user" : "bot",
         avatar: findSpeakerAvatar(root, textContainer),
-        images
+        images, imageMetadata
       });
     }
 
@@ -1079,8 +1136,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const messages = data.messages.map((message, index) => {
       const number = opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : "";
       const meta = opts.includeGenerationDetails ? metadataLines(message.metadata) : [];
-      const images = opts.includeImageLinks && message.images?.length
-        ? `\nImage links:\n${message.images.map(url => `- ${url}`).join('\n')}` : '';
+      const urls = exportImageUrls(message, opts);
+      const unavailable = unresolvedImageNote(message, opts);
+      const images = (urls.length ? `\nImage links:\n${urls.map(url => `- ${url}`).join('\n')}` : '') + (unavailable ? `\n${unavailable}` : '');
       return `${number}${message.speaker}${meta.length ? ` [${meta.join(" · ")}]` : ""}\n${message.text}${images}`;
     });
     if (opts.bodyOnly) return messages.join("\n\n");
@@ -1118,21 +1176,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const meta = opts.includeGenerationDetails ? metadataLines(message.metadata) : [];
       if (meta.length) parts.push(`*${meta.map(escapeMd).join(" · ")}*`);
       parts.push(message.text);
-      if (opts.includeImageLinks && message.images?.length)
-        parts.push(`Image links:\n${message.images.map(url => `- ${escapeMd(url)}`).join('\n')}`);
+      const urls = exportImageUrls(message,opts);
+      if (urls.length) parts.push(`Image links:\n${urls.map(url => `- ${escapeMd(url)}`).join('\n')}`);
+      const unavailable = unresolvedImageNote(message,opts); if(unavailable) parts.push(unavailable);
     });
     if (!data.messages.length) parts.push("No chat messages found.");
     return (opts.bodyOnly ? parts.slice(messageStart) : parts).join("\n\n");
   }
 
   function jsonMessageEntry(message, opts, index) {
+    const urls = exportImageUrls(message,opts);
     return {
       number: opts.numberMessages ? index + 1 : undefined,
       id: message.id || undefined,
       createdAt: message.createdAt || message.metadata?.createdAt || undefined,
       speaker: message.speaker, role: message.role || undefined, text: message.text,
       avatar: opts.includeAvatars ? message.avatar || undefined : undefined,
-      images: opts.includeImageLinks && message.images?.length ? message.images : undefined,
+      images: urls.length ? urls : undefined,
+      imageMetadata: exportImageMetadata(message,opts),
       generation: opts.includeGenerationDetails ? message.metadata || undefined : undefined
     };
   }
@@ -1285,8 +1346,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const avatar = Number.isInteger(avatarId) ? (opts.streamAvatars
         ? `<span class="avatar" style="${escapeHtmlText(`background-image:url("${cssUrl(message.avatar)}")`)}" aria-hidden="true"></span>`
         : `<span class="avatar avatar-${avatarId}" aria-hidden="true"></span>`) : "";
-      const linkedImages = opts.includeImageLinks && message.images?.length
-        ? `<div class="message-images">Image links: ${message.images.map((url, i) => `<a href="${escapeHtmlText(url)}" target="_blank" rel="noopener noreferrer">Image ${i + 1}</a>`).join(' · ')}</div>` : '';
+      const urls = exportImageUrls(message,opts);
+      const unavailable = unresolvedImageNote(message,opts);
+      const linkedImages = (urls.length ? `<div class="message-images">Image links: ${urls.map((url, i) => `<a href="${escapeHtmlText(url)}" target="_blank" rel="noopener noreferrer">Image ${i + 1}</a>`).join(' · ')}</div>` : '') + (unavailable ? `<div class="message-images">${escapeHtmlText(unavailable)}</div>` : '');
       const messageId = escapeHtmlText(message.id || "");
       const createdAt = Number(message.createdAt || message.metadata?.createdAt || 0) || 0;
       return `<article class="message ${matched ? "match" : "transcript"} role-${role}"${messageId ? ` data-message-id="${messageId}"` : ""}${createdAt ? ` data-created-at="${createdAt}"` : ""}>
@@ -1698,17 +1760,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const rawContent = row?.content || row?.text || row?.message || "";
       const text = cleanMessageText(typeof rawContent === 'string' ? rawContent : '');
       const images = collectExportImageLinks(row, typeof rawContent === 'string' ? rawContent : '');
+      const imageMetadata = nativeImageMetadata(row);
       return {
         id: String(row?.id || "").trim(),
         speaker: isUser ? personaName : botName,
         text,
         avatar: isUser ? userAvatar : botAvatar,
-        images,
+        images, imageMetadata,
         createdAt: Number(row?.createdAt || row?.created_at || 0) || null,
         role: role || (isUser ? "user" : "bot")
       };
     }).filter(message => {
-      if (!message.text && !message.images?.length) return false;
+      if (!message.text && !message.images?.length && !message.imageMetadata?.length) return false;
       if (!settings.chatExportIncludeOocDirectives && !["user", "human", "bot", "assistant", "character"].includes(message.role)) return false;
       return true;
     });
@@ -3036,7 +3099,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const format=makeExportSelect('ds-export-large-format','Format',[['json.gz','Compressed JSON (.json.gz)'],['json','JSON backup'],['text','Plain text'],['markdown','Markdown'],['html','HTML archive']]);
     format.select.value=typeof CompressionStream==='function'?'json.gz':'json';
     const layout=makeExportSelect('ds-export-large-layout','HTML layout',[['bubbles','Match current chat appearance'],['transcript','Clean transcript']]);layout.select.value=settings.chatExportHtmlLayout||'bubbles';
-    const options=[['bot','Bot info',!!settings.chatExportIncludeBotInfo],['rulebook','Rulebook snapshot',!!settings.chatExportIncludeRulebook],['ruleState','Visible Rulebook state',!!settings.chatExportIncludeRulebookState],['ooc','OOC/directives',!!settings.chatExportIncludeOocDirectives],['generation','Captured timestamps/model details',settings.chatExportIncludeGenerationDetails!==false],['numbers','Message numbers',settings.chatExportNumberMessages!==false],['avatars','Avatars',settings.chatExportIncludeAvatars!==false],['images','Message image links',!!settings.chatExportIncludeImageLinks],['censored','Censored copy',false]];
+    const options=[['bot','Bot info',!!settings.chatExportIncludeBotInfo],['rulebook','Rulebook snapshot',!!settings.chatExportIncludeRulebook],['ruleState','Visible Rulebook state',!!settings.chatExportIncludeRulebookState],['ooc','OOC/directives',!!settings.chatExportIncludeOocDirectives],['generation','Captured timestamps/model details',settings.chatExportIncludeGenerationDetails!==false],['numbers','Message numbers',settings.chatExportNumberMessages!==false],['avatars','Avatars',settings.chatExportIncludeAvatars!==false],['images','Message image links and metadata',!!settings.chatExportIncludeImageLinks],['censored','Censored copy',false]];
     const checks={};controls.append(format.label,layout.label);
     for(const [key,label,value] of options){const c=makeExportCheckbox('ds-export-large-'+key,label);c.input.checked=value;checks[key]=c.input;controls.append(c.label);}
     checks.censored.disabled=!settings.enableChatWordCensor||!String(settings.chatWordCensorList||'').trim();
@@ -3139,7 +3202,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const generationControl = makeExportCheckbox("ds-export-generation", "Captured timestamps/model details");
     const numbersControl = makeExportCheckbox("ds-export-numbers", "Message numbers");
     const avatarsControl = makeExportCheckbox("ds-export-avatars", "Avatars in HTML/JSON");
-    const imageLinksControl = makeExportCheckbox("ds-export-image-links", "Message image links (when available)");
+    const imageLinksControl = makeExportCheckbox("ds-export-image-links", "Message image links and metadata");
+    imageLinksControl.label.title = "Includes accessible links and available native image metadata, including image prompts in uncensored JSON. Does not download image files.";
     const censoredControl = makeExportCheckbox("ds-export-censor", "Export censored copy (original by default)");
     controls.append(
       formatControl.label,

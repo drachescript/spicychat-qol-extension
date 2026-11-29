@@ -20,6 +20,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelMyCreationsAutoLoad?.();
     clearSlowThrottle();
     DS.invalidatePageStateCache?.();
+    DS.handleAutoVoiceRouteChange?.();
     DS.removeExcludedTagGrouping?.();
     DS.handleLorebookWorkflowRouteChange?.();
     DS.state.openedImportRevision = -1;

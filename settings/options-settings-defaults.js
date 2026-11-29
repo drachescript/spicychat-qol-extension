@@ -99,6 +99,7 @@ const DEFAULT_SETTINGS = {
   lorebookExpandTags: false,
   rulebookBlockingEnabled: false,
     saveRulebooksEnabled: false,
+    rulebookTrackHistory: false,
   applyBotBlockingToRulebooks: false,
   showRulebookBlockButtons: false,
   rulebookBlockedIds: [],

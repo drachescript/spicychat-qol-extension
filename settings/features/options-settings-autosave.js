@@ -471,6 +471,8 @@ function readSettingsFromPage() {
     blockedTags: linesToArray(value("blockedTags")),
     blockedWords: linesToArray(value("blockedWords")),
     blockedCreators: linesToArray(value("blockedCreators")),
+    saveRulebooksEnabled: checked("saveRulebooksEnabled", false),
+    rulebookTrackHistory: checked("rulebookTrackHistory", false),
     rulebookBlockingEnabled: checked("rulebookBlockingEnabled", false),
     applyBotBlockingToRulebooks: checked("applyBotBlockingToRulebooks", false),
     showRulebookBlockButtons: checked("showRulebookBlockButtons", false),
@@ -982,6 +984,8 @@ function readSingleSettingFromPage(settingKey) {
     case "blockedTags": return (linesToArray(value("blockedTags")));
     case "blockedWords": return (linesToArray(value("blockedWords")));
     case "blockedCreators": return (linesToArray(value("blockedCreators")));
+    case "saveRulebooksEnabled": return checked("saveRulebooksEnabled", false);
+    case "rulebookTrackHistory": return checked("rulebookTrackHistory", false);
     case "rulebookBlockingEnabled": return checked("rulebookBlockingEnabled", false);
     case "applyBotBlockingToRulebooks": return checked("applyBotBlockingToRulebooks", false);
     case "showRulebookBlockButtons": return checked("showRulebookBlockButtons", false);

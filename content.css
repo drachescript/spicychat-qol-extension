@@ -2344,3 +2344,40 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
 .ds-tag-filter-tools { box-sizing: border-box; width: 100%; min-width: 0; }
 .ds-loaded-tag-search { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 8px; margin: 3px 0; border: 1px solid #7778; border-radius: 6px; color: inherit; background: transparent; font: inherit; font-size: .9em; }
 .ds-excluded-tags-toggle:disabled { cursor: default; }
+
+/* Rulebooks use their own Later control so bot-list reconciliation never owns it. */
+[data-testid="RulebookListCard"] :has(> .ds-rulebook-save-button),
+article[data-rulebook-id]:has(> .ds-rulebook-save-button),
+article[data-rulebook-id] :has(> .ds-rulebook-save-button) {
+  position: relative;
+}
+.ds-rulebook-save-button {
+  position: absolute !important;
+  top: 6px !important;
+  left: 6px !important;
+  z-index: 12 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255,255,255,.55) !important;
+  border-radius: 999px !important;
+  background: rgba(22,24,28,.9) !important;
+  color: white !important;
+  font: 700 20px/1 Arial,sans-serif !important;
+  cursor: pointer !important;
+}
+.ds-rulebook-save-button:hover,
+.ds-rulebook-save-button[data-ds-saved="1"] { background: #2468ad !important; }
+.ds-rulebook-save-button:focus-visible { outline: 2px solid #8cc8ff !important; outline-offset: 2px; }
+.ds-rulebook-save-button:disabled { opacity: .55; cursor: wait !important; }
+
+.ds-rulebook-save-button.ds-rulebook-save-profile { position:relative !important; inset:auto !important; margin:0 4px !important; z-index:auto !important; flex:none !important; }
+[data-testid="RulebookListCard"] > .ds-rulebook-save-button {z-index:30 !important; top:12px !important; left:12px !important;}
+
+[data-testid="RulebookListCard"].ds-bulk-block-selected > .ds-rulebook-save-button {left:44px !important;}
+
+.ds-rulebook-save-button.ds-rulebook-save-profile {width:auto !important; min-width:72px !important; padding:0 10px !important; font:600 13px/1 system-ui,sans-serif !important;}

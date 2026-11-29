@@ -406,7 +406,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "DS_LARGE_STORAGE_GET_RECORDS") {
     const key = String(message?.key || "");
-    readLargeStorageRecords(key, message?.ids || [])
+    readLargeStorageRecords(key, message?.ids || [], { strict: key === "rulebookStatus" })
       .then(records => sendResponse({ ok: true, key, records }))
       .catch(error => sendResponse({ ok: false, key, records: {}, error: String(error?.message || error || "") }));
     return true;

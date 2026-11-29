@@ -131,7 +131,7 @@ async function optimizeLargeStoragePage(key, { afterId = "", limit = 30 } = {}) 
   if (!LARGE_STORAGE_KEYS.has(key)) throw new Error("Unknown QoL storage category.");
   if (!largeStorageCompressionAvailable()) throw new Error("Gzip compression is unavailable in this browser.");
   await ensureLargeStorageMigrated(key);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const safeLimit = Math.max(1, Math.min(LARGE_STORAGE_OPTIMIZE_BATCH_LIMIT, Number(limit) || 30));
   const startId = String(afterId || "");
   const source = db.transaction(key, "readonly").objectStore(key);
@@ -173,7 +173,7 @@ async function optimizeLargeStoragePage(key, { afterId = "", limit = 30 } = {}) 
 }
 
 function largeStorageRequestedKeys(keys) {
-  if (keys == null) return [...LARGE_STORAGE_KEYS];
+  if (keys == null) return [...LARGE_STORAGE_KEYS].filter(key=>key!=="rulebookStatus");
   const list = typeof keys === "string" ? [keys] : (Array.isArray(keys) ? keys : Object.keys(keys || {}));
   return [...new Set(list.filter(key => LARGE_STORAGE_KEYS.has(String(key || ""))))];
 }
@@ -188,7 +188,24 @@ function largeStorageLocalKeys(keys) {
   return keys;
 }
 
-function openLargeStorageDb() {
+let rulebookStatusDbPromise = null;
+function openRulebookStatusDb() {
+  if (rulebookStatusDbPromise) return rulebookStatusDbPromise;
+  rulebookStatusDbPromise = new Promise((resolve,reject)=>{
+    const request=indexedDB.open('dragon-spicychat-qol-rulebook-status-v1',1);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      if(!db.objectStoreNames.contains('rulebookStatus'))db.createObjectStore('rulebookStatus',{keyPath:'id'});
+      if(!db.objectStoreNames.contains(LARGE_STORAGE_META_STORE))db.createObjectStore(LARGE_STORAGE_META_STORE,{keyPath:'key'});
+    };
+    request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();rulebookStatusDbPromise=null;};resolve(db);};
+    request.onerror=()=>reject(request.error||Error('Rulebook history storage unavailable'));
+    request.onblocked=()=>reject(Error('Rulebook history storage blocked'));
+  }).catch(error=>{rulebookStatusDbPromise=null;throw error;});
+  return rulebookStatusDbPromise;
+}
+function openLargeStorageDb(key) {
+  if(key==='rulebookStatus')return openRulebookStatusDb();
   if (largeStorageDbPromise) return largeStorageDbPromise;
   largeStorageDbPromise = new Promise((resolve, reject) => {
     try {
@@ -196,6 +213,7 @@ function openLargeStorageDb() {
       request.onupgradeneeded = () => {
         const db = request.result;
         for (const key of LARGE_STORAGE_KEYS) {
+          if(key==='rulebookStatus')continue;
           if (!db.objectStoreNames.contains(key)) db.createObjectStore(key, { keyPath: "id" });
         }
         if (!db.objectStoreNames.contains(LARGE_STORAGE_META_STORE)) {
@@ -243,13 +261,13 @@ function normalizeLargeStorageRecords(value) {
 }
 
 async function largeStorageMeta(key) {
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(LARGE_STORAGE_META_STORE, "readonly");
   return (await idbRequest(tx.objectStore(LARGE_STORAGE_META_STORE).get(key))) || null;
 }
 
 async function writeLargeStorageMeta(key, extra = {}) {
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(LARGE_STORAGE_META_STORE, "readwrite");
   tx.objectStore(LARGE_STORAGE_META_STORE).put({ key, migrated: true, updatedAt: Date.now(), ...extra });
   await idbTransactionDone(tx);
@@ -259,7 +277,7 @@ async function writeLargeStorageMeta(key, extra = {}) {
 async function replaceLargeStorage(key, value, { markMigrated = true } = {}) {
   if (!LARGE_STORAGE_KEYS.has(key)) return false;
   const records = await packLargeStorageRecords(key, normalizeLargeStorageRecords(value));
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
   store.clear();
@@ -283,7 +301,7 @@ async function mergeLargeStorageEntries(key, entries) {
   const records = normalizeLargeStorageRecords({ meta: entries });
   if (!records.length) return true;
   const packedRecords = await packLargeStorageRecords(key, records);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
   for (const record of packedRecords) store.put(record);
@@ -297,7 +315,7 @@ async function readLargeStorage(key) {
   if (!LARGE_STORAGE_KEYS.has(key)) return { meta: {} };
   const startedAt = Date.now();
   await ensureLargeStorageMigrated(key);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(key, "readonly");
   const rows = await unpackLargeStorageRows(await idbRequest(tx.objectStore(key).getAll()));
   const meta = {};
@@ -315,7 +333,7 @@ async function readLargeStorageRecords(key, ids = [], { strict = false } = {}) {
   await ensureLargeStorageMigrated(key);
   const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
   if (!cleanIds.length) return {};
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(key, "readonly");
   const store = tx.objectStore(key);
   const rows = await Promise.all(cleanIds.map(id => { const read = idbRequest(store.get(id)); return strict ? read : read.catch(() => null); }));
@@ -338,7 +356,7 @@ async function removeLargeStorageRecords(key, ids = []) {
   const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
   if (!cleanIds.length) return { ok: true, key, removed: 0, count: Number((await largeStorageMeta(key).catch(() => null))?.count || 0) };
 
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
   let removed = 0;
@@ -359,7 +377,7 @@ async function readLargeStoragePage(key, { afterId = "", limit = 250 } = {}) {
   if (!LARGE_STORAGE_KEYS.has(key)) return { key, rows: [], nextAfterId: "", done: true };
   const startedAt = Date.now();
   await ensureLargeStorageMigrated(key);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(key, "readonly");
   const store = tx.objectStore(key);
   const safeLimit = Math.max(25, Math.min(500, Number(limit) || 250));
@@ -384,7 +402,7 @@ async function readLargeStoragePage(key, { afterId = "", limit = 250 } = {}) {
 
 async function clearLargeStorage(key) {
   if (!LARGE_STORAGE_KEYS.has(key)) return false;
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   tx.objectStore(key).clear();
   tx.objectStore(LARGE_STORAGE_META_STORE).put({ key, migrated: true, updatedAt: Date.now(), count: 0 });
@@ -397,6 +415,7 @@ async function ensureLargeStorageMigrated(key) {
   if (!LARGE_STORAGE_KEYS.has(key)) return true;
   if (largeStorageMigrationPromises.has(key)) return largeStorageMigrationPromises.get(key);
   const promise = (async () => {
+    if(key==='rulebookStatus'){await openLargeStorageDb(key);return true;}
     const existingMeta = await largeStorageMeta(key).catch(() => null);
     if (existingMeta?.migrated) return true;
 
@@ -409,7 +428,7 @@ async function ensureLargeStorageMigrated(key) {
     const records = normalizeLargeStorageRecords(legacy);
     await replaceLargeStorage(key, legacy);
 
-    const db = await openLargeStorageDb();
+    const db = await openLargeStorageDb(key);
     const tx = db.transaction(key, "readonly");
     const count = Number(await idbRequest(tx.objectStore(key).count())) || 0;
     if (count < records.length) throw new Error(`Large storage migration verification failed for ${key}.`);
@@ -436,7 +455,7 @@ async function getLargeStorageStats(keys = null) {
     // The new scoped overview is read-only even for a legacy/unmigrated store.
     if (keys != null && !(await largeStorageMeta(key))?.migrated) continue;
     await ensureLargeStorageMigrated(key);
-    const db = await openLargeStorageDb();
+    const db = await openLargeStorageDb(key);
     const tx = db.transaction(key, "readonly");
     stats[key] = Number(await idbRequest(tx.objectStore(key).count())) || 0;
   }

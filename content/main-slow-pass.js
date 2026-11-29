@@ -301,6 +301,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Public Lorebook Explore is not a generic bot-card listing. Run its
       // existing page pass directly, so the language filter works without
       // activating unrelated bot listing features.
+      if (page.routeType==='rulebook-public' && (settings.enableLanguageFilter || document.querySelector('[data-ds-reason^="rulebook-linked-language:"]'))) DS.applyRulebookProfileBotLanguages?.();
+      if (page.isLorebookExplorePage || page.isRulebookExplorePage) DS.rc86RefreshBulkBlockUi?.();
       if (page.isLorebookExplorePage) {
         await runFeatureStep("public lorebook blocking/history",
           !!settings.lorebookTrackHistory || !!settings.lorebookBlockingEnabled ||
@@ -318,6 +320,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Rulebooks Explore uses its own route, not the normal bot listing route.
       await runFeatureStep("public rulebook blocking",
         ((page.isRulebookExplorePage || (singleChat && !!document.querySelector('[data-testid="ConversationRulebookPicker-Modal"] [data-testid="RulebookDiscoverTab"]'))) && (settings.rulebookBlockingEnabled === true || (page.isRulebookExplorePage && settings.saveRulebooksEnabled === true) || (settings.enableLanguageFilter === true && settings.languageFilterRulebooks === true)))
+          || (page.routeType==='rulebook-public' && (settings.saveRulebooksEnabled===true || settings.rulebookTrackHistory===true))
+          || (page.isRulebookExplorePage && settings.rulebookTrackHistory===true)
           || !!document.querySelector('[data-ds-reason^="rulebook:block:"], [data-ds-reason^="rulebook:language:"], .ds-rulebook-block-button, .ds-rulebook-save-button, #ds-saved-rulebooks-open'),
         () => DS.applyPublicRulebookQoL?.());
 

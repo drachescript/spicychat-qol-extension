@@ -1,3 +1,18 @@
+## 0.3.6
+- Updated Auto Voice for the current native chat interface, added reply queueing and voice controls where native audio is observable.
+- Improved generated-image links, image-only message capture and image metadata in Chat Export.
+- Made Auto Voice and TTS controls easier to find in Settings.
+- Improved voice controls for detached native audio and made Skip advance to the next queued or loaded reply.
+- Moved Saved Rulebooks to Saved Bots & Lists and improved the Later buttons on public Rulebook cards.
+
+- Fixed Saved Rulebooks setting persistence, added profile Later buttons, and grouped saved Rulebooks with status and history.
+- Added local Rulebook observation history and bulk selection for public Lorebooks and Rulebooks.
+- Improved detection of short Portuguese and Spanish descriptions across creation listings.
+- Placed Rulebook Status & History directly below Lorebook Status & History in Settings.
+- Improved unattended Creator Tools health reporting after browser worker restarts, with local reporting diagnostics.
+- Hardened managed heartbeat retry limits and combined simultaneous connection checks.
+- Added an optional Creator Tools bulk-import index to My Creations backups, with file integrity hashes and partial export recovery.
+
 ## 0.3.5
 - Changed redesigned navigation settings to start disabled and improved dependent controls.
 - Fixed Lorebooks incorrectly disappearing from Persona attachment pickers.

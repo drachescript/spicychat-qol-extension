@@ -205,7 +205,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       "enableChatMutedWords", "enableChatWordCensor"]) || DS.state?.chatTextReplacementsWasActive === true));
     add("chat-list", CHATS.test(path));
     add("language-filter", s.enableLanguageFilter === true &&
-      (listingOrProfile || lorebookEditor || page.isLorebookPage || page.isRulebookExplorePage));
+      (listingOrProfile || lorebookEditor || page.isLorebookPage || page.isRulebookExplorePage || page.routeType === "rulebook-public"));
     add("card-workflow", listingOrProfile || (chat && s.trackRecentlySeenBots === true));
     // v0.2.92: route+setting demand for independently registered visual helpers.
     add("chat-lorebook-manager", chat && s.enableChatLorebookManager === true);
