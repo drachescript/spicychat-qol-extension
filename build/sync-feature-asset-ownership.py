@@ -38,6 +38,7 @@ BACKGROUND_OWNERS = {
 REVIEWED_RUNTIME_OWNERS = {
     'content/browser-api-compat.js': ('core', 'manifest'),
     'content/report-link-collector.js': ('listings', 'on-demand'),
+    'your-stats.html': ('chat', 'page'),
 }
 # This bootstrap is idempotent and must run once, at document_start. An
 # additional matching document_idle injection adds overhead without benefit.
@@ -272,6 +273,49 @@ def sync_reviewed_dynamic_primaries(contracts, manifest, modules):
     return added
 
 
+# Shared account dashboard and idle service: these are not independently
+# removable feature modules. Exact reviewed top-level import groups only.
+REVIEWED_SHARED_BACKGROUND_GROUPS = (
+    (
+        'shared/your-stats-details.js',
+        'shared/your-stats-storage.js',
+        'shared/your-stats-research-import.js',
+        'shared/your-stats-scan.js',
+        'background/features/background-idle-scan.js',
+        'shared/your-stats-actions.js',
+        'background/features/background-stats-actions.js',
+    ),
+)
+
+
+def sync_reviewed_shared_background_groups(entry, modules):
+    """Register exact explicitly reviewed unconditional groups, not arbitrary imports."""
+    imported = set(parse_background_imports(entry))
+    background = modules['runtimeAssets']['background']
+    added = []
+    for group in REVIEWED_SHARED_BACKGROUND_GROUPS:
+        if not imported.intersection(group):
+            continue
+        # Same strict single-line, unindented syntax as standalone reviewed
+        # imports; preserve order and reject partial or gated groups.
+        matches = re.findall(r'(?m)^importScripts\(([^;\n]+)\);[ \t]*\r?$', entry)
+        exact = any(tuple(parse_background_imports('importScripts(' + args + ');')) == group
+                    for args in matches)
+        if not exact:
+            raise ValueError('Reviewed shared background import group changed; review required')
+        for rel in group:
+            if not (ROOT / rel).is_file():
+                raise ValueError(f'Missing reviewed shared background asset: {rel}')
+            changed = False
+            for key in ('required', 'helperModules'):
+                if rel not in background[key]:
+                    background[key].append(rel)
+                    changed = True
+            if changed:
+                added.append(rel)
+    return added
+
+
 def sync_reviewed_background_assets(contracts, entry, modules):
     """Register background imports with explicit, unambiguous feature ownership.
 
@@ -430,6 +474,7 @@ def scan(write=True):
     added_options_assets = sync_shared_options_assets(modules)
     added_dynamic_primaries = sync_reviewed_dynamic_primaries(contracts, manifest, modules)
     added_background_assets = sync_reviewed_background_assets(contracts, entry, modules)
+    added_background_assets.extend(sync_reviewed_shared_background_groups(entry, modules))
     added_reviewed_runtime = sync_reviewed_runtime_owners(manifest, modules)
     if write and (added_modules or added_content_modules or added_options_assets or
                   added_dynamic_primaries or added_background_assets or

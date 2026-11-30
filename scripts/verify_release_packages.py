@@ -107,7 +107,18 @@ def verify(path: Path, source_manifest: dict, modules: dict) -> int:
                 if '*' not in rel:
                     require(rel, 'web accessible resource')
 
-        for rel in ['options.html', 'popup.html']:
+        pages = modules.get('runtimeAssets', {}).get('pages', {})
+        for page, descriptor in pages.items():
+            require(page, 'extension page')
+            for rel in descriptor.get('required', []):
+                require(rel, f'{page} dependency')
+            require(descriptor['contentBridge'], f'{page} native bridge')
+            if page not in {rel for entry in manifest.get('web_accessible_resources', []) for rel in entry.get('resources', [])}:
+                problems.append(f'{page}: missing manifest resource')
+            if descriptor['contentBridge'] not in {rel for entry in manifest.get('content_scripts', []) for rel in entry.get('js', [])}:
+                problems.append(f'{page}: native bridge not loaded')
+
+        for rel in ['options.html', 'popup.html', *pages]:
             if rel not in available:
                 continue
             parser = LocalAssets()
