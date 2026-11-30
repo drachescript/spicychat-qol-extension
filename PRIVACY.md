@@ -1,7 +1,7 @@
 # SpicyChat QoL — Privacy Policy
 
 **Effective date:** July 7, 2026  
-**Last updated:** November 28, 2026
+**Last updated:** November 30, 2026
 
 ## 1. Overview and scope
 
@@ -24,6 +24,9 @@ Depending on enabled features, QoL may access or process:
 - SpicyChat page and tab URLs, page types, activity and performance indicators, helper-worker state, and error information relevant to enabled browser or tab-management features.
 - User-chosen files, pictures, soundscape audio, article URLs, media URLs, API keys, webhooks, and other values required by configured integrations.
 - Creator Tools installation, project, operation, recording, and synthetic test-job identifiers, connection status, progress, and technical diagnostic metadata when the relevant integration is used.
+- Account-associated conversation statistics, message and word counts, activity dates, writing statistics, estimated session durations, character and Persona usage, and locally observed generation and interaction statistics.
+- Generation metadata, including requested or observed AI models, generation types, durations, outcomes, regenerations, continuations, and usage restriction observations.
+- Device idle-state information required for enabled background scanning and maintenance features.
 
 QoL does not intentionally inspect unrelated browsing history. Extra origin access is requested or used for a described feature, not for unrelated tracking.
 
@@ -52,6 +55,25 @@ Memory Manager can collect selected messages or existing native Memories into ed
 A manual **Bulk Chat, Memory & Character Research Export** can retrieve conversations, messages, character metadata, and available native Memory records, then create local research/export files and saved research records. These can contain extensive private content, including memory retrieval timestamps where available. The retrieval workflow is user-initiated; downloaded archives are not automatically made public. Where configured, saved records can be staged for GitHub upload and that upload may continue or resume in the background without repeating the original chat retrieval (section 7).
 
 The **Private Lorebook Bridge** and related recovery/archive workflows may keep local copies and, when a user requests a native Lorebook operation, send selected entries to SpicyChat through its authenticated interfaces. A user-selected private SpicyChat Lorebook used for preservation is distinct from public SpicyChat Archive contribution. Private Lorebook content is not automatically submitted to the public Archive service.
+
+### 5.1 Your Stats and local activity statistics
+
+Your Stats provides locally stored, account-associated statistics about the user's SpicyChat activity. Depending on available data and enabled features, these statistics may include:
+
+- Conversation and message counts.
+- Estimated word, character, paragraph, and writing statistics.
+- Activity calendars, streaks, milestones, and personal records.
+- Character and Persona usage.
+- Estimated conversation session durations and conversation depth.
+- Generation outcomes, regenerations, continuations, recovered generations, and locally estimated usage limits.
+- AI model usage and observed generation performance.
+- Supported native interaction and creation-operation statistics.
+
+Statistics can be derived from accessible native conversation history, user-selected Research Export files, and locally observed supported operations. Message text may be processed temporarily to calculate statistical information. Your Stats history summaries are designed to retain derived measurements rather than complete message text or message media URLs. Character and Persona metadata may be cached separately for display.
+
+Statistics and operation observations are associated with locally recognized accounts to reduce the risk of mixing data from different SpicyChat accounts. Historical statistics may be incomplete, and estimated measurements do not necessarily represent server-confirmed usage, actual time spent on the website, or complete historical activity.
+
+Your Stats is not a DragonScript-operated analytics or advertising telemetry service. Its statistics are stored locally and are not automatically submitted to DragonScript merely because the feature is enabled. Users may generate and share aggregate statistics exports or activity summaries. Screenshot privacy controls can hide selected identifying information when displaying statistics; users should review exported statistics and screenshots before sharing them.
 
 ## 6. DragonScript Account & Sync (QoL Cloud)
 
@@ -142,6 +164,20 @@ Where an authorized Inspector recording exists, QoL may send aggregate synthetic
 
 Browser features such as Auto-AFK, duplicate-tab protection, tab snapshots, inactive-tab handling, helper workers, and performance protections may process SpicyChat tab metadata, activity timestamps, and page state locally. They are not used to create unrelated browsing profiles. Enabled features may schedule work using browser alarms and may manage or discard SpicyChat tabs according to their settings.
 
+#### 13.1.1 Idle detection and background scanning
+
+Supported browser builds may request the optional `idle` permission for user-enabled background scanning and maintenance. The permission allows QoL to determine whether the device is active, idle, or locked using the browser's idle-state API. QoL does not use this permission to record keystrokes, mouse movements, or unrelated browsing activity.
+
+When Idle Scanning is enabled, QoL may perform limited background reads after approximately 30 minutes of device inactivity. Supported operations include refreshing locally stored conversation statistics and maintaining account-associated Favorites recovery snapshots when a corresponding Favorites feature is enabled.
+
+Idle scanning uses an existing authenticated SpicyChat tab and verifies that the active account matches the configured account before processing its data. Background work is performed in bounded batches with request pacing, account verification, interruption safeguards, and locally stored recovery checkpoints.
+
+Scanning pauses or stops when the user becomes active, the device is locked, the feature is disabled, the idle permission is revoked, the account changes, or an applicable request failure occurs. In-flight requests may finish before further work stops.
+
+Idle scanning does not automatically open new SpicyChat tabs, generate AI responses, send chat messages, or modify native conversations or Favorites. Idle-state information is used locally for scheduling and is not automatically transmitted to DragonScript or third parties. Requests to SpicyChat remain subject to section 4.
+
+Users can disable Idle Scanning through QoL settings or revoke the optional `idle` permission through supported browser extension controls.
+
 ### 13.2 Android WebView, website accounts, and data storage
 
 The Android companion app is a Flutter application that loads SpicyChat in an embedded Android WebView. It provides native navigation, Android-only settings, optional lightweight chat tabs, file and clipboard support, diagnostics, recovery, and compatibility for supported shared QoL features.
@@ -183,13 +219,15 @@ Supported Android builds may use the same optional QoL Cloud account synchroniza
 
 ## 14. Permissions and remote assets
 
-Depending on build and feature selection, the browser extension can request local storage, alarms, larger local storage, SpicyChat/NextDay AI host access, supported DragonScript endpoints, and feature-specific download, notification, DeepL, wiki/article, Discord, GitHub, or Creator Tools host access. Supported browser builds request Creator Tools and GitHub host access for their respective configured connections. See [`PERMISSIONS.md`](https://github.com/drachescript/spicychat-qol-extension/blob/main/PERMISSIONS.md) for details.
+Depending on build and feature selection, the browser extension can request local storage, alarms, larger local storage, optional browser `idle` access for user-enabled background scanning and supported Favorites recovery (section 13.1.1), SpicyChat/NextDay AI host access, supported DragonScript endpoints, and feature-specific download, notification, DeepL, wiki/article, Discord, GitHub, or Creator Tools host access. Supported browser builds request Creator Tools and GitHub host access for their respective configured connections. See [`PERMISSIONS.md`](https://github.com/drachescript/spicychat-qol-extension/blob/main/PERMISSIONS.md) for details.
 
 Browser-extension executable logic is packaged with the extension. Fetching a public Archive catalog or calling an API is not the same as executing arbitrary remote extension code. **The Android app differs:** it can download compatible QoL JavaScript/CSS updates from the supported GitHub/DragonScript channels after compatibility and integrity checks (section 13.5). Android-native permissions and their uses are detailed in section 13.3.
 
 ## 15. Retention, deletion, and security
 
 Local QoL data remains on a device until modified or removed through QoL controls, browser/app storage management, platform cleanup, or uninstall behavior. Android WebView cookies and site storage may require separate clearing. Files saved outside extension/app storage, such as documents in Downloads or files given to other apps, must be deleted separately. Clearing an Android diagnostic log does not erase previously exported copies.
+
+Locally stored Your Stats history summaries, generation observations, interaction statistics, account associations, metadata caches, and idle-scanning checkpoints may persist across browser restarts. Disabling statistics collection or idle scanning does not necessarily remove previously stored records. Users can manage supported datasets through QoL's available data-management controls or browser extension storage management. Deleting local statistics does not delete the original conversations or other native data held by SpicyChat. Previously exported or separately backed-up copies must be managed independently.
 
 Cloud data, GitHub repository backups, Creator Tools records, Inspector recordings and transfers, SpicyChat-owned information, and public Archive contributions are separate from local copies. Stopping sync or uninstalling QoL does not guarantee deletion from those destinations. Users should manage deletion through the corresponding provider or repository controls; public copies and repository history may require additional action.
 
