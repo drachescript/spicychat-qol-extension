@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Ensure automatic module repair never guesses unreviewed feature ownership."""
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -391,6 +392,38 @@ class ReviewedGatedBackgroundTests(unittest.TestCase):
         (sync.ROOT / self.rel).unlink()
         with self.assertRaisesRegex(ValueError, "Missing reviewed background asset"):
             self.repair()
+
+
+class ReviewedSharedBackgroundGroupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(setattr, sync, 'ROOT', sync.ROOT)
+        sync.ROOT = Path(self.temp.name)
+        self.group = sync.REVIEWED_SHARED_BACKGROUND_GROUPS[0]
+        for rel in self.group:
+            path = sync.ROOT / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('/* reviewed */', encoding='utf-8')
+        self.entry = 'importScripts("background.js");\nimportScripts(' + ', '.join(json.dumps(rel) for rel in self.group) + ');'
+        self.modules = {'runtimeAssets': {'background': {'required': [], 'helperModules': []}}}
+
+    def test_shared_group_registered_and_idempotent(self):
+        self.assertEqual(sync.sync_reviewed_shared_background_groups(self.entry, self.modules), list(self.group))
+        self.assertEqual(sync.sync_reviewed_shared_background_groups(self.entry, self.modules), [])
+
+    def test_gated_group_rejected(self):
+        entry = self.entry.replace('\nimportScripts', '\nif (enabled) importScripts')
+        with self.assertRaisesRegex(ValueError, 'group changed'):
+            sync.sync_reviewed_shared_background_groups(entry, self.modules)
+
+    def test_missing_group_file_rejected(self):
+        (sync.ROOT / self.group[0]).unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing reviewed shared background asset'):
+            sync.sync_reviewed_shared_background_groups(self.entry, self.modules)
+
+    def test_unrelated_import_not_registered(self):
+        self.assertEqual(sync.sync_reviewed_shared_background_groups('importScripts("background.js");', self.modules), [])
 
 
 class ReviewedRuntimeOwnershipTests(unittest.TestCase):

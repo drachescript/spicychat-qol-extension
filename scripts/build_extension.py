@@ -115,6 +115,9 @@ PACKAGE_ROOT_FILES = {
     "platform-capabilities.css",
     "popup.html",
     "popup.js",
+    "your-stats.html",
+    "your-stats.js",
+    "your-stats.css",
     "modules.json",
     "CHANGELOG.md",
     "LICENSE",
@@ -421,6 +424,8 @@ def verify_required_files() -> None:
     runtime_assets = load_modules().get("runtimeAssets", {})
     for section in ("background", "options"):
         required.extend(runtime_assets.get(section, {}).get("required", []))
+    for page, descriptor in runtime_assets.get("pages", {}).items():
+        required.extend([page, *descriptor.get("required", []), descriptor["contentBridge"]])
     missing = [rel for rel in dict.fromkeys(required) if not (ROOT / rel).exists()]
     if missing:
         raise SystemExit("required package files are missing:\n  " + "\n  ".join(missing))

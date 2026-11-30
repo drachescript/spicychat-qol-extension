@@ -14,5 +14,9 @@
   "settingsIsolated": false,
   "stylesIsolated": false,
   "backgroundIsolated": false,
-  "browserVerified": false
+  "browserVerified": false,
+  "backgroundFiles": [
+    "shared/your-stats-actions.js",
+    "background/features/background-stats-actions.js"
+  ]
 }

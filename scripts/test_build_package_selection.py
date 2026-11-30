@@ -37,6 +37,8 @@ class PackageSelectionTests(unittest.TestCase):
             "manifest.json", "background-entry.js", "background.js",
             "options.js", "popup.html", "modules.json",
             "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md",
+            "your-stats.html", "your-stats.js", "your-stats.css",
+            "shared/your-stats-import-worker.js",
             "content/new-feature.js", "settings/new-panel.js",
             "background/events/alarms.js", "icons/icon128.png",
             "shared/github-backup-service.js", "custom/ooc-runtime-core.js",
