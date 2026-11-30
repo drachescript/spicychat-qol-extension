@@ -195,7 +195,8 @@
         "content/private-lorebook-archive-handoff.js",
         "content/private-lorebook-bridge.js",
         "content/private-lorebook-archive-setup.js",
-        "icons/qol-archive-cover.png"
+        "icons/qol-archive-cover.png",
+        "your-stats.html"
       ]
     },
     "chatList": {
@@ -466,7 +467,14 @@
         "background/features/background-blocking-presets.js",
         "background/features/background-lorebook-import.js",
         "background/sct-inspector-gate.js",
-        "background/features/background-sct-inspector.js"
+        "background/features/background-sct-inspector.js",
+        "shared/your-stats-details.js",
+        "shared/your-stats-storage.js",
+        "shared/your-stats-research-import.js",
+        "shared/your-stats-scan.js",
+        "background/features/background-idle-scan.js",
+        "shared/your-stats-actions.js",
+        "background/features/background-stats-actions.js"
       ],
       "eventModules": [
         "background/events/runtime-messages.js",
