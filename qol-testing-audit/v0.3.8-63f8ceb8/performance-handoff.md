@@ -1,0 +1,3 @@
+# Consolidated QoL v0.3.8 handoff
+
+Includes all three performance batches, moderation and text-size layout fixes, history diversity/Rulebook attachment statistics, native/estimated tokenizer scope clarification, Context Keeper default alignment, repaired Full registry, and modernized legacy tests. Rulebook attach route was observed in the supplied Inspector capture. No request bodies or identifiers retained in new test fixtures. Unobserved edits/deletions, Memory mutations, live discovery attribution, feature usage, and exact model tokenizers remain unsupported. Retest on real device and site; do not infer speed from unit assertions. Prior snapshots preserved. Source-only registry based on last supplied archive; merge if changed independently. No APK changes.

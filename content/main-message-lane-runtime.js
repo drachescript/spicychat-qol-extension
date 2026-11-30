@@ -67,18 +67,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { roots, remaining, chunked, editingOnly: !roots.length && editing.length > 0 };
   }
 
+  let nextChunkTicket = null;
+  let scheduledLaneRoute = "";
+  const routeIdentity = () => `${location.href}|${Number(DS.state.routeWorkEpoch || 0)}`;
   function scheduleNextMessageLaneChunk(source = "incremental-message-chunk") {
     if (!DS.state?.messageDirtyRoots?.size) return;
-    const scheduledRoute = location.href;
+    const route = routeIdentity();
+    if (nextChunkTicket?.route === route || (laneState.messageLaneTimer && scheduledLaneRoute === route)) {
+      const counters = runtimeCounters();
+      counters.messageLaneContinuationCoalesced = Number(counters.messageLaneContinuationCoalesced || 0) + 1;
+      return;
+    }
+    const ticket = { route };
+    nextChunkTicket = ticket;
     const resume = () => {
-      if (location.href !== scheduledRoute || DS.isQolPausedForTab?.()) return;
+      if (nextChunkTicket !== ticket) return;
+      nextChunkTicket = null;
+      if (routeIdentity() !== route || DS.isQolPausedForTab?.() || !DS.state?.messageDirtyRoots?.size ||
+          (laneState.messageLaneTimer && scheduledLaneRoute === route)) return;
       DS.scheduleMessageLane?.(source);
     };
-    if (typeof requestIdleCallback === "function") {
-      requestIdleCallback(resume, { timeout: 240 });
-    } else {
-      setTimeout(resume, 32);
-    }
+    if (typeof requestIdleCallback === "function") requestIdleCallback(resume, { timeout: 240 });
+    else setTimeout(resume, 32);
   }
 
   async function runChatMessageLane() {
@@ -98,13 +108,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const laneDirtyStart = Number(DS.state?.messageDirtyRoots?.size || 0);
     const laneProcessedStart = Number(counters.messageLaneChunkedRoots || 0);
     counters.messageLaneRuns = Number(counters.messageLaneRuns || 0) + 1;
+    const laneRoute = routeIdentity();
+    const laneRouteActive = () => routeIdentity() === laneRoute;
+    const staleLane = new Error("Obsolete message lane");
+    let laneOutcome = "completed";
+    const guardedStep = async (runner, ...args) => {
+      if (!laneRouteActive()) throw staleLane;
+      await runner(...args);
+      if (!laneRouteActive()) throw staleLane;
+    };
     try {
       const settings = DS.state?.settings || {};
       DS.refreshMessageEnhancerConfig?.(settings);
       applyRuntimePerformancePresentation();
       if (!settings.enabled || !DS.isSingleChatPage?.() || shouldPauseHiddenTab()) return;
       if (chatStartupQuietActive()) {
-        await runStep("performance mode", () => DS.applyPerformanceMode?.());
+        await guardedStep(runStep, "performance mode", () => DS.applyPerformanceMode?.());
         counters.chatStartupQuietMessageDeferrals = Number(counters.chatStartupQuietMessageDeferrals || 0) + 1;
         scheduleChatStartupQuietResume("message");
         return;
@@ -118,22 +137,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         return;
       }
       if (Date.now() < Number(DS.state.chatHistoryBatchUntil || 0)) {
-        await runStep("performance mode", () => DS.applyPerformanceMode?.());
+        await guardedStep(runStep, "performance mode", () => DS.applyPerformanceMode?.());
         return;
       }
       if (Date.now() < laneState.pauseRerunsUntil || DS.isChatHeaderMenuOpen?.()) return;
 
       const enhancerQuietUntil = Number(DS.state.chatEnhancerQuietUntil || 0);
       if (settings.chatPerformanceMode && enhancerQuietUntil > Date.now()) {
-        await runStep("performance mode", () => DS.applyPerformanceMode?.());
+        await guardedStep(runStep, "performance mode", () => DS.applyPerformanceMode?.());
         const counters = runtimeCounters();
         counters.chatEnhancerQuietDeferrals = Number(counters.chatEnhancerQuietDeferrals || 0) + 1;
         clearTimeout(laneState.messageEnhancerQuietTimer);
         const wait = Math.max(40, enhancerQuietUntil - Date.now() + 20);
         laneState.messageEnhancerQuietTimer = window.setTimeout(() => {
           laneState.messageEnhancerQuietTimer = null;
+          if (!laneRouteActive()) return;
           DS.diagPerformance?.("reply-quiet-end", { reason: "timer", waitedMs: wait });
-          const resume = () => DS.scheduleMessageLane?.("post-native-render-quiet");
+          const resume = () => { if (laneRouteActive()) DS.scheduleMessageLane?.("post-native-render-quiet"); };
           if (typeof requestIdleCallback === "function") requestIdleCallback(resume, { timeout: 700 });
           else setTimeout(resume, 0);
         }, wait);
@@ -150,25 +170,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.state.messageLaneRoots = laneRoots;
       counters.messageLaneDirtyRoots = Number(counters.messageLaneDirtyRoots || 0) + laneRoots.length;
       counters.lastMessageLaneDirtyRoots = laneRoots.length;
+      if (!laneRoots.length) {
+        counters.messageLaneEmptyRuns = Number(counters.messageLaneEmptyRuns || 0) + 1;
+        // An already-drained continuation has no roots to decorate. Preserve
+        // ordinary mutation and explicit refresh passes (which can repair UI).
+        if (!laneBatch.remaining && DS.state.diagMessageLaneSource === "incremental-message-chunk") {
+          counters.messageLaneEmptyChunkSkips = Number(counters.messageLaneEmptyChunkSkips || 0) + 1;
+          return;
+        }
+      }
 
-      await runStep("performance mode", () => DS.applyPerformanceMode?.());
-      if (messageQuickActionsEnabled(settings) || DS.state.messageOptionsWasActive) await runStep("message options", () => DS.applyMessageOptions?.());
-      if (generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning")) await runStep("generation metadata", () => DS.applyGenerationMetadata?.());
-      if (settings.enableMessageBookmarks || DS.state.chatBookmarksWasActive) await runStep("chat bookmarks", () => DS.applyChatBookmarks?.());
-      if (settings.enableChatContinuationAssistant || DS.state.chatContinuationWasActive) await runStep("chat continuation", () => DS.applyChatContinuationAssistant?.());
-      if (settings.showChatSearch || DS.state.chatSearchWasActive) await runStep("chat search", () => DS.applyChatSearch?.());
-      if (DS.isRpFormatRepairEnabledForCurrentCharacter?.() || settings.enableRpFormatRepair || DS.state.rpFormatRepairWasActive) await runStep("RP format repair", () => DS.applyRpFormatRepair?.());
-      if (settings.styleAlternateDialogue || DS.state.alternateDialogueWasActive) await runStep("alternate dialogue", () => DS.applyAlternateDialogueStyling?.());
-      if (settings.enableChatBubbleCustomization || DS.state.chatBubbleCustomizationWasActive) await runStep("chat bubbles", () => DS.applyChatBubbleCustomization?.());
-      if (settings.enableStoryDayTracker || DS.state.storyDayTrackerWasActive) await runStep("story day tracker", () => DS.applyStoryDayTracker?.());
-      if (settings.enableRpStateTracker || DS.state.rpStateTrackerWasActive) await runStep("RP state tracker", () => DS.applyRpStateTracker?.());
-      if (settings.enableContextKeeper || DS.state.contextKeeperWasActive) await runStep("context keeper", () => DS.applyContextKeeper?.());
-      if (settings.enableChatNudges || DS.state.chatNudgesWasActive) await runStep("chat nudges", () => DS.applyChatNudges?.());
-      if (settings.enableSelectionRemember || DS.state.selectionRememberWasActive) await runStep("selection remember", () => DS.applySelectionRemember?.());
-      if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await runStep("chat text replacements", () => DS.applyChatTextReplacements?.());
-      if (settings.enableTranslation || DS.state.translationWasActive) await runStep("translation", () => DS.applyTranslationTools?.());
-      await runFeatureStep("auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
-      await runStep("auto images", () => DS.applyAutoImage?.());
+      await guardedStep(runStep, "performance mode", () => DS.applyPerformanceMode?.());
+      if (messageQuickActionsEnabled(settings) || DS.state.messageOptionsWasActive) await guardedStep(runStep, "message options", () => DS.applyMessageOptions?.());
+      if (generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning")) await guardedStep(runStep, "generation metadata", () => DS.applyGenerationMetadata?.());
+      if (settings.enableMessageBookmarks || DS.state.chatBookmarksWasActive) await guardedStep(runStep, "chat bookmarks", () => DS.applyChatBookmarks?.());
+      if (settings.enableChatContinuationAssistant || DS.state.chatContinuationWasActive) await guardedStep(runStep, "chat continuation", () => DS.applyChatContinuationAssistant?.());
+      if (settings.showChatSearch || DS.state.chatSearchWasActive) await guardedStep(runStep, "chat search", () => DS.applyChatSearch?.());
+      if (DS.isRpFormatRepairEnabledForCurrentCharacter?.() || settings.enableRpFormatRepair || DS.state.rpFormatRepairWasActive) await guardedStep(runStep, "RP format repair", () => DS.applyRpFormatRepair?.());
+      if (settings.styleAlternateDialogue || DS.state.alternateDialogueWasActive) await guardedStep(runStep, "alternate dialogue", () => DS.applyAlternateDialogueStyling?.());
+      if (settings.enableChatBubbleCustomization || DS.state.chatBubbleCustomizationWasActive) await guardedStep(runStep, "chat bubbles", () => DS.applyChatBubbleCustomization?.());
+      if (settings.enableStoryDayTracker || DS.state.storyDayTrackerWasActive) await guardedStep(runStep, "story day tracker", () => DS.applyStoryDayTracker?.());
+      if (settings.enableRpStateTracker || DS.state.rpStateTrackerWasActive) await guardedStep(runStep, "RP state tracker", () => DS.applyRpStateTracker?.());
+      if (settings.enableContextKeeper || DS.state.contextKeeperWasActive) await guardedStep(runStep, "context keeper", () => DS.applyContextKeeper?.());
+      if (settings.enableChatNudges || DS.state.chatNudgesWasActive) await guardedStep(runStep, "chat nudges", () => DS.applyChatNudges?.());
+      if (settings.enableSelectionRemember || DS.state.selectionRememberWasActive) await guardedStep(runStep, "selection remember", () => DS.applySelectionRemember?.());
+      if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await guardedStep(runStep, "chat text replacements", () => DS.applyChatTextReplacements?.());
+      if (settings.enableTranslation || DS.state.translationWasActive) await guardedStep(runStep, "translation", () => DS.applyTranslationTools?.());
+      await guardedStep(runFeatureStep, "auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
+      await guardedStep(runStep, "auto images", () => DS.applyAutoImage?.());
+      if (!laneRouteActive()) throw staleLane;
       DS.markMessageEnhancerVisited?.(laneRoots);
 
       const now = Date.now();
@@ -179,6 +209,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           clearTimeout(laneState.slowQuietTimer);
           laneState.slowQuietTimer = window.setTimeout(() => {
             laneState.slowQuietTimer = null;
+            if (!laneRouteActive()) return;
             if (Date.now() - Number(DS.state.lastChatMutationAt || 0) >= 850) {
               DS.state.lastMessageLaneSlowAt = Date.now();
               if (DS.state?.settings?.showQuickPanel || document.getElementById("ds-qol-panel")) {
@@ -199,16 +230,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
         }
       }
+    } catch (error) {
+      laneOutcome = error === staleLane ? "cancelled" : "failed";
+      if (error !== staleLane) throw error;
+      counters.messageLaneStaleRouteCancels = Number(counters.messageLaneStaleRouteCancels || 0) + 1;
     } finally {
       if (laneToken) DS.diagOperationEnd?.(laneToken, {
-        outcome: 'completed',
+        outcome: laneOutcome,
         counts: { scanned: laneDirtyStart, changed: Math.max(0, Number(counters.messageLaneChunkedRoots || 0) - laneProcessedStart) },
         meta: { phase: 'incremental-message-enhancement',
           wallMs: laneStartedAt ? Math.round((performance.now() - laneStartedAt) * 10) / 10 : 0 }
       });
       DS.diagScheduler?.("finished", { lane: "message", source: String(DS.state?.diagMessageLaneSource || ""), durationMs: laneStartedAt ? Math.round((performance.now() - laneStartedAt) * 10) / 10 : 0 });
       DS.state.messageLaneRoots = null;
-      DS.state.lastMessageLaneFinishedAt = Date.now();
+      if (laneRouteActive()) DS.state.lastMessageLaneFinishedAt = Date.now();
       DS.state.diagMessageLaneOperationId = "";
       laneState.messageLaneRunning = false;
       if (laneState.messageLanePending) {
@@ -259,6 +294,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       delay = Math.max(delay, Math.max(900, Number(DS.state.userTypingUntil || 0) - Date.now() + 160));
       counters.typingDeferrals = Number(counters.typingDeferrals || 0) + 1;
     }
+    scheduledLaneRoute = routeIdentity();
     laneState.messageLaneDueAt = Date.now() + delay;
     DS.state.diagMessageLaneScheduledAt = Date.now();
     DS.state.diagMessageLaneSource = String(source || "message-mutation").slice(0, 120);
@@ -278,6 +314,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           return;
         }
         laneState.messageLaneDueAt = 0;
+        if (scheduledLaneRoute !== routeIdentity() || DS.isQolPausedForTab?.()) return;
         runChatMessageLane();
       }, wait);
     };

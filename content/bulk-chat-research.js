@@ -320,6 +320,86 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (wallMs >= 500) phaseAttribution(method === 'get' ? 'checkpointRead' : 'checkpointWrite', wallMs);
     }
   }
+  // Legacy index migration: one read-only transaction per small slice, with
+  // only compact summaries escaping the transaction. Never preload all chats.
+  async function readVerifiedIndexSlice(entries) {
+    const start=performance.now();
+    const db=await openDb();
+    try {
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('conversations','readonly');
+        const store=tx.objectStore('conversations'), rows=[];
+        let index=0, failure;
+        tx.oncomplete=()=>resolve(rows);
+        tx.onerror=()=>reject(failure||tx.error||Error('Index migration read failed'));
+        tx.onabort=()=>reject(failure||tx.error||Error('Index migration interrupted'));
+        const next=()=>{
+          try {
+            ensureNotCancelled();
+            if(index>=entries.length)return;
+            const entry=entries[index++];
+            const request=store.get(entry.conversationId);
+            request.onsuccess=()=>{
+              try {
+                rows.push([entry.conversationId,verifiedIndexRow(request.result)||{botId:entry.botId,backup:'pending'}]);
+                next();
+              } catch(error){failure=error;try{tx.abort();}catch{reject(error);}}
+            };
+          } catch(error){failure=error;try{tx.abort();}catch{reject(error);}}
+        };
+        next();
+      });
+    } finally {
+      if(db!==exportDb)db.close();
+      const wallMs=performance.now()-start;
+      addPhase('checkpointRead',wallMs);
+      if(wallMs>=500)phaseAttribution('checkpointRead',wallMs);
+    }
+  }
+  // Commit only after the corresponding ZIP part has been independently
+  // verified. Each small slice is atomic; no verified summary is published
+  // to the compact index until its transaction has committed.
+  async function commitVerifiedCheckpointSlice(entries, filename) {
+    const start=performance.now(), db=await openDb();
+    try {
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('conversations','readwrite');
+        const store=tx.objectStore('conversations'), summaries=[];
+        let i=0,failure;
+        const fail=error=>{failure=error;try{tx.abort();}catch{reject(error);}};
+        tx.oncomplete=()=>resolve(summaries);
+        tx.onerror=()=>reject(failure||tx.error||Error('Verified checkpoint commit failed'));
+        tx.onabort=()=>reject(failure||tx.error||Error('Verified checkpoint commit aborted'));
+        const next=()=>{
+          if(i>=entries.length)return;
+          const {id,row}=entries[i++];
+          try {
+            const request=store.get(id);
+            request.onsuccess=()=>{
+              try {
+                const old=request.result;
+                if(!old||!row){next();return;}
+                const verified={...old,
+                  history:old.history && row.historyComplete ? {...old.history,
+                    lastVerifiedMessageId:String(old.history.messages?.at(-1)?.id||''),lastVerifiedAt:Date.now()} : old.history,
+                  state:row.memoryStatus==='unavailable'||row.memoryStatus==='not-checked'||!row.historyComplete||!row.memoryComplete?'verified-incomplete':'verified',lastVerifiedPart:filename};
+                const summary=verifiedIndexRow(verified);
+                const fullAudit=['initial-full','full-reconcile-audit','full-reconcile-missing-anchor'].includes(verified.history?.sync?.mode);
+                const put=store.put(verified);
+                put.onsuccess=()=>{if(summary)summaries.push({id,summary,fullAudit});next();};
+              } catch(error){fail(error);}
+            };
+          } catch(error){fail(error);}
+        };
+        next();
+      });
+    } finally {
+      if(db!==exportDb)db.close();
+      const wallMs=performance.now()-start;
+      addPhase('checkpointWrite',wallMs);
+      if(wallMs>=500)phaseAttribution('checkpointWrite',wallMs);
+    }
+  }
   async function clearResearchCheckpoints() {
     // Only this research pilot's own IndexedDB records are cleared.
     // Existing downloaded ZIP files and all other QoL data are untouched.
@@ -630,24 +710,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!record || record.version!==1 || !record.rows || typeof record.rows!=='object') {
       record={conversationId:EXPORT_INDEX_KEY,version:1,rows:{},auditCursor:0};
     }
-    let migrated=0,missing=0;
-    for (let i=0;i<catalog.length;i++) {
+    let migrated=0,missing=0,dirty=0;
+    const pending=catalog.filter(entry=>!Object.hasOwn(record.rows,entry.conversationId));
+    for(let i=0;i<pending.length;i+=8){
       ensureNotCancelled();
-      const entry=catalog[i];
-      if (Object.hasOwn(record.rows,entry.conversationId)) continue;
-      const old=await withStore('get',entry.conversationId);
-      // Record unavailable/unfinished checkpoints as pending; they must not
-      // disappear from future work queues, even after a failed export.
-      record.rows[entry.conversationId]=verifiedIndexRow(old) || {botId:entry.botId,backup:'pending'};
-      migrated++;
-      if (record.rows[entry.conversationId].backup==='pending') missing++;
-      if (i%50===0) {
-        update(`Preparing incremental export index: ${i+1}/${catalog.length} saved conversations checked`);
-        await sleep(0);
+      const rows=await readVerifiedIndexSlice(pending.slice(i,i+8));
+      for(const [id,row] of rows){
+        record.rows[id]=row;
+        migrated++;dirty++;
+        if(row.backup==='pending')missing++;
       }
-      if (migrated%250===0) await withStore('put',record);
+      if(dirty>=250){await withStore('put',record);dirty=0;}
+      if(i%48===0)update(`Preparing incremental export index: ${migrated}/${pending.length} legacy conversations checked`);
+      await sleep(0);
     }
-    if (migrated) await withStore('put',record);
+    if(dirty)await withStore('put',record);
     update(`Incremental catalog ready: ${catalog.length} conversations retained · ${migrated} legacy records indexed · ${missing} need backup or repair`);
     return record;
   }
@@ -1336,6 +1413,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       return cached.record;
     if (valid && (mode==='retry-failed' || staleIncomplete) && cached.record.fetchStatus==='present' && !cached.record.lastRefreshError) {
       // A Lorebook-only retry should NOT refetch the character profile.
+      if(lorebookReadCircuit)return cached.record;
       const changed=safeRaw(cached.record);
       for (let i=0;i<changed.linkedLorebooks.length;i++) {
         const old=changed.linkedLorebooks[i];
@@ -1378,6 +1456,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const old = cached?.record?.linkedLorebooks?.find(b=>b.id===id);
       const useOld = old && mode!=='refresh' && old.paginationComplete &&
         !['restricted','fetch_failed'].includes(old.status) && age < CHARACTER_CACHE_MS;
+      const willRead=!useOld && !lorebookReadCircuit;
       const book = useOld ? old : lorebookReadCircuit
         ? {id,status:'fetch_failed',source:'lorebook-api',fetchedAt:new Date().toISOString(),
           entries:[],paginationComplete:false,error:`Skipped after ${lorebookReadCircuit.reason}`}
@@ -1385,7 +1464,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       record.linkedLorebooks.push(book);
       if (!useOld && (book.httpStatus===429 || book.httpStatus===401 || /auth unavailable|rate.limit/i.test(String(book.error||''))))
         lorebookReadCircuit={reason:String(book.error||'auth/rate limited').slice(0,120)};
-      await sleep(350);
+      if(willRead)await sleep(350);
     }
     finishCharacterCompleteness(record);
     await withStore('put',{conversationId:key,record,at:Date.now(),state:'complete'});
@@ -1874,8 +1953,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const fullAuditIds=workplan.auditIds;
       const entryById=new Map(selected.map(entry=>[entry.conversationId,entry]));
       const saveIndex=()=>withStore('put',exportIndex);
-      const markVerified=(entry,checkpoint,{fullAudit=false}={})=>{
-        const next=verifiedIndexRow(checkpoint);
+      const markVerified=(entry,checkpoint,options)=>markVerifiedRow(entry,verifiedIndexRow(checkpoint),options);
+      const markVerifiedRow=(entry,next,{fullAudit=false}={})=>{
         if (!next) return;
         const old=exportIndex.rows[entry.conversationId];
         // Reuse the authoritative fresh list metadata even when unchanged
@@ -1955,23 +2034,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         update(`Saving and verifying archive part ${partNumber}...`);
         const info=await measure('zipBuildAndDownloadTotal',()=>downloadPart(staged.map(x=>x.entry),partNumber,report));
         renderPhaseTimings();
-        for (const [id,count] of stagedConversationCounts) {
-          const remaining = (remainingFiles.get(id) || 0) - count;
-          remainingFiles.set(id, remaining);
-          if (remaining > 0) continue; // No chat is complete until every part is verified.
+        const ready=[];
+        for(const [id,count] of stagedConversationCounts){
+          const remaining=(remainingFiles.get(id)||0)-count;
+          remainingFiles.set(id,remaining);
+          if(remaining>0)continue;
           const row=completed.get(id);
-          const old=await withStore('get',id);
-          if (old && row) {
-            const verified={...old,
-              history:old.history && row.historyComplete ? {...old.history,
-                lastVerifiedMessageId:String(old.history.messages?.at(-1)?.id||''),
-                lastVerifiedAt:Date.now()} : old.history,
-              state:row.memoryStatus==='unavailable'||row.memoryStatus==='not-checked'||!row.historyComplete||!row.memoryComplete?'verified-incomplete':'verified',lastVerifiedPart:info.filename};
-            await withStore('put',verified);
+          if(row)ready.push({id,row});
+        }
+        // Finish verification bookkeeping even if cancellation arrived after
+        // the file was saved; an interrupted transaction remains resumable.
+        for(let i=0;i<ready.length;i+=4){
+          const committed=await commitVerifiedCheckpointSlice(ready.slice(i,i+4),info.filename);
+          for(const {id,summary,fullAudit} of committed){
             const source=entryById.get(id);
-            if(source)markVerified(source,verified,{fullAudit:fullAuditIds.has(id)||
-              ['initial-full','full-reconcile-audit','full-reconcile-missing-anchor'].includes(verified.history?.sync?.mode)});
+            if(source)markVerifiedRow(source,summary,{fullAudit:fullAuditIds.has(id)||fullAudit});
           }
+          await sleep(0);
         }
         await saveIndex();
         saved++;staged.length=0;partNumber++;

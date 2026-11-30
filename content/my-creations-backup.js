@@ -208,13 +208,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  async function fetchAllOwnedChatbots() {
+  async function fetchAllOwnedChatbots(job = activeJob) {
     const map = new Map();
     const visited = new Set();
     const limit = 50;
     let lastKey = "";
     for (let page = 0; page < 60; page += 1) {
+      if(job?.cancelled)throw Error("Backup cancelled.");
       const payload = await requestOwnedListPage(lastKey, limit);
+      if(job?.cancelled)throw Error("Backup cancelled.");
       const rows = extractOwnedRows(payload);
       if (!Array.isArray(rows)) throw new Error("Owned chatbot API changed its list format; no incomplete all-bot backup was downloaded.");
       let newRows = 0;
@@ -445,8 +447,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return reasons;
   }
 
-  async function verifyBotViaRenderedEditor(snapshot, item) {
-    const response = await runtimeMessage({ type: "DS_BOT_EXPORT_HELPER", id: item.id });
+  function cancelBackupJob(job,keepPartial=false){
+    if(!job)return;
+    job.keepPartial=keepPartial;
+    if(job.cancelled)return;
+    job.cancelled=true;
+    if(job.kind==="chatbots")void runtimeMessage({type:"DS_BOT_EXPORT_HELPER",action:"cancel",runId:job.runId});
+  }
+  async function verifyBotViaRenderedEditor(snapshot, item, job) {
+    if(job.cancelled || pageKind()!==job.kind)throw new Error("Backup cancelled.");
+    const response = await runtimeMessage({ type: "DS_BOT_EXPORT_HELPER", id: item.id, runId:job.runId });
     if (!response?.ok || response.id !== item.id || !response.fields || !response.present) {
       throw new Error(`Fresh owner editor verification failed: ${clean(response?.error || "unavailable", 300)}`);
     }
@@ -890,6 +900,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const index = next++;
         if (index >= items.length) return;
         await worker(items[index], index);
+        if(!job.cancelled)await sleep(0);
       }
     });
     await Promise.all(runners);
@@ -905,9 +916,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const sctOption = document.querySelector(`#${BAR_ID} [data-role='sct-index']`);
     const sct = forceSct || sctOption?.checked === true;
     if (sct && !globalThis.crypto?.subtle) { setStatus("SCT index requires secure browser hashing. Turn off the option for a normal backup."); return; }
-    const job = { kind, scope, cancelled: false, completed: 0, failures: [], success: [], sct };
+    const job = { kind, scope, runId:crypto.randomUUID(), cancelled: false, completed: 0, failures: [], success: [], sct };
     if (sctOption) sctOption.disabled = true;
     activeJob = job;
+    const leave=()=>cancelBackupJob(job);
+    window.addEventListener("pagehide",leave,{once:true});
     DS.state.myCreationsBulkBackupRunning = true;
     if (button) button.disabled = true;
     if (select) select.disabled = true;
@@ -931,6 +944,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let indexedBotMetadata = new Map();
       if (kind === "chatbots") {
         setStatus(`Reading chatbot dates from SpicyChat's index…`);
+        if(job.cancelled)return;
         indexedBotMetadata = await fetchIndexedBotMetadata(items, job);
       }
       setStatus(`Fetching current owner ${kind === "chatbots" ? "chatbots" : "Lorebooks"}… 0 / ${items.length}`);
@@ -1000,7 +1014,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
           if (kind === "chatbots") {
             setStatus(`Verifying current owner editor: ${job.completed + 1} / ${items.length}`);
-            snapshot = await verifyBotViaRenderedEditor(snapshot, item);
+            snapshot = await verifyBotViaRenderedEditor(snapshot, item, job);
+            if(job.cancelled)return;
             const indexed = indexedBotMetadata.get(String(item.id || "").toLowerCase()) || null;
             snapshot.ownedVisibility = item.visibility || "";
             snapshot.ownedListingChecked = true;
@@ -1118,8 +1133,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (liveBar?.dataset.kind === kind) renderBackupFailures(liveBar, kind);
       DS.diagUserAction?.("my-creations-backup", "download", { kind, succeeded: job.success.length, failed: job.failures.length });
     } catch (error) {
-      setStatus(`Backup failed: ${error?.message || String(error)}`);
+      setStatus(job.cancelled ? "Bulk backup cancelled." : `Backup failed: ${error?.message || String(error)}`);
     } finally {
+      window.removeEventListener("pagehide",leave);
       activeJob = null;
       DS.state.myCreationsBulkBackupRunning = false;
       updateSelectionCounts();
@@ -1521,8 +1537,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     cancel.hidden = true;
     cancel.addEventListener("click", () => {
       if (!activeJob) return;
-      activeJob.keepPartial = activeJob.sct === true;
-      activeJob.cancelled = true;
+      cancelBackupJob(activeJob,activeJob.sct===true);
       cancel.disabled = true;
       setStatus(activeJob.sct ? "Stopping capture; preparing completed items for local SCT export…" : "Cancelling after the current requests finish…");
       setTimeout(() => { cancel.disabled = false; }, 1000);
@@ -1644,6 +1659,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const enabled = cfg.enabled !== false;
     const bulkEnabled = cfg.enableMyCreationsBulkBackup === true;
     const editEnabled = kind === "lorebooks" && cfg.showMyLorebookEditButtons === true;
+    if(activeJob && (!bulkEnabled || !enabled || activeJob.kind!==kind))cancelBackupJob(activeJob);
     if (!kind || !enabled || (!bulkEnabled && !editEnabled)) {
       DS.removeMyCreationsBackupTools?.();
       return;
@@ -1686,7 +1702,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.removeMyCreationsBackupTools = function removeMyCreationsBackupTools() {
     document.getElementById("ds-account-migration-modal")?.remove();
     closeSelection();
-    if (activeJob) { activeJob.keepPartial = false; activeJob.cancelled = true; }
+    if (activeJob) cancelBackupJob(activeJob);
     document.getElementById(BAR_ID)?.remove();
     document.querySelectorAll(".ds-my-lorebook-edit-button").forEach(node => node.remove());
     document.getElementById(STYLE_ID)?.remove();

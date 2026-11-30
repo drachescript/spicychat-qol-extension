@@ -219,7 +219,29 @@ function localStorageKeysForRequest(keys) {
   return keys;
 }
 
+let androidLocalReadBatch = null;
 function chromeLocalGet(keys) {
+  if (!nativeAndroidOptionsStorage() || !Array.isArray(keys) || !keys.length || keys.some(key => typeof key !== "string")) return chromeLocalGetDirect(keys);
+  return new Promise((resolve, reject) => {
+    if (!androidLocalReadBatch) {
+      const batch = androidLocalReadBatch = [];
+      queueMicrotask(async () => {
+        androidLocalReadBatch = null;
+        try {
+          const union = [...new Set(batch.flatMap(row => row.keys))];
+          const data = await chromeLocalGetDirect(union);
+          for (const row of batch) {
+            const selected = Object.fromEntries(row.keys.filter(key => Object.prototype.hasOwnProperty.call(data, key)).map(key => [key, data[key]]));
+            row.resolve(batch.length === 1 ? selected : structuredClone(selected));
+          }
+          if (batch.length > 1) optionsPhaseSample("storage:android-coalesced-read", 0);
+        } catch (error) { for (const row of batch) row.reject(error); }
+      });
+    }
+    androidLocalReadBatch.push({ keys: [...keys], resolve, reject });
+  });
+}
+function chromeLocalGetDirect(keys) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (data, error) => {
@@ -411,7 +433,8 @@ async function storageGetChecked(keys) {
       granularSettingsIndexCache = new Set(index);
       granularSettingsMigrationSeen = data[GRANULAR_SETTINGS_MIGRATION_KEY] === true;
       const granularKeys = index.map(granularSettingStorageKey);
-      const missingGranularKeys = requested === null ? [] : granularKeys.filter(key => !firstKeys.includes(key));
+      const prefetched = requested === null ? null : new Set(firstKeys);
+      const missingGranularKeys = prefetched === null ? [] : granularKeys.filter(key => !prefetched.has(key));
       let granular = data;
       if (missingGranularKeys.length) {
         const missingStarted = clock();
@@ -2293,7 +2316,7 @@ function setActiveTab(tabName) {
   } else {
     window.dsqHydrateFeaturePanelsForTab?.(tabName).catch(error => console.warn("[QoL Settings] Feature panel unavailable:", error));
   }
-  if (tabName === "bot-tools") loadCreatorBackupManager().catch(() => {});
+  if (tabName === "bot-tools" && optionsDataLoaded) loadCreatorBackupManager().catch(() => {});
   if (tabName === "control" && optionsDataLoaded) setupControlCenterView().catch(() => {});
   if (tabName === "account" && optionsDataLoaded) refreshAccountSyncUi().catch(() => {});
   if (tabName === "data" && optionsDataLoaded) {

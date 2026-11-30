@@ -49,7 +49,7 @@ if (!(() => { try {
   // Only sanitized local operation labels and a request-derived hashed scope.
   window.addEventListener('ds-qol-stats-action-v1',event=>{
     if(!quotaEnabled||window.__DSQ_TAB_GATE__?.paused)return;
-    try{const row=JSON.parse(event.detail);if(!/^[a-f0-9]{64}$/.test(row.key)||!['conversation-clear','conversation-update','lorebook-entry-create','lorebook-entry-delete','character-update','rulebook-create'].includes(row.kind))return;
+    try{const row=JSON.parse(event.detail);if(!/^[a-f0-9]{64}$/.test(row.key)||!['conversation-clear','conversation-update','lorebook-entry-create','lorebook-entry-delete','character-update','rulebook-create','rulebook-attach'].includes(row.kind))return;
       chrome.runtime.sendMessage({type:'DSQ_STATS_ACTION',action:'record',row},()=>{void chrome.runtime.lastError;});}catch{}
   });
   let injected = false;

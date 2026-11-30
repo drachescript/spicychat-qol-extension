@@ -265,12 +265,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "DS_BOT_EXPORT_HELPER") {
+    const sourceTabId=sender.tab?.id;
+    const runId=String(message?.runId||"");
+    if(!Number.isInteger(sourceTabId)||!BOT_EXPORT_ID_RE.test(runId)){
+      sendResponse({ok:false,error:"Invalid backup run."});return false;
+    }
+    if(message.action==="cancel"){
+      sendResponse(cancelFreshBotEditor(sourceTabId,runId));return false;
+    }
+    if(!botExportSourcePath(sender.url||sender.tab?.url)){
+      sendResponse({ok:false,error:"Open My Creations to back up owned bots."});return false;
+    }
     const id = String(message?.id || "").trim().toLowerCase();
     if (!/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)) {
       sendResponse({ ok: false, error: "Invalid chatbot ID." });
       return false;
     }
-    queueFreshBotEditor({ id }).then(sendResponse).catch(error => {
+    queueFreshBotEditor({ id, runId },sourceTabId).then(sendResponse).catch(error => {
       sendResponse({ ok: false, error: error?.message || String(error) });
     });
     return true;

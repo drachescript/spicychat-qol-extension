@@ -1,3 +1,20 @@
+## 0.3.8
+- Expanded retained-history character diversity and conversation-depth statistics; added observed Rulebook attachment operations without inferring activation or item counts.
+- Clarified Token Optimizer native versus estimated counts, title exclusion and model-dependent context; strengthened protected-text review and removed an unverified shared Lorebook budget assertion.
+- Aligned Context Keeper automatic capture defaults to off for unset preferences; preserved explicitly saved choices.
+- Scoped custom chat text sizing and line spacing to message content to avoid scaling bubble layout wrappers and nested text containers multiple times.
+- Fixed creator moderation warnings overlapping native editor text by placing them outside constrained field wrappers and preserving per-field ownership.
+- Reused reconciled listing collections within the same DOM revision, repaired native card visibility-class changes through existing safety checks, and coalesced message-lane continuations with navigation guards.
+- Reduced redundant Settings initialization work and granular-storage key lookup overhead.
+- Reduced legacy Research Export index migration transaction overhead with bounded compact-summary slices and small atomic verified-part checkpoint commits; preserved resumable checkpoints.
+- Cancelled queued owner-editor backup captures when the source run stops or leaves My Creations; retained read-only verification and helper ownership safeguards.
+- Added native rating readback to manual rating shortcuts and clearer missing-control evidence without assuming unavailable bots.
+- Reduced listing filtering contention with coalesced passes and smaller work slices, including display normalization.
+- Reduced repeated card-button and premium-selector lookup work.
+- Coalesced simultaneous Android Settings storage reads without retaining stale snapshots.
+- Added sustained and cumulative browser long-task warnings with clearer wall-time labels and empty message-lane counters.
+- Preserved Android support history after verified report downloads for regression comparisons.
+
 ## 0.3.7
 - Expanded Your Stats with historical writing and session metrics, conversation depth, personal records, date ranges, testing-bot exclusions, screenshot privacy, local model comparisons and observed native action evidence.
 - Enriched existing history snapshots without duplicating records; clearly separated retained history from locally observed actions and generation quota.

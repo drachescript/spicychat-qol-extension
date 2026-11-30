@@ -92,7 +92,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   function formatType(text) { return plistLike(text) ? "PList" : /^\s*\{[\s\S]*\}\s*$/.test(text) ? "Structured / JSON-like" : /<START>|\{\{(?:user|char)\}\}\s*:/i.test(text) ? "Dialogue" : "Prose / mixed"; }
   function suggestion(field, title, detail, after, kind) {
-    if (after === field.value || !protectedEqual(field.value, after)) return null;
+    if (after === field.value || reviewSignature(field.value) !== reviewSignature(after)) return null;
     return {
       field, title, detail, kind,
       before: field.value, after,
@@ -125,11 +125,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const lines = field.value.split(/\r?\n/);
       if (lines.length > 3500) continue;
       if (/```|~~~/.test(field.value)) continue;
-      const seen = new Set();
+      const seen = new Set(), isPList = plistLike(field.value);
       let removed = 0;
       const cleaned = lines.filter(line => {
         const normalized = line.trim();
-        if (normalized.length < 44 || /[{}]|\d|\b(?:not|never|no|without|cannot)\b/i.test(normalized) || /^```/.test(normalized) || plistLike(field.value)) return true;
+        if (normalized.length < 44 || /[{}]|\d|\b(?:not|never|no|without|cannot)\b/i.test(normalized) || /^```/.test(normalized) || isPList) return true;
         if (seen.has(normalized)) { removed++; return false; }
         seen.add(normalized); return true;
       }).join(field.value.includes("\r\n") ? "\r\n" : "\n");
@@ -154,7 +154,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const overlap = [...sets[i]].filter(s=>sets[j].has(s));
       if(overlap.length) warnings.push(`${factual[i].label} and ${factual[j].label}: ${overlap.length} repeated sentence/line(s); compare both before moving or deleting anything.`);
     }
-    if (isPersonaEditor() && document.querySelector('[data-testid="PersonaForm-LorebookSection-BudgetCaption"]')) warnings.push("Persona and Chatbot Lorebooks share a context budget. Later entries can be skipped when both are full.");
+    if (isPersonaEditor() && document.querySelector('[data-testid="PersonaForm-LorebookSection-BudgetCaption"]')) warnings.push("The native Persona Lorebook budget caption is present. Lorebook entries may be selected dynamically; a shared versus separate budget is not confirmed.");
     if (fields.some(f => f.key === "personality" && (f.nativeTokens ?? estimate(f.value)) > 2000))
       warnings.push("The Personality / definition is long. Consider shortening repeated instructions manually, but preserve character facts and relationships.");
     return { suggestions: suggestions.slice(0, 50), warnings: warnings.slice(0, 15) };
@@ -163,7 +163,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const target = s?.field?.control;
     if (!target?.isConnected || !isEditable(target)) return "The original editor field is no longer available. Refresh the analysis.";
     if (target.value !== s.before) return "This field has changed since analysis. Refresh before applying anything.";
-    if (!protectedEqual(s.before, s.after) || (s.kind === "manual" && reviewSignature(s.before) !== reviewSignature(s.after))) return "Protected placeholders, numbers or negations changed. The edit was refused.";
+    if (reviewSignature(s.before) !== reviewSignature(s.after)) return "Protected placeholders, numbers or negations changed. The edit was refused.";
     if (target.maxLength > 0 && s.after.length > target.maxLength) return "The edited text exceeds the native character limit.";
     if (!isEditor()) return "The editor route changed. No edit applied.";
     const descriptor = Object.getOwnPropertyDescriptor(target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value");
@@ -282,7 +282,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const overlay = el("div"); overlay.id = MODAL_ID;
     const dialog = el("div", null, "ds-cto-box"); dialog.setAttribute("role", "dialog"); dialog.setAttribute("aria-modal", "true"); dialog.setAttribute("aria-label", "Character Token Optimizer");
     const heading = el("div", null, "ds-cto-row"); heading.append(el("h2", "Character Token Optimizer"), btn("Close", () => close()));
-    const note = el("p", "Native field counters are shown when available; changes use local estimates. Nothing is edited until you apply a reviewed suggestion. Native Save is still required.", "ds-cto-muted");
+    const note = el("p", "Native field counters are shown when available. SpicyChat support reports model-dependent tokenizers, title excluded from creation token counting, and placeholders counted before substitution in the editor but after substitution in chat. Runtime Persona, Lorebook and Rulebook context can differ. Local estimates are not exact native or model counts. Nothing is edited until you apply a reviewed suggestion; native Save is still required.", "ds-cto-muted");
     const breakdown = el("div"); const list = el("div", null, "ds-cto-choice"); const warning = el("div", null, "ds-cto-muted");
     const description = el("p", "", "ds-cto-muted"); const grid = el("div", null, "ds-cto-grid");
     const left = el("label", "Original"); const right = el("label", "Suggested");
@@ -374,13 +374,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const current = collectFields();
       const result = findSuggestions(current);
       suggestions = [...result.suggestions];
-      const nativeFields = current.filter(f=>f.nativeTokens!==null), sum = nativeFields.reduce((n,f)=>n+f.nativeTokens,0), estimated = current.filter(f=>f.nativeTokens===null && f.key!=="description").reduce((n,f)=>n+estimate(f.value),0);
+      const included = current.filter(f=>f.key!=="description"), nativeFields = included.filter(f=>f.nativeTokens!==null), sum = nativeFields.reduce((n,f)=>n+f.nativeTokens,0), estimated = included.filter(f=>f.nativeTokens===null).reduce((n,f)=>n+estimate(f.value),0);
       const byField = new Map();
-      for (const suggestion of suggestions) byField.set(suggestion.field.control, Math.max(byField.get(suggestion.field.control) || 0, suggestion.saving));
+      for (const suggestion of suggestions.filter(s=>s.field.key!=="description")) byField.set(suggestion.field.control, Math.max(byField.get(suggestion.field.control) || 0, suggestion.saving));
       const savings = [...byField.values()].reduce((n, saving) => n + saving, 0);
-      breakdown.replaceChildren(el("div", `Native counters: ${sum.toLocaleString()} tokens (${nativeFields.length} fields) · other text estimate: ~${estimated} tokens · ${suggestions.length} cleanup suggestions · estimated potential savings up to ~${savings} tokens`));
+      breakdown.replaceChildren(el("div", `Observed native counters (title excluded): ${sum.toLocaleString()} tokens (${nativeFields.length} recognized fields) · other recognized field estimate: ~${estimated} tokens · ${suggestions.length} cleanup suggestions · estimated potential savings up to ~${savings} tokens`));
       const table = el("div", null, "ds-cto-muted");
-      table.textContent = current.map(f => `${f.label}: ${f.nativeTokens!==null ? f.nativeTokens+" native tokens" : "~"+estimate(f.value)+" estimated tokens"} · ${f.value.length}${f.control.maxLength>0?"/"+f.control.maxLength:""} chars · ${formatType(f.value)}`).join("  ·  "); breakdown.append(table);
+      table.textContent = current.map(f => `${f.label}: ${f.key==="description"?"public title / description, excluded from subtotal":f.nativeTokens!==null ? f.nativeTokens+" native tokens" : "~"+estimate(f.value)+" estimated tokens"} · ${f.value.length}${f.control.maxLength>0?"/"+f.control.maxLength:""} chars · ${formatType(f.value)}`).join("  ·  "); breakdown.append(table);
       list.replaceChildren();
       for(const field of current.filter(f=>f.value.length<=MAX_CHARS)) suggestions.push({field,title:"Review/edit field",detail:"Manual edit; verify meaning, relationships, rules and placeholders",kind:"manual",before:field.value,after:field.value,beforeTokens:estimate(field.value),afterTokens:estimate(field.value),saving:0});
       suggestions.forEach((s, i) => list.append(btn(`${s.title} · ${s.field.label} (${s.saving ? `~${s.saving} tokens` : "formatting"})`, () => select(i))));

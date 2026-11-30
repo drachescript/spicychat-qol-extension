@@ -8,6 +8,27 @@ const BOT_EXPORT_PARAM = "dsQolBotBackupWorker";
 const BOT_EXPORT_TAB_IDLE_MS = 30000;
 const BOT_EXPORT_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let botExportCloseGeneration = 0;
+const botExportPending = new Set();
+function botExportSourcePath(url) {
+  try {
+    const u=new URL(String(url||""));
+    return u.protocol==="https:" && /^(?:www\.)?spicychat\.ai$/i.test(u.hostname) &&
+      /^\/(?:[a-z]{2}\/)?my-creations\/chatbots\/?$/i.test(u.pathname);
+  } catch {return false;}
+}
+function cancelFreshBotEditor(tabId,runId) {
+  let count=0;
+  for(const job of botExportPending){
+    if(job.sourceTabId===tabId && job.runId===runId){job.cancel();count++;}
+  }
+  return {ok:true,cancelled:count};
+}
+async function botExportSourceValid(job) {
+  if(job.cancelled)return false;
+  const tab=await tabsGet(job.sourceTabId);
+  return !job.cancelled && botExportSourcePath(tab?.url) && (!tab?.pendingUrl || botExportSourcePath(tab.pendingUrl));
+}
+function botExportCancelledResult(){return {ok:false,cancelled:true,error:"Owner editor backup cancelled or source page left."};}
 
 function botExportUrl(id) {
   return `https://spicychat.ai/chatbot/edit/${encodeURIComponent(id)}?${BOT_EXPORT_PARAM}=1`;
@@ -50,9 +71,11 @@ function scheduleBotExportClose() {
   const generation = ++botExportCloseGeneration;
   botExportHelperIdleTimer = setTimeout(() => { closeBotExportTab(generation).catch(() => {}); }, BOT_EXPORT_TAB_IDLE_MS);
 }
-async function requestFreshBotEditor(message) {
+async function requestFreshBotEditor(message, job) {
+  if(!await botExportSourceValid(job))return botExportCancelledResult();
   const id = String(message?.id || "").trim().toLowerCase();
   if (!BOT_EXPORT_ID_RE.test(id)) return { ok: false, error: "Invalid owned chatbot ID." };
+  job.started=true;
   if (botExportHelperIdleTimer) clearTimeout(botExportHelperIdleTimer);
   botExportHelperIdleTimer = null;
   ++botExportCloseGeneration;
@@ -64,6 +87,7 @@ async function requestFreshBotEditor(message) {
     tab = existing || null;
     botExportHelperTabId = tab?.id || 0;
   }
+  if(!await botExportSourceValid(job))return botExportCancelledResult();
   if (!tab) {
     qolBackgroundTrace?.("worker", "bot-backup", { action: "helper-created", source: "editor", routeType: "bot-editor" });
     const created = await tabsCreate({ url, active: false });
@@ -80,6 +104,7 @@ async function requestFreshBotEditor(message) {
   const deadline = Date.now() + 75000;
   let readyAt = 0;
   while (Date.now() < deadline) {
+    if(!await botExportSourceValid(job))return botExportCancelledResult();
     tab = await tabsGet(tabId);
     if (!tab) throw new Error("Owner editor helper tab closed before verification.");
     if (tab.active || tab.pinned || (tab.pendingUrl && !isBotExportWorkerUrl(tab.pendingUrl)) ||
@@ -97,9 +122,26 @@ async function requestFreshBotEditor(message) {
       await new Promise(resolve => setTimeout(resolve, 150));
       continue;
     }
-    const response = await tabsSendMessageWithTimeout(tabId, { type: "DS_BOT_EXPORT_RUN", id }, 33000);
+    // Explicit cancel wakes this wait immediately. A disappearing source page
+    // is checked while the native editor responds; no new capture is issued.
+    let sourceWatch;
+    const leftSource=new Promise(resolve=>{
+      const check=async()=>{
+        const valid=await botExportSourceValid(job).catch(()=>false);
+        if(sourceWatch===null)return;
+        if(!valid){job.cancel();resolve(null);return;}
+        sourceWatch=setTimeout(check,500);
+      };
+      sourceWatch=setTimeout(check,500);
+    });
+    let response;
+    try {response=await Promise.race([tabsSendMessageWithTimeout(tabId,{type:"DS_BOT_EXPORT_RUN",id},33000),job.stop,leftSource]);}
+    finally{clearTimeout(sourceWatch);sourceWatch=null;}
+    if(!await botExportSourceValid(job) || response===null && job.cancelled)return botExportCancelledResult();
     if (response?.ok && response.id === id && response.fields) {
+      if(!await botExportSourceValid(job))return botExportCancelledResult();
       const confirmed = await tabsGet(tabId);
+      if(job.cancelled)return botExportCancelledResult();
       if (!reusableBotExportTab(confirmed) || !validBotExportTab(confirmed, id)) {
         botExportHelperTabId = 0;
         return { ok: false, error: "Owner editor helper changed during verification; retry the backup." };
@@ -115,13 +157,25 @@ async function requestFreshBotEditor(message) {
   qolBackgroundTrace?.("worker", "bot-backup", { action: "editor-verification-timeout", durationMs: Date.now() - jobStartedAt, status: "timeout" });
   return { ok: false, error: "Owner editor helper could not verify current fields before timeout." };
 }
-function queueFreshBotEditor(message) {
+function queueFreshBotEditor(message, sourceTabId) {
+  const runId=String(message?.runId||"");
+  if(!Number.isInteger(sourceTabId)||sourceTabId<=0||!BOT_EXPORT_ID_RE.test(runId))return Promise.resolve({ok:false,error:"Missing backup run identity."});
+  let stop;
+  const job={sourceTabId,runId,cancelled:false,stop:new Promise(resolve=>{stop=resolve;}),cancel(){this.cancelled=true;stop(null);}};
+  botExportPending.add(job);
   const task = async () => {
-    try { return await requestFreshBotEditor(message); }
-    catch (error) { return { ok: false, error: error?.message || String(error) }; }
-    finally { scheduleBotExportClose(); }
+    let result;
+    try {result=await requestFreshBotEditor(message,job);return result;}
+    catch(error){return {ok:false,error:error?.message||String(error)};}
+    finally{
+      botExportPending.delete(job);
+      // Retire a cancelled active helper before the next queued job starts.
+      // closeBotExportTab never closes an active, pinned or user-navigated tab.
+      if(result?.cancelled && job.started)await closeBotExportTab().catch(()=>{});
+      else if(job.started)scheduleBotExportClose();
+    }
   };
-  const next = botExportHelperQueue.then(task, task);
-  botExportHelperQueue = next.catch(() => {});
+  const next=botExportHelperQueue.then(task,task);
+  botExportHelperQueue=next.catch(()=>{});
   return next;
 }

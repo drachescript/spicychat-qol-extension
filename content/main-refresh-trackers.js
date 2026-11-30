@@ -203,6 +203,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         delete runtimeCounters().listingLongTaskSummary;
       };
       DS.syncListingLongTaskDiagnosticRoute = syncListingLongTaskRoute;
+      const recentTasks = [];
       const consumeLongTasks = entries => {
         if (!DS.state?.settings?.performanceDiagnostics && !DS.isDiagnosticTraceActive?.("normal")) return;
         syncListingLongTaskRoute();
@@ -227,6 +228,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             if (overlaps.length) listing.qolOverlapCount += 1;
             else listing.noQolOverlapCount += 1;
           }
+          if (!Number.isFinite(ms) || ms <= 0) continue;
+          counters.longTaskTotalMs = Math.round((Number(counters.longTaskTotalMs || 0) + ms) * 10) / 10;
+          recentTasks.push({ end: start + ms, ms });
+          if (recentTasks.length > 640) recentTasks.shift();
           counters.longTasks = Number(counters.longTasks || 0) + 1;
           counters.lastLongTaskMs = rounded;
           counters.maxLongTaskMs = Math.max(Number(counters.maxLongTaskMs || 0), rounded);
@@ -241,6 +246,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             counters.maxLongTaskWithoutQolOverlapMs = Math.max(Number(counters.maxLongTaskWithoutQolOverlapMs || 0), rounded);
           }
         }
+      };
+      DS.getObservedLongTaskWindow = () => {
+        const now = performance.now();
+        while (recentTasks.length && recentTasks[0].end < now - 30000) recentTasks.shift();
+        return { count30s: recentTasks.length, totalMs30s: Math.round(recentTasks.reduce((sum, row) => sum + Math.min(row.ms, Math.max(0, row.end - (now - 30000))), 0)) };
       };
       if (typeof DS.subscribeRuntimeLongTasks === "function") {
         DS.state.longTaskSubscription = DS.subscribeRuntimeLongTasks(consumeLongTasks);

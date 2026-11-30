@@ -217,7 +217,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   focusHideQolPanel: true,
   enableSavedTextSnippets: false,
   enableContextKeeper: false,
-  contextKeeperAutoCapture: true,
+  contextKeeperAutoCapture: false,
   contextKeeperAutoSensitivity: "balanced",
   contextKeeperAutoEveryMessages: 4,
   contextKeeperAutoMaxDetails: 120,

@@ -144,7 +144,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const hasVisualHide = dim
       ? target.classList.contains("ds-dimmed")
       : target.classList.contains("ds-hidden");
-    if (wasHidden && hasVisualHide) return false;
+    if (wasHidden && hasVisualHide && !target.classList.contains(dim ? "ds-hidden" : "ds-dimmed")) return false;
 
     if (!wasHidden) target.dataset.dsHidden = "1";
     if (!wasHidden || !target.dataset.dsReason) target.dataset.dsReason = reason;
@@ -993,7 +993,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (
       cacheHealthy &&
       !DS.state.listingDirtyNeedsFullPass &&
-      !(DS.state.listingDirtyCards instanceof Set && DS.state.listingDirtyCards.size) &&
+      // Dirty filtering and structural collection have separate lifetimes.
+      // The observer advances domRevision before the next collection; other
+      // consumers in this revision may reuse the reconciled card list even
+      // while the filter queue is still populated.
       DS.state.cardCacheRevision === revision &&
       DS.state.cardCacheUrl === url &&
       (cacheHitNumber % 24 !== 0 || cached.every(item => item.card?.isConnected && item.anchor?.isConnected))
@@ -1778,7 +1781,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return dirty.size;
   };
 
-  DS.applyCardHiding = async function applyCardHiding(options = {}) {
+  let cardHidingInFlight = null;
+  let cardHidingQueued = null;
+  DS.applyCardHiding = function applyCardHiding(options = {}) {
+    if (cardHidingInFlight) {
+      cardHidingQueued = { ...options, force: !!(options.force || cardHidingQueued?.force) };
+      const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+      perf.cardFilterConcurrentCoalesces = Number(perf.cardFilterConcurrentCoalesces || 0) + 1;
+      return cardHidingInFlight;
+    }
+    cardHidingInFlight = Promise.resolve().then(async () => {
+      let next = options;
+      do {
+        cardHidingQueued = null;
+        await applyCardHidingPass(next);
+        next = cardHidingQueued;
+      } while (next);
+    }).finally(() => { cardHidingInFlight = null; cardHidingQueued = null; });
+    return cardHidingInFlight;
+  };
+  async function applyCardHidingPass(options = {}) {
     if (!DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     syncPublicPersonalityControl();
 
@@ -1854,12 +1876,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let traceYieldMs = 0, traceHidden = 0, traceProcessed = 0, traceSkipped = 0, traceOutcome = 'completed';
     try {
     const normalizationStarted = cardTimingStart();
-    DS.applyCardDisplayNormalization?.(cards);
+    if (cardDisplayNormalizationEnabled() && cards.length >= 8) {
+      let sliceStarted = performance.now();
+      for (let i = 0; i < cards.length; i++) {
+        if (i && (i % 8 === 0 || performance.now() - sliceStarted >= 8)) {
+          const waitStarted = performance.now();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          traceYieldMs += performance.now() - waitStarted;
+          sliceStarted = performance.now();
+          if (routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.()) {
+            DS.state.cardHidingHasFullPass = false;
+            DS.state.listingDirtyNeedsFullPass = true;
+            traceOutcome = 'cancelled';
+            return;
+          }
+        }
+        if (cards[i].card?.isConnected) DS.applyCardDisplayNormalization?.([cards[i]]);
+      }
+    } else DS.applyCardDisplayNormalization?.(cards);
     // Queues at most one 80-ID request from this already-collected card set.
     // The background service handles versioned caching and response validation.
     if (DS.state.settings.archiveCommunityThemesEnabled) DS.queueArchiveCommunityThemeLookups?.(cards);
-    if (normalizationStarted) recordCardPhase("normalization", normalizationStarted, cards.length);
+    if (normalizationStarted) recordCardPhase("normalization", normalizationStarted, cards.length, traceYieldMs);
     const filterStarted = cardTimingStart();
+    const normalizationYieldMs = traceYieldMs;
     let filterYieldMs = 0;
 
     if (DS.isFavoriteBotsPage() && DS.state.settings.neverHideFavorites !== false && !DS.state.settings.publicPersonalityOnly) {
@@ -1871,19 +1911,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let hidden = 0;
     let processed = 0;
     let alreadyBlockedSkips = 0;
-    const chunkLargeListing = cards.length >= 32;
-    let lastCardYieldAt = chunkLargeListing ? performance.now() : 0;
+    const chunkLargeListing = cards.length >= 8;
+    let lastCardYieldAt = performance.now();
 
     for (const { card, anchor } of cards) {
       processed += 1;
       if (chunkLargeListing && processed > 1 &&
-          (processed % 16 === 0 || (processed % 4 === 0 && performance.now() - lastCardYieldAt >= 9))) {
+          (processed % 8 === 0 || performance.now() - lastCardYieldAt >= 8)) {
         // Typical 48-card creator pages also benefit from short paint/input
         // breaks. Critical hide decisions still run before cosmetic passes.
-        const yieldStarted = filterStarted ? performance.now() : 0;
+        const yieldStarted = performance.now();
         await new Promise(resolve => setTimeout(resolve, 0));
         lastCardYieldAt = performance.now();
-        if (yieldStarted) filterYieldMs += performance.now() - yieldStarted;
+        filterYieldMs += performance.now() - yieldStarted;
+        traceYieldMs = normalizationYieldMs + filterYieldMs;
         if (routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.()) {
           DS.state.cardHidingLastPassKey = "";
           DS.state.cardHidingHasFullPass = false;
@@ -1909,10 +1950,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (target.dataset.dsHidden === "1") {
         const liveId = DS.botIdFromHref?.(anchor.href || "") || DS.chatIdFromHref?.(anchor.href || "");
         const dim = DS.state.settings.hiddenCardMode === "dim";
-        if (liveId && existingReason === `card:blocked bot id: ${liveId}` &&
+        if (!DS.state.quickLessLikeWorker && liveId && existingReason === `card:blocked bot id: ${liveId}` &&
             DS.state.blockedBotIdSet?.has(liveId) &&
             DS.pendingBlockedBotAdds?.get(liveId)?.state !== "pending" &&
-            target.classList.contains(dim ? "ds-dimmed" : "ds-hidden")) {
+            target.classList.contains(dim ? "ds-dimmed" : "ds-hidden") &&
+            !target.classList.contains(dim ? "ds-hidden" : "ds-dimmed")) {
           alreadyBlockedSkips++;
           continue;
         }
@@ -1971,6 +2013,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               target.dataset.dsReason = `card:${reason}`;
               DS.addDebugBadge?.(target, `card:${reason}`);
             }
+            // React may strip the visual class without clearing the marker.
+            // Reapply through the same safety-checked path (also repairs a
+            // hide/dim setting change), rather than silently skipping it.
+            const dim = DS.state.settings.hiddenCardMode === "dim";
+            if ((!target.classList.contains(dim ? "ds-dimmed" : "ds-hidden") ||
+                target.classList.contains(dim ? "ds-hidden" : "ds-dimmed")) &&
+                DS.hideCard(card, `card:${reason}`)) hidden++;
           }
         }
 
@@ -2006,7 +2055,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.state.cardHidingLastPassKey = "";
       DS.state.cardHidingHasFullPass = false;
     }
-    traceYieldMs = filterYieldMs;
+    traceYieldMs = normalizationYieldMs + filterYieldMs;
     traceHidden = hidden;
     traceProcessed = processed;
     traceSkipped = alreadyBlockedSkips;

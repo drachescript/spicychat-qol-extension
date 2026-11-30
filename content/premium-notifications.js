@@ -472,8 +472,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "[data-tooltip-content='Subscribe']"
     ];
 
-    for (const selector of selectors) {
-      DS.qsa(selector).forEach(el => {
+    DS.qsa(selectors.join(", ")).forEach(el => {
         if (isSubscriptionPageContent(el)) return;
         if (isSidebarNavigationElement(el)) return;
         if (el.closest("[data-testid='CurrentPlan-PlanCard'], [data-testid='CurrentPlan-PlanCardLink']")) {
@@ -482,8 +481,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         const target = el.closest("button, a, [role='dialog']") || el;
         DS.hideElement(target, "premium:selector");
-      });
-    }
+    });
 
     DS.qsa("button, a, [role='dialog'], [class*='modal'], [class*='popup']").forEach(el => {
       if (isSubscriptionPageContent(el)) return;

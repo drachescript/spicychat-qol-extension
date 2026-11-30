@@ -1843,8 +1843,16 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
 
 /* Advisory creator moderation wording warnings */
 .ds-moderation-warning-wrap {
+  display: block;
+  position: static;
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 0 auto;
+  grid-column: 1 / -1;
   margin-top: 6px;
+  clear: both;
 }
 
 .ds-moderation-warning {

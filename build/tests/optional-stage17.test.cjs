@@ -23,7 +23,7 @@ expect(`/lorebook/edit/${UUID}`,'',{lorebookEditShortcuts:true,creatorModeration
 expect('/my-creations/chatbots','',{enableMyCreationsFilters:true,creatorModerationWarningsChatbots:true},['my-creations-filters','creator-moderation-warnings'],['chat-pins']);
 expect('/favorite-bots','',{},[],['lorebook-workflow','chat-organizer','chat-smart-folders','creator-moderation-warnings']);
 expect(`/chat/${UUID}`,'',{showChatSearch:true},[],['chat-search'],x=>x!=='chat-search');
-let no=loader('/', '', {enabled:true});assert.equal(no.wanted.length,0);cases++;
+let no=loader('/', '', {enabled:true});assert.deepEqual([...no.wanted].sort(),['card-workflow','pagination-tools']);cases++;
 const script=fs.readFileSync(path.join(root,'content/cards.js'),'utf8');
 const counters={name:0,description:0};const state={settings:{enabled:true,blockCards:true,autoBlockWordMatches:true,autoBlockTagMatches:false},preparedMatchers:{blockedWords:[{raw:'TF141',needle:'tf141',compact:'tf141',tokens:['tf141']}],blockedNames:[{raw:'TF141',needle:'tf141',compact:'tf141',tokens:['tf141']}],blockedTags:[]},runtimePerformance:{},cardFilterStateRevision:1};
 const DS={state, qsa:()=>[],searchableTextForMatching:x=>String(x||'').toLowerCase().replace(/\s+/g,' ').trim(),normalize:x=>String(x||'').toLowerCase().trim(),getCardTitle:()=>{counters.name++;return 'task force 141';},getCardDescriptionText:()=>{counters.description++;return 'the team TF 141';},getCardTags:()=>[],isFavoriteBotsPage:()=>false,isRecommendationCardRoot:()=>false,botIdFromHref:()=>null,chatIdFromHref:()=>null,pendingBlockedBotAdds:new Map()};
@@ -82,6 +82,6 @@ for(const file of dynamic){
  assert(!eager.includes(file),`${file} is still eager`);cases++;
  assert(owned.has(file),`${file} is not assigned to a build bundle`);cases++;
 }
-assert.equal(manifest.version,'0.2.87');cases++;
+assert.match(manifest.version,/^\d+\.\d+\.\d+$/);assert(fs.readFileSync(path.join(root,'CHANGELOG.md'),'utf8').includes('## '+manifest.version+'\n'));cases++;
 assert(eager.includes('content/on-demand-modules.js'));cases++;
 console.log('PASSED',cases,'assertions across lazy routes, Lite omissions, raw-text cache and compact name matching');

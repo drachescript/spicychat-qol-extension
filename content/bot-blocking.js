@@ -215,8 +215,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!openButton) {
       const unavailable = unavailableChatStatus();
       if (unavailable) return finish({ ok: true, status: unavailable });
+      const mounted=document.querySelector("button[aria-label='ThumbsUp-button'], button[aria-label*='rate chatbot' i], button[title*='rate chatbot' i], button[data-testid='ChatRatingButton'], button[data-testid*='RateChatbot']");
+      const profile=document.querySelector("a[aria-label='chatbot-profile']");
+      const evidence=mounted?(mounted.disabled||mounted.getAttribute('aria-disabled')==='true'?'disabled':'not-visible'):profile?'chat-profile-present':'chat-profile-not-observed';
       return finish({ ok: false, status: "rating-button-not-found", requestSent: false,
-        reason: "The chat loaded, but SpicyChat did not show a native character-rating button. This can happen if there is no existing chat to rate." });
+        reason: `Native rating control not actionable (${evidence}). No rating sent; missing UI does not establish why the control is unavailable.` });
     }
 
     try { openButton.click(); } catch { DS.realClick?.(openButton); }
@@ -253,7 +256,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const done = await waitForNativeRatingElement(() => nativeRatingDoneButton(modal), 3500);
 
-    if (!done) return finish({ ok: false, status: "done-button-not-ready" });
+    if (!done) return finish({ ok: false, status: "done-button-not-ready", requestSent: false });
 
     const submitStartedAt = Date.now();
     try { done.click(); } catch { DS.realClick?.(done); }
@@ -742,7 +745,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           existingButton.disabled = false;
         }
         if (liveId && DS.state.blockedBotIdSet?.has(liveId) && DS.pendingBlockedBotAdds?.get(liveId)?.state !== "pending") {
-          DS.hideCard?.(card, `card:blocked bot id: ${liveId}`);
+          const target = DS.getBestHideTarget?.(card);
+          const visualClass = settings.hiddenCardMode === "dim" ? "ds-dimmed" : "ds-hidden";
+          if (!(target?.dataset?.dsHidden === "1" && target.dataset.dsReason === `card:blocked bot id: ${liveId}` && target.classList.contains(visualClass))) {
+            DS.hideCard?.(card, `card:blocked bot id: ${liveId}`);
+          }
         }
         skipped++;
         continue;

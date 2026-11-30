@@ -213,7 +213,7 @@ function setupControlCenterControls() {
     if (status) status.textContent = downloaded
       ? (isAndroidSupportWebView()
           ? (lastAndroidSupportExportState === "verified"
-              ? "Android verified that the support report was saved; included history was cleared if its checkpoint was confirmed."
+              ? "Android verified that the support report was saved; saved history was retained."
               : lastAndroidSupportExportState === "native"
               ? "Android accepted the support export request. Check Downloads; completion isn't verified and history was kept."
               : "Android couldn't save a file. The report was copied instead, and saved history was kept.")
@@ -747,8 +747,8 @@ function performanceWarningLines(context, settings) {
   for (const entry of perf.slice(0, 20)) {
     const max = Number(entry?.maxMs || 0);
     if (max >= 5000) lines.push(`CRITICAL wall-time spike: ${entry.name} max ${max} ms (may include async waiting; compare browser long tasks).`);
-    else if (max >= 1000) lines.push(`Large wall-time spike: ${entry.name} max ${max} ms.`);
-    else if (max >= 250) lines.push(`Slow QoL step: ${entry.name} max ${max} ms.`);
+    else if (max >= 1000) lines.push(`Large wall-time spike: ${entry.name} max ${max} ms (may include waiting).`);
+    else if (max >= 250) lines.push(`Slow QoL step: ${entry.name} max ${max} ms wall time.`);
   }
   const visibility = context?.pageDiagnostics?.runtimeContext?.chatVisibility;
   if (visibility?.recentForegroundEvent?.lastAt) {
@@ -760,6 +760,9 @@ function performanceWarningLines(context, settings) {
       Number(visibility.qolFolded || 0) === 0) {
     lines.push(`Possible hidden-chat UI: all ${Number(visibility.inspected)} recent message roots are present but not rendered; ${Number(visibility.cssHidden || 0)} CSS-hidden, ${Number(visibility.zeroLayout || 0)} no-size, ${Number(visibility.transparent || 0)} transparent. ${visibility.sourceTabVisible === false ? "The source chat tab was in the background when checked, so this alone cannot confirm a visible-page failure." : "The source chat tab was visible when checked."} This does not prove messages were deleted or that QoL caused it.`);
   }
+  const window = context?.pageDiagnostics?.runtimeContext?.observedLongTaskWindow;
+  if (window && (Number(window.count30s) >= 30 || Number(window.totalMs30s) >= 1500)) lines.push(`Sustained browser main-thread load: ${Number(window.count30s)} observed long tasks / ${Number(window.totalMs30s)} ms in the last 30 seconds. This is browser work, not QoL CPU attribution.`);
+  if (Number(runtime.longTaskTotalMs || 0) >= 10000) lines.push(`Cumulative browser long-task time: ${Number(runtime.longTaskTotalMs).toFixed(0)} ms across the sampled runtime (not a rate or QoL attribution).`);
   const invalidations = Number(runtime.messageCacheInvalidations || 0);
   const requests = Number(runtime.messageCacheInvalidationRequests || 0);
   if (requests >= 500 && invalidations / Math.max(1, requests) > 0.8) lines.push(`High message-cache churn: ${invalidations}/${requests} invalidation requests caused real invalidations.`);
@@ -854,6 +857,7 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
     `Listing name sort: ${runtime.listingSortMode || "native"}; ${Number(runtime.listingSortLoadedCards || 0)} loaded cards; ${Number(runtime.listingSortReorders || 0)} DOM reorders; ${Number(runtime.listingSortNoopSkips || 0)} identical passes skipped; ${Number(runtime.listingSortAlreadyOrdered || 0)} first-pass no-ops; ${Number(runtime.listingSortRevisionSkips || 0)} unchanged-revision scans skipped`,
     `Notification auto-read: ${Number(runtime.notificationAutoReadAttempts || 0)} attempts; ${Number(runtime.notificationAutoReadClicks || 0)} native clicks; ${Number(runtime.notificationAutoReadSuccesses || 0)} cleared; ${Number(runtime.notificationAutoReadUncleared || 0)} still unread; ${Number(runtime.notificationAutoReadMissingButtons || 0)} missing-button checks; ${Number(runtime.notificationAutoReadFailures || 0)} failures; last source ${runtime.notificationAutoReadLastSource || "none"}`,
     `Message cache: ${Number(runtime.messageCacheHits || 0)} hits; ${Number(runtime.messageCacheMisses || 0)} misses; ${Number(runtime.messageCacheInvalidations || 0)} actual invalidations; ${Number(runtime.messageCacheInvalidationRequests || 0)} requests; ${Number(runtime.messageCacheInvalidationDeduped || 0)} duplicates avoided; ${Number(runtime.messageCacheNonTextSkips || 0)} non-text mutations kept cached; ${Number(runtime.messageCacheFingerprintSkips || 0)} unchanged-text invalidations skipped; observer collapsed ${Number(runtime.messageCacheMutationCandidateNodes || 0)} changed nodes to ${Number(runtime.messageCacheMutationRoots || 0)} message-root targets (${Number(runtime.messageCacheMutationNodesCollapsed || 0)} node walks avoided)`,
+    `Message lane empty runs: ${Number(runtime.messageLaneEmptyRuns || 0)}; drained continuation skips: ${Number(runtime.messageLaneEmptyChunkSkips || 0)}; concurrent card filter coalesces: ${Number(runtime.cardFilterConcurrentCoalesces || 0)}`,
     `Browser long tasks: ${Number(runtime.longTasks || 0)}; max ${Number(runtime.maxLongTaskMs || 0)} ms; last ${Number(runtime.lastLongTaskMs || 0)} ms; QoL-overlap ${Number(runtime.longTasksWithQolOverlap || 0)}; no-QoL-overlap ${Number(runtime.longTasksWithoutQolOverlap || 0)}; last overlap ${runtime.lastLongTaskOverlap || "none"}`,
     `Native click timing (Event Timing, slow events only): ${Number(runtime.nativeSlowClickSamples || 0)} samples; worst input delay ${Number(runtime.nativeWorstInputDelayMs || 0)} ms; worst click duration ${Number(runtime.nativeWorstClickMs || 0)} ms; last category ${runtime.nativeLastSlowClickCategory || "none"}; optional work delayed for native actions ${Number(runtime.nativeActionQuietDeferrals || 0)} times`,
     `Mobile native text-selection quieting: ${Number(runtime.mobileTextSelectionStarts || 0)} touch starts; ${Number(runtime.mobileTextSelectionChanges || 0)} selected-text changes; no native selection events blocked`,
@@ -1265,6 +1269,11 @@ async function downloadAllSupportInfoOnce() {
             : "Android file export was unavailable. The report remains in Support report text below; support history was kept.")
         : "Report download started, but saving the file could not be verified. Support history was kept.";
       await refreshSavedSupportStatus();
+      return true;
+    }
+    if (isAndroidSupportWebView()) {
+      await refreshSavedSupportStatus();
+      if (status) status.textContent = "Full support report saved. Android support history was retained for comparison; clear it manually if desired.";
       return true;
     }
     if (!history?.ok || !history.through) {

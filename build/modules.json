@@ -27,7 +27,8 @@
     "Stage 9: creator-profile startup quieting and blocked-card refresh batching are separate Core factories; both register without starting optional work, and the Full runtime keeps their prior delays and callbacks.",
     "Stage 9: critical, slow and message runtime lanes are registered as separate Core factories sharing one scheduler state object. Full runtime and load order are retained; Custom Lite lifecycle independence remains unverified.",
     "Stage 16: Archive Community Themes is an optional bot-ID-only evidence adapter. Its on-demand content resource and background handler are feature owned; omission must not change local Implied Themes. Browser/Lite combinations require live verification.",
-    "v0.2.87: 18 additional route/setting-owned modules defer to the existing content/on-demand-modules.js loader; Full manifest and Lite ownership remain authoritative. No arbitrary Lite combination is certified."
+    "v0.2.87: 18 additional route/setting-owned modules defer to the existing content/on-demand-modules.js loader; Full manifest and Lite ownership remain authoritative. No arbitrary Lite combination is certified.",
+    "v0.3.8: register previously unlisted Stats native bridge, shared Stats/idle background dependencies and Report Link Collector Settings card for Full runtime verification. Custom omission remains unverified."
   ],
   "bundles": {
     "core": {
@@ -86,7 +87,8 @@
         "content/main-scheduler-utils.js",
         "content/main-message-mutations.js",
         "icons/icon128.png",
-        "content/browser-api-compat.js"
+        "content/browser-api-compat.js",
+        "content/your-stats-native.js"
       ]
     },
     "interface": {
@@ -189,13 +191,11 @@
         "content/chat-lorebook-recall.js",
         "content/private-lorebook-storage.js",
         "content/private-lorebook-auth.js",
-        "content/your-stats-native.js",
         "content/private-lorebook-recovery.js",
         "content/private-lorebook-archive-handoff.js",
         "content/private-lorebook-bridge.js",
         "content/private-lorebook-archive-setup.js",
-        "icons/qol-archive-cover.png",
-        "your-stats.html"
+        "icons/qol-archive-cover.png"
       ]
     },
     "chatList": {
@@ -466,14 +466,7 @@
         "background/features/background-blocking-presets.js",
         "background/features/background-lorebook-import.js",
         "background/sct-inspector-gate.js",
-        "background/features/background-sct-inspector.js",
-        "shared/your-stats-details.js",
-        "shared/your-stats-storage.js",
-        "shared/your-stats-research-import.js",
-        "shared/your-stats-scan.js",
-        "background/features/background-idle-scan.js",
-        "shared/your-stats-actions.js",
-        "background/features/background-stats-actions.js"
+        "background/features/background-sct-inspector.js"
       ],
       "eventModules": [
         "background/events/runtime-messages.js",
@@ -631,11 +624,11 @@
         "settings/options-ui-config.js",
         "settings/options-preference-tools.js",
         "options.js",
-        "settings/report-links-card.js",
         "settings/options-guidance.js",
         "background/bot-status-storage-cleanup.js",
         "shared/storage-metrics.js",
-        "platform-capabilities.css"
+        "platform-capabilities.css",
+        "settings/report-links-card.js"
       ]
     },
     "styles": {
@@ -686,21 +679,6 @@
         "content/styles/lorebook-connections.css",
         "content/styles/wiki-lorebook-importer.css"
       ]
-    },
-    "pages": {
-      "your-stats.html": {
-        "bundle": "chat",
-        "required": [
-          "your-stats.css",
-          "your-stats.js",
-          "shared/your-stats-details.js",
-          "shared/your-stats-storage.js",
-          "shared/your-stats-research-import.js",
-          "shared/your-stats-scan.js",
-          "shared/your-stats-import-worker.js"
-        ],
-        "contentBridge": "content/your-stats-native.js"
-      }
     }
   },
   "sharedBundleFiles": {
