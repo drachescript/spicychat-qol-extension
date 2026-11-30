@@ -1,7 +1,7 @@
 {
     "manifest_version":  3,
     "name":  "SpicyChat QoL",
-    "version":  "0.3.6",
+    "version":  "0.3.7",
     "description":  "Configurable quality-of-life tools for SpicyChat: chat helpers, filters, saved lists, creator tools, backups, and UI cleanup.",
     "permissions":  [
                         "storage",
@@ -135,6 +135,7 @@
                                            "content/chat-lorebook-recall.js",
                                            "content/private-lorebook-storage.js",
                                            "content/private-lorebook-auth.js",
+                                           "content/your-stats-native.js",
                                            "content/private-lorebook-recovery.js",
                                            "content/private-lorebook-archive-handoff.js",
                                            "content/private-lorebook-archive-setup.js",
@@ -234,8 +235,9 @@
     "web_accessible_resources":  [
                                      {
                                          "resources":  [
+                                                           "your-stats.html",
                                                            "content/auto-voice.js",
-        "content/bulk-chat-research-worker.js",
+                                                           "content/bulk-chat-research-worker.js",
                                                            "content/generation-metadata-bridge.js",
                                                            "content/card-token-main.js",
                                                            "content/exact-message-counts-bridge.js",
@@ -345,6 +347,7 @@
               },
     "optional_permissions":  [
                                  "downloads",
-                                 "notifications"
+                                 "notifications",
+                                 "idle"
                              ]
 }

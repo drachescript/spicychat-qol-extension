@@ -96,6 +96,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // Native-styled shortcut below Favorites; the destination uses the existing
   // QoL Later tab, not another saved list or remote account endpoint.
+  // Your Stats is an explicit sidebar preference, independent of cleanup presets.
+  let statsSidebarEnabled=false;
+  function ensureStatsSidebarLink(settings){
+    const nav=getNav(), existing=document.getElementById('ds-qol-sidebar-stats');
+    if(!nav||settings.enabled===false||!statsSidebarEnabled){existing?.remove();return;}
+    const chats=[...nav.querySelectorAll('a[href]')].find(a=>{try{return /^\/(?:[a-z]{2}\/)?chats\/?$/i.test(new URL(a.href).pathname);}catch{return false;}});
+    const anchor=nativeSidebarRow(chats,nav);if(!anchor?.parentElement){existing?.remove();return;}
+    let row=existing;if(!row){row=document.createElement('div');row.id='ds-qol-sidebar-stats';row.dataset.dsOwned='1';const link=document.createElement('a');link.href=chrome.runtime.getURL('your-stats.html');link.target='_blank';link.rel='noopener';link.textContent='Your Stats';link.setAttribute('aria-label','Your Stats');link.style.cssText='display:flex;align-items:center;min-height:36px;padding:0 10px 0 45px;color:inherit;text-decoration:none;border-radius:6px;font-size:14px';row.append(link);}
+    if(row.parentElement!==anchor.parentElement||anchor.nextElementSibling!==row)anchor.after(row);
+  }
+  try{chrome.storage.local.get('dsqYourStatsSidebar',r=>{statsSidebarEnabled=r?.dsqYourStatsSidebar===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.dsqYourStatsSidebar){statsSidebarEnabled=changes.dsqYourStatsSidebar.newValue===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();}});}catch{}
+
   function ensureLaterSidebarLink(settings) {
     const nav = getNav();
     const existing = nav?.querySelector('#ds-qol-sidebar-later');
@@ -796,6 +808,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     placeQolSidebarButton(settings);
     ensureLaterSidebarLink(settings);
     applyPersonasPlacement(settings);
+    ensureStatsSidebarLink(settings);
 
     if (!settings.enabled) return;
 

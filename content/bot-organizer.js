@@ -1363,11 +1363,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
   }
 
+  function removeContextOrganizerButton(button = document.getElementById("ds-bot-organizer-context-button")) {
+    if (!button) return;
+    const actions = button.parentElement;
+    const host = actions?.parentElement;
+    button.remove();
+    if (actions?.classList.contains("ds-chat-title-buttons") && !actions.children.length) {
+      actions.remove();
+      if (!host?.querySelector(":scope > .ds-chat-title-buttons")) host?.classList.remove("ds-chat-title-actions-host");
+    }
+  }
+
   function ensureContextOrganizerButton() {
     const settings = DS.state.settings || {};
     let button = document.getElementById("ds-bot-organizer-context-button");
     if (!settings.enabled || !settings.enableBotOrganizer || (!DS.isSingleChatPage?.() && !DS.isBotProfilePage?.())) {
-      button?.remove();
+      removeContextOrganizerButton(button);
       return;
     }
     const entry = currentPageEntry();
@@ -1378,18 +1389,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       button.id = "ds-bot-organizer-context-button";
       button.classList.add("ds-bot-organizer-context-button");
     }
-    button.dataset.dsBotId = entry.id;
-    button.setAttribute("aria-label", `Private note / tags for ${entry.name || "bot"}`);
-    button.title = "Private note / personal tags / folders";
+    if (button.dataset.dsBotId !== entry.id) button.dataset.dsBotId = entry.id;
+    const label = `Private note / tags for ${entry.name || "bot"}`;
+    if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+    if (button.title !== "Private note / personal tags / folders") button.title = "Private note / personal tags / folders";
     // Prefer the smallest stable title/action host. React often replaces the
     // larger chat/profile header wrapper; attaching two levels above the h1 made
     // this button disappear and reappear during those remounts.
     const profile = document.querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
+    if (DS.isSingleChatPage?.()) {
+      // Never attach directly to the title wrapper while the shared action
+      // row is absent. All chat header helpers use this same row and grid.
+      const host = profile?.parentElement;
+      if (!host || !profile.isConnected) return;
+      let actions = host.querySelector(":scope > .ds-chat-title-buttons");
+      if (!actions) {
+        actions = document.createElement("span");
+        actions.className = "ds-chat-title-buttons";
+        profile.insertAdjacentElement("afterend", actions);
+      }
+      host.classList.add("ds-chat-title-actions-host");
+      if (button.parentElement !== actions) actions.appendChild(button);
+      return;
+    }
     const title = profile?.querySelector?.("h1") || document.querySelector("h1");
-    const chatActions = profile?.parentElement?.querySelector?.(":scope > .ds-chat-title-buttons");
-    const host = chatActions || profile?.parentElement || title?.parentElement;
-    if (!host) return;
-    if (button.parentElement !== host) host.appendChild(button);
+    const host = profile?.parentElement || title?.parentElement;
+    if (host && button.parentElement !== host) host.appendChild(button);
   }
 
   // On coarse/mobile pointers, bulk mode becomes a deliberate selection mode.
@@ -1424,7 +1449,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.getElementById("ds-bot-organizer-explorer")?.remove();
     document.getElementById("ds-bot-explorer-cover-editor")?.remove();
     document.querySelectorAll(".ds-bot-organizer-explorer-grid").forEach(grid => grid.classList.remove("ds-bot-organizer-explorer-grid"));
-    document.getElementById("ds-bot-organizer-context-button")?.remove();
+    removeContextOrganizerButton();
     for (const card of DS.qsa?.(".ds-bot-org-filter-hidden, .ds-bot-org-selected, [data-ds-bot-organizer-card]") || []) {
       card.classList.remove("ds-bot-org-filter-hidden", "ds-bot-org-selected", "ds-bot-org-mobile-bulk");
       delete card.dataset.dsBotOrganizerCard;
@@ -1443,7 +1468,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // generic card-link fallbacks. Removal also clears a toolbar left behind
     // when navigation switches from a real listing to Story Mode.
     if (isStoryModeRoute()) {
-      if (DS.state.botOrganizerWasActive || mobileBulkListenerAttached ||
+      if (DS.state.botOrganizerWasActive || mobileBulkGuardCleanup ||
           document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, [data-ds-bot-organizer-card]")) {
         DS.removeBotOrganizer?.();
       }
@@ -1457,7 +1482,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // menu/removed the launcher before recreating it a moment later.
     const listing = !contextPage && (stableOrganizerListingRoute() || hasCards);
     if (!settings.enabled || !settings.enableBotOrganizer || (!listing && !contextPage)) {
-      if (DS.state.botOrganizerWasActive || mobileBulkListenerAttached || document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, .ds-bot-org-filter-hidden, [data-ds-bot-organizer-card]")) DS.removeBotOrganizer?.();
+      if (DS.state.botOrganizerWasActive || mobileBulkGuardCleanup || document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, .ds-bot-org-filter-hidden, [data-ds-bot-organizer-card]")) DS.removeBotOrganizer?.();
       return;
     }
 
@@ -1470,7 +1495,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    document.getElementById("ds-bot-organizer-context-button")?.remove();
+    removeContextOrganizerButton();
     const entries = collectEntries();
     ensureToolbar();
     renderFolderExplorer(entries);

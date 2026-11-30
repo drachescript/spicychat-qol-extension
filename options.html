@@ -15,6 +15,7 @@
 <div>
 <h1>SpicyChat QoL</h1>
 <p id="versionText">Version loading...</p>
+<p><a href="your-stats.html" target="_blank" rel="noopener">Your Stats — account activity, history and statistics</a></p>
 </div>
 <div class="ds-layout-header-actions"><button id="settingsLayoutLabOpen" type="button" disabled>Settings layout</button>
 <button id="settingsLayoutPreviewToggle" type="button" hidden disabled>Back to classic Settings</button></div>
@@ -535,6 +536,7 @@ Testing"></textarea></label>
 <label class="row"><input id="showFavoriteHistoryButton" type="checkbox"/><span>Show the Favorite history button on the Favorites page</span></label>
 <label class="row"><input id="enableFavoritesRecovery" type="checkbox"/><span>Full Favorites (QoL) · account recovery and cleanup assistant</span></label>
 <p class="hint">On request, find account Favorites missing from SpicyChat’s list. Includes search, filters and reviewed cleanup actions; Favorite History stays separate.</p>
+<div class="button-row"><a class="button-link" href="your-stats.html#idle" target="_blank" rel="noopener">Account-verified Favorites backup and idle scanning</a></div>
 <p class="hint">Favorite tracking can stay enabled without adding the extra page button. You can still manage remembered favorites here in Settings.</p>
 <div class="bot-manager-toolbar">
 <input id="favoriteBotSearch" placeholder="Search favorite bots — comma = multiple terms" type="search"/>
@@ -1219,7 +1221,7 @@ Testing" spellcheck="false"></textarea></label>
 </section><div id="ds-feature-panel-character-qol-profiles" data-dsq-feature-panel="character-qol-profiles"></div><section class="card" id="reportLinkCollectorSettingsCard">
 <h2>Report link collector</h2>
 <label class="row"><input id="enableReportLinkCollector" type="checkbox"/><span>Show a small + button on bot pictures to collect report links</span></label>
-<p class="hint">Optional, OFF by default. Available on Home, Recommendations and public creator pages. The extension popup lets you copy or clear collected SpicyChat bot URLs. Turning this off hides the buttons without deleting your saved links. QoL never submits reports automatically.</p>
+<p class="hint">Optional, OFF by default. Available on Home, Recommendations and public creator pages. The extension popup and this card share the same saved links. Turning this off hides the buttons without deleting your saved links. QoL never submits reports automatically.</p><details id="advancedReportLinks"><summary>Collected report links <span id="advancedReportCount"></span></summary><textarea id="advancedReportList" readonly rows="6" style="width:100%" aria-label="Collected report links"></textarea><div class="row"><button type="button" id="advancedReportCopy" disabled>Copy links</button><button type="button" id="advancedReportClear" disabled>Clear links</button><button type="button" id="advancedReportRefresh">Refresh</button></div><p class="hint" id="advancedReportStatus" role="status"></p></details>
 </section><section class="card">
 <h2>Debug</h2>
 <label class="row"><input id="debug" type="checkbox"/><span>Debug badges for dimmed cards</span></label>
@@ -2350,6 +2352,6 @@ step sister" spellcheck="false"></textarea></label>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rulebook-diagnostics.js"></script>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-reading-layout.js"></script>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-list.js"></script>
-<script src="settings/options-runtime-state.js"></script><script src="settings/options-feature-presets.js"></script><script src="settings/options-bot-metadata.js"></script><script src="settings/options-saved-managers-state.js"></script><script src="settings/options-chat-bubble-config.js"></script><script src="settings/options-backup-schema.js"></script><script src="settings/options-ui-config.js"></script><script src="settings/options-preference-tools.js"></script><script src="options.js"></script><script src="settings/options-guidance.js"></script><script src="background/bot-status-storage-cleanup.js"></script><script src="shared/storage-metrics.js"></script>
+<script src="settings/options-runtime-state.js"></script><script src="settings/options-feature-presets.js"></script><script src="settings/options-bot-metadata.js"></script><script src="settings/options-saved-managers-state.js"></script><script src="settings/options-chat-bubble-config.js"></script><script src="settings/options-backup-schema.js"></script><script src="settings/options-ui-config.js"></script><script src="settings/options-preference-tools.js"></script><script src="options.js"></script><script src="settings/report-links-card.js"></script><script src="settings/options-guidance.js"></script><script src="background/bot-status-storage-cleanup.js"></script><script src="shared/storage-metrics.js"></script>
 </body>
 </html>

@@ -1186,6 +1186,13 @@ async function buildAllSupportInfo({ history = null, historyPromise: suppliedHis
   if (String(baselineText || "").trim()) {
     sections.push("", "===== PERFORMANCE BASELINE COMPARISON =====", baselineText);
   }
+  const statsDiag = await promiseWithValueTimeout(storageGet(['dsqStatsDiagnosticV1:account','dsqStatsDiagnosticV1:dashboard','dsqStatsDiagnosticV1:import-finished','dsqStatsDiagnosticV1:scan-finished','dsqIdleReadConfigV1']), 1500, {});
+  sections.push('', '===== YOUR STATS =====');
+  for (const kind of ['account','dashboard','import-finished','scan-finished']) {
+    const row=statsDiag?.['dsqStatsDiagnosticV1:'+kind];
+    sections.push(kind+': '+(row?Object.entries(row).filter(([k,v])=>/^(at|ok|changedAccount|durationMs|conversations|records|processed|stored|duplicate|older|conflict|complete|partial|failed|fileIndex|fileCount|bots|visited|skipped|cancelled|checkpoint|requests)$/.test(k)&&(typeof v==='boolean'||Number.isFinite(v))).map(([k,v])=>k+'='+v).join(' · '):'unavailable'));
+  }
+  sections.push('Idle scanning: '+(statsDiag?.dsqIdleReadConfigV1?.enabled?'enabled':'disabled'));
   const saved = await (historyPromise || historyRead());
   if (saved?.ok && saved.count) sections.push("", "===== SAVED SUPPORT HISTORY =====", saved.text);
   else sections.push("", "===== SAVED SUPPORT HISTORY =====", saved?.ok ? "No saved checks yet." : `Could not read saved support history: ${saved?.text || "unknown error"}`);

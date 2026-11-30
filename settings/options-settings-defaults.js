@@ -121,7 +121,7 @@ const DEFAULT_SETTINGS = {
   botEditorSnippets: [],
 
   enableGenerationProfiles: false,
-  dailyMessageLimitTrackerEnabled: false,
+  dailyMessageLimitTrackerEnabled: true,
   showGenerationMetadata: false,
   showMessageTimestamps: false,
   messageTimestamp24Hour: false,

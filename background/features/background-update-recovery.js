@@ -20,7 +20,7 @@ function markRuntimeReloadBadge(tabId, stale = true) {
   try { chrome.action.setBadgeText({ tabId: id, text: stale ? "↻" : "" }, () => void chrome.runtime.lastError); } catch {}
   if (stale) {
     try { chrome.action.setBadgeBackgroundColor({ tabId: id, color: "#9a5a00" }, () => void chrome.runtime.lastError); } catch {}
-    try { chrome.action.setTitle({ tabId: id, title: "SpicyChat QoL updated — stale tabs reload once automatically when active" }, () => void chrome.runtime.lastError); } catch {}
+    try { chrome.action.setTitle({ tabId: id, title: "SpicyChat QoL updated — open a fresh tab or refresh manually when safe" }, () => void chrome.runtime.lastError); } catch {}
   } else {
     try { chrome.action.setTitle({ tabId: id, title: "SpicyChat QoL" }, () => void chrome.runtime.lastError); } catch {}
   }
@@ -57,51 +57,12 @@ async function writeStaleRuntimeAutoReloads(value = {}) {
   return clean;
 }
 
-async function maybeAutoReloadStaleActiveTab(tabOrId, trigger = "active") {
-  const tab = typeof tabOrId === "object" && tabOrId
-    ? tabOrId
-    : await tabsGet(Number(tabOrId || 0));
-  const id = Number(tab?.id || 0);
-  if (!id || !tab?.active || tab.discarded || tab.status === "loading" || !isSpicyChatUrl(tab.url || tab.pendingUrl) || isDedicatedWorkerTab(tab)) return false;
-
-  const stale = await readStaleRuntimeTabs();
-  const entry = stale[String(id)];
-  if (!entry) return false;
-
-  // Auto-reload only when we know the page is stale because QoL itself was
-  // updated, or when a live diagnostic ping explicitly reported an older
-  // runtime version. A generic timeout/non-response keeps the manual fallback
-  // instead of risking a reload loop for an unrelated page problem.
-  const reason = String(entry.reason || "");
-  if (!new Set(["extension-update", "runtime-version-mismatch"]).has(reason)) return false;
-
-  const version = String(chrome.runtime.getManifest?.().version || entry.version || "unknown");
-  const guardKey = `${id}:${version}`;
-  const attempts = await readStaleRuntimeAutoReloads();
-  if (attempts[guardKey]) return false;
-
-  attempts[guardKey] = { at: Date.now(), reason, trigger: String(trigger || "active") };
-  await writeStaleRuntimeAutoReloads(attempts);
-
-  const result = await tabsReload(id, {});
-  if (!result.ok) {
-    delete attempts[guardKey];
-    await writeStaleRuntimeAutoReloads(attempts);
-    markRuntimeReloadBadge(id, true);
-    return false;
-  }
-  return true;
-}
-
-async function autoReloadFocusedStaleTab(trigger = "extension-update") {
-  const tabs = await tabsQuery({
-    active: true,
-    lastFocusedWindow: true,
-    url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
-  });
-  const tab = tabs.find(item => item?.id && !isDedicatedWorkerTab(item));
-  if (!tab) return false;
-  return maybeAutoReloadStaleActiveTab(tab, trigger);
+// Never reload a user's chat automatically after an extension update.
+async function maybeAutoReloadStaleActiveTab() { return false; }
+async function autoReloadFocusedStaleTab() { return false; }
+const DSQ_RUNTIME_PROTOCOL = '0.3.7-runtime-2';
+function currentRuntimePing(response, expected) {
+  return !!(response?.ok && String(response.version || '') === expected && response.protocol === DSQ_RUNTIME_PROTOCOL);
 }
 
 async function clearStaleRuntimeTab(tabId) {
@@ -127,7 +88,7 @@ async function verifyOneSpicyTabRuntime(tabId) {
   }
   const expected = String(chrome.runtime.getManifest?.().version || "");
   const response = await tabsSendMessageWithTimeout(id, { type: "DS_TAB_DIAGNOSTIC_PING" }, 1800);
-  const fresh = !!(response?.ok && String(response?.version || "") === expected);
+  const fresh = currentRuntimePing(response, expected);
   if (fresh) {
     await clearStaleRuntimeTab(id);
     return true;
@@ -145,15 +106,6 @@ async function verifyOneSpicyTabRuntime(tabId) {
   await writeStaleRuntimeTabs(stale);
   markRuntimeReloadBadge(id, true);
 
-  // A confirmed older runtime on the active tab is safe to repair
-  // automatically. Timeouts/non-responses keep the manual fallback because
-  // they can indicate an unrelated page problem rather than a version gap.
-  if (staleReason === "runtime-version-mismatch" && tab.active) {
-    const settings = await getAutoAfkSettings();
-    if (settings.enabled !== false) {
-      await maybeAutoReloadStaleActiveTab(tab, "runtime-version-mismatch");
-    }
-  }
   return false;
 }
 
@@ -271,8 +223,9 @@ async function getReachableDiagnosticContext() {
     tab, ping: await sendTabMessage(tab.id, { type: "DS_TAB_DIAGNOSTIC_PING" }, androidWebView ? 900 : 650)
   })));
   const responsive = pinged.filter(row => row.ping?.ok);
-  const current = responsive.filter(row => !!expectedVersion && String(row.ping.version || "") === expectedVersion);
-  const mismatched = responsive.filter(row => !!expectedVersion && String(row.ping.version || "") !== expectedVersion);
+  const current = responsive.filter(row => currentRuntimePing(row.ping, expectedVersion));
+  for (const row of current) if (staleTabs[String(row.tab.id)]) { await clearStaleRuntimeTab(row.tab.id); delete staleTabs[String(row.tab.id)]; }
+  const mismatched = responsive.filter(row => !currentRuntimePing(row.ping, expectedVersion));
   // The second lightweight handler belongs to main-diagnostics.js, not the
   // small tab ping listener. Verify it BEFORE launching a full DOM snapshot.
   // At most two current-version tabs are examined. Do not probe old/unresponsive

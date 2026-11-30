@@ -292,6 +292,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ok: true,
         pageType: pageType(),
         version: String(chrome.runtime?.getManifest?.().version || ""),
+        protocol: "0.3.7-runtime-2",
         at: Date.now()
       });
       return false;

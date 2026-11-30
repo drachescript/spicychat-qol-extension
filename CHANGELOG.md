@@ -1,3 +1,16 @@
+## 0.3.7
+- Expanded Your Stats with historical writing and session metrics, conversation depth, personal records, date ranges, testing-bot exclusions, screenshot privacy, local model comparisons and observed native action evidence.
+- Enriched existing history snapshots without duplicating records; clearly separated retained history from locally observed actions and generation quota.
+- Added bot titles and account-verified ranking metadata refresh, screenshot privacy mode, and Research Export shortcuts in Your Stats.
+- Added offline access to linked generation ledgers and retained generation-type counts; enabled generation tracking by default for new settings.
+- Added shared Report Link Collector copy, clear and refresh controls in Advanced Settings for mobile and desktop.
+- Fixed the Bot Organizer folder button flickering and shifting the chat header, especially on mobile.
+- Added Your Stats with native account detection, account-separated Research Export imports, resumable conversation scanning, daily activity, milestones, estimated words, bot rankings, and aggregate exports.
+- Added a Your Stats sidebar shortcut
+- Expanded Your Stats with character metadata, persona activity, interactive activity calendar, milestone progress, activity recaps, and clearer generation tracker controls.
+- Added shared idle scanning for account-verified conversation history and daily Favorites membership backups, with bounded read-only slices and resumable conversation checkpoints.
+- Improved idle scanning to use an existing authenticated SpicyChat tab and respect enabled Favorites features.
+
 ## 0.3.6
 - Updated Auto Voice for the current native chat interface, added reply queueing and voice controls where native audio is observable.
 - Improved generated-image links, image-only message capture and image metadata in Chat Export.

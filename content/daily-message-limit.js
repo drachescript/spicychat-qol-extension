@@ -112,7 +112,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function storeObservation(key,row,plan){
     if(pendingWrites.has(row.id))return;
     if(pendingWrites.size>=256){scopeGap++;void runtime('gap',key,{count:1}).catch(()=>{});reportState(true);return;}
-    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan};
+    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
     pendingWrites.set(row.id,record);
     const attempt=n=>runtime('record',key,{event:record}).then(()=>{pendingWrites.delete(row.id);if(account?.accountKey===key){if((row.outcome==='success'&&summary?.episode?.active)||(row.status===429&&!summary?.episode?.active))void refresh();queueRefresh();}},()=>{
       writeErrors++;storageError=true;reportState(true);
@@ -124,6 +124,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(row.type==='bind'){bindScope(row.key,row.accountKey);return;}
     if(row.type==='scope'){
       if(validKey(row.key)&&Number.isSafeInteger(row.startedAt)){const changed=account?.accountKey!==row.key;const native=DS.nativeSubscriptionTier?.();setScope(row.key,row.startedAt,native,'native-header');if(changed||!summary)queueRefresh();}return;
+    }
+    if(['pending','recovery-history'].includes(row.type)&&row.payload&&validKey(row.key)&&enabled()){
+      void runtime(row.type==='pending'?'pending':'recoverHistory',row.key,{evidence:row.payload}).then(r=>{if(r.recovered||r.unverified)queueRefresh();},()=>{writeErrors++;queueRefresh();});return;
     }
     if(row.type!=='generation'||!row.payload)return;
     if(!validKey(row.key)){unattributed++;missed++;reportState(true);queueRefresh();return;}
@@ -208,7 +211,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(storageError)lines.push('Local observation storage unavailable; some observations may be missing.');
     if(summary&&!storageError&&account){
       const e=summary.episode,estimate=recoveryEstimate(summary);
-      lines.push(`Estimated usage (${summary.usageStartKind==='sustained-recovery'?'estimated cycle':summary.usageStartKind==='manual'?'manual baseline':'since tracking began'}): ${summary.observedUsage.toLocaleString()}${cap?' / '+cap.toLocaleString():''}`,`Observed since: ${fmt(summary.usageStart)} · Coverage: partial`,`Last 24h observed: ${summary.success.toLocaleString()} successful · ${summary.failed.toLocaleString()} failed · ${summary.unconfirmed.toLocaleString()} unconfirmed`,`Total retained successful observations: ${(summary.retainedSuccess??summary.totalSuccess).toLocaleString()}`,`Tracking started: ${fmt(summary.trackingStart)}`,`Last confirmed generation: ${fmt(summary.lastSuccess)}`);
+      lines.push(`Locally estimated usage (${summary.usageStartKind==='sustained-recovery'?'estimated cycle':summary.usageStartKind==='manual'?'manual baseline':'since tracking began'}): ${summary.observedUsage.toLocaleString()}${cap?' / '+cap.toLocaleString():''}`,`Observed since: ${fmt(summary.usageStart)} · Coverage: partial`,`Rolling 24h observed (may decrease as earlier observations age out): ${summary.success.toLocaleString()} successful · ${summary.failed.toLocaleString()} failed · ${summary.unconfirmed.toLocaleString()} unconfirmed`,`Total retained successful observations: ${(summary.retainedSuccess??summary.totalSuccess).toLocaleString()}`,`History-recovered successful: ${summary.recoveredSuccess||0} · Unverified recovery candidates: ${summary.recoveryUnverified||0}`,`Tracking started: ${fmt(summary.trackingStart)}`,`Last confirmed generation: ${fmt(summary.lastSuccess)}`);
       if(summary.lastSavedReplyAt)lines.push(`Latest saved AI reply: ${fmt(summary.lastSavedReplyAt)} (not counted as a new generation)`);
       if(e){
         lines.push(`Initial restriction: ${fmt(e.start)}`,`Latest rejected generation: ${fmt(e.lastRejectionAt)}`,`Latest restriction evidence: ${fmt(e.lastRestrictionAt)}`);

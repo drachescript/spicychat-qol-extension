@@ -146,7 +146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "later buttons": "listings",
     "bot organizer": "listings",
     "bot organizer settled": "listings",
-    "bot organizer context": "profiles",
+    "bot organizer context": "botOrganizerContext",
     "bot organizer cleanup": "listings",
     "card workflow": "listings",
     "card workflow cleanup": "listings",
@@ -211,6 +211,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function canRunRouteGroup(plan, group) {
     if (!group || group === "core" || group === "global") return true;
+    // Bot Organizer context is shared by the chat and profile routes. Keep
+    // the lifecycle active in either; a profile-only group tears it down on
+    // every chat pass, then the very same pass mounts it again.
+    if (group === "botOrganizerContext") {
+      return canRunRouteGroup(plan, "chat") || canRunRouteGroup(plan, "profiles");
+    }
     if (BUNDLE_BITS[group]) {
       if (!isBundleAvailable(group)) return false;
       if (Number.isFinite(plan?.bundleMask)) return !!(plan.bundleMask & BUNDLE_BITS[group]);

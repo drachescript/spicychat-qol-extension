@@ -69,7 +69,7 @@ function dsReportLinkMessage(message, sender, sendResponse) {
       // Clearing is an explicit popup action, never a content-page action.
       const senderUrl = String(sender?.url || "");
       const popupUrl = String(chrome.runtime?.getURL?.("popup.html") || "");
-      if (!popupUrl || senderUrl !== popupUrl) return { ok: false, error: "Open the QoL popup to clear links" };
+      if (!popupUrl || ![popupUrl, chrome.runtime.getURL("options.html")].includes(senderUrl.split(/[?#]/)[0]) || sender.id !== chrome.runtime.id) return { ok: false, error: "Open QoL Settings or the popup to clear links" };
       await dsReportStorageCall("set", { [DS_REPORT_LINKS_KEY]: [] });
       return { ok: true, count: 0 };
     }
@@ -808,6 +808,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "DSQ_STATS_ACTION") { dsqStatsActionMessage(message,sender).then(sendResponse,e=>sendResponse({ok:false,error:String(e?.message||e)}));return true; }
+  if (message?.type === "DSQ_STATS_DIAGNOSTIC") {
+    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("your-stats.html")) { sendResponse({ok:false}); return false; }
+    const kinds = ['account','dashboard','import-progress','import-finished','scan-finished','scan-progress','storage'];
+    if (!kinds.includes(message.kind)) { sendResponse({ok:false}); return false; }
+    const allowed = ['ok','changedAccount','durationMs','conversations','records','processed','stored','duplicate','older','conflict','complete','partial','failed','fileIndex','fileCount','bots','visited','skipped','cancelled','checkpoint','requests'];
+    const meta = {};
+    for (const k of allowed) { const v=message.meta?.[k]; if (typeof v === 'boolean' || (Number.isFinite(v) && v>=0 && v<=1e12)) meta[k]=v; }
+    try { qolBackgroundTrace('your-stats-'+message.kind,'your-stats',meta); } catch {}
+    chrome.storage.local.set({['dsqStatsDiagnosticV1:'+message.kind]:{at:Date.now(),...meta}}).then(()=>sendResponse({ok:true}),()=>sendResponse({ok:false}));
+    return true;
+  }
+
   if (message?.type === "DS_GET_DIAGNOSTIC_CONTEXT") {
     getReachableDiagnosticContext().then(sendResponse).catch(() => sendResponse({ ok: false, runtimeAvailable: false, url: "", title: "", pageDiagnostics: null }));
     return true;
@@ -824,12 +837,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         chrome.tabs.sendMessage(tab.id, { type: pageType }, response => {
           if (chrome.runtime.lastError) {
             if (message.type === "DS_RECOVER_OPTIONS_SOURCE_PAGE") {
-              chrome.tabs.reload(tab.id, {}, () => {
-                const reloadError = chrome.runtime.lastError?.message || "";
-                sendResponse(reloadError
-                  ? { ok: false, error: reloadError }
-                  : { ok: true, reloaded: true, status: "source-tab-reloaded" });
-              });
+              sendResponse({ ok: false, error: "Runtime unavailable. Open a fresh SpicyChat tab or refresh the affected tab manually after saving drafts and finishing operations." });
               return;
             }
             sendResponse({ ok: false, error: chrome.runtime.lastError.message || "Could not reach the SpicyChat tab." });

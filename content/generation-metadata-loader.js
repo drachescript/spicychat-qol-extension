@@ -41,10 +41,16 @@ if (!(() => { try {
   const quotaBuffer=window.__DSQ_QUOTA_BUFFER__={rows:[],dropped:0};
   window.addEventListener('ds-qol-quota-scoped-v1',event=>{
     let row;try{row=JSON.parse(event.detail);}catch{return;}
-    if(!row||!['scope','bind','generation'].includes(row.type))return;
+    if(!row||!['scope','bind','generation','pending','recovery-history'].includes(row.type))return;
     if(typeof window.__DSQ_QUOTA_RECEIVE__==='function'){window.__DSQ_QUOTA_RECEIVE__(row);return;}
     if(quotaBuffer.rows.length>=256){quotaBuffer.rows.shift();quotaBuffer.dropped++;}
     quotaBuffer.rows.push(row);
+  });
+  // Only sanitized local operation labels and a request-derived hashed scope.
+  window.addEventListener('ds-qol-stats-action-v1',event=>{
+    if(!quotaEnabled||window.__DSQ_TAB_GATE__?.paused)return;
+    try{const row=JSON.parse(event.detail);if(!/^[a-f0-9]{64}$/.test(row.key)||!['conversation-clear','conversation-update','lorebook-entry-create','lorebook-entry-delete','character-update','rulebook-create'].includes(row.kind))return;
+      chrome.runtime.sendMessage({type:'DSQ_STATS_ACTION',action:'record',row},()=>{void chrome.runtime.lastError;});}catch{}
   });
   let injected = false;
   let enabled = false;
@@ -149,6 +155,7 @@ if (!(() => { try {
       const key = settingStorageKey(name);
       if (Object.prototype.hasOwnProperty.call(result, key)) next[name] = result[key];
     }
+    if (!Object.hasOwn(next,"dailyMessageLimitTrackerEnabled")) next.dailyMessageLimitTrackerEnabled=true;
     Object.assign(watchedSettings, next);
     return watchedSettings;
   }

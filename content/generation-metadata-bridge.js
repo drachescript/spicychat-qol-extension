@@ -14,6 +14,11 @@
   let enabled = false;
   let quotaEnabled = false, quotaEpoch = 0;
   const QUOTA_SOURCE = 'spicychat-qol-generation-quota';
+  // These exact mutation endpoints were observed in the retained Inspector recording.
+  const actionId='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', actionRx=s=>new RegExp('^'+s+'/?$','i');
+  const actionRules=[['DELETE',actionRx('/conversations/'+actionId+'/messages'),'conversation-clear'],['PATCH',actionRx('/conversation/'+actionId),'conversation-update'],['POST',actionRx('/lorebooks/'+actionId+'/entries'),'lorebook-entry-create'],['DELETE',actionRx('/lorebooks/'+actionId+'/entries/'+actionId),'lorebook-entry-delete'],['PATCH',actionRx('/v2/characters/'+actionId),'character-update'],['POST',actionRx('/rulebooks'),'rulebook-create']];
+  function statsAction(method,url){if(!quotaEnabled||!approvedQuotaUrl(url))return null;try{const p=new URL(url).pathname;const kind=actionRules.find(([m,r])=>m===method&&r.test(p))?.[2];return kind?{kind,id:crypto.randomUUID(),epoch:quotaEpoch}:null;}catch{return null;}}
+  function statsActionDone(action,status,scope){if(!action||!quotaEnabled||action.epoch!==quotaEpoch||status<200||status>=300)return;void scope.then(key=>{if(key&&quotaEnabled&&action.epoch===quotaEpoch)window.dispatchEvent(new CustomEvent('ds-qol-stats-action-v1',{detail:JSON.stringify({key,id:action.id,kind:action.kind,at:Date.now()})}));}).catch(()=>{});}
   const API_HOSTS = new Set(['prod.nd-api.com','ts-lb.nd-api.com']);
 
   window.addEventListener("message", event => {
@@ -283,7 +288,9 @@
     }catch{return Promise.resolve(null);}
   }
   function quotaPrivate(detail){try{window.dispatchEvent(new CustomEvent('ds-qol-quota-scoped-v1',{detail:JSON.stringify(detail)}));}catch{}}
-  function quotaBindRequest(req,scope){if(!req)return;req.scope=scope;void scope.then(key=>{if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'scope',key,startedAt:req.startedAt});});}
+  const quotaUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v.toLowerCase():null;
+  const quotaHash=async (...parts)=>parts.every(Boolean)?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts)))),x=>x.toString(16).padStart(2,'0')).join(''):null;
+  function quotaBindRequest(req,scope){if(!req)return;req.scope=scope;req.identity=Promise.all([quotaHash('conversation',req.conversation),quotaHash('request',req.conversation,req.nativeRequest)]);req.pending=Promise.all([scope,req.identity]).then(([key,[conversationKey,requestKey]])=>{if(quotaEnabled&&req.epoch===quotaEpoch){quotaPrivate({type:'scope',key,startedAt:req.startedAt});if(conversationKey)quotaPrivate({type:'pending',key,payload:{id:req.id,startedAt:req.startedAt,kind:req.kind,conversationKey,requestKey}});}}).catch(()=>{});}
   function quotaAccountRequest(method,url) {
     if (!quotaEnabled || method!=='GET' || !approvedQuotaUrl(url)) return false;
     try {return new URL(url,location.href).pathname==='/v2/users';}catch{return false;}
@@ -300,8 +307,9 @@
   function quotaRequest(method,url,body,generation) {
     if(!quotaEnabled||!generation||!approvedQuotaUrl(url))return null;
     const parsed=parseJson(body)||{};
+    const requestedModel=modelIdentifier(parsed.inference_model);
     const kind=parsed.continue_chat===true?'continuation':(parsed.alt_message_id||parsed.regenerate===true||parsed.regenerate_chat===true)?'regeneration':typeof parsed.message==='string'?'normal':'unknown';
-    return {id:crypto.randomUUID(),startedAt:Date.now(),kind,epoch:quotaEpoch};
+    return {id:crypto.randomUUID(),startedAt:Date.now(),kind,requestedModel,epoch:quotaEpoch,conversation:quotaUuid(parsed.conversation_id||parsed.chat_id),nativeRequest:quotaUuid(parsed.request_id)};
   }
   function quotaErrorCode(data) {
     for(const candidate of [data?.code,data?.error_code,data?.errorCode,data?.error?.code,data?.error?.error_code,data?.data?.code,data?.data?.error_code,data?.detail?.code,data?.errors?.[0]?.code]){
@@ -350,14 +358,16 @@
     const validMessage=!!(message&&typeof message==='object'&&typeof message.id==='string'&&message.id&&(!role||['bot','assistant','character','ai'].includes(role)));
     const ok=status>=200&&status<300;
     const outcome=!ok||code||data?.error||data?.success===false?'failed':validMessage?'success':'unconfirmed';
-    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(unconfirmedReason||'unrecognized-response'):null};
+    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:explicitActualModel(message,message?.metadata,message?.generation_metadata),responseWords:validMessage&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(unconfirmedReason||'unrecognized-response'):null};
     window.postMessage({source:QUOTA_SOURCE,type:'generation',payload},'*');
-    void (req.scope||Promise.resolve(null)).then(key=>{if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'generation',key,payload});});
+    // Keep the original network accounting; private correlation keys contain no raw IDs.
+    void Promise.all([req.scope||Promise.resolve(null),req.identity||Promise.resolve([]),req.pending]).then(async ([key,[conversationKey,requestKey]])=>{const responseKey=await quotaHash('response',req.conversation,quotaUuid(message?.id),String(quotaTimestamp(message)||''));if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'generation',key,payload:{...payload,conversationKey,requestKey,responseKey}});}).catch(()=>{});
   }
   // Passive history evidence: a saved assistant reply is not necessarily
   // a newly charged generation (regenerations can replace earlier replies).
   // Emit only its timestamp, never IDs, conversation IDs or message text.
-  function quotaHistoryObserved(data,startedAt,requestEpoch) {
+  function quotaTimestamp(row){const raw=row?.createdAt??row?.created_at;const t=typeof raw==='string'?Date.parse(raw):typeof raw==='number'?(raw<1e12?raw*1000:raw):NaN;return Number.isSafeInteger(t)?t:null;}
+  function quotaHistoryObserved(data,startedAt,requestEpoch,scope,url) {
     if(!quotaEnabled||requestEpoch!==quotaEpoch)return;
     const at=Date.now();let latest=0;
     for(const row of messagesArray(data)){
@@ -367,6 +377,13 @@
       if(Number.isSafeInteger(t)&&t>at-14*86400000&&t<=at)latest=Math.max(latest,t);
     }
     if(latest)window.postMessage({source:QUOTA_SOURCE,type:'history-time',startedAt,at,replyAt:latest},'*');
+    // Only native first-page history on an actual chat. Never use extension export reads.
+    let u;try{u=new URL(url,location.href);}catch{return;}
+    if(u.searchParams.get('last_id')||u.searchParams.get('cursor')||/dsQol|ds-research-export/i.test(location.search))return;
+    const conversation=quotaUuid(u.pathname.match(/\/messages\/([0-9a-f-]{36})\/?$/i)?.[1]);if(!conversation)return;
+    const candidates=messagesArray(data).filter(r=>['bot','assistant','character','ai'].includes(String(r?.role||'').toLowerCase())&&quotaUuid(r.id)&&quotaTimestamp(r)>=at-15*60000&&quotaTimestamp(r)<=at&&(!r.conversation_id||quotaUuid(r.conversation_id)===conversation)).slice(0,100);
+    if(!candidates.length)return;
+    void Promise.all([scope,quotaHash('conversation',conversation),Promise.all(candidates.map(async r=>({at:quotaTimestamp(r),requestKey:await quotaHash('request',conversation,quotaUuid(r.request_id)),responseKey:await quotaHash('response',conversation,quotaUuid(r.id),String(quotaTimestamp(r)))})))]).then(([key,conversationKey,rows])=>{if(quotaEnabled&&requestEpoch===quotaEpoch&&key)quotaPrivate({type:'recovery-history',key,payload:{conversationKey,rows,startedAt}});}).catch(()=>{});
   }
   function quotaResponseBodyAllowed(type,length) {
     return !/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type)&&(!length||Number(length)<=524288)&&(!type||/json/i.test(type));
@@ -380,10 +397,11 @@
       const gen=isGenerationRequest(method,url,body),generationRequest=enabled&&gen?requestDetails(body):null;
       let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
       const accountRead=quotaAccountRequest(method,url), history=enabled&&isMessagesRequest(method,url), quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
-      let scope=Promise.resolve(null);
-      if(quota||accountRead)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
+      const stats=statsAction(method,url);let scope=Promise.resolve(null);
+      if(quota||accountRead||quotaHistory||stats)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
       quotaBindRequest(quota,scope);
       const result=originalFetch.apply(this,args);
+      if(stats)Promise.resolve(result).then(r=>statsActionDone(stats,r?.status,scope),()=>{}).catch(()=>{});
       if(!generationRequest&&!quota&&!accountRead&&!history&&!quotaHistory)return result;
       Promise.resolve(result).then(response=>{
         const exposed=accessibleFetchHeaders(response), get=n=>exposed.get(n), type=String(get('content-type')||'');
@@ -394,7 +412,7 @@
         if(!readMetadata&&!readQuota){quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
         response.clone().json().then(data=>{
           if(enabled&&history)try{emitLoadedMessages(data);}catch{}
-          if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch);}catch{}
+          if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
           if(enabled&&generationRequest)try{emitGenerationResponse(data,generationRequest);}catch{}
           if(readQuota){if(accountRead&&response.status>=200&&response.status<300)void quotaAccountObserved(data,scope);quotaResponse(quota,response.status,data,get);}
           else quotaResponse(quota,response.status,null,get,'body-not-observed');
@@ -421,7 +439,7 @@
     const method=this.__dsqMetadataMethod||'GET',url=this.__dsqMetadataUrl||'',gen=isGenerationRequest(method,url,body);
     const generationRequest=enabled&&gen?requestDetails(body):null,history=enabled&&isMessagesRequest(method,url),accountRead=quotaAccountRequest(method,url),quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
     let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
-    const scope=this.__dsqQuotaScope||Promise.resolve(null);quotaBindRequest(quota,scope);
+    const scope=this.__dsqQuotaScope||Promise.resolve(null);quotaBindRequest(quota,scope);const stats=statsAction(method,url);if(stats)this.addEventListener('loadend',()=>statsActionDone(stats,this.status,scope),{once:true});
     if(history||generationRequest||quota||accountRead||quotaHistory){
       this.addEventListener('loadend',()=>{
         const status=this.status,exposed=accessibleXhrHeaders(this),get=n=>exposed.get(n);
@@ -430,7 +448,7 @@
         let data=null;
         if(readMetadata||readQuota)try{data=this.responseType==='json'?this.response:JSON.parse(this.responseText);}catch{}
         if(data&&readMetadata){if(history)emitLoadedMessages(data);if(generationRequest)emitGenerationResponse(data,generationRequest);}
-        if(data&&quotaHistory&&status>=200&&status<300)quotaHistoryObserved(data,historyStartedAt,historyEpoch);
+        if(data&&quotaHistory&&status>=200&&status<300)quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);
         if(data&&readQuota&&accountRead&&status>=200&&status<300)void quotaAccountObserved(data,scope);
         quotaResponse(quota,status,readQuota?data:null,get,data?'':'body-not-observed');
       },{once:true});

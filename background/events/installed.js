@@ -18,17 +18,10 @@ chrome.runtime.onInstalled.addListener(details => {
       }
     });
   if (details?.reason === "update") {
-    // Existing content scripts keep running the old extension context until the
-    // site reloads. Mark all normal SpicyChat tabs stale, then reload only the
-    // currently focused active one. Other stale tabs reload once when the user
-    // activates them later. The per-tab+version guard prevents reload loops.
+    // Mark stale, then verify without navigating or reloading any user tab.
     markOpenSpicyTabsStaleAfterUpdate(
-      chrome.runtime.getManifest?.().version || "",
-      details?.previousVersion || ""
-    ).then(async () => {
-      const settings = await getAutoAfkSettings();
-      if (settings.enabled !== false) await autoReloadFocusedStaleTab("extension-update");
-    }).catch(() => {});
+      chrome.runtime.getManifest?.().version || "", details?.previousVersion || ""
+    ).then(() => verifyOpenSpicyTabRuntimes()).catch(() => {});
   }
   syncAutoAfkTabs().finally(() => configureAutoAfkAlarm(false));
   getDuplicateTabSettings().then(settings => {

@@ -130,7 +130,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     botEditorSnippets: [],
 
     enableGenerationProfiles: false,
-    dailyMessageLimitTrackerEnabled: false,
+    dailyMessageLimitTrackerEnabled: true,
     showGenerationMetadata: false,
     showMessageTimestamps: false,
     messageTimestamp24Hour: false,

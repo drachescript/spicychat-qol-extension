@@ -508,6 +508,17 @@ html[data-ds-chat-export-native-loading="1"] div[id^="message-"] {
 
 /* v0.1.9.1 Bot Organizer context access */
 .ds-bot-organizer-context-button { margin-left: 6px !important; flex: 0 0 auto !important; }
+.ds-chat-title-buttons > .ds-bot-organizer-context-button {
+  margin-left: 0 !important;
+  width: 22px !important;
+  height: 22px !important;
+}
+@media (max-width: 700px) {
+  .ds-chat-title-buttons > .ds-bot-organizer-context-button {
+    width: 20px !important;
+    height: 20px !important;
+  }
+}
 
 /* v0.1.9.2 - message bookmarks, chat navigation, advanced search and update toast */
 .ds-message-bookmark-button {
