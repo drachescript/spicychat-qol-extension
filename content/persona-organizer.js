@@ -335,31 +335,42 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.capturePersonaAvatarDataUrl = captureAvatarDataUrl;
 
   function personaAttachment(form, kind) {
+    const lower = kind.toLowerCase();
+    const source = "native-persona-editor";
+    const observedAt = new Date().toISOString();
+    const observation = (status, extra = {}) => ({ status, source, observedAt, ...extra });
     const section = form?.querySelector(`[data-testid="PersonaForm-${kind}Section"]`);
-    if (!section) return { status: "unavailable" };
+    if (!section) return observation("unavailable");
     const closed = section.querySelector(`[data-testid="PersonaForm-${kind}Section-Section"]`) || section;
-    const card = [...closed.querySelectorAll(`[data-testid="${kind.toLowerCase()}-card"], [data-${kind.toLowerCase()}-id]`)].find(el => !el.closest('[data-testid="PersonaForm-LorebookSection-Picker"]'));
-    if (!card) return { status: [...closed.querySelectorAll("button")].some(b => !b.closest('[data-testid="PersonaForm-LorebookSection-Picker"]') && (/^attach lorebook$/i.test(cleanText(b.textContent || "")) || !!b.querySelector('[data-translate-key="chatbot:form.section.lorebook.button.attach"]'))) ? "none" : "unknown" };
-    const name = cleanText(card.querySelector("img[alt]")?.getAttribute("alt") || card.querySelector("p")?.textContent || "");
-    const candidate = card.getAttribute(`data-${kind.toLowerCase()}-id`) || card.querySelector(`a[href*='/${kind.toLowerCase()}/']`)?.getAttribute("href")?.match(/\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1] || "";
+    const inPicker = el => !!el.closest(`[data-testid*="PersonaForm-${kind}Section-Picker"], [role="dialog"]`);
+    const card = [...closed.querySelectorAll(`[data-testid="PersonaForm-${kind}Section-Card"], [data-testid="${lower}-card"], [data-${lower}-id]`)].find(el => !inPicker(el));
+    const buttons = [...closed.querySelectorAll("button")].filter(el => !inPicker(el));
+    const attached = buttons.some(b => b.getAttribute("data-testid") === `PersonaForm-${kind}Section-Detach` || new RegExp(`^(remove|replace|detach) ${kind}$`, "i").test(cleanText(b.getAttribute("aria-label") || b.textContent)));
+    const empty = buttons.some(b => new RegExp(`^attach ${kind}$`, "i").test(cleanText(b.textContent)) || !!b.querySelector(`[data-translate-key="chatbot:form.section.${lower}.button.attach"]`));
+    if (!card && !attached) return observation(empty ? "none" : "unknown");
+    if (empty && (card || attached)) return observation("unknown", { reason: "conflicting-editor-controls" });
+    const name = String(card?.querySelector("p.font-bold, p")?.textContent || card?.querySelector("img[alt]")?.getAttribute("alt") || card?.querySelector("[aria-label]:not(svg)")?.getAttribute("aria-label") || "").trim();
+    const candidate = card?.getAttribute(`data-${lower}-id`) || card?.querySelector(`[data-${lower}-id]`)?.getAttribute(`data-${lower}-id`) || card?.querySelector(`a[href*='/${lower}/'],a[href*='/${lower}s/']`)?.getAttribute("href")?.match(/\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1] || "";
     const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidate) ? candidate : null;
-    return { status: "attached", name, id };
+    return observation("attached", { name, id });
   }
-  function renderedPersonaSnapshot() {
-    const match = String(location.pathname || "").match(/^\/personas\/edit\/([^/?#]+)/i);
-    if (!match) return null;
-    const form = document.querySelector('[data-testid="PersonaForm-Form"]') || document.querySelector("form");
+  function readPersonaForm(doc, id, captureMethod) {
+    const form = doc.querySelector('[data-testid="PersonaForm-Form"]');
     const nameField = form?.querySelector("input[name='name']");
     const highlightsField = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
-    if (!form || !nameField || !highlightsField) return null;
-    const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src], img[src]");
+    if (!form || !nameField || !highlightsField || !String(nameField.value || "").trim()) return null;
+    const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src]");
     return {
-      id: cleanText(match[1]),
-      name: cleanText(nameField.value || ""),
-      highlights: highlightsField ? String(highlightsField.value || "") : null,
-      lorebookAttachment: personaAttachment(form, "Lorebook"),
-      avatar: String(preview?.currentSrc || preview?.src || "").trim()
+      id, name: String(nameField.value), highlights: String(highlightsField.value ?? ""),
+      lorebookAttachment: personaAttachment(form, "Lorebook"), rulebookAttachment: personaAttachment(form, "Rulebook"),
+      avatar: String(preview?.currentSrc || preview?.getAttribute("src") || "").trim(),
+      observedAt: new Date().toISOString(), captureMethod,
+      nativeLimits: { name: nameField.maxLength > 0 ? nameField.maxLength : null, highlights: highlightsField.maxLength > 0 ? highlightsField.maxLength : null }
     };
+  }
+  function renderedPersonaSnapshot() {
+    const match = String(location.pathname || "").match(/^\/personas\/edit\/([0-9a-f-]{36})\/?$/i);
+    return match ? readPersonaForm(document, match[1], "rendered-editor") : null;
   }
 
   chrome.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
@@ -389,18 +400,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       if (response.ok) {
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-        const form = doc.querySelector('[data-testid="PersonaForm-Form"]') || doc.querySelector("form");
-        const nameField = form?.querySelector("input[name='name']");
-        if (form && nameField) {
-          const highlightsField = form.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
-          const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src], img[src]");
-          snapshot = {
-            id,
-            name: cleanText(nameField.value || ""),
-            highlights: highlightsField ? String(highlightsField.value || "") : null,
-      lorebookAttachment: personaAttachment(form, "Lorebook"),
-            avatar: String(preview?.getAttribute("src") || "").trim()
-          };
+        // Only a current, matching editor response may establish association state.
+        const finalUrl = new URL(response.url || `/personas/edit/${encodeURIComponent(id)}`, location.origin);
+        if (finalUrl.origin === location.origin && finalUrl.pathname.replace(/\/$/, "") === `/personas/edit/${id}`) {
+          snapshot = readPersonaForm(doc, id, "editor-html");
         }
       }
     } catch {}
@@ -414,12 +417,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (!snapshot?.name || snapshot.highlights == null) return { ...source, source: "current-persona-editor-unavailable" };
-    let avatar = String(snapshot.avatar || source.avatar || "").trim();
+    let avatar = String(snapshot.avatar || "").trim();
     if (avatar && !avatar.startsWith("data:")) {
       try { avatar = new URL(avatar, location.origin).href; } catch {}
     }
     const previousAvatar = String(source.avatar || "").trim();
-    const avatarChanged = !!(avatar && previousAvatar && avatar !== previousAvatar);
+    const avatarChanged = avatar !== previousAvatar;
     // Never pair a newly detected live avatar URL with stale local bytes from
     // the previous picture. Re-capture when the Persona image changed.
     let avatarDataUrl = avatarChanged ? "" : String(source.avatarDataUrl || "");
@@ -428,12 +431,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return {
       ...source,
-      name: cleanText(snapshot.name || source.name),
+      name: snapshot.name,
       description: text,
       highlights: text,
-      avatar: avatar || source.avatar || "",
+      avatar,
       avatarDataUrl: avatarDataUrl || "",
       lorebookAttachment: snapshot.lorebookAttachment || { status: "unavailable" },
+      rulebookAttachment: snapshot.rulebookAttachment || { status: "unavailable" },
+      observedAt: snapshot.observedAt, captureMethod: snapshot.captureMethod, nativeLimits: snapshot.nativeLimits,
       source: "/personas/edit",
       localCopyVersion: Math.max(5, Number(source.localCopyVersion) || 0),
       capturedFields: {
@@ -449,7 +454,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Used only by a user-initiated full backup; never exported from old cached
   // local copies in place of the current editor.
   DS.readCurrentPersonaForBackup = async function readCurrentPersonaForBackup(persona) {
-    const refreshed = await enrichPersonaFromEditPage(persona || {});
+    const refreshed = await enrichPersonaFromEditPage({ ...(persona || {}), avatarDataUrl: "" });
     if (refreshed?.source !== "/personas/edit" || !refreshed.name || !refreshed.id) {
       throw new Error("Current Persona editor could not be read");
     }
@@ -476,16 +481,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const enriched = await enrichPersonaFromEditPage(persona);
       const beforeText = personaDescription(persona);
       const beforeAvatar = String(persona?.avatarDataUrl || "");
-      const afterText = personaDescription(enriched);
+      const afterText = enriched.source === "/personas/edit" ? String(enriched.highlights ?? "") : beforeText;
       const afterAvatar = String(enriched?.avatarDataUrl || "");
       if ((!beforeText && afterText) || (!beforeAvatar && afterAvatar)) improved += 1;
       updated = updated.map(item => String(item?.id || "") === String(persona.id || "")
         ? {
             ...item,
             ...enriched,
-            description: afterText || beforeText,
-            highlights: afterText || beforeText,
-            avatarDataUrl: afterAvatar || beforeAvatar,
+            description: afterText,
+            highlights: afterText,
+            avatarDataUrl: enriched.source === "/personas/edit" ? afterAvatar : beforeAvatar,
             pinnedLocalCopy: item.pinnedLocalCopy !== false,
             localSavedAt: Number(item.localSavedAt) || Date.now(),
             localCopyVersion: Math.max(5, Number(item.localCopyVersion) || 0),
@@ -502,7 +507,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let source = sourcePersonaForEntry(entry);
     source = await enrichPersonaFromEditPage(source);
     const existing = (DS.state.savedPersonas || []).find(persona => String(persona?.id || "") === entry.id) || {};
-    let avatarDataUrl = String(existing.avatarDataUrl || source.avatarDataUrl || "");
+    let avatarDataUrl = String(source.source === "/personas/edit" ? source.avatarDataUrl || "" : source.avatarDataUrl || existing.avatarDataUrl || "");
     if (!avatarDataUrl && source.avatar) avatarDataUrl = await captureAvatarDataUrl(source.avatar);
 
     const next = DS.cleanPersonas?.([
@@ -510,8 +515,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       {
         ...existing,
         ...source,
-        description: personaDescription(source),
-        highlights: personaDescription(source),
+        description: String(source.highlights ?? source.description ?? personaDescription(source)),
+        highlights: String(source.highlights ?? source.description ?? personaDescription(source)),
         avatarDataUrl,
         pinnedLocalCopy: true,
         localSavedAt: Date.now(),
@@ -558,10 +563,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       sourceId: source.id,
       sourceName: source.name,
       name: copyName(source.name),
-      highlights: source.description,
+      highlights: String(source.highlights ?? source.description ?? ""),
       avatar: source.avatar,
       avatarDataUrl,
       lorebookAttachment: source.lorebookAttachment,
+      rulebookAttachment: source.rulebookAttachment,
       mode: "duplicate",
       createdAt: Date.now()
     };
@@ -577,10 +583,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       sourceId: String(persona.id || "local"),
       sourceName: cleanText(persona.name || "Persona"),
       name: cleanText(persona.name || "Persona").slice(0, 20),
-      highlights: personaDescription(persona).slice(0, 1000),
+      highlights: String(persona.highlights ?? persona.description ?? personaDescription(persona)),
       avatar: String(persona.avatar || ""),
       avatarDataUrl: String(persona.avatarDataUrl || ""),
       lorebookAttachment: persona.lorebookAttachment,
+      rulebookAttachment: persona.rulebookAttachment,
       mode: "restore",
       createdAt: Date.now()
     };
@@ -708,14 +715,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!form || !name || !highlights) return;
       if (form.dataset.dsPersonaDuplicateApplied === "1") return;
 
+      const draftText = String(draft.highlights ?? "");
+      const nativeLimit = highlights.maxLength > 0 ? highlights.maxLength : 2000;
+      if (draftText.length > nativeLimit) {
+        setDuplicateNotice(form, `Saved Highlights exceed the current editor limit (${nativeLimit}). The original copy is preserved; no text was truncated or filled.`, "warning");
+        return;
+      }
       form.dataset.dsPersonaDuplicateApplied = "1";
       setNativeValue(name, String(draft.name || "").slice(0, 20));
-      setNativeValue(highlights, String(draft.highlights || "").slice(0, 1000));
+      setNativeValue(highlights, draftText);
       const actionWord = draft.mode === "restore" ? "Restoring" : "Duplicating";
       setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"} — review the copy before pressing Create Persona.`, "info");
 
       const avatarResult = await tryCopyAvatar(form, draft);
-      const attachmentReminder = draft.lorebookAttachment?.status === "attached" ? ` Reattach Lorebook manually: ${draft.lorebookAttachment.name || "saved Lorebook"}.` : "";
+      const attachmentReminder = ["lorebook", "rulebook"].map(kind => draft[`${kind}Attachment`]?.status === "attached" ? ` Reattach ${kind} manually: ${draft[`${kind}Attachment`].name || "saved attachment"}.` : "").join("");
       if (avatarResult.ok) {
         setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled and the avatar file was attached; review everything before creating it.${attachmentReminder}`, "success");
       } else {
@@ -999,8 +1012,8 @@ ${description}`);
     const enriched = await enrichPersonaFromEditPage(persona);
     const beforeText = personaDescription(persona);
     const beforeAvatar = String(persona?.avatarDataUrl || "");
-    const afterText = personaDescription(enriched) || beforeText;
-    const afterAvatar = String(enriched?.avatarDataUrl || beforeAvatar || "");
+    const afterText = enriched.source === "/personas/edit" ? String(enriched.highlights ?? "") : beforeText;
+    const afterAvatar = enriched.source === "/personas/edit" ? String(enriched.avatarDataUrl || "") : beforeAvatar;
     const changed = JSON.stringify([persona?.name || "", beforeText, persona?.avatar || "", beforeAvatar]) !==
       JSON.stringify([enriched?.name || persona?.name || "", afterText, enriched?.avatar || persona?.avatar || "", afterAvatar]);
     const next = (DS.state.savedPersonas || []).map(item => String(item?.id || "") === id ? {

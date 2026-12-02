@@ -236,6 +236,7 @@ const DEFAULT_SETTINGS = {
   soundscapeOnProfiles: false,
   soundscapeOnOther: false,
   hideChatTopBarRatingButton: false,
+  hideChatPlayingAsPersona: false,
   enableNativeRatingHelpers: false,
   hideChatTopBarModelButton: false,
   hideChatTopBarContextDot: false,

@@ -4,7 +4,7 @@
   if (globalThis.DSQAndroidLifecycle) return;
   const root = globalThis, name = "ds-android-tab-lifecycle-v1";
   let state = null, revision = 0, accountRevision = 0;
-  const subscribers = new Set(), active = new Map(), completed = new Map();
+  const subscribers = new Set(), active = new Map(), retiredHints = new Map();
   const MAX = 64, TTL = 15 * 60 * 1000;
   let activityTimer = null;
   const valid = v => v && [1, name, "android-tab-lifecycle-v1"].includes(v.schema) &&
@@ -18,8 +18,8 @@
   function publish() {
     if (!state) return;
     const at = Date.now();
-    for (const [id, row] of active) if (row.until <= at) { active.delete(id); rememberCompletion(id, at); }
-    for (const [id, until] of completed) if (until <= at) completed.delete(id);
+    for (const [id, row] of active) if (row.until <= at) { active.delete(id); retireHint(id, at); }
+    for (const [id, until] of retiredHints) if (until <= at) retiredHints.delete(id);
     const generation = [...active.values()].filter(x => x.kind === "generation").length;
     const chatExport = [...active.values()].filter(x => x.kind === "chat-export").length;
     const detail = {schema:1, instanceId:state.instanceId, tabId:state.tabId, epoch:state.epoch, generation, chatExport, observedAt:at, expiresAt:active.size ? Math.max(...[...active.values()].map(x=>x.until)) : at};
@@ -38,15 +38,17 @@
     for (const fn of [...subscribers]) try { fn(state, previous); } catch {}
     publish();
   }
-  function rememberCompletion(key, at = Date.now()) {
-    completed.delete(key); completed.set(key, at + TTL);
-    while (completed.size > MAX * 2) completed.delete(completed.keys().next().value);
+  // A retired hint suppresses duplicate activity only. Expiry is not proof
+  // of native generation completion and never records a quota observation.
+  function retireHint(key, at = Date.now()) {
+    retiredHints.delete(key); retiredHints.set(key, at + TTL);
+    while (retiredHints.size > MAX * 2) retiredHints.delete(retiredHints.keys().next().value);
   }
   function activity(kind, id, phase) {
     if (!state || !["generation", "chat-export"].includes(kind) || typeof id !== "string" || id.length > 100 || !id) return;
     const key = kind + ":" + id;
-    if (phase === "end") { if (active.delete(key)) { rememberCompletion(key); publish(); } return; }
-    if ((completed.get(key) || 0) > Date.now()) return;
+    if (phase === "end") { if (active.delete(key)) { retireHint(key); publish(); } return; }
+    if ((retiredHints.get(key) || 0) > Date.now()) return;
     if (phase === "start" && active.has(key)) return;
     if (phase !== "start" && !(phase === "touch" && active.has(key))) return;
     if (active.size >= MAX && !active.has(key)) return;

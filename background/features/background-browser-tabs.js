@@ -580,3 +580,86 @@ async function runDuplicateTabScan(options = {}) {
   await writeDuplicateTabStatus(summary);
   return summary;
 }
+
+// Persona Manager's existing read-only helper protocol. One bounded editor
+// reader at a time, in the caller's browser/container, with no native writes.
+let personaSnapshotInFlight = false;
+function personaSnapshotSender(sender, allowCreate = false) {
+  try {
+    const u = new URL(sender?.url || sender?.tab?.url || "");
+    if (!sender?.tab?.id || sender.frameId > 0 || !isSpicyChatUrl(u.href) || u.port || u.username || u.password || !(/^\/personas(?:\/edit\/[0-9a-f-]{36})?\/?$/i.test(u.pathname) || (allowCreate && /^\/personas\/create\/?$/i.test(u.pathname))) || u.searchParams.has("dsPersonaRefresh")) return null;
+    return u;
+  } catch { return null; }
+}
+async function runPersonaRenderedSnapshotWorker(message, sender) {
+  const caller = personaSnapshotSender(sender);
+  const id = String(message?.personaId || "");
+  if (!caller || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return {ok:false,status:"invalid-source"};
+  if (personaSnapshotInFlight) return {ok:false,status:"busy"};
+  if (!chrome.tabs?.create || !chrome.tabs?.sendMessage) return {ok:false,status:"unavailable"};
+  personaSnapshotInFlight = true;
+  let helperId = 0;
+  const target = new URL(`/personas/edit/${id}?dsPersonaRefresh=1`,caller.origin);
+  const matches = tab => {
+    try { const u = new URL(tab?.url || tab?.pendingUrl || ""); return u.origin === target.origin && u.pathname.replace(/\/$/, "") === target.pathname && u.searchParams.get("dsPersonaRefresh") === "1"; } catch { return false; }
+  };
+  const sourceCurrent = async () => {
+    const tab = await tabsGet(sender.tab.id);
+    try { const u = new URL(tab?.url || ""); return u.origin === caller.origin && u.pathname === caller.pathname && tab.cookieStoreId === sender.tab.cookieStoreId && !!tab.incognito === !!sender.tab.incognito; } catch { return false; }
+  };
+  try {
+    if (!await sourceCurrent()) return {ok:false,status:"source-changed"};
+    const props = {url:target.href,active:false,windowId:sender.tab.windowId};
+    if (sender.tab.cookieStoreId) props.cookieStoreId = sender.tab.cookieStoreId;
+    const created = await tabsCreate(props);
+    if (!created.ok || !created.tab?.id) return {ok:false,status:"unavailable"};
+    helperId = created.tab.id;
+    personaRefreshWorkerTabIds.add(helperId);
+    const deadline = Date.now() + 18000;
+    while (Date.now() < deadline) {
+      if (!await sourceCurrent()) return {ok:false,status:"source-changed"};
+      const tab = await tabsGet(helperId);
+      if (!tab || tab.active || tab.cookieStoreId !== sender.tab.cookieStoreId || !!tab.incognito !== !!sender.tab.incognito) return {ok:false,status:"helper-changed"};
+      if (matches(tab)) {
+        const response = await tabsSendMessageWithTimeout(helperId,{type:"DS_PERSONA_RENDERED_SNAPSHOT_READ",personaId:id},1200);
+        if (response?.ok && response.persona?.id === id && typeof response.persona.highlights === "string" && String(response.persona.name || "").trim()) {
+          const finalTab = await tabsGet(helperId);
+          if (!await sourceCurrent() || !matches(finalTab) || finalTab.active || finalTab.cookieStoreId !== sender.tab.cookieStoreId || !!finalTab.incognito !== !!sender.tab.incognito) return {ok:false,status:"source-changed"};
+          return response;
+        }
+      } else if (tab.status === "complete") return {ok:false,status:"editor-unavailable"};
+      await new Promise(resolve=>setTimeout(resolve,350));
+    }
+    return {ok:false,status:"editor-timeout"};
+  } finally {
+    try {
+      if (helperId) {
+        const tab = await tabsGet(helperId);
+        // Do not close a helper the user took over or navigated elsewhere.
+        if (tab && !tab.active && matches(tab)) await tabsRemove(helperId);
+        personaRefreshWorkerTabIds.delete(helperId);
+      }
+    } finally { personaSnapshotInFlight = false; }
+  }
+}
+
+// Fallback for the existing avatar reader: fixed image hosts and avatar paths,
+// anonymous GET, no redirects, finite response size and time.
+async function fetchPersonaImageDataUrl(raw, sender) {
+  if (!personaSnapshotSender(sender, true)) return {ok:false,error:"Invalid source"};
+  let url;
+  try { url = new URL(String(raw || "")); } catch { return {ok:false,error:"Invalid image URL"}; }
+  if (url.protocol !== "https:" || !["cdn.nd-api.com","spicychat.ai","www.spicychat.ai"].includes(url.hostname) || url.port || url.username || url.password || url.hash || !/^\/avatars\/[A-Za-z0-9._/-]{1,250}\.(png|jpe?g|webp)$/i.test(url.pathname) || url.pathname.includes("..") || (url.search && !/^\?class=avatar\d{2,4}x\d{2,4}$/.test(url.search))) return {ok:false,error:"Unsupported image URL"};
+  const ctrl = new AbortController(), timer = setTimeout(()=>ctrl.abort(),9000), max = 4*1024*1024;
+  try {
+    const response = await fetch(url.href,{credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-store",signal:ctrl.signal});
+    const type = String(response.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
+    if (!response.ok || !["image/png","image/jpeg","image/webp"].includes(type) || Number(response.headers.get("content-length")||0)>max || !response.body?.getReader) return {ok:false,error:"Image unavailable"};
+    const reader=response.body.getReader(), chunks=[];let length=0;
+    while(true){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>max){await reader.cancel();return {ok:false,error:"Image too large"};}chunks.push(value);}
+    const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    const valid=type==="image/png"?length>=8&&[137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n):type==="image/jpeg"?length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255:length>=12&&String.fromCharCode(...bytes.subarray(0,4))==="RIFF"&&String.fromCharCode(...bytes.subarray(8,12))==="WEBP";
+    if(!valid)return {ok:false,error:"Invalid image"};let binary="";for(let i=0;i<bytes.length;i+=0x6000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x6000));
+    return {ok:true,dataUrl:`data:${type};base64,${btoa(binary)}`};
+  } catch { return {ok:false,error:"Image unavailable"}; } finally { clearTimeout(timer); }
+}

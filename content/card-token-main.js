@@ -1410,7 +1410,19 @@ if (!(() => { try {
     const speed=d.researchSpeed===true;
     if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
     if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata'].includes(d.action))return;
-    const send=(data)=>window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail:speed||typeof event.detail==='string'?JSON.stringify({requestId,...data}):{requestId,...data}}));
+    const now=()=>typeof performance!=='undefined'?performance.now():Date.now(),handlerAt=now();
+    const timing={version:1,nativeRequests:0,accountRequests:0,fetchBodyMs:0,decodeMs:0};
+    const send=(data)=>{
+      let detail={requestId,...data};
+      if(speed){
+        const serializeAt=now(),payload=JSON.stringify(detail);
+        // Measure serialization of the original envelope once. Append a
+        // compact numeric timing object without reserializing message rows.
+        const serializeMs=Math.max(0,now()-serializeAt);
+        detail=payload.slice(0,-1)+',"timing":'+JSON.stringify({...timing,serializeMs,handlerMs:Math.max(0,now()-handlerAt)})+'}';
+      }else if(typeof event.detail==='string')detail=JSON.stringify(detail);
+      window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail}));
+    };
     if(statsBusy){send({ok:false,error:'A native statistics read is already running.',...(speed?{code:'reader-busy'}:{})});return;}
     const token=capturedToken;
     if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}
@@ -1423,11 +1435,15 @@ if (!(() => { try {
       const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
       if(capturedCountry)headers['x-country']=capturedCountry;
       if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
-      const r=await nativeFetch('https://prod.nd-api.com'+path,{[Symbol.for('dsq.ownedHistoryRead')]:true,method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
+      const fetchAt=now();let r,size=0,chunks=[];
+      if(speed){timing.nativeRequests++;if(path==='/v2/users')timing.accountRequests++;}
+      try { r=await nativeFetch('https://prod.nd-api.com'+path,{[Symbol.for('dsq.ownedHistoryRead')]:true,method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
       lastReadStatus=r.status;check();if(!r.ok){if(r.status===401)statsIdentity=null;throw statsReadError('http','Native request HTTP '+r.status+(speed?'.':'; scan stopped without automatic retry.'),r.status);}
-      const reader=r.body?.getReader();if(!reader)throw statsReadError('response-unavailable','Native response unavailable.',r.status);let size=0;const chunks=[];
+      const reader=r.body?.getReader();if(!reader)throw statsReadError('response-unavailable','Native response unavailable.',r.status);
       try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16*1024*1024){await reader.cancel();throw statsReadError('response-too-large','Native response exceeded 16 MB.',r.status);}chunks.push(value);}}finally{reader.releaseLock();}
-      const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}let json;try{json=JSON.parse(new TextDecoder().decode(bytes));}catch{throw statsReadError('malformed-json','Native response was not valid JSON.',r.status,'invalid-json');}check();return json;
+      }finally{if(speed)timing.fetchBodyMs+=Math.max(0,now()-fetchAt);}
+      const decodeAt=now();
+      try{const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}let json;try{json=JSON.parse(new TextDecoder().decode(bytes));}catch{throw statsReadError('malformed-json','Native response was not valid JSON.',r.status,'invalid-json');}check();return json;}finally{if(speed)timing.decodeMs+=Math.max(0,now()-decodeAt);}
     };
     try{
       // Fresh on account selection; bounded reuse during a scan of the SAME bearer.

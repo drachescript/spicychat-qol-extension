@@ -250,6 +250,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   soundscapeOnProfiles: false,
   soundscapeOnOther: false,
     hideChatTopBarRatingButton: false,
+    hideChatPlayingAsPersona: false,
   enableNativeRatingHelpers: false,
     hideChatTopBarModelButton: false,
     hideChatTopBarContextDot: false,

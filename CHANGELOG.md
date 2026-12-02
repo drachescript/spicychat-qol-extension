@@ -1,3 +1,14 @@
+## 0.3.11
+- Improved language filtering for explicit language labels such as [FR] in bot descriptions and refreshed cached decisions when language evidence changes.
+- Added a Chat top bar setting to hide the native Playing as Persona section while preserving Persona detection and switching.
+- Improved Research Export mode-preserving resume, discovery scheduling and privacy-safe archive finalization diagnostics.
+- Fixed retained Android shared-state restoration after confirmed storage deletions, including merged Persona storage; denied or stale reads preserve cached data.
+- Aligned Speed Research Export archive size limits with normal exports, keeping per-conversation checkpoints without unnecessary ZIP fragmentation.
+- Fixed Persona backup editor loading and avatar fallback, preserved 2,000-character Highlights, and recorded separate Lorebook and Rulebook attachment evidence with timestamps and integrity hashes.
+- Improved generation reconciliation to preserve interrupted network observations and native-history confirmations, resolve matching pending records without double-counting, and avoid assigning later subscription tiers to unknown attempts.
+- Added network-confirmed, history-recovered, interrupted and unknown-tier generation evidence breakdowns to Your Stats.
+- Improved Research Export performance diagnostics with phase-scoped pacing and native read timing, and fixed cancellation cleanup for archive workers still starting.
+
 ## 0.3.10
 - Fixed Speed Research Export stopping when native history pages contain more messages than requested; retains all returned rows within bounded response limits.
 - Improved Speed Research Export recovery with bounded history-page retries, unresolved-history checkpoints, safer ZIP verification recovery, and detailed privacy-safe diagnostics.

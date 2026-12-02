@@ -1201,7 +1201,11 @@ async function clickPersonaConfirmButton() {
     if (picker) return picker;
 
     const hero = document.querySelector('[data-testid="ChatHeroPersonaPill-Button"]');
-    if (isVisible(hero)) {
+    // The user may hide the native pill for presentation only. An explicit
+    // QoL switch can still use the original native button and confirmation.
+    const hiddenByQol = document.documentElement.getAttribute("data-ds-hide-chat-persona-pill") === "1" &&
+      hero?.isConnected && !hero.disabled && !hero.closest('[hidden],[aria-hidden="true"]');
+    if (isVisible(hero) || hiddenByQol) {
       hero.click();
       // Native change confirmation is intentionally respected unless the
       // user's existing auto-accept option is enabled.

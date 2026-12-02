@@ -689,14 +689,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "DS_PERSONA_RENDERED_SNAPSHOT") {
-    runPersonaRenderedSnapshotWorker(message)
+    Promise.resolve().then(() => runPersonaRenderedSnapshotWorker(message, sender))
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, status: "worker-error", error: error?.message || String(error) }));
     return true;
   }
 
   if (message?.type === "DS_FETCH_PERSONA_IMAGE_DATA_URL") {
-    fetchPersonaImageDataUrl(message.url)
+    Promise.resolve().then(() => fetchPersonaImageDataUrl(message.url, sender))
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, error: error?.message || String(error) }));
     return true;

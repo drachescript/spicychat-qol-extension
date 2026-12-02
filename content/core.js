@@ -1121,15 +1121,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const token = DS.foregroundWorkToken();
     return new Promise((resolve, reject) => {
       const fail = error => lifecycle?.managed ? reject(error instanceof Error ? error : new Error(String(error || "Native storage unavailable"))) : resolve({});
-      let settled = false;
+      let settled = false, deadline = null;
       const done = result => {
         if (settled) return;
         settled = true;
+        if (deadline !== null) nativeQolTimers.clearTimeout(deadline);
         if (!DS.foregroundWorkCurrent(token) || lifecycle?.isRestriction(result)) return fail(foregroundError());
-        if (lifecycle?.managed && (!result || result.ok === false)) return fail("Native storage unavailable");
+        if (lifecycle?.managed && (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false)) return fail("Native storage unavailable");
         resolve(result || {});
       };
-      const failed = error => { if (!settled) { settled = true; fail(error); } };
+      const failed = error => { if (!settled) { settled = true; if (deadline !== null) nativeQolTimers.clearTimeout(deadline); fail(error); } };
+      if (lifecycle?.managed) deadline = nativeQolTimers.timeout(() => failed("Native storage read timed out"), 12000);
       try {
         if (!DS.canStartForegroundWork()) return failed(foregroundError());
         if (!DS.isExtensionContextValid()) return failed("Storage context unavailable");
@@ -1295,6 +1297,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const result = await rawStorageGet(firstKeys);
     requireCurrent(ownership);
     if (wantsSettings) {
+      if (lifecycle?.managed) {
+        if (Object.hasOwn(result,"settings") && (!result.settings || typeof result.settings !== "object" || Array.isArray(result.settings))) throw new Error("Invalid shared settings");
+        if (Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
+      }
       const index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
       const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !firstKeys.includes(key));
       const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys)) } : result;
@@ -2237,14 +2243,22 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
 
   DS.refreshAndroidSharedState = async function (dirtyKeys = []) {
     const ownership = DS.foregroundWorkToken();
-    recordBackoff.clear();
-    const keys = [...new Set(dirtyKeys.filter(key => typeof key === "string" && key !== "settings" && !DS.settingNameFromStorageKey(key)))];
+    // Only the shared cache keys supplied by the caller are refreshed. Persona
+    // sources are merged in memory, so read both if either was invalidated.
+    const keys = new Set(dirtyKeys.filter(key => typeof key === "string" && key !== "settings" && !DS.settingNameFromStorageKey(key)));
+    if (keys.has(DS.PERSONAS_KEY) || keys.has(DS.LEGACY_PERSONAS_KEY)) {
+      keys.add(DS.PERSONAS_KEY); keys.add(DS.LEGACY_PERSONAS_KEY);
+    }
     const result = await DS.storageGet(["settings", ...keys]);
     requireCurrent(ownership);
-    if (!result.settings || typeof result.settings !== "object") throw new Error("Shared settings unavailable");
+    // storageGet rejects denied, failed and stale managed reads. Only a
+    // successful authoritative result may confirm that a requested key is gone.
+    if (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false || lifecycle?.isRestriction(result)) throw new Error("Shared storage unavailable");
+    if (Object.hasOwn(result,"settings") && (!result.settings || typeof result.settings !== "object" || Array.isArray(result.settings))) throw new Error("Invalid shared settings");
     const changes = {settings:{newValue:result.settings}};
-    for (const key of keys) { if (Object.hasOwn(result,key)) changes[key] = {newValue:result[key]}; }
+    for (const key of keys) changes[key] = {newValue:Object.hasOwn(result,key) ? result[key] : undefined};
     DS.applyStorageChanges(changes);
+    recordBackoff.clear();
   };
   function rebuildBlockedStateFromCache() {
     const raw = DS.state.rawBlockedBots || { ids: [], names: [], meta: {} };
@@ -2279,6 +2293,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       .filter(([name]) => !!name);
 
     if (changes.settings) {
+      const previousOoc = DS.state.settings?.oocTemplates;
       const rawSettings = changes.settings.newValue || {};
       const normalizedSettings = { ...rawSettings };
       if (!("quickDislikeIdleEnabled" in normalizedSettings)) {
@@ -2293,7 +2308,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.state.settings = next;
       document.documentElement?.toggleAttribute?.("data-ds-full-card-descriptions", !!next.enabled && !!next.expandLongCardDescriptions);
       DS.state.settings.oocTemplates = DS.normalizeOocTemplates(
-        changes[DS.OOC_TEMPLATES_KEY]?.newValue ?? rawSettings.oocTemplates ?? DS.state.settings.oocTemplates
+        changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (rawSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
       );
       rebuildBlockedStateFromCache();
       refreshLookups = true;

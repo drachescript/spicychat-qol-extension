@@ -121,7 +121,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
     "chatTopBarAddLaterButton", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
-    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton",
+    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
     "hideChatDropdownMemoryItem", "hideUnlockCustomVoices"
   ]);

@@ -876,8 +876,9 @@ function dsqQuotaSanitize(raw,account,now=Date.now()){
   return {account,id:raw.id.toLowerCase(),at:raw.at,startedAt:raw.startedAt,status:raw.status,outcome,code,restriction,headers,
     source:'network',requestedModel:dsqStatsModel(raw.requestedModel),actualModel:dsqStatsModel(raw.actualModel),responseWords:Number.isSafeInteger(raw.responseWords)&&raw.responseWords>=0&&raw.responseWords<=1000000?raw.responseWords:null,conversationKey:dsqRecoveryKey(raw.conversationKey),requestKey:dsqRecoveryKey(raw.requestKey),responseKey:dsqRecoveryKey(raw.responseKey),
     kind:['normal','regeneration','continuation','unknown'].includes(raw.kind)?raw.kind:'unknown',
-    reason:outcome==='unconfirmed'&&['stream-not-observed','body-not-observed','response-unavailable','unrecognized-response'].includes(raw.reason)?raw.reason:null,
-    tier:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)?raw.tier:null};
+    reason:outcome==='unconfirmed'&&['stream-not-observed','body-not-observed','response-unavailable','unrecognized-response','network-failure'].includes(raw.reason)?raw.reason:null,
+    tier:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)?raw.tier:null,
+    tierEvidence:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)&&raw.tierEvidence==='native-header-near-request'?'native-header-near-request':null};
 }
 function dsqQuotaErrorCategory(error){return ['AbortError','InvalidStateError','NotFoundError','TransactionInactiveError','QuotaExceededError','VersionError','DataError','ConstraintError','SecurityError','UnknownError'].includes(error?.name)?error.name:'other';}
 function dsqQuotaRecoveryTerminal(row){return !!row&&(row.outcome==='success'||row.restriction==='yes'||(row.status>=400&&row.status<500&&row.status!==408));}
@@ -920,7 +921,9 @@ async function dsqQuotaBind(db,alias,target,now){
       if(source?.aliasTarget||dest.aliasTarget){tx.abort();return;}
       let moved=0,duplicates=0;
       const r=e.index('accountAt').openCursor(dsqQuotaRange([alias],0,Number.MAX_SAFE_INTEGER));
-      r.onsuccess=()=>{const c=r.result;if(c){const row=c.value,g=e.get([target,row.id]);g.onsuccess=()=>{if(!g.result){e.add({...row,account:target});moved++;}else duplicates++;c.delete();c.continue();};return;}
+      r.onsuccess=()=>{const c=r.result;if(c){const row=c.value,g=e.get([target,row.id]);
+        const finish=existing=>{if(!existing){e.add({...row,account:target});moved++;}else{const merged=dsqQuotaMergeAliasEvidence(existing,row);if(merged)e.put({...merged,account:target,id:existing.id});duplicates++;}c.delete();c.continue();};
+        g.onsuccess=()=>{if(g.result){finish(g.result);return;}if(row.outcome==='success'&&row.responseKey&&row.conversationKey){const same=e.index('accountResponse').getAll([target,row.responseKey]);same.onsuccess=()=>finish(same.result.find(x=>x.outcome==='success'&&dsqQuotaSameResponse(x,row))||null);}else finish(null);};return;}
         a.put({...dest,scopeLabel:dest.scopeLabel||source.scopeLabel||crypto.randomUUID(),trackingStart:Math.min(dest.trackingStart||now,source.trackingStart||now),lastSavedReplyAt:Math.max(dest.lastSavedReplyAt||0,source.lastSavedReplyAt||0)||null,tier:(source.tierAt||0)>(dest.tierAt||0)?source.tier:dest.tier||source.tier||null,tierAt:Math.max(dest.tierAt||0,source.tierAt||0),tierEvidence:(source.tierAt||0)>(dest.tierAt||0)?source.tierEvidence:dest.tierEvidence||source.tierEvidence||null,coverageGaps:(dest.coverageGaps||0)+(source.coverageGaps||0),duplicates:(dest.duplicates||0)+(source.duplicates||0)+duplicates,removed:(dest.removed||0)+(source.removed||0),pendingRecovery:dsqRecoveryPending([...(dest.pendingRecovery||[]),...(source.pendingRecovery||[])],now),cycleDirty:true});
         a.put({account:alias,aliasTarget:target});
       };
@@ -932,6 +935,33 @@ const DSQ_RECOVERY_WINDOW=15*60000;
 function dsqRecoveryKey(v){return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)?v:null;}
 function dsqRecoveryId(v){return typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v)?v.toLowerCase():null;}
 function dsqRecoveryPending(rows,now){const by=new Map();for(const r of rows||[])if(dsqRecoveryId(r.id)&&dsqRecoveryKey(r.conversationKey)&&Number.isSafeInteger(r.startedAt)&&r.startedAt>=now-DSQ_RECOVERY_WINDOW&&r.startedAt<=now+1000)by.set(r.id,r);return [...by.values()].sort((a,b)=>a.startedAt-b.startedAt).slice(-128);}
+// Preserve observation evidence independently of the ledger's countable outcome.
+// These projections deliberately contain no account, conversation, request or response IDs.
+function dsqQuotaNetworkEvidence(row){
+ if(row?.source!=='network')return null;
+ return {at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,reason:row.reason??null,code:row.code??null,tier:row.tier??null,tierEvidence:row.tierEvidence??null};
+}
+function dsqQuotaRecoveredRow(account,p,old,exact){
+ return {account,id:p.id,startedAt:p.startedAt,at:exact.at,status:0,outcome:'success',restriction:'no',kind:p.kind,source:'history-recovered',reason:null,conversationKey:p.conversationKey,requestKey:p.requestKey,responseKey:exact.responseKey,tier:p.tier||old?.tier||null,tierEvidence:p.tier?'native-header-near-request':old?.tierEvidence||(old?.tier?'legacy-unverified':null),historyEvidence:{at:exact.at,match:'exact-native-request'},networkEvidence:dsqQuotaNetworkEvidence(old),...(old?.previousNetworkEvidence?{previousNetworkEvidence:old.previousNetworkEvidence}:{})};
+}
+function dsqQuotaSameResponse(a,b){return !!(a?.conversationKey&&a.conversationKey===b?.conversationKey&&a.responseKey&&a.responseKey===b.responseKey);}
+function dsqQuotaLateNetwork(prior,row){
+ if(prior?.source!=='history-recovered'||row.source!=='network')return null;
+ // Same attempt identity or exact native response. Never merge by time alone.
+ if(!dsqQuotaSameResponse(prior,row)&&!(prior.id===row.id&&prior.startedAt===row.startedAt&&prior.conversationKey===row.conversationKey&&prior.requestKey===row.requestKey&&(!row.responseKey||row.responseKey===prior.responseKey)))return null;
+ const evidence=dsqQuotaNetworkEvidence(row);
+ if(prior.lateNetworkEvidence?.outcome==='success'||(prior.lateNetworkEvidence&&row.outcome!=='success'))return null;
+ return {...prior,historyEvidence:prior.historyEvidence||{at:prior.at,match:'legacy-recovery'},networkEvidence:prior.networkEvidence||prior.lateNetworkEvidence||null,lateNetworkEvidence:evidence};
+}
+function dsqQuotaMergeAliasEvidence(dest,source){
+ const same=dsqQuotaSameResponse(dest,source)||(dest.id===source.id&&dest.startedAt===source.startedAt&&dest.conversationKey===source.conversationKey&&dest.requestKey===source.requestKey&&(!dest.responseKey||!source.responseKey||dest.responseKey===source.responseKey));
+ if(!same)return null;
+ // Linking a verified account alias must not discard either evidence type.
+ if(dest.source==='history-recovered'&&source.source==='network')return dsqQuotaLateNetwork(dest,source);
+ if(source.source==='history-recovered'&&dest.source==='network')return dsqQuotaLateNetwork(source,dest)||source;
+ if(dest.outcome!=='success'&&!dsqQuotaRecoveryTerminal(dest)&&source.outcome==='success')return {...source,...(dest.source==='network'?{previousNetworkEvidence:dsqQuotaNetworkEvidence(dest)}:{})};
+ return null;
+}
 function dsqRecoveryMatch(pending,evidence,now){
  const c=dsqRecoveryKey(evidence?.conversationKey);if(!c||!Array.isArray(evidence.rows)||evidence.rows.length>100||!Number.isSafeInteger(evidence.startedAt)||evidence.startedAt>now+1000)return [];
  const rows=evidence.rows.filter(r=>dsqRecoveryKey(r.responseKey)&&Number.isSafeInteger(r.at)&&r.at<=evidence.startedAt&&r.at>=now-DSQ_RECOVERY_WINDOW);
@@ -952,7 +982,7 @@ async function dsqQuotaRecovery(db,account,action,evidence,now){
  if(action==='pending'){
    const id=dsqRecoveryId(evidence?.id),conversationKey=dsqRecoveryKey(evidence?.conversationKey),requestKey=dsqRecoveryKey(evidence?.requestKey),startedAt=evidence?.startedAt;
    if(!id||!conversationKey||!Number.isSafeInteger(startedAt)||startedAt<now-DSQ_RECOVERY_WINDOW||startedAt>now+1000)return;
-   const lookup=e.get([account,id]);lookup.onsuccess=()=>{if(dsqQuotaRecoveryTerminal(lookup.result)){duplicate++;const filtered=pending.filter(p=>p.id!==id);pendingCount=filtered.length;if(filtered.length!==pending.length)a.put({...meta,pendingRecovery:filtered});return;}pending=dsqRecoveryPending([...pending,{id,conversationKey,requestKey,startedAt,kind:['normal','regeneration','continuation'].includes(evidence.kind)?evidence.kind:'unknown'}],now);pendingCount=pending.length;a.put({...meta,pendingRecovery:pending});};return;
+   const lookup=e.get([account,id]);lookup.onsuccess=()=>{if(dsqQuotaRecoveryTerminal(lookup.result)){duplicate++;const filtered=pending.filter(p=>p.id!==id);pendingCount=filtered.length;if(filtered.length!==pending.length)a.put({...meta,pendingRecovery:filtered});return;}const previous=pending.find(p=>p.id===id);if(previous&&(previous.conversationKey!==conversationKey||previous.requestKey!==requestKey||previous.startedAt!==startedAt))return;pending=dsqRecoveryPending([...pending,previous||{id,conversationKey,requestKey,startedAt,kind:['normal','regeneration','continuation'].includes(evidence.kind)?evidence.kind:'unknown',tier: evidence.tierEvidence==='native-header-near-request'&&Object.hasOwn(DSQ_QUOTA_CAPS,evidence.tier)?evidence.tier:null}],now);pendingCount=pending.length;a.put({...meta,pendingRecovery:pending});};return;
  }
  const matches=dsqRecoveryMatch(pending,evidence,now);matched=matches.length;if(!matches.length){if((meta.pendingRecovery||[]).length!==pending.length)a.put({...meta,pendingRecovery:pending});return;}let i=0,dirty=false;
  const next=()=>{if(i>=matches.length){pendingCount=pending.length;a.put({...meta,pendingRecovery:pending,cycleDirty:meta.cycleDirty||dirty});return;}
@@ -961,12 +991,14 @@ async function dsqQuotaRecovery(db,account,action,evidence,now){
    // Do not promote a request while it may still be completing. A normal network
    // response can resolve it first; an interrupted request is eligible after 30s.
    if(!old&&now-p.startedAt<30000){next();return;}
-   const mark=()=>{if(!p.unverified){p.unverified=true;unverified++;if(old)e.put({...old,recoveryCandidate:'history-unverified'});else e.put({account,id:p.id,startedAt:p.startedAt,at:now,status:0,outcome:'unconfirmed',restriction:'no',kind:p.kind,source:'history-unverified',reason:'response-unavailable',conversationKey:p.conversationKey,requestKey:p.requestKey});dirty=true;}next();};
+   const mark=()=>{if(!p.unverified){p.unverified=true;unverified++;if(old)e.put({...old,recoveryCandidate:'history-unverified'});else e.put({account,id:p.id,startedAt:p.startedAt,at:now,status:0,outcome:'unconfirmed',restriction:'no',kind:p.kind,source:'history-unverified',reason:'response-unavailable',conversationKey:p.conversationKey,requestKey:p.requestKey,tier:p.tier||null,tierEvidence:p.tier?'native-header-near-request':null});dirty=true;}next();};
    if(!exact){mark();return;}
    const qr=e.index('accountRequest').getAll([account,p.requestKey]),rr=e.index('accountResponse').getAll([account,exact.responseKey]);
-   rr.onsuccess=()=>{if([...qr.result,...rr.result].some(r=>r.id!==p.id&&r.outcome==='success')){mark();return;}
+   rr.onsuccess=()=>{const existing=rr.result.find(r=>r.id!==p.id&&r.outcome==='success'&&r.conversationKey===p.conversationKey&&r.requestKey===p.requestKey&&r.responseKey===exact.responseKey);
+    if(existing){pending=pending.filter(x=>x.id!==p.id);if(old?.recoveryCandidate)e.put({...old,recoveryCandidate:null});duplicate++;next();return;}
+    if([...qr.result,...rr.result].some(r=>r.id!==p.id&&r.outcome==='success')){mark();return;}
     // Exact native request identity, matching conversation, unique response and original timestamp.
-    e.put({account,id:p.id,startedAt:p.startedAt,at:exact.at,status:old?.status??0,outcome:'success',restriction:'no',kind:p.kind,source:'history-recovered',reason:null,conversationKey:p.conversationKey,requestKey:p.requestKey,responseKey:exact.responseKey,tier:old?.tier||meta.tier||null});pending=pending.filter(x=>x.id!==p.id);dirty=true;recovered++;next();};
+    e.put(dsqQuotaRecoveredRow(account,p,old,exact));pending=pending.filter(x=>x.id!==p.id);dirty=true;recovered++;next();};
   };};next();
  };tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Recovery observation write failed'));});
  try{qolBackgroundTrace("generation-recovery","generation-quota",{operation:action,recovered,unverified,expired,pending:pendingCount,duplicate,matched,originalTimestampPreserved:recovered>0});}catch{}
@@ -998,18 +1030,51 @@ async function dsqQuotaMessageInner(m,s){
   }
   if(m.action==='record'){
     const row=dsqQuotaSanitize(m.event,account,now);
-    let inserted=false,traceReason=null,resolvedPending=0;
+    let inserted=false,traceReason=null,resolvedPending=0,mergedEvidence=false;
     await new Promise((resolve,reject)=>{
       const tx=db.transaction(['events','accounts'],'readwrite'),events=tx.objectStore('events'),accounts=tx.objectStore('accounts');
       const r=events.get([account,row.id]);
-      r.onsuccess=()=>{const priorRow=r.result;const replace=priorRow?.source==='history-unverified';const duplicate=!!priorRow&&!replace;if(!duplicate){events.put(replace&&row.outcome!=='success'?{...row,recoveryCandidate:'history-unverified'}:row);inserted=true;}const a=accounts.get(account);a.onsuccess=()=>{const prior=a.result||{account,trackingStart:row.startedAt};resolvedPending=dsqQuotaRecoveryTerminal(row)?dsqRecoveryPending(prior.pendingRecovery,now).filter(p=>p.id===row.id).length:0;const base={...prior,pendingRecovery:dsqRecoveryPending(prior.pendingRecovery,now).filter(p=>p.id!==row.id||!dsqQuotaRecoveryTerminal(row)),cycleDirty:prior.cycleDirty||replace,scopeLabel:prior.scopeLabel||crypto.randomUUID(),trackingStart:Math.min(prior.trackingStart||row.startedAt,row.startedAt),tier:(!duplicate&&row.at>=(prior.tierAt||0)?row.tier:null)||prior.tier||null,tierAt:!duplicate&&row.tier&&row.at>=(prior.tierAt||0)?row.at:prior.tierAt||0,tierEvidence:(!duplicate&&row.tier&&row.at>=(prior.tierAt||0))?'native-header':prior.tierEvidence||null};if(duplicate){accounts.put({...base,duplicates:(prior.duplicates||0)+1});traceReason='deduplicated';return;}const before=base.cycle?{active:base.cycle.episode?.active,sustained:base.cycle.episode?.sustainedAt,id:base.cycle.episode?.id,tier:base.cycle.tier}:null;if(base.cycle&&base.tier)base.cycle.tier=base.tier;const next=dsqQuotaCycleAppend(base,row);accounts.put(next);const after=next.cycle;if(row.restriction==='yes'||!before||next.cycleDirty||before.active!==after?.episode?.active||before.sustained!==after?.episode?.sustainedAt||before.id!==after?.episode?.id||before.tier!==after?.tier)traceReason='state-change';else if(after?.totalSuccess%100===0)traceReason='count-checkpoint';};};
+      r.onsuccess=()=>{
+        const priorRow=r.result;
+        const reconcile=other=>{
+          const a=accounts.get(account);
+          a.onsuccess=()=>{
+            const prior=a.result||{account,trackingStart:row.startedAt}, pending=dsqRecoveryPending(prior.pendingRecovery,now);
+            const start=pending.find(p=>p.id===row.id&&p.startedAt===row.startedAt&&p.conversationKey===row.conversationKey&&p.requestKey===row.requestKey);
+            if(start?.tier){row.tier=start.tier;row.tierEvidence='native-header-near-request';}
+            // A matching successful response in another observation is one generation.
+            // Do not deduplicate merely by a request key (regeneration may reuse it).
+            const canonical=other||priorRow;
+            const late=dsqQuotaLateNetwork(canonical,row);
+            const compatiblePrior=priorRow&&priorRow.startedAt===row.startedAt&&priorRow.conversationKey===row.conversationKey&&priorRow.requestKey===row.requestKey&&(!priorRow.responseKey||!row.responseKey||priorRow.responseKey===row.responseKey);
+            const replace=!other&&compatiblePrior&&(priorRow.source==='history-unverified'||(priorRow.source==='network'&&!dsqQuotaRecoveryTerminal(priorRow)&&row.outcome==='success'));
+            const duplicate=!!other||!!priorRow&&!replace;
+            if(late){events.put(late);mergedEvidence=true;}
+            if(replace&&!row.tier&&priorRow.tier){row.tier=priorRow.tier;row.tierEvidence=priorRow.tierEvidence||'legacy-unverified';}
+            if(!duplicate){events.put(replace?{...row,...(row.outcome!=='success'?{recoveryCandidate:'history-unverified'}:{}),...(priorRow.source==='network'?{previousNetworkEvidence:dsqQuotaNetworkEvidence(priorRow)}:{})}:row);inserted=true;}
+            const terminal=dsqQuotaRecoveryTerminal(row)||!!other||dsqQuotaRecoveryTerminal(priorRow);
+            resolvedPending=terminal?pending.filter(p=>p.id===row.id).length:0;
+            const tierUpdate=!duplicate&&row.tier&&row.startedAt>=(prior.tierAt||0);
+            const base={...prior,pendingRecovery:pending.filter(p=>p.id!==row.id||!terminal),cycleDirty:prior.cycleDirty||replace,scopeLabel:prior.scopeLabel||crypto.randomUUID(),trackingStart:Math.min(prior.trackingStart||row.startedAt,row.startedAt),tier:tierUpdate?row.tier:prior.tier||null,tierAt:tierUpdate?row.startedAt:prior.tierAt||0,tierEvidence:tierUpdate?'native-header':prior.tierEvidence||null};
+            if(duplicate){accounts.put({...base,duplicates:(prior.duplicates||0)+1});traceReason=mergedEvidence?'evidence-merged':'deduplicated';return;}
+            const before=base.cycle?{active:base.cycle.episode?.active,sustained:base.cycle.episode?.sustainedAt,id:base.cycle.episode?.id,tier:base.cycle.tier}:null;
+            if(base.cycle&&base.tier)base.cycle.tier=base.tier;
+            const next=dsqQuotaCycleAppend(base,row);accounts.put(next);const after=next.cycle;
+            if(row.restriction==='yes'||!before||next.cycleDirty||before.active!==after?.episode?.active||before.sustained!==after?.episode?.sustainedAt||before.id!==after?.episode?.id||before.tier!==after?.tier)traceReason='state-change';else if(after?.totalSuccess%100===0)traceReason='count-checkpoint';
+          };
+        };
+        if(row.outcome==='success'&&row.responseKey&&row.conversationKey&&!dsqQuotaRecoveryTerminal(priorRow)){
+          const response=events.index('accountResponse').getAll([account,row.responseKey]);
+          response.onsuccess=()=>reconcile(response.result.find(x=>x.id!==row.id&&x.outcome==='success'&&dsqQuotaSameResponse(x,row))||null);
+        }else reconcile(null);
+      };
       tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Observation write failed'));
     });
-    if(resolvedPending)try{qolBackgroundTrace('generation-recovery','generation-quota',{operation:'network-confirmation',resolvedPending,recovered:0});}catch{}
-    if(!inserted)try{qolBackgroundTrace('generation-duplicate','generation-quota',{duplicate:1});}catch{}
-    if(inserted)try{qolBackgroundTrace('generation-observation','generation-quota',{at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,tier:row.tier,headers:row.headers,reason:row.reason});}catch{}
+    if(resolvedPending||mergedEvidence)try{qolBackgroundTrace('generation-recovery','generation-quota',{operation:mergedEvidence?'network-evidence-merged':'network-confirmation',resolvedPending,recovered:0,mergedEvidence});}catch{}
+    if(!inserted&&!mergedEvidence)try{qolBackgroundTrace('generation-duplicate','generation-quota',{duplicate:1});}catch{}
+    if(inserted||mergedEvidence)try{qolBackgroundTrace('generation-observation','generation-quota',{at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,tier:row.tier,tierEvidence:row.tierEvidence,headers:row.headers,reason:row.reason,mergedEvidence});}catch{}
     const quotaState=traceReason?await dsqQuotaTraceState(m,s,traceReason):undefined;
-    return {ok:true,inserted,quotaState};
+    return {ok:true,inserted,mergedEvidence,quotaState};
   }
   if(m.action==='historyTime'){
     // This is historical reply evidence, not a charged generation or recovery.

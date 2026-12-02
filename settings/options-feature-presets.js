@@ -20,6 +20,7 @@ const PAGE_INTROS = {
 };
 
 const FEATURE_CHANGE_MARKERS = {
+  hideChatPlayingAsPersona: { version: "0.3.11", label: "New" },
   settingsNavigationStyle: { version: "0.3.0", label: "Updated" },
   groupExcludedTags: { version: "0.3.0", label: "New" },
   disableDoubleTapMessageEdit: { version: "0.3.0", label: "New" },
@@ -361,6 +362,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "showPerCharacterChatHistory",
   "showQuickNewChatButton",
   "hideChatTopBarRatingButton",
+  "hideChatPlayingAsPersona",
   "hideChatTopBarModelButton",
   "hideChatTopBarContextDot",
   "hideChatDropdownVoiceUpsell",

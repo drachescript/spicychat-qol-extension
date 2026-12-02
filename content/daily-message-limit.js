@@ -142,7 +142,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function storeObservation(key,row,plan){
     if(pendingWrites.has(row.id))return;
     if(pendingWrites.size>=256){scopeGap++;void runtime('gap',key,{count:1}).catch(()=>{});reportState(true);return;}
-    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,requestedModel:row.requestedModel,actualModel:row.actualModel,responseWords:row.responseWords,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
+    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,tierEvidence:plan?'native-header-near-request':null,requestedModel:row.requestedModel,actualModel:row.actualModel,responseWords:row.responseWords,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
     pendingWrites.set(row.id,record);
     const attempt=n=>runtime('record',key,{event:record}).then(()=>{pendingWrites.delete(row.id);if(account?.accountKey===key){if((row.outcome==='success'&&summary?.episode?.active)||(row.status===429&&!summary?.episode?.active))void refresh();queueRefresh();}},()=>{
       writeErrors++;storageError=true;reportState(true);
@@ -150,20 +150,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       pendingWrites.delete(row.id);missed++;scopeGap++;void runtime('gap',key,{count:1}).catch(()=>{});queueRefresh();
     });void attempt(0);
   }
+  // The header is only evidence near request start, not authoritative billing data.
+  // Require continuity with an already observed account and stable header.
+  let requestTierSnapshot=null;
+  function requestTier(key,startedAt){
+    if(!DS.canStartForegroundWork()||!Number.isSafeInteger(startedAt)||now()-startedAt>2000||startedAt>now()||account?.accountKey!==key)return null;
+    const before=lastHeader, h=headerIdentity();checkHeader();
+    if(account?.accountKey!==key||!before?.avatar||before.avatar!==h?.avatar||!h.tier||before.tier!==h.tier)return null;
+    return Object.hasOwn(LIMITS,h.tier)?h.tier:null;
+  }
   function receiveScoped(row){
     if(row.type==='bind'){bindScope(row.key,row.accountKey);return;}
     if(row.type==='scope'){
-      if(validKey(row.key)&&Number.isSafeInteger(row.startedAt)){const changed=account?.accountKey!==row.key;const native=DS.nativeSubscriptionTier?.();setScope(row.key,row.startedAt,native,'native-header');if(changed||!summary)queueRefresh();}return;
+      if(validKey(row.key)&&Number.isSafeInteger(row.startedAt)){const plan=requestTier(row.key,row.startedAt);const changed=account?.accountKey!==row.key;const native=DS.nativeSubscriptionTier?.();setScope(row.key,row.startedAt,native,'native-header');requestTierSnapshot=plan&&account?.accountKey===row.key&&latestScopeAt===row.startedAt?{key:row.key,at:row.startedAt,plan,epoch}:null;if(changed||!summary)queueRefresh();}return;
     }
     if(['pending','recovery-history'].includes(row.type)&&row.payload&&validKey(row.key)&&enabled()){
-      void runtime(row.type==='pending'?'pending':'recoverHistory',row.key,{evidence:row.payload}).then(r=>{if(r.recovered||r.unverified)queueRefresh();},()=>{writeErrors++;queueRefresh();});return;
+      const plan=row.type==='pending'&&requestTierSnapshot?.key===row.key&&requestTierSnapshot.at===row.payload.startedAt&&requestTierSnapshot.epoch===epoch?requestTierSnapshot.plan:null;
+      const evidence=row.type==='pending'?{...row.payload,tier:plan,tierEvidence:plan?'native-header-near-request':null}:row.payload;
+      void runtime(row.type==='pending'?'pending':'recoverHistory',row.key,{evidence}).then(r=>{if(r.recovered||r.unverified)queueRefresh();},()=>{writeErrors++;queueRefresh();});return;
     }
     if(row.type!=='generation'||!row.payload)return;
     if(!validKey(row.key)){unattributed++;missed++;reportState(true);queueRefresh();return;}
     // A response from an older account may finish after account switch. Its
     // request scope, not the visible header, determines the ledger destination.
-    const plan=account?.accountKey===row.key?(DS.canStartForegroundWork()?(DS.nativeSubscriptionTier?.()||account.tier):account.tier):null;
-    storeObservation(row.key,row.payload,plan);
+    // The durable pending record supplies request-time evidence; never infer from the response-time header.
+    storeObservation(row.key,row.payload,null);
   }
   function remove(){button?.remove();panel?.remove();button=null;panel=null;}
   function elapsed(t){const minutes=Math.max(0,Math.floor((now()-t)/60000));return `${Math.floor(minutes/60)}h ${minutes%60}m`;}

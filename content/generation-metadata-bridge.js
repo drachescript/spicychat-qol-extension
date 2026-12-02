@@ -364,8 +364,8 @@
     const role=String(message?.role||'').toLowerCase();
     const validMessage=!!(message&&typeof message==='object'&&typeof message.id==='string'&&message.id&&(!role||['bot','assistant','character','ai'].includes(role)));
     const ok=status>=200&&status<300;
-    const outcome=!ok||code||data?.error||data?.success===false?'failed':validMessage?'success':'unconfirmed';
-    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:explicitActualModel(message,message?.metadata,message?.generation_metadata),responseWords:validMessage&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(unconfirmedReason||'unrecognized-response'):null};
+    const outcome=!status?'unconfirmed':!ok||code||data?.error||data?.success===false?'failed':validMessage?'success':'unconfirmed';
+    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:explicitActualModel(message,message?.metadata,message?.generation_metadata),responseWords:validMessage&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(!status?'network-failure':unconfirmedReason||'unrecognized-response'):null};
     window.postMessage({source:QUOTA_SOURCE,type:'generation',payload},'*');
     // Keep the original network accounting; private correlation keys contain no raw IDs.
     void Promise.all([req.scope||Promise.resolve(null),req.identity||Promise.resolve([]),req.pending]).then(async ([key,[conversationKey,requestKey]])=>{const responseKey=await quotaHash('response',req.conversation,quotaUuid(message?.id),String(quotaTimestamp(message)||''));if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'generation',key,payload:{...payload,conversationKey,requestKey,responseKey}});}).catch(()=>{});

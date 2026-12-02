@@ -930,6 +930,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           return;
         }
         const settingsChanged = !!(DS.hasSettingStorageChanges?.(changes));
+        // A foreground notification can arrive while an older restoration read
+        // is pending. Re-read changed keys after it settles, rather than allow
+        // that older reply to be the final cached value.
+        if (DS.androidLifecycle?.managed && androidRefreshing) {
+          const known = androidSharedKeys();
+          for (const key of Object.keys(changes || {})) if (known.has(key)) androidDirtyKeys.add(key);
+          if (settingsChanged || androidDirtyKeys.size) androidRefreshAgain = true;
+        }
         if (
           settingsChanged ||
           changes[DS.OPENED_KEY] ||
@@ -942,10 +950,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           changes[DS.FAVORITE_BOTS_KEY] ||
           changes[DS.LATER_BOTS_KEY] ||
           changes[DS.BOT_ORGANIZER_KEY] ||
-          changes[DS.OOC_TEMPLATES_KEY]
+          changes[DS.OOC_TEMPLATES_KEY] ||
+          changes[DS.LEGACY_PERSONAS_KEY] ||
+          changes[DS.CHAT_ORGANIZER_KEY] ||
+          changes[DS.RECENTLY_SEEN_BOTS_KEY] ||
+          changes[DS.CHARACTER_QOL_PROFILES_KEY]
         ) {
           if (settingsChanged) slowStepThrottle.clear();
           if (typeof DS.applyStorageChanges === "function") {
+            if (DS.androidLifecycle?.managed && (changes[DS.PERSONAS_KEY] || changes[DS.LEGACY_PERSONAS_KEY])) {
+              androidDirtyKeys.add(DS.PERSONAS_KEY); androidDirtyKeys.add(DS.LEGACY_PERSONAS_KEY);
+              queueAndroidRestore();
+              changes = {...changes}; delete changes[DS.PERSONAS_KEY]; delete changes[DS.LEGACY_PERSONAS_KEY];
+            }
             DS.applyStorageChanges(changes);
           } else {
             await DS.loadState();

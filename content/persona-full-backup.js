@@ -13,17 +13,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const result = [];
     for (const link of document.querySelectorAll("a[aria-label='edit-persona'][href*='/personas/edit/']")) {
       const id = String(link.href || "").match(/\/personas\/edit\/([^/?#]+)/i)?.[1] || "";
-      if (!id || seen.has(id)) continue;
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || seen.has(id)) continue;
       seen.add(id);
-      const card = link.closest("div[tabindex='-1'][class*='rounded-large'],div[tabindex='-1'],div[class*='rounded-large']");
+      const card = link.closest("[data-testid='MyPersonasCard'],div[tabindex='-1'][class*='rounded-large'],div[tabindex='-1'],div[class*='rounded-large']");
       const saved = (DS.state?.savedPersonas || []).find(item => String(item?.id || "") === id) || {};
       const name = clean(card?.querySelector("span.font-bold")?.textContent || card?.querySelector("img[alt]")?.alt || saved.name || id);
       const text = String(card?.querySelector("span.line-clamp-3,span[class*='line-clamp-3']")?.textContent || saved.highlights || saved.description || "").trim();
       const image = String(card?.querySelector("img[src]")?.src || saved.avatar || "");
       const defaultBadge = [...(card?.querySelectorAll("span,button") || [])].some(el => /^default$/i.test(clean(el.textContent)));
-      const badge = card?.querySelector('[data-testid="PersonaLorebookBadge"][aria-label="Lorebook attached"]');
-      const listAttachment = badge ? { status: "attached", name: clean(badge.getAttribute("title")), id: null, source: "native-persona-list" } : null;
-      result.push({ id, name, description: text, highlights: text, avatar: image, avatarDataUrl: saved.avatarDataUrl || "", isDefault: defaultBadge, listAttachment });
+      const listObservation = selector => {
+        const badge = card?.querySelector(selector);
+        return { status: badge ? "attached" : "unknown", name: badge ? String(badge.getAttribute("title") || "").trim() : "", id: null, source: "native-persona-list", observedAt: new Date().toISOString() };
+      };
+      const lorebookListObservation = listObservation('[data-testid="PersonaLorebookBadge"][aria-label="Lorebook attached"], [data-testid="LorebookBadge"]');
+      const rulebookListObservation = listObservation('[data-testid="RulebookBadge"], [data-testid="PersonaRulebookBadge"]');
+      result.push({ id, name, description: text, highlights: text, avatar: image, avatarDataUrl: saved.avatarDataUrl || "", isDefault: defaultBadge, lorebookListObservation, rulebookListObservation });
     }
     return result;
   }
@@ -87,6 +91,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
+  function associationComplete(editor, list) {
+    if (editor?.status === "none") return list?.status !== "attached";
+    if (editor?.status !== "attached" || !editor.id) return false;
+    return !(list?.status === "attached" && list.name && editor.name && list.name !== editor.name);
+  }
+  async function recordHash(content) {
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+      return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    } catch { return null; }
+  }
   async function start(button) {
     if (active) return;
     const source = entries();
@@ -99,8 +114,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const files = [];
     const manifest = {
       format: "spicychat-qol-full-personas", version: 1,
-      exportedAt: new Date().toISOString(), expected: source.length,
-      complete: 0, partial: 0, failed: 0, personas: []
+      exportedAt: new Date().toISOString(), expected: source.length, scope: "rendered-list-at-start",
+      complete: 0, partial: 0, failed: 0, personas: [], integrityAlgorithm: "SHA-256", associationObservationVersion: 1
     };
     try {
       for (let index = 0; index < source.length; index++) {
@@ -117,28 +132,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             isDefaultOnList: item.isDefault,
             avatar: avatarUrl, avatarDataUrl,
             lorebookAttachment: live.lorebookAttachment || { status: "unavailable" },
-            ...(item.listAttachment ? { lorebookListObservation: item.listAttachment } : {}),
+            rulebookAttachment: live.rulebookAttachment || { status: "unavailable" },
+            lorebookListObservation: item.lorebookListObservation, rulebookListObservation: item.rulebookListObservation,
+            observedAt: live.observedAt || null, captureMethod: live.captureMethod || "unknown", nativeLimits: live.nativeLimits || null,
             source: "current-persona-editor", exportedAt: manifest.exportedAt,
-            completeness: { editor: true, avatar: imageComplete, lorebookAssociation: live.lorebookAttachment?.status === "none" || !!live.lorebookAttachment?.id }
+            completeness: { editor: true, avatar: imageComplete, lorebookAssociation: associationComplete(live.lorebookAttachment, item.lorebookListObservation), rulebookAssociation: associationComplete(live.rulebookAttachment, item.rulebookListObservation) }
           };
-          files.push({ name: `personas/${item.id}.json`, content: JSON.stringify(record, null, 2) + "\n" });
-          const associationComplete = ["none", "unavailable"].includes(live.lorebookAttachment?.status) || !!live.lorebookAttachment?.id;
-          const status = !imageComplete ? "partial-avatar" : !associationComplete ? "partial-lorebook-id" : "complete";
-          manifest.personas.push({ id: item.id, name: live.name, status });
+          const path = `personas/${item.id}.json`;
+          const content = JSON.stringify(record, null, 2) + "\n";
+          const sha256 = await recordHash(content);
+          files.push({ name: path, content });
+          const status = !sha256 ? "partial-integrity" : !imageComplete ? "partial-avatar" : !record.completeness.lorebookAssociation ? "partial-lorebook-association" : !record.completeness.rulebookAssociation ? "partial-rulebook-association" : "complete";
+          manifest.personas.push({ id: item.id, name: live.name, status, path, sha256, completeness: record.completeness });
           if (status === "complete") manifest.complete++; else manifest.partial++;
         } catch (error) {
           manifest.failed++;
-          manifest.personas.push({ id: item.id, name: item.name, status: "failed", reason: String(error?.message || error).slice(0, 180) });
+          manifest.personas.push({ id: item.id, name: item.name, status: "failed", reason: "Current editor unavailable", lorebookAttachment: {status: "unavailable"}, rulebookAttachment: {status: "unavailable"}, lorebookListObservation: item.lorebookListObservation, rulebookListObservation: item.rulebookListObservation });
         }
       }
-      if (!files.length) {
-        DS.setQuickStatus?.(`Persona backup failed: no current Persona editors could be read (${manifest.failed} failed).`);
-        return;
-      }
+      // A manifest-only archive records failures without masquerading as a full backup.
       files.unshift({ name: "manifest.json", content: JSON.stringify(manifest, null, 2) + "\n" });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       download(zipBlob(files), `spicychat-personas-${stamp}.zip`);
-      const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} partial (avatar or Lorebook ID), ${manifest.failed} failed. See manifest.json.`;
+      const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} partial (avatar, book association or integrity), ${manifest.failed} failed. See manifest.json.`;
       DS.setQuickStatus?.(msg);
       button.title = msg;
     } finally {
