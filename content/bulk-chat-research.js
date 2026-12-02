@@ -554,6 +554,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return {httpStatus:r.httpStatus,data:{messages:r.rows,num_messages:r.expected,userPersona:r.personaId?{id:r.personaId,name:r.personaName}:null}};
   }
   const SPEED_PART_CONVERSATIONS=500, SPEED_PART_SOFT_BYTES=64_000_000;
+  const SPEED_HISTORY_MAX_ROWS=10000; // match the native bridge, independent of requested limit
   const SPEED_FAILURE_CODES=new Set(['http','authentication','account-changed','session-changed','reader-busy','bridge-timeout','timeout','network-error','response-unavailable','response-too-large','malformed-json','unexpected-structure','page-too-large','empty-first-page','pagination-stalled','invalid-message','conflicting-message','incomplete-history','page-limit','native-read-failure','unclassified']);
   const SPEED_RESPONSE_SHAPES=new Set(['unknown','invalid-json','top-level-array','nested-messages-array','messages-array','null','non-object','messages-missing','messages-null','messages-not-array']);
   function speedPageError(code,message,detail={}){
@@ -575,7 +576,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   function speedPageEvidence(error,pageIndex,retryCount){
     return {failureClass:speedFailureClass(error),pageIndex,retryCount,responseStatus:Number(error?.httpStatus)||0,
-      expectedStructure:'object.messages-array-max-100',observedStructure:SPEED_RESPONSE_SHAPES.has(error?.observedStructure)?error.observedStructure:'unknown',observedRows:Number.isSafeInteger(error?.observedRows)?error.observedRows:null};
+      expectedStructure:'object.messages-array-max-'+SPEED_HISTORY_MAX_ROWS,observedStructure:SPEED_RESPONSE_SHAPES.has(error?.observedStructure)?error.observedStructure:'unknown',observedRows:Number.isSafeInteger(error?.observedRows)?error.observedRows:null};
   }
   function speedTrace(event,counts={}){
     try{if(DS.isDiagnosticTraceActive?.('normal'))DS.traceEvent?.('research-export',event,{mode:'speed',...counts},{critical:event==='speed-history-failure'||event==='speed-interruption'});}catch{}
@@ -595,7 +596,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           const data=res?.data,rows=data?.messages;
           const fail=(code,message)=>{throw speedPageError(code,message,{httpStatus:Number(res?.httpStatus)||200,observedStructure:Array.isArray(rows)?'messages-array':'messages-missing',observedRows:Array.isArray(rows)?rows.length:null});};
           if(!Array.isArray(rows))fail('unexpected-structure','Native history has no message array.');
-          if(rows.length>pageSize)fail('page-too-large','Native history exceeded the requested page size.');
+          if(rows.length>SPEED_HISTORY_MAX_ROWS)fail('page-too-large','Native history exceeded the safe response row limit.');
           const rawCount=data.num_messages;
           const count=(typeof rawCount==='number'||(typeof rawCount==='string'&&/^\d+$/.test(rawCount)))&&Number.isSafeInteger(Number(rawCount))&&Number(rawCount)>=0?Number(rawCount):null;
           const known=pages===0?(count??listed):expected;
@@ -619,11 +620,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           else if(Object.hasOwn(oldest,'prev_id')&&!oldest.prev_id)end='explicit-root';
           else if(rows.length<pageSize&&!oldest.prev_id&&(known===null||known===total))end='short-page';
           if(end&&oldest?.prev_id&&!byId.has(String(oldest.prev_id))&&!batch.has(String(oldest.prev_id)))fail('incomplete-history','History ended with an unresolved older message reference.');
+          if(rows.length>pageSize)speedTrace('speed-history-expanded-page',{pageIndex:pages+1,retryCount:attempt,responseStatus:Number(res?.httpStatus)||200,requestedPageLimit:pageSize,observedStructure:'messages-array',observedRows:rows.length,...checkpointProgress()});
           accepted={data,count:known,batch,next,end,oldest};break;
         }catch(error){
           if(error?.message==='cancelled')throw error;
           const evidence={...speedPageEvidence(error,pages+1,attempt),requestedPageLimit:pageSize};
-          const smaller=pageSize>50&&(error?.code==='response-too-large'||[413].includes(Number(error?.httpStatus))||(pages===0&&[400,422].includes(Number(error?.httpStatus))));
+          const smaller=pageSize>50&&(['response-too-large','page-too-large'].includes(error?.code)||[413].includes(Number(error?.httpStatus))||(pages===0&&[400,422].includes(Number(error?.httpStatus))));
           const retryable=(smaller||speedFailureRetryable(error))&&attempt<2;
           if(smaller&&retryable)pageSize=50;
           speedTrace('speed-history-failure',{...evidence,willRetry:retryable,...checkpointProgress()});
@@ -2812,7 +2814,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       outcome=error?.message==='cancelled'?'cancelled':'failed';progressStop(outcome==='cancelled'?'Cancelled':'Stopped');
       boundary(outcome==='cancelled'?'speed-cancelled':'speed-interruption',{...retained,...(error?.speedEvidence||{failureClass:speedFailureClass(error)})});
       const failure=error?.speedEvidence;
-      const detail=failure?` (${failure.failureClass}; history page ${failure.pageIndex}; ${failure.retryCount} retries; HTTP ${failure.responseStatus||'unavailable'})`:'';
+      const detail=failure?` (${failure.failureClass}; history page ${failure.pageIndex}; ${failure.retryCount} retries; HTTP ${failure.responseStatus||'unavailable'}${failure.observedRows!=null?'; '+failure.observedRows+' rows':''}${failure.requestedPageLimit!=null?'; requested '+failure.requestedPageLimit:''})`:'';
       update(`Speed export ${outcome==='cancelled'?'cancelled': 'stopped: '+String(error?.message||error)+detail}. ${verifiedParts} parts verified this attempt; ${retained?.verifiedConversations||0} conversations already verified in ZIPs, ${retained?.stagedConversations||0} staged this attempt. Use Speed / Resume (not normal Start / Resume) to keep verified parts and reuse completed local histories from the unfinished batch.`);
     }finally{
       speedTrace('speed-terminal-completion',{outcome,verifiedParts,...retained});boundary('terminal-completion',{outcome,verifiedParts,...retained});document.removeEventListener('visibilitychange',exportVisibilityChanged);exportPhase=null;

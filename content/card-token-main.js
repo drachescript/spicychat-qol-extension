@@ -1466,7 +1466,12 @@ if (!(() => { try {
         send({ok:true,rows:speed?result.map(r=>({id:r.id,character_id:r.character_id,character_name:r.botName,num_messages:r.num_messages,message_count:r.message_count,createdAt:r.createdAt,user_persona_id:r.user_persona_id})):result});
       }else{
         const data=await read('/characters/'+d.botId+'/messages/'+d.conversationId+'?'+params+'&');
-        if(!Array.isArray(data?.messages)||data.messages.length>100){
+        // The native history API may return more rows than requested (for
+        // example, a page with additional message records). Speed must retain
+        // all rows, not truncate them at the requested pagination hint.
+        // Keep the existing 16 MiB response bound and a separate row safety cap.
+        const historyRowCap=speed?10000:100;
+        if(!Array.isArray(data?.messages)||data.messages.length>historyRowCap){
           const structure=Array.isArray(data)?'top-level-array':Array.isArray(data?.data?.messages)?'nested-messages-array':Array.isArray(data?.messages)?'messages-array':data==null?'null':typeof data!=='object'?'non-object':!Object.hasOwn(data,'messages')?'messages-missing':data.messages===null?'messages-null':'messages-not-array';
           throw statsReadError(Array.isArray(data?.messages)?'page-too-large':'unexpected-structure','Unexpected native history page.',lastReadStatus,structure,Array.isArray(data?.messages)?data.messages.length:null);
         }

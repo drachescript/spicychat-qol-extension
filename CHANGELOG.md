@@ -1,4 +1,5 @@
 ## 0.3.10
+- Fixed Speed Research Export stopping when native history pages contain more messages than requested; retains all returned rows within bounded response limits.
 - Improved Speed Research Export recovery with bounded history-page retries, unresolved-history checkpoints, safer ZIP verification recovery, and detailed privacy-safe diagnostics.
 - Increased Speed archive parts to up to 500 conversations (with byte and ZIP entry limits), while retaining per-conversation local checkpoints.
 - Fixed hidden Rulebook cards leaving empty spaces in Explore by collapsing their full grid cells.
