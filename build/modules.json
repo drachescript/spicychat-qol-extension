@@ -350,6 +350,7 @@
     "background": {
       "required": [
         "background-entry.js",
+        "shared/protected-conversations.js",
         "background/feature-build-profile.js",
         "background/feature-message-ownership.js",
         "background/features/background-diagnostics.js",
@@ -440,6 +441,7 @@
         }
       },
       "helperModules": [
+        "shared/protected-conversations.js",
         "background/features/background-diagnostics.js",
         "background/features/background-worker-dislike.js",
         "background/features/background-worker-less-like.js",
@@ -631,6 +633,8 @@
         "settings/options-backup-schema.js",
         "settings/options-ui-config.js",
         "settings/options-preference-tools.js",
+        "shared/protected-conversations.js",
+        "settings/options-protected-conversations.js",
         "options.js",
         "settings/options-guidance.js",
         "background/bot-status-storage-cleanup.js",
