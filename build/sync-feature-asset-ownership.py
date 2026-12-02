@@ -397,6 +397,40 @@ def sync_reviewed_background_assets(contracts, entry, modules):
     return added
 
 
+# This shared safety preference is required in both the early worker bootstrap
+# and the ordinary Settings page. It is not independently removable.
+REVIEWED_DUAL_CONTEXT_HELPERS = ('shared/protected-conversations.js',)
+
+
+def sync_reviewed_dual_context_helpers(entry, modules):
+    """Register only reviewed helpers actually loaded in both contexts."""
+    html = (ROOT / 'options.html').read_text(encoding='utf-8')
+    imported = parse_background_imports(entry)
+    scripts = re.findall(r'<script\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]', html)
+    background = modules['runtimeAssets']['background']
+    added = []
+    for rel in REVIEWED_DUAL_CONTEXT_HELPERS:
+        if rel not in imported and rel not in scripts:
+            continue
+        first_call = re.search(r'(?m)^importScripts\(([^;\n]+)\);[ \t]*\r?$', entry)
+        early = (parse_background_imports('importScripts(' + first_call.group(1) + ');')
+                 if first_call and first_call.start() == entry.find('importScripts(') else [])
+        plain_script = r'<script\s+src=["\x27]' + re.escape(rel) + r'["\x27]\s*></script>'
+        if ('background.js' not in early or rel not in early[:early.index('background.js')]
+                or scripts.count(rel) != 1 or not re.search(plain_script, html)):
+            raise ValueError(f'Reviewed dual-context helper load changed: {rel}')
+        if not (ROOT / rel).is_file():
+            raise ValueError(f'Missing reviewed dual-context helper: {rel}')
+        changed = False
+        for key in ('required', 'helperModules'):
+            if rel not in background[key]:
+                background[key].append(rel)
+                changed = True
+        if changed:
+            added.append(rel)
+    return added
+
+
 def sync_shared_options_assets(modules):
     """Register real, unconditionally loaded Settings JS (never feature panels)."""
     html = (ROOT / 'options.html').read_text(encoding='utf-8')
@@ -406,7 +440,7 @@ def sync_shared_options_assets(modules):
     for index, rel in enumerate(scripts):
         if rel.startswith('settings/feature-panels/'):
             continue  # Opt-in panels must never be forced into Lite.
-        if not re.fullmatch(r'settings/[A-Za-z0-9_./-]+\.js', rel):
+        if rel not in REVIEWED_DUAL_CONTEXT_HELPERS and not re.fullmatch(r'settings/[A-Za-z0-9_./-]+\.js', rel):
             continue
         if '..' in Path(rel).parts:
             raise ValueError(f'Unsafe Settings script path: {rel}')
@@ -471,10 +505,12 @@ def scan(write=True):
     modules = json.loads(modules_path.read_text(encoding='utf-8'))
     added_modules = sync_reviewed_worker_helpers(contracts, manifest, modules)
     added_content_modules = sync_manifest_content_modules(manifest, modules)
+    added_dual_context = sync_reviewed_dual_context_helpers(entry, modules)
     added_options_assets = sync_shared_options_assets(modules)
     added_dynamic_primaries = sync_reviewed_dynamic_primaries(contracts, manifest, modules)
     added_background_assets = sync_reviewed_background_assets(contracts, entry, modules)
     added_background_assets.extend(sync_reviewed_shared_background_groups(entry, modules))
+    added_background_assets.extend(added_dual_context)
     added_reviewed_runtime = sync_reviewed_runtime_owners(manifest, modules)
     if write and (added_modules or added_content_modules or added_options_assets or
                   added_dynamic_primaries or added_background_assets or
