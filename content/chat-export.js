@@ -1531,14 +1531,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function beginExportLock() {
-    if (DS.state.chatExportLock?.active) return null;
-    const lock = { active: true, cancelled: false, url: location.href };
+    if (!DS.canStartForegroundWork() || DS.state.chatExportLock?.active) return null;
+    const lock = { active: true, cancelled: false, url: location.href, activityId: globalThis.crypto?.randomUUID?.() || String(Date.now()) };
+    DS.androidLifecycle?.activity("chat-export",lock.activityId,"start");
     DS.state.chatExportLock = lock;
     document.documentElement.dataset.dsChatExporting = "1";
     return lock;
   }
 
   function endExportLock(lock) {
+    if (lock?.activityId) DS.androidLifecycle?.activity("chat-export",lock.activityId,"end");
     if (lock && DS.state.chatExportLock === lock) {
       lock.active = false;
       DS.state.chatExportLock = null;
@@ -3716,6 +3718,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           mode: "api",
           allowFallback: false,
           onProgress: progress => {
+            DS.androidLifecycle?.activity("chat-export",lock.activityId,"touch");
             const total = progress.expectedCount ? ` / ${progress.expectedCount}` : "";
             DS.setQuickStatus?.(
               progress.rawUniqueCount != null ? exportProgressText(progress) : `Fetching full chat… ${progress.count}${total} active messages${progress.etaMs ? ` · ETA ~${formatExportDuration(progress.etaMs)}` : ""}`,

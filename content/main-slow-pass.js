@@ -82,6 +82,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.runSlow = async function runSlow(options = {}) {
+    if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.() || DS.state?.nativeMobileChatShellUnavailable === true || DS.nativePngImportQuiet?.()) return;
     // Manual export helper needs data readers, not normal chat/listing UI work.
     if (location.pathname === "/chats" && new URLSearchParams(location.search).get("ds-research-export") === "1") return;

@@ -7,7 +7,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const KEY='dsQolChatLorebookDraftsV1',FACTS='contextKeeperData';
   let loadedScope='', revision=0, matches=[];
   const scope=()=>DS.getCurrentChatScope?.()?.key || '';
-  const active=()=>DS.state?.settings?.enabled!==false && DS.state?.settings?.enableLocalLorebookRecall===true;
+  const active=()=>DS.canStartForegroundWork()&&DS.state?.settings?.enabled!==false && DS.state?.settings?.enableLocalLorebookRecall===true;
   const normal=s=>String(s||'').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
   const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   function build(entries,details) {

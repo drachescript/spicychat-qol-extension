@@ -92,6 +92,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function runChatMessageLane() {
+    if (!DS.canStartForegroundWork()) return;
+    const ownership=DS.foregroundWorkToken();
     if (DS.state?.nativeMobileChatShellUnavailable === true) return;
     if (laneState.messageLaneRunning) { laneState.messageLanePending = true; DS.diagScheduler?.("coalesced", { lane: "message", reason: "already-running" }); return; }
     const laneStartedAt = typeof performance !== "undefined" ? performance.now() : 0;
@@ -109,7 +111,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const laneProcessedStart = Number(counters.messageLaneChunkedRoots || 0);
     counters.messageLaneRuns = Number(counters.messageLaneRuns || 0) + 1;
     const laneRoute = routeIdentity();
-    const laneRouteActive = () => routeIdentity() === laneRoute;
+    const laneRouteActive = () => DS.foregroundWorkCurrent(ownership) && routeIdentity() === laneRoute;
     const staleLane = new Error("Obsolete message lane");
     let laneOutcome = "completed";
     const guardedStep = async (runner, ...args) => {
@@ -256,6 +258,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.scheduleMessageLane = function scheduleMessageLane(source = "message-mutation") {
+    if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.()) return;
     const profile = runtimeProfile();
     if (profile === "normal") return DS.scheduleRun?.({ priority: "critical", source });

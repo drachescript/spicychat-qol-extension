@@ -126,10 +126,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function runAutoBlockQueue() {
+    if (!DS.canStartForegroundWork()) return;
+    const ownership=DS.foregroundWorkToken();
     if (autoBlockPumpRunning) return;
     autoBlockPumpRunning = true;
     try {
-      while (autoBlockQueue.length) {
+      while (autoBlockQueue.length && DS.foregroundWorkCurrent(ownership)) {
         const job = autoBlockQueue.shift();
         const id = String(job?.id || "").trim().toLowerCase();
         if (!id) continue;
@@ -149,7 +151,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // Cards may be recycled as listing pages update while the queue waits
           // on storage; do not block a different bot using an old rule match.
           const currentId = String(DS.botIdFromHref?.(job.anchor?.href || "") || DS.chatIdFromHref?.(job.anchor?.href || "") || "").trim().toLowerCase();
-          if (generation !== autoBlockQueueGeneration || !autoBlockingEnabled(DS.state?.settings || {}) ||
+          if (!DS.foregroundWorkCurrent(ownership) || generation !== autoBlockQueueGeneration || !autoBlockingEnabled(DS.state?.settings || {}) ||
               !job.anchor?.isConnected || !job.card?.isConnected || currentId !== id ||
               typeof DS.blockBotFromCard !== "function") continue;
           if (DS.state?.blockedBotIdSet?.has?.(id) || autoBlockFavoriteProtected(job.card, id)) continue;
@@ -192,6 +194,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.queueAutoBlockRuleMatch = function queueAutoBlockRuleMatch(card, anchor, matches = {}) {
+    if (!DS.canStartForegroundWork()) return;
     const settings = DS.state?.settings || {};
     if (!autoBlockingEnabled(settings)) return false;
     const word = settings.autoBlockWordMatches ? String(matches.word?.raw || "").trim().slice(0, 240) : "";
@@ -212,6 +215,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.queueAutoBlockRuleMatch(card, anchor, { word: match });
   };
 
+  DS.androidLifecycle?.subscribe(()=>{if(!DS.canStartForegroundWork())DS.stopAutoBlockRules?.();});
   DS.stopAutoBlockRules = function stopAutoBlockRules() {
     autoBlockQueueGeneration += 1;
     autoBlockQueue.length = 0;

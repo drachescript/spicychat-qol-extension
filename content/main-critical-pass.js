@@ -9,6 +9,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.createMainCriticalPass = (ctx) => {
     const { anySetting, botEditorRoute, cardBlockUiWanted, cardFilteringWanted, chatStartupQuietActive, chatStartupWarmupActive, chatStartupWarmupRemainingMs, chatTopBarWanted, chatUiWanted, composerWanted, deepSleepEnabled, discardedWakeSessionActive, isCardListingContext, lorebookEditorRoute, memoryManagerWanted, messageQuickActionsEnabled, rerunAfterMenuSettles, runDisabledCleanup, runDiscardedWakeEssentialChatPass, runFeatureStep: baseRunFeatureStep, runPersonaPickerLowImpact, runRoutedFeatureStep: baseRunRoutedFeatureStep, runSavedOpenedLane, runStep: baseRunStep, runtimeCounters, runtimePlan, runtimeProfile, scheduleChatStartupQuietResume, shouldPauseHiddenTab, syncNativeScrollBackToTopVisibility, laneState } = ctx;
   DS.runCritical = async function runCritical() {
+    if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.() || DS.nativePngImportQuiet?.()) return;
     const passToken = DS.isDiagnosticTraceActive?.("normal") ? DS.diagOperationStart?.("runtime", "critical-pass", {
       trigger: String(DS.state?.lastRunTrigger || "scheduled-runtime"),

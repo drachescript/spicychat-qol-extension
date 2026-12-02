@@ -345,9 +345,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Discover cards share a single flex results column. Never hide their
     // parent: that would remove every choice from the native picker.
     if (card?.matches?.(PICKER_CARD)) return card;
-    const wrapper = card?.parentElement;
-    const grid = wrapper?.parentElement;
-    return wrapper && wrapper.children.length === 1 && grid?.classList?.contains('grid') ? wrapper : card;
+    // Explore can wrap each card in a plain div AND a Hits-HitCard
+    // display:contents wrapper. Hide the whole single-card grid slot, not
+    // the inner article (which leaves the plain div occupying a grid cell).
+    // Only climb a bounded chain of sole-child wrappers to a known grid.
+    let slot = card;
+    for (let depth = 0; slot && depth < 4; depth++) {
+      const parent = slot.parentElement;
+      if (!parent || parent.id === 'root' || parent.tagName !== 'DIV') break;
+      if (parent.classList.contains('grid')) return slot;
+      if (parent.children.length !== 1 || parent.firstElementChild !== slot) break;
+      slot = parent;
+    }
+    return card;
+  }
+  function isRulebookHide(reason) {
+    return String(reason || '').startsWith(REASON) || String(reason || '').startsWith(LANGUAGE_REASON);
+  }
+  function clearInnerRulebookHides(card, target) {
+    // Repair old article/inner-wrapper hides after the grid slot changes.
+    // Never clear another feature's reason, or hide/unhide neighboring cards.
+    if (!target || target === card) return false;
+    let changed = false;
+    for (let node = card; node && node !== target; node = node.parentElement) {
+      if (isRulebookHide(node.dataset?.dsReason)) {
+        DS.unhideElement?.(node);
+        changed = true;
+      }
+    }
+    return changed;
   }
   function restore() {
     cleanupSavedUI();
@@ -371,7 +397,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try {
       const saved = await DS.saveSettingsPatch?.({ rulebookBlockedIds: old });
       if (saved === false) throw new Error('Rulebook block not saved');
-      DS.hideElement?.(targetFor(card), REASON + 'id:' + meta.id);
+      // A native search result can be reused while the settings save awaits.
+      if (card.isConnected && metaFor(card).id === meta.id) {
+        const target = targetFor(card);
+        if ((!target.dataset.dsReason && target.dataset.dsHidden !== '1') || isRulebookHide(target.dataset.dsReason)) {
+          DS.hideElement?.(target, REASON + 'id:' + meta.id);
+        }
+        clearInnerRulebookHides(card, target);
+      }
       fullExploreRefresh = true;
       pickerDirty = true;
       DS.setQuickStatus?.(`Blocked Rulebook: ${meta.name || meta.id}`);
@@ -526,6 +559,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const meta = metaFor(card);
       if (!UUID.test(meta.id)) continue;
       const target = targetFor(card);
+      const repairedInnerHide = clearInnerRulebookHides(card, target);
       if(explore&&settings.rulebookTrackHistory===true)observations.push(meta);
       if (saveActive) saveButtonFor(card,meta);
       const signature = JSON.stringify(meta);
@@ -537,7 +571,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const stillApplied = priorReason
         ? (currentReason === priorReason && target?.dataset?.dsHidden === '1' && target?.classList?.contains('ds-hidden'))
         : (!currentReason || (!currentReason.startsWith(REASON) && !currentReason.startsWith(LANGUAGE_REASON)));
-      if (prior && prior.target === target && prior.signature === signature &&
+      if (!repairedInnerHide && prior && prior.target === target && prior.signature === signature &&
           prior.config === configSignature && buttonPresent === wantsButton && stillApplied) {
         unchanged++;
         continue;

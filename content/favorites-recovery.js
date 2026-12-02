@@ -131,6 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     finally{backupBusy=false;}
   }
   async function capturePassive(){
+    if (!DS.canStartForegroundWork()) return;
     if(!isPage()||DS.state?.settings?.enabled===false||DS.state?.settings?.passiveFavoritesIdBackup!==true)return;
     // The ordinary read path only uses SpicyChat's recently observed response.
     // No anonymous requests, no searches and no writes to SpicyChat.
@@ -360,6 +361,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }finally{busy=false;render();}
   }
   async function refreshCoverage(forceAll=false,fromNativeReload=false){
+    if (!DS.canStartForegroundWork()) return;
     if(busy||!enabled())return;
     if(!fromNativeReload && !confirm('Read current account favorite IDs and check missing bots in small read-only searches? No Favorites will change.'))return;
     nativeRefreshNeeded=false;
@@ -488,6 +490,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Explicitly enrich a small on-screen batch via the existing public profile
   // reader; keep auth, request throttling and error handling in that shared helper.
   async function loadVisibleTitles(automatic=false,retryFailed=false){
+    if (!DS.canStartForegroundWork()) return;
     if(busy||!coverage||!enabled()||!active)return;
     if(automatic && (!autoTitles||document.visibilityState==='hidden'||autoTitleRequests>=TITLE_AUTO_LIMIT||viewMode!=='separate'))return;
     const reader=DS.fetchPublicCharacterFieldsDetailed;

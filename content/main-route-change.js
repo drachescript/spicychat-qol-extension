@@ -6,6 +6,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   if (!DS) return;
   DS.createMainRouteChange = ({ runtimeCounters, clearSlowThrottle, clearEssentialChatDirtyRoots, clearMessageEnhancerQuiet, resetMessageEditGuards, clearBlockedRefreshBatch, invalidateLoadedChatMessageCount, loadedChatMessageCount, startChatStartupQuietWindow, startCreatorProfileStartupQuietWindow, scheduleNonChatPresentationRecovery, scheduleSavedOpenedLane, pauseReruns }) => {
   function checkRouteChange() {
+    if (!DS.canStartForegroundWork()) return false;
     if (location.href === DS.state.lastUrl) return false;
     const routeCheckStartedAt = performance.now();
 

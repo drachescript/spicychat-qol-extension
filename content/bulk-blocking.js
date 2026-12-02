@@ -608,12 +608,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     perf.quickDislikeIdleQueueSize = state.quickDislikeQueue.length;
 
     const response = await invokeQuickDislike({ ...item.message, queueAttempt: attempt });
-    const terminal = !!response?.ok;
+    const skipped = response?.skipped === true && response?.status === "rating-unavailable" && response?.requestSent === false;
+    const terminal = !!response?.ok || skipped;
     let retrying = false;
 
     if (terminal) {
       state.quickDislikeByBotId.delete(item.botId);
-      perf.quickDislikeIdleCompleted = Number(perf.quickDislikeIdleCompleted || 0) + 1;
+      if(skipped) perf.quickDislikeIdleSkipped = Number(perf.quickDislikeIdleSkipped || 0) + 1;
+      else perf.quickDislikeIdleCompleted = Number(perf.quickDislikeIdleCompleted || 0) + 1;
     } else if (attempt < 3 && quickDislikeEnabled()) {
       item.attempts = attempt;
       item.queuedAt = Date.now();
@@ -629,7 +631,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.diagOperationEnd?.(token, {
       scanned: 1,
       changed: response?.status === "disliked" ? 1 : 0,
-      skipped: response?.ok && response?.status !== "disliked" ? 1 : 0,
+      skipped: skipped || (response?.ok && response?.status !== "disliked") ? 1 : 0,
       status: response?.status || "no-response",
       retrying,
       attempt

@@ -1,3 +1,16 @@
+## 0.3.10
+- Improved Speed Research Export recovery with bounded history-page retries, unresolved-history checkpoints, safer ZIP verification recovery, and detailed privacy-safe diagnostics.
+- Increased Speed archive parts to up to 500 conversations (with byte and ZIP entry limits), while retaining per-conversation local checkpoints.
+- Fixed hidden Rulebook cards leaving empty spaces in Explore by collapsing their full grid cells.
+- Fixed the Token Optimizer button overlapping native Markdown editor text by keeping it outside the layered editor field.
+- Added native Android retained-tab lifecycle coordination, foreground-only maintenance, bounded generation and Chat Export activity, and safer shared-storage restoration.
+- Fixed Your Stats imports for conversations spread across multiple Research Export ZIP parts, with missing-chunk checks and account verification for newly identified exports.
+- Improved Research Export Resume so an interrupted export can reuse its saved conversation list instead of repeating discovery.
+- Speed mode now saves downloaded messages before building ZIP parts, so interrupted batches do not need to download completed conversations again.
+- Protected Research Export and active idle-scanning tabs from QoL's inactive-tab cleanup, low-memory protection and duplicate-tab closing.
+- Your Stats idle scanning now gives Research Export priority and resumes on later idle checks.
+- Bulk Dislike now skips bots without native rating controls instead of counting them as failed ratings. They can be checked again later.
+
 ## 0.3.9
 - Added a messages-only Speed mode for Research Export. Export every chat without downloading Memories, character definitions or linked books; unfinished exports can resume independently of normal backups.
 - Fixed reply version navigation overlapping when chats have large numbers of generated replies. Uses native first/last buttons when available.

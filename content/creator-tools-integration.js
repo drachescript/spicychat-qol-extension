@@ -1,13 +1,13 @@
 // SCT v1 local packages and opt-in Inspector metadata. Managed backend access is settings/background only; no publishing.
 if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
 'use strict';
-const DS=window.DragonScriptQoL;if(!DS)return;
+const DS=window.DragonScriptQoL;if(!DS||DS.androidLifecycle?.managed)return;
 const ORIGIN='https://spicychat-creatortools.drache.uk',SCHEMA='sct.community.v1',ID='ds-sct-integration';
 const idOk=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(v);
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const plain=v=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 const clone=v=>JSON.parse(JSON.stringify(v));
-const enabled=()=>DS.state?.settings?.enabled!==false&&DS.state?.settings?.creatorToolsIntegrationEnabled===true&&!DS.isQolPausedForTab?.();
+const enabled=()=>!DS.androidLifecycle?.managed&&DS.canStartForegroundWork()&&DS.state?.settings?.enabled!==false&&DS.state?.settings?.creatorToolsIntegrationEnabled===true&&!DS.isQolPausedForTab?.();
 function canonical(v,depth=0,legacy=false){if(depth>40)throw Error('Package nesting exceeds limit.');if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);if(Array.isArray(v))return '['+v.map(x=>canonical(x,depth+1,legacy)).join(',')+']';if(!plain(v))throw Error('Invalid structured data.');const sorted=Object.keys(v).sort();if(sorted.some(k=>['__proto__','prototype','constructor'].includes(k)))throw Error('Invalid data key.');const keys=legacy?sorted:Object.keys(Object.fromEntries(sorted.map(k=>[k,true])));return '{'+keys.map(k=>JSON.stringify(k)+':'+canonical(v[k],depth+1,legacy)).join(',')+'}';}
 async function hash(v,legacy=false){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(v,0,legacy)));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');}
 async function hashMatches(v,expected){return typeof expected==='string'&&/^[a-f0-9]{64}$/.test(expected)&&(await hash(v)===expected||await hash(v,true)===expected);}

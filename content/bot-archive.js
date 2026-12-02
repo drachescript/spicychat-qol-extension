@@ -558,6 +558,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return seenFlushInFlight;
   }
   async function flushSeenSnapshotsInner() {
+    if (!DS.canStartForegroundWork()) return;
     if (seenFlushTimer) clearTimeout(seenFlushTimer);
     seenFlushTimer = null;
     if (!seenPending.size) return false;
@@ -622,6 +623,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const LISTING_DISCOVERY_BATCH = 12;
 
   function flushListingDiscovery() {
+    if (!DS.canStartForegroundWork()) { listingDiscoveryTimer=0; return; }
     listingDiscoveryTimer = null;
     if (listingDiscoveryRoute !== location.href) { for (const id of listingPendingCards.keys()) listingSeenIds.delete(id); listingPendingCards.clear(); return; }
     if (!DS.state?.settings?.enabled || !DS.state?.settings?.botArchiveRememberSeenPublic) {
@@ -1084,6 +1086,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Captured metadata is independent of route DOM; don't discard saved work.
   };
   DS.scheduleBotArchiveChatRefresh = function scheduleBotArchiveChatRefresh(options = {}) {
+    if (!DS.canStartForegroundWork()) return;
     const id = chatBotIdFromPath();
     if (!id || !DS.state?.settings?.enabled || !DS.state?.settings?.botArchiveOnChatOpen) return false;
     const route = `${location.pathname}|${id}`;
@@ -1130,6 +1133,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.applyBotArchive = async function applyBotArchive() {
+    if (!DS.canStartForegroundWork()) return;
     if (inflight || !DS.state?.settings?.enabled || DS.largeStorageRecordReady?.("read") === false || DS.largeStorageRecordReady?.("merge") === false) return;
     const profileId = profileIdFromPath();
     const chatId = chatBotIdFromPath();

@@ -4,6 +4,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   "use strict";
 
   const DS = window.DragonScriptQoL = window.DragonScriptQoL || {};
+  const lifecycle = window.DSQAndroidLifecycle;
+  DS.androidLifecycle = lifecycle;
+  DS.androidDirtyStorageKeys = new Set();
+  DS.canStartForegroundWork = () => lifecycle?.canStart() !== false;
+  DS.foregroundWorkToken = () => lifecycle?.capture();
+  DS.foregroundWorkCurrent = token => !lifecycle || lifecycle.current(token);
+  const foregroundError = () => new Error("foreground-tab-required");
+  const requireForeground = () => { if (!DS.canStartForegroundWork()) throw foregroundError(); };
+  const requireCurrent = token => { if (!DS.foregroundWorkCurrent(token)) throw foregroundError(); };
 
   // Per-tab runtime gate: only affects QoL's ISOLATED content-script world.
   // Native SpicyChat uses a separate JS world and keeps its own timers/observers.
@@ -559,7 +568,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     androidSupportWrite = androidSupportWrite.catch(() => {}).then(async () => {
       if (typeof chrome.storage?.local?.get !== "function" ||
           typeof chrome.storage?.local?.set !== "function") return;
-      const stored = (await chrome.storage.local.get(androidSupportHistoryKey))?.[androidSupportHistoryKey];
+      if (!DS.canStartForegroundWork()) return;
+      const ownership = DS.foregroundWorkToken();
+      const reply = await chrome.storage.local.get(androidSupportHistoryKey);
+      if (!DS.foregroundWorkCurrent(ownership) || lifecycle?.isRestriction(reply) || reply?.ok===false || !reply) return;
+      const stored = reply[androidSupportHistoryKey];
       // Never overwrite a newer or unknown schema with a blank history.
       if (stored && (stored.schema !== 1 || !Array.isArray(stored.rows))) return;
       const state = stored || { schema: 1, next: 1, dropped: 0, rows: [] };
@@ -570,6 +583,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       rows.push({ ...row, at: Date.now(), seq });
       const excess = Math.max(0, rows.length - androidSupportMaxRows);
       if (excess) rows.splice(0, excess);
+      if (!DS.foregroundWorkCurrent(ownership)) return;
       await chrome.storage.local.set({ [androidSupportHistoryKey]: {
         schema: 1, next: seq + 1,
         dropped: Math.max(0, Number(state.dropped) || 0) + excess,
@@ -579,7 +593,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
   let supportLastSnapshot = 0;
   const sendSupportSnapshot = () => {
-    if (DS.isQolWorkerTab() || qolRuntimeSuspended || document.visibilityState === "hidden") return;
+    if (!DS.canStartForegroundWork() || DS.isQolWorkerTab() || qolRuntimeSuspended || document.visibilityState === "hidden") return;
     if (Date.now() - supportLastSnapshot < (androidSupportStore ? 300000 : 45000)) return;
     const runtime = DS.state?.runtimePerformance || {};
     const wanted = ["mutations", "observerBatches", "qolOnlyMutations", "composerOnlyMutationSkips", "runtimeKernelRuns", "messageLaneRuns", "messageLaneScheduleRequests", "messageCacheHits", "messageCacheMisses", "messageCacheInvalidations", "quickPanelUpdateCoalesced", "typingDeferrals", "hiddenSkips", "longTasks", "maxLongTaskMs", "blockedBotMutationSkips", "routeFeatureStepSkips", "disabledFeatureStepSkips"];
@@ -650,10 +664,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.makeRouteWorkGuard = function () {
-    const route = location.href, epoch = Number(DS.state.routeWorkEpoch || 0);
+    const route = location.href, epoch = Number(DS.state.routeWorkEpoch || 0), ownership = DS.foregroundWorkToken();
     let sliceAt = performance.now();
     const cancelled = new Error("Obsolete QoL route work");
-    const active = () => location.href === route && Number(DS.state.routeWorkEpoch || 0) === epoch;
+    const active = () => DS.foregroundWorkCurrent(ownership) && location.href === route && Number(DS.state.routeWorkEpoch || 0) === epoch;
     const check = () => { if (!active()) throw cancelled; };
     const wrap = fn => async (...args) => {
       check();
@@ -1072,11 +1086,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   // The APK has its own native storage service, not the desktop IDB worker.
-  DS.isNativeAndroidStorage = () => !!(window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView || chrome.runtime?.id === "spicychat-qol-android" || (DS.getPlatformEnvironment?.()?.webview && /Android/i.test(navigator.userAgent || "")));
+  DS.isNativeAndroidStorage = () => !!(lifecycle?.managed || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView || chrome.runtime?.id === "spicychat-qol-android" || (DS.getPlatformEnvironment?.()?.webview && /Android/i.test(navigator.userAgent || "")));
   DS.largeStorageBackend = () => DS.isNativeAndroidStorage() ? "android-native" : "indexeddb";
   const recordReadJobs = new Map();
   const recordBackoff = new Map();
-  DS.largeStorageRecordReady = operation => !DS.isNativeAndroidStorage() || Date.now() >= (recordBackoff.get(operation) || 0);
+  DS.largeStorageRecordReady = operation => DS.canStartForegroundWork() && (!DS.isNativeAndroidStorage() || Date.now() >= (recordBackoff.get(operation) || 0));
   function recordFailure(operation) {
     if (!DS.isNativeAndroidStorage()) return;
     const ready = DS.largeStorageRecordReady(operation);
@@ -1085,40 +1099,50 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     perf.androidLargeStorageRecordFailures = (perf.androidLargeStorageRecordFailures || 0) + 1;
     if (ready) DS.runtimeLog?.("warn", "storage", `Android record ${operation} unavailable; whole-store fallback suppressed`);
   }
-  function nativeRecordMessage(message) {
+  async function nativeRecordMessage(message) {
     if (!DS.isNativeAndroidStorage()) return sendRuntimeMessage(message);
+    if (!DS.canStartForegroundWork()) return {ok:false,error:"foreground-tab-required"};
+    const token = DS.foregroundWorkToken();
     let timer;
-    return Promise.race([sendRuntimeMessage(message), new Promise(resolve => { timer = nativeQolTimers.timeout(() => resolve(null), 8000); })]).finally(() => nativeQolTimers.clearTimeout(timer));
+    const result = await Promise.race([sendRuntimeMessage(message), new Promise(resolve => { timer = nativeQolTimers.timeout(() => resolve(null), 8000); })]).finally(() => nativeQolTimers.clearTimeout(timer));
+    return DS.foregroundWorkCurrent(token) ? result : {ok:false,error:"foreground-tab-required"};
   }
   async function readLargeStorage(keys) {
     const requested = largeStorageRequestedKeys(keys);
     if (!requested.length) return {};
     const response = await nativeRecordMessage({ type: "DS_LARGE_STORAGE_GET", keys: requested });
+    if (lifecycle?.isRestriction(response)) throw foregroundError();
     if (!response?.ok) return null; // Android/older-background compatibility
     if (DS.isNativeAndroidStorage() && (!response.data || requested.some(key => !Object.hasOwn(response.data, key) || !response.data[key] || typeof response.data[key] !== "object"))) return null;
     return response.data && typeof response.data === "object" ? response.data : {};
   }
 
   function rawStorageGet(keys) {
-    return new Promise(resolve => {
+    const token = DS.foregroundWorkToken();
+    return new Promise((resolve, reject) => {
+      const fail = error => lifecycle?.managed ? reject(error instanceof Error ? error : new Error(String(error || "Native storage unavailable"))) : resolve({});
       let settled = false;
       const done = result => {
         if (settled) return;
         settled = true;
+        if (!DS.foregroundWorkCurrent(token) || lifecycle?.isRestriction(result)) return fail(foregroundError());
+        if (lifecycle?.managed && (!result || result.ok === false)) return fail("Native storage unavailable");
         resolve(result || {});
       };
+      const failed = error => { if (!settled) { settled = true; fail(error); } };
       try {
-        if (!DS.isExtensionContextValid()) return done({});
+        if (!DS.canStartForegroundWork()) return failed(foregroundError());
+        if (!DS.isExtensionContextValid()) return failed("Storage context unavailable");
         // Chrome, Firefox and the Android compatibility shim may return a
         // callback, a Promise, or both. Only the first reply is applied.
         const pending = chrome.storage.local.get(keys, result => {
-          try { if (chrome.runtime?.lastError) return done({}); } catch {}
+          try { if (chrome.runtime?.lastError) return failed(chrome.runtime.lastError.message); } catch {}
           done(result);
         });
-        if (pending && typeof pending.then === "function") pending.then(done, () => done({}));
+        if (pending && typeof pending.then === "function") pending.then(done, failed);
       } catch (error) {
         console.warn(`[${DS.EXT_NAME}] storage get skipped`, error);
-        done({});
+        failed(error);
       }
     });
   }
@@ -1148,6 +1172,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const payload = storageWriteQueue.payload;
+    const ownership = storageWriteQueue.ownership;
     const waiters = storageWriteQueue.waiters;
     storageWriteQueue.payload = {};
     storageWriteQueue.waiters = [];
@@ -1165,7 +1190,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     storageWriteQueue.flushingKeys = new Set(keys);
     storageWriteQueue.flushing = (async () => {
       try {
-        if (!DS.isExtensionContextValid()) return false;
+        if (!DS.isExtensionContextValid() || !DS.canStartForegroundWork() || (lifecycle?.managed && !DS.foregroundWorkCurrent(ownership))) return false;
 
         const largeValues = {};
         const localPayload = { ...payload };
@@ -1188,19 +1213,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         let localOk = true;
         if (Object.keys(localPayload).length) {
+          if (!DS.canStartForegroundWork() || (lifecycle?.managed && !DS.foregroundWorkCurrent(ownership))) return false;
           localOk = await new Promise(resolve => {
             let settled = false;
             const done = ok => { if (settled) return; settled = true; resolve(ok); };
             try {
-              const pending = chrome.storage.local.set(localPayload, () => {
+              const pending = chrome.storage.local.set(localPayload, result => {
                 try { if (chrome.runtime?.lastError) return done(false); } catch {}
-                done(true);
+                done(!lifecycle?.isRestriction(result) && result?.ok !== false && (!lifecycle?.managed || DS.foregroundWorkCurrent(ownership)));
               });
-              if (pending && typeof pending.then === "function") pending.then(() => done(true), () => done(false));
+              if (pending && typeof pending.then === "function") pending.then(result => done(!lifecycle?.isRestriction(result) && result?.ok !== false && (!lifecycle?.managed || DS.foregroundWorkCurrent(ownership))), () => done(false));
             } catch { done(false); }
           });
         }
-        return !!(largeOk && localOk);
+        return !!(largeOk && localOk && (!lifecycle?.managed || DS.foregroundWorkCurrent(ownership)));
       } catch (error) {
         console.warn(`[${DS.EXT_NAME}] storage save skipped`, error);
         return false;
@@ -1223,7 +1249,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         batched: true
       });
     }
-    if (ok) {
+    if (ok && (!lifecycle?.managed || DS.foregroundWorkCurrent(ownership))) {
       const persisted = { ...(DS.state?.persistedSettings || {}) };
       for (const [storageKey, value] of Object.entries(payload || {})) {
         const settingName = DS.settingNameFromStorageKey(storageKey);
@@ -1231,6 +1257,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       DS.state.persistedSettings = persisted;
     }
+    if (!ok && lifecycle?.managed) for (const key of keys) DS.androidDirtyStorageKeys.add(key);
     waiters.forEach(resolve => resolve(ok));
 
     if (Object.keys(storageWriteQueue.payload || {}).length && !storageWriteQueue.timer) {
@@ -1242,6 +1269,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.flushStorageWrites = flushStorageWriteQueue;
 
   DS.storageGet = async function storageGet(keys) {
+    requireForeground(); const ownership = DS.foregroundWorkToken();
     const diagReadStarted = DS.isDiagnosticTraceActive?.("normal") && typeof performance !== "undefined" ? performance.now() : 0;
     if (pendingWriteTouches(keys)) await flushStorageWriteQueue();
 
@@ -1265,11 +1293,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? null
       : [...new Set([...(requested || []), ...(wantsSettings ? [DS.GRANULAR_SETTINGS_INDEX_KEY, DS.GRANULAR_SETTINGS_MIGRATION_KEY] : []), ...prefetchedSettingsKeys])];
     const result = await rawStorageGet(firstKeys);
+    requireCurrent(ownership);
     if (wantsSettings) {
       const index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
-      DS.state.settingsIndex = new Set(index);
       const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !firstKeys.includes(key));
       const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys)) } : result;
+      requireCurrent(ownership); DS.state.settingsIndex = new Set(index);
       const hadLegacy = result.settings && typeof result.settings === "object";
       const merged = hadLegacy ? { ...result.settings } : {};
       let found = false;
@@ -1282,6 +1311,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (hadLegacy || found) result.settings = merged;
       else delete result.settings;
     }
+    requireCurrent(ownership);
     const finalResult = largeSupported ? { ...result, ...(largeData || {}) } : result;
     if (diagReadStarted) {
       const requestedKeys = keys == null ? ["*"] : (typeof keys === "string" ? [keys] : (Array.isArray(keys) ? keys.map(String) : Object.keys(keys || {})));
@@ -1305,6 +1335,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.storageSet = function storageSet(obj, options = {}) {
+    if (!DS.canStartForegroundWork()) { for (const key of Object.keys(obj || {})) DS.androidDirtyStorageKeys.add(key); return Promise.resolve(false); }
+    const ownership = DS.foregroundWorkToken();
+    if (lifecycle?.managed && storageWriteQueue.ownership !== ownership) {
+      // Never replay a stale whole-store mutation over another owner's changes.
+      storageWriteQueue.waiters.splice(0).forEach(resolve => resolve(false));
+      for (const key of Object.keys(storageWriteQueue.payload)) DS.androidDirtyStorageKeys.add(key);
+      storageWriteQueue.payload = {};
+      storageWriteQueue.ownership = ownership;
+    }
     const payload = normalizeStoragePayload(obj);
     const keys = Object.keys(payload);
     if (!keys.length) return Promise.resolve(true);
@@ -1344,14 +1383,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
     if (!cleanIds.length) return {};
     if (DS.isNativeAndroidStorage()) {
+      requireForeground(); const ownership = DS.foregroundWorkToken();
       if (!DS.largeStorageRecordReady("read")) throw new Error("Android record reads temporarily unavailable");
-      const jobKey = `${key}:${[...cleanIds].sort().join(",")}`;
+      const jobKey = `${ownership}:${key}:${[...cleanIds].sort().join(",")}`;
       if (!recordReadJobs.has(jobKey)) {
         const job = (async () => {
           const records = {};
           for (let offset = 0; offset < cleanIds.length; offset += 64) {
             const batch = cleanIds.slice(offset, offset + 64);
             const response = await nativeRecordMessage({ type: "DS_LARGE_STORAGE_GET_RECORDS", key, ids: batch });
+            requireCurrent(ownership);
+            if (lifecycle?.isRestriction(response)) throw foregroundError();
             if (!response?.ok || !response.records || typeof response.records !== "object" || Array.isArray(response.records)) {
               recordFailure("read"); throw new Error("Android record read unavailable");
             }
@@ -1393,14 +1435,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!LARGE_STORAGE_KEYS.has(key)) return false;
     const clean = entries && typeof entries === "object" && !Array.isArray(entries) ? entries : {};
     if (!Object.keys(clean).length) return true;
-    if (!DS.largeStorageRecordReady("merge")) return false;
+    if (!DS.canStartForegroundWork() || !DS.largeStorageRecordReady("merge")) return false;
     const response = await nativeRecordMessage({ type: "DS_LARGE_STORAGE_MERGE", key, entries: clean });
     if (response?.ok) {
       if (diagStarted) DS.diagStorage?.("merge", { backend: DS.largeStorageBackend(), key, records: Object.keys(clean).length, durationMs: Math.round((performance.now() - diagStarted) * 10) / 10, ok: true });
       return true;
     }
 
-    if (DS.isNativeAndroidStorage()) { recordFailure("merge"); return false; }
+    if (DS.isNativeAndroidStorage()) { if (!lifecycle?.isRestriction(response)) recordFailure("merge"); return false; }
 
     // Same compatibility fallback as reads: merge into the legacy local object
     // when the companion background does not expose the v0.2.29 IDB service.
@@ -1873,6 +1915,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
   };
 
   DS.loadState = async function loadState() {
+    const ownership = DS.foregroundWorkToken();
     const result = await DS.storageGet([
       "settings",
       DS.OPENED_KEY,
@@ -1899,6 +1942,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       "lorebookPublicOptInMigrationV031"
     ]);
 
+    requireCurrent(ownership);
     const rawSettings = result.settings || {};
     const settings = {
       ...DS.DEFAULT_SETTINGS,
@@ -2065,6 +2109,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     const savedChatOrganization = result[DS.CHAT_ORGANIZER_KEY] || {};
     const savedRecentlySeenBots = result[DS.RECENTLY_SEEN_BOTS_KEY] || {};
 
+    requireCurrent(ownership);
     // Keep the desired/persisted snapshot separate from the live settings.
     // v0.2.25 applies device compatibility only to the runtime copy: Android
     // keeps desktop-only preferences saved, but does not activate them.
@@ -2190,6 +2235,17 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     await DS.enforceBlockedPriorityOverOpened?.();
   };
 
+  DS.refreshAndroidSharedState = async function (dirtyKeys = []) {
+    const ownership = DS.foregroundWorkToken();
+    recordBackoff.clear();
+    const keys = [...new Set(dirtyKeys.filter(key => typeof key === "string" && key !== "settings" && !DS.settingNameFromStorageKey(key)))];
+    const result = await DS.storageGet(["settings", ...keys]);
+    requireCurrent(ownership);
+    if (!result.settings || typeof result.settings !== "object") throw new Error("Shared settings unavailable");
+    const changes = {settings:{newValue:result.settings}};
+    for (const key of keys) { if (Object.hasOwn(result,key)) changes[key] = {newValue:result[key]}; }
+    DS.applyStorageChanges(changes);
+  };
   function rebuildBlockedStateFromCache() {
     const raw = DS.state.rawBlockedBots || { ids: [], names: [], meta: {} };
     const settings = DS.state.settings || {};

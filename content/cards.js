@@ -1784,6 +1784,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let cardHidingInFlight = null;
   let cardHidingQueued = null;
   DS.applyCardHiding = function applyCardHiding(options = {}) {
+    if (!DS.canStartForegroundWork()) return;
+    const ownership = DS.foregroundWorkToken();
     if (cardHidingInFlight) {
       cardHidingQueued = { ...options, force: !!(options.force || cardHidingQueued?.force) };
       const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
@@ -1829,7 +1831,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pendingLanguagePass = hasPendingLanguageUnhideVerification();
     const filterKey = cardFilterKey();
     const routeKey = location.href;
-    const passStale=()=>!DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.() || routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.() || DS.isBotProfilePage?.();
+    const passStale=()=>!DS.foregroundWorkCurrent(ownership) || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.() || routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.() || DS.isBotProfilePage?.();
     const dirty = DS.state.listingDirtyCards instanceof Set
       ? DS.state.listingDirtyCards
       : (DS.state.listingDirtyCards = new Set());

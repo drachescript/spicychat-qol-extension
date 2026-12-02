@@ -30,7 +30,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         visibleWakeTimer = window.setTimeout(() => {
           visibleWakeTimer = 0;
-          if (document.hidden || DS.isQolPausedForTab?.()) return;
+          if (!DS.canStartForegroundWork() || document.hidden || DS.isQolPausedForTab?.()) return;
           // A hidden tab can navigate while timers are suspended. Reconcile its
           // route before trying to repair UI belonging to the previous page.
           if (checkRouteChange()) return;
@@ -48,6 +48,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }, { passive: true, capture: true });
 
       document.addEventListener("visibilitychange", () => {
+        if (DS.androidLifecycle?.managed) return;
         DS.applyPerformanceMode?.();
 
         if (document.hidden) {
@@ -66,6 +67,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }, true);
 
       window.addEventListener("pageshow", () => {
+        if (DS.androidLifecycle?.managed) return;
         if (discardedWakeSessionActive()) {
           if (!document.hidden) noteDiscardedWakeVisible("pageshow");
           DS.scheduleRun?.({ priority: "critical", immediate: true, source: "discarded-wake-pageshow" });

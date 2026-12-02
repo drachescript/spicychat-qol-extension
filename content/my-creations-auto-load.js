@@ -90,7 +90,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function routeKey() { return `${location.pathname || ""}${location.search || ""}`; }
   function ownsRun(token, route) {
-    return token === state.generation && route === routeKey() && isMyCreations() && settings().enabled && settings().autoLoadMyCreations && Date.now() >= state.manualPauseUntil;
+    return DS.canStartForegroundWork() && token === state.generation && route === routeKey() && isMyCreations() && settings().enabled && settings().autoLoadMyCreations && Date.now() >= state.manualPauseUntil;
   }
   function cancelRun() {
     state.generation++;
@@ -200,6 +200,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function scheduleAutoLoadRetry(delay = 500) {
+    if (!DS.canStartForegroundWork()) return;
     clearTimeout(state.autoLoadRetryTimer);
     state.autoLoadRetryTimer = null;
     if (!isMyCreations() || !settings().enabled || !settings().autoLoadMyCreations) {
@@ -234,6 +235,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.applyMyCreationsAutoLoad = async function rc87MyCreationsAutoLoad() {
+    if (!DS.canStartForegroundWork()) return;
     DS.cancelMyCreationsAutoLoad();
     if (!isMyCreations()) return;
 
@@ -340,6 +342,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function routeRefresh() {
+    if (!DS.canStartForegroundWork()) return;
     const changed = routeKey() !== state.lastRoute;
     DS.cancelMyCreationsAutoLoad();
     if (changed && isMyCreations()) scheduleAutoLoadRetry(350);
@@ -380,6 +383,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   } catch {}
 
+  DS.androidLifecycle?.subscribe(()=>{if(!DS.canStartForegroundWork())cancelRun();});
   DS.rc87Refresh = routeRefresh;
   DS.rc87AdjustMiniPanel = adjustMiniPanelPosition;
 

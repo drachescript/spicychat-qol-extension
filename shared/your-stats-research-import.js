@@ -60,21 +60,59 @@
       if(match[2].toLowerCase()==='conversation.json'){fail(!group.meta,'Duplicate conversation metadata');group.meta=entry.name;}
       else{const index=Number(match[3]);fail(Number.isSafeInteger(index)&&index>=1&&!group.chunks.has(index),'Invalid or duplicate message chunk index');group.chunks.set(index,entry.name);}
     }
-    // A native export may flush a character-only part before its first conversation.
-    for(const group of groups.values()){
-      fail(group.meta&&group.chunks.size,'Missing conversation metadata or message chunks: '+group.id);
-      for(let i=1;i<=group.chunks.size;i++)fail(group.chunks.has(i),'Missing message chunk: '+group.id);
-    }
-    async function characterMetadata(){const result=new Map();for(const [id,path] of characterFiles){try{const c=await json(path);if(c?.schema!=='ds-research-character-v1'||c.botId?.toLowerCase()!==id)continue;const raw=c.exposedCharacterData?.character||c.exposedCharacterData?.data?.character||c.exposedCharacterData||{},seed=c.exposedConversationCharacterData||{};const name=c.fields?.name?.value||raw.name||seed.name;const avatar=raw.avatar_url||seed.avatar_url;const title=c.fields?.title?.value||raw.title||seed.title;result.set(id,{title:typeof title==='string'?title.slice(0,200):'',name:typeof name==='string'?name.slice(0,200):'',avatar:typeof avatar==='string'?avatar.slice(0,1000):''});}catch{/* History import must not fail on an independent metadata file. */}}return result;}
-    async function snapshot(group,storage,check=()=>{},metadata=new Map()){
-      check();const meta=await json(group.meta);fail(meta?.conversation?.conversationId?.toLowerCase()===group.id,'Conversation path does not match metadata');
-      const details=metadata.get(meta.conversation.botId?.toLowerCase());if(details){meta.conversation.botName=details.name||meta.conversation.botName;meta.conversation.botAvatar=details.avatar;meta.conversation.botTitle=details.title;}const acc=storage.createHistoryAccumulator(meta,{archiveAt:manifest.generatedAt,attribution:'explicit-import'});
-      for(let i=1;i<=group.chunks.size;i++){check();const chunk=await json(group.chunks.get(i));fail(chunk?.order==='oldest-first','Invalid message chunk order');acc.add(chunk);}
-      check();return acc.finish();
-    }
+    async function characterMetadata(check=()=>{}){const result=new Map();for(const [id,path] of characterFiles){check();try{const c=await json(path);if(c?.schema!=='ds-research-character-v1'||c.botId?.toLowerCase()!==id)continue;const raw=c.exposedCharacterData?.character||c.exposedCharacterData?.data?.character||c.exposedCharacterData||{},seed=c.exposedConversationCharacterData||{};const name=c.fields?.name?.value||raw.name||seed.name;const avatar=raw.avatar_url||seed.avatar_url;const title=c.fields?.title?.value||raw.title||seed.title;result.set(id,{title:typeof title==='string'?title.slice(0,200):'',name:typeof name==='string'?name.slice(0,200):'',avatar:typeof avatar==='string'?avatar.slice(0,1000):''});}catch{/* History import must not fail on an independent metadata file. */}}return result;}
     const owner=manifest.account?.nativeId??null;fail(owner===null||validAccountId(owner),'Invalid export account metadata');
-    return {owner,part:manifest.part,groups:[...groups.values()],snapshot,characterMetadata};
+    const scope=manifest.account?.resumeScope??null;fail(scope===null||(typeof scope==='string'&&/^[a-f0-9]{64}$/.test(scope)),'Invalid export account scope');
+    const run=manifest.runId??null;fail(run===null||(typeof run==='string'&&/^[a-f0-9]{32}$/.test(run)),'Invalid export run identity');
+    // Old exports identify their run only in the original download filename.
+    // Never join unrelated anonymous files by conversation ID alone.
+    const filename=typeof blob.name==='string'?blob.name:'';
+    const legacy=/^spicychat-research-(?:speed-)?([a-f0-9]{32})-part-(\d+)(?: \(\d+\))?\.zip$/i.exec(filename);
+    return {owner,scope,run:run||(legacy&&Number(legacy[2])===manifest.part?legacy[1].toLowerCase():null),part:manifest.part,generatedAt:manifest.generatedAt,filename,groups:[...groups.values()],json,characterMetadata};
   }
+  async function planArchives(archives,check=()=>{},pause=async()=>{}){
+    const runs=new Map();
+    for(const [i,archive] of archives.entries()){
+      check();const key=archive.run?'run:'+archive.run:'file:'+i;
+      if(!runs.has(key))runs.set(key,[]);runs.get(key).push(archive);
+    }
+    const result=[];
+    for(const parts of runs.values()){
+      parts.sort((a,b)=>a.part-b.part);const seenParts=new Set(),groups=new Map(),metadata=new Map();
+      for(const archive of parts){
+        check();fail(!seenParts.has(archive.part),'Duplicate part number in the same export run; select only one copy of each part');seenParts.add(archive.part);
+        for(const [id,m] of await archive.characterMetadata(check))metadata.set(id,m);
+        for(const group of archive.groups){
+          if(!groups.has(group.id))groups.set(group.id,{id:group.id,meta:null,chunks:new Map(),problem:null,filename:archive.filename});
+          const target=groups.get(group.id);
+          if(group.meta){if(target.meta)target.problem='Duplicate conversation metadata within export run';else target.meta={archive,path:group.meta};}
+          for(const [index,path] of group.chunks){if(target.chunks.has(index))target.problem='Duplicate message chunk within export run';else target.chunks.set(index,{archive,path});}
+        }
+        await pause();
+      }
+      result.push({groups:[...groups.values()],metadata});
+    }
+    return result;
+  }
+  async function snapshot(group,storage,check=()=>{},metadata=new Map(),pause=async()=>{}){
+    check();fail(!group.problem,group.problem);fail(group.meta&&group.chunks.size,'Missing conversation metadata or message chunks; select all parts from the original export run');
+    for(let i=1;i<=group.chunks.size;i++)fail(group.chunks.has(i),'Missing message chunk; select all parts from the original export run');
+    const {archive,path}=group.meta,meta=await archive.json(path);
+    fail(meta?.conversation?.conversationId?.toLowerCase()===group.id,'Conversation path does not match metadata');
+    const details=metadata.get(meta.conversation.botId?.toLowerCase());if(details){meta.conversation.botName=details.name||meta.conversation.botName;meta.conversation.botAvatar=details.avatar;meta.conversation.botTitle=details.title;}
+    const acc=storage.createHistoryAccumulator(meta,{archiveAt:archive.generatedAt,attribution:'explicit-import'});
+    let records=0;
+    for(let i=1;i<=group.chunks.size;i++){
+      check();const ref=group.chunks.get(i),chunk=await ref.archive.json(ref.path);fail(chunk?.order==='oldest-first'&&Array.isArray(chunk.messages),'Invalid message chunk order or records');
+      records+=chunk.messages.length;acc.add(chunk);await pause();
+    }
+    // The metadata's retrieved count detects a missing trailing chunk, even
+    // when all selected chunk indices are consecutive. Source-partial histories
+    // are still allowed when all the records actually exported are present.
+    fail(Number.isSafeInteger(meta.history?.retrieved)&&meta.history.retrieved===records,'Exported message count does not match selected chunks; select all parts from the original export run');
+    check();return acc.finish();
+  }
+  async function resumeScope(nativeId){fail(validAccountId(nativeId),'Invalid verified native account ID');const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-research-resume-v1:'+nativeId));return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');}
   async function accountKey(nativeId){fail(validAccountId(nativeId),'Invalid verified native account ID');const id=new RegExp('^'+uuid+'$','i').test(nativeId)?nativeId.toLowerCase():nativeId;const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+id));return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');}
-  const api={openResearchZip,accountKey,crc32};if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQYourStatsResearch=Object.freeze(api);
+  const api={openResearchZip,planArchives,snapshot,accountKey,resumeScope,crc32};if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQYourStatsResearch=Object.freeze(api);
 })();

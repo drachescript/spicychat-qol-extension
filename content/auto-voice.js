@@ -108,7 +108,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const HOST = 'd1g1gqf748r8r6.cloudfront.net'; // observed native audio resource, not a generated URL
   const read = k => { try { return sessionStorage.getItem(k) === '1'; } catch { return false; } };
   const write = (k,v) => { try { if (v) sessionStorage.setItem(k,'1'); else sessionStorage.removeItem(k); } catch {} };
-  const usable = () => !!DS.state?.settings?.enabled && !!DS.isSingleChatPage?.();
+  const usable = () => DS.canStartForegroundWork() && !!DS.state?.settings?.enabled && !!DS.isSingleChatPage?.();
   const wanted = () => usable() && (read(ENABLE) || read(CONTROLS));
   const path = () => location.pathname.replace(/\/+$/, '');
   let route = '', list = null, tail = '', seedUntil = 0, observer = null, timer = null, deadline = null, headTimer = null;

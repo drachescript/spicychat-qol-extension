@@ -207,6 +207,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }, true);
     const observer = new MutationObserver(mutations => {
+      if (!DS.canStartForegroundWork()) return;
       if (DS.isQolPausedForTab?.()) return;
       const callbackStartedAt = performance.now();
       try {

@@ -14,6 +14,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function autoRetryEnabled() {
+    if (!DS.canStartForegroundWork()) return false;
     return !!DS.state?.settings?.autoRetryFailedMessageSends;
   }
 
@@ -379,10 +380,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const delay = RETRY_DELAYS[state.attempts];
     const generation = state.generation;
+    const ownership = DS.foregroundWorkToken();
     DS.setQuickStatus?.(`Message send failed. Retrying in ${Math.round(delay / 1000)}s…`);
     state.timer = setTimeout(() => {
       state.timer = 0;
-      if (generation !== state.generation || !autoRetryEnabled() || manualRecoveryPending() || !findSendErrorBanner()) return;
+      if (!DS.foregroundWorkCurrent(ownership) || generation !== state.generation || !autoRetryEnabled() || manualRecoveryPending() || !findSendErrorBanner()) return;
       if (currentChatIdentity() !== state.chatKey) {
         clearRetryState("navigation");
         return;

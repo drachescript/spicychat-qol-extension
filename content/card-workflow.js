@@ -357,6 +357,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       finishDiag("ok", 0);
       return true;
     }
+    if (response?.skipped === true && status === "rating-unavailable" && response?.requestSent === false) {
+      DS.setQuickStatus?.(`Rating unavailable for ${snapshot.name || snapshot.id}. No rating sent.`);
+      finishDiag(status, 0);
+      return false;
+    }
     DS.setQuickStatus?.(`Dislike not confirmed for ${snapshot.name || snapshot.id}: ${status}. Open its chat and rate manually if needed.`);
     finishDiag(status || "failed", 1);
     return false;

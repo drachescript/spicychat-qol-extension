@@ -12,7 +12,13 @@
   const CONTROL_SOURCE = "spicychat-qol-generation-metadata-control";
 
   let enabled = false;
-  let quotaEnabled = false, quotaEpoch = 0;
+  let quotaEnabled = false, quotaEpoch = 0, androidActivity = false;
+  function generationActivity(method,url,gen){
+    if(!androidActivity||!gen||!approvedQuotaUrl(url))return ()=>{};
+    const id=crypto.randomUUID();let done=false;
+    const emit=phase=>{try{window.dispatchEvent(new CustomEvent('ds-qol-android-generation-v1',{detail:JSON.stringify({id,phase})}));}catch{}};
+    emit('start');return ()=>{if(!done){done=true;emit('end');}};
+  }
   const QUOTA_SOURCE = 'spicychat-qol-generation-quota';
   // These exact mutation endpoints were observed in the retained Inspector recording.
   const actionId='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', actionRx=s=>new RegExp('^'+s+'/?$','i');
@@ -25,6 +31,7 @@
     if (event.source !== window || event.data?.source !== CONTROL_SOURCE) return;
     if (event.data?.type === "DSQ_GENERATION_METADATA_ENABLED") {
       enabled = !!event.data.enabled;
+      androidActivity = event.data.androidActivity === true;
       const nextQuota = event.data.quotaEnabled === true;
       if (quotaEnabled !== nextQuota) quotaEpoch++;
       quotaEnabled = nextQuota;
@@ -392,7 +399,7 @@
   const originalFetch = window.fetch;
   if (typeof originalFetch === "function") {
     window.fetch = function (...args) {
-      if ((!enabled && !quotaEnabled) || args[1]?.[Symbol.for("dsq.ownedHistoryRead")] === true) return originalFetch.apply(this, args);
+      if ((!enabled && !quotaEnabled && !androidActivity) || args[1]?.[Symbol.for("dsq.ownedHistoryRead")] === true) return originalFetch.apply(this, args);
       const input=args[0],init=args[1]||{},url=urlText(input),method=String(init.method||input?.method||'GET').toUpperCase(),body=init.body;
       const gen=isGenerationRequest(method,url,body),generationRequest=enabled&&gen?requestDetails(body):null;
       let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
@@ -400,24 +407,34 @@
       const stats=statsAction(method,url);let scope=Promise.resolve(null);
       if(quota||accountRead||quotaHistory||stats)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
       quotaBindRequest(quota,scope);
-      const result=originalFetch.apply(this,args);
+      const finishActivity=generationActivity(method,url,gen);
+      let result;try{result=originalFetch.apply(this,args);}catch(error){finishActivity();throw error;}
+      // Do not consume native response streams. For JSON, completion follows the
+      // response clone's parse; for streams activity is bounded by the native observer/TTL.
+      if(gen&&androidActivity)Promise.resolve(result).then(r=>{
+        const type=String(r?.headers?.get?.('content-type')||'');
+        if(/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type))return;
+        if(!r?.clone||!quotaResponseBodyAllowed(type,r.headers?.get?.('content-length'))){finishActivity();return;}
+        // Avoid a second body clone when existing quota/metadata observation handles it.
+        if(!generationRequest&&!quota)finishActivity();
+      },finishActivity).catch(finishActivity);
       if(stats)Promise.resolve(result).then(r=>statsActionDone(stats,r?.status,scope),()=>{}).catch(()=>{});
       if(!generationRequest&&!quota&&!accountRead&&!history&&!quotaHistory)return result;
       Promise.resolve(result).then(response=>{
         const exposed=accessibleFetchHeaders(response), get=n=>exposed.get(n), type=String(get('content-type')||'');
         const stream=/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type);
-        if(!response?.clone||stream){quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
+        if(!response?.clone||stream){if(!stream)finishActivity();quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
         const readMetadata=enabled&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
-        if(!readMetadata&&!readQuota){quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
+        if(!readMetadata&&!readQuota){finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
         response.clone().json().then(data=>{
           if(enabled&&history)try{emitLoadedMessages(data);}catch{}
           if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
           if(enabled&&generationRequest)try{emitGenerationResponse(data,generationRequest);}catch{}
           if(readQuota){if(accountRead&&response.status>=200&&response.status<300)void quotaAccountObserved(data,scope);quotaResponse(quota,response.status,data,get);}
           else quotaResponse(quota,response.status,null,get,'body-not-observed');
-        },()=>quotaResponse(quota,response.status,null,get,'unrecognized-response'));
-      },()=>quotaResponse(quota,0,null,null,'network-failure')).catch(()=>{});
+        },()=>quotaResponse(quota,response.status,null,get,'unrecognized-response')).finally(finishActivity);
+      },()=>{finishActivity();quotaResponse(quota,0,null,null,'network-failure');}).catch(finishActivity);
       return result;
     };
   }
@@ -430,15 +447,17 @@
   };
   XMLHttpRequest.prototype.open = function (method,url,...rest) {
     this.__dsqQuotaScope=null;
-    this.__dsqMetadataMethod=enabled||quotaEnabled?String(method||'GET').toUpperCase():'';
-    this.__dsqMetadataUrl=enabled||quotaEnabled?urlText(url):'';
+    this.__dsqMetadataMethod=enabled||quotaEnabled||androidActivity?String(method||'GET').toUpperCase():'';
+    this.__dsqMetadataUrl=enabled||quotaEnabled||androidActivity?urlText(url):'';
     return originalOpen.call(this,method,url,...rest);
   };
   XMLHttpRequest.prototype.send = function (body) {
-    if(!enabled&&!quotaEnabled)return originalSend.call(this,body);
+    if(!enabled&&!quotaEnabled&&!androidActivity)return originalSend.call(this,body);
     const method=this.__dsqMetadataMethod||'GET',url=this.__dsqMetadataUrl||'',gen=isGenerationRequest(method,url,body);
     const generationRequest=enabled&&gen?requestDetails(body):null,history=enabled&&isMessagesRequest(method,url),accountRead=quotaAccountRequest(method,url),quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
     let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
+    const finishActivity=generationActivity(method,url,gen);
+    if(gen&&androidActivity)this.addEventListener("loadend",finishActivity,{once:true});
     const scope=this.__dsqQuotaScope||Promise.resolve(null);quotaBindRequest(quota,scope);const stats=statsAction(method,url);if(stats)this.addEventListener('loadend',()=>statsActionDone(stats,this.status,scope),{once:true});
     if(history||generationRequest||quota||accountRead||quotaHistory){
       this.addEventListener('loadend',()=>{
@@ -453,6 +472,6 @@
         quotaResponse(quota,status,readQuota?data:null,get,data?'':'body-not-observed');
       },{once:true});
     }
-    return originalSend.call(this,body);
+    try{return originalSend.call(this,body);}catch(error){finishActivity();throw error;}
   };
 })();

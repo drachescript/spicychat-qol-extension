@@ -3,6 +3,7 @@
 // exchanges by default (configurable), cooldown, no concurrent GETs, and no data transmitted to QoL logs.
 if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
   'use strict';
+  const canStart=()=>window.DSQAndroidLifecycle?.canStart()!==false;
   const SOURCE='spicychat-qol-generation-metadata';
   const UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   const JWT=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -131,6 +132,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
     chrome.storage.local.set({'dsNativeMemoryProbeLastResultV1':metadata},()=>{void chrome.runtime.lastError;});
   }
   async function check(id){
+    if(!canStart())return;
+    const ownership=window.DSQAndroidLifecycle?.capture();
+    const current=()=>window.DSQAndroidLifecycle?.current(ownership)!==false;
     const signal=++sequence;busy=true;lastCheck=Date.now();activeAttemptAt=lastCheck;
     traceProbe("check-attempted", {status:"attempted"});
     try{
@@ -138,14 +142,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
       // bridge); browser storage is only a fallback for older site sessions.
       const captured=await getCapturedAuth(id);
       const token=captured||await getAuth();
-      if(!enabled||signal!==sequence||route!==id)return;
+      if(!current()||!enabled||signal!==sequence||route!==id)return;
       if(!token){blockedUntil=Date.now()+60000;publish({ok:false,status:'auth-not-ready',
         authSource:'unavailable',nextCheckAt:blockedUntil,lastSuccessfulCheck});return;}
       const response=await new Promise(resolve=>chrome.runtime.sendMessage({
         type:'DS_NATIVE_MEMORY_PROBE',conversationId:id,authToken:token,
         appVersion:document.querySelector('meta[name="app-version"]')?.content||''
       },r=>resolve(chrome.runtime.lastError?{ok:false,status:'extension-error'}:r)));
-      if(!enabled||signal!==sequence||route!==id)return;
+      if(!current()||!enabled||signal!==sequence||route!==id)return;
       const retryAfterMs=Math.max(0,Math.min(1800000,Number(response?.retryAfterMs)||0));
       if(retryAfterMs)blockedUntil=Math.max(blockedUntil,Date.now()+retryAfterMs);
       else if(response?.status==='auth-rejected'||response?.status==='invalid-chat-or-auth')blockedUntil=Date.now()+300000;
@@ -159,7 +163,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
         removed:Number(response?.removed||0),updated:Number(response?.updated||0),
         quality:response?.quality||null
       });
-    }catch{publish({ok:false,status:'unexpected-error',lastSuccessfulCheck});}
+    }catch{if(current())publish({ok:false,status:'unexpected-error',lastSuccessfulCheck});}
     finally{busy=false;}
   }
   // One explicit user-triggered check; no background interval or scanning.
@@ -168,6 +172,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
     if(message?.type!=='DSQ_NATIVE_MEMORY_CHECK_NOW')return;
     const path=location.pathname.match(/^\/chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})(?:\/|$)/i);
     const id=path?.[2]?.toLowerCase()||'';
+    if(!canStart()){sendResponse({ok:false,status:'foreground-tab-required'});return;}
     if(!enabled){sendResponse({ok:false,status:'monitor-disabled'});return;}
     if(!UUID.test(id)){sendResponse({ok:false,status:'open-a-chat'});return;}
     if(busy){sendResponse({ok:false,status:'already-checking'});return;}
@@ -178,7 +183,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
     sendResponse({ok:true,status:'started'});
   });
   window.addEventListener('message',event=>{
-    if(!enabled||Date.now()<blockedUntil||event.source!==window||event.origin!==location.origin||
+    if(!canStart()||!enabled||Date.now()<blockedUntil||event.source!==window||event.origin!==location.origin||
        event.data?.source!==SOURCE||event.data?.type!=='DSQ_NEW_GENERATION')return;
     const m=event.data.payload||{};
     if(m.continued||m.alternativeMessageId||m.isAlternative)return;

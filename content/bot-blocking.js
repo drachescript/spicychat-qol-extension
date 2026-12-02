@@ -196,7 +196,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.diagOperationEnd?.(token, {
         scanned: 1,
         changed: result?.status === "disliked" ? 1 : 0,
-        skipped: result?.ok && result?.status !== "disliked" ? 1 : 0,
+        skipped: result?.skipped === true || (result?.ok && result?.status !== "disliked") ? 1 : 0,
         status: result?.status || "unknown",
         botId,
         jobId
@@ -218,6 +218,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const mounted=document.querySelector("button[aria-label='ThumbsUp-button'], button[aria-label*='rate chatbot' i], button[title*='rate chatbot' i], button[data-testid='ChatRatingButton'], button[data-testid*='RateChatbot']");
       const profile=document.querySelector("a[aria-label='chatbot-profile']");
       const evidence=mounted?(mounted.disabled||mounted.getAttribute('aria-disabled')==='true'?'disabled':'not-visible'):profile?'chat-profile-present':'chat-profile-not-observed';
+      if (!mounted && profile) return finish({ ok: false, skipped: true, retryable: false,
+        status: "rating-unavailable", requestSent: false,
+        reason: "Native chat profile is present, but no rating control is available. No rating sent; try again later if the control returns." });
       return finish({ ok: false, status: "rating-button-not-found", requestSent: false,
         reason: `Native rating control not actionable (${evidence}). No rating sent; missing UI does not establish why the control is unavailable.` });
     }

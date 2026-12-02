@@ -1,7 +1,7 @@
 "use strict";
 // Optional background service, imported before background event registration.
 function autoAfkProtectedTab(tab, action, settings) {
-  if (!tab || dsqChatExportTabProtected(tab) || dsqLorebookImportTabProtected(tab)) return true;
+  if (!tab || dsqReadWorkProtected(tab) || dsqChatExportTabProtected(tab) || dsqLorebookImportTabProtected(tab)) return true;
   if (settings.autoAfkProtectActive !== false && tab.active) return true;
 
   // Safety rules from the tab-discard design: never touch pinned or audible tabs.
@@ -129,6 +129,8 @@ function isDedicatedWorkerTab(tab) {
   const url = String(tab?.url || tab?.pendingUrl || "");
   if (!id) return false;
   return (
+    dsqResearchTabProtected(tab) ||
+    dsqIdleStatsProtectedTabs.has(id) ||
     tabCleanupWorkerTabIds.has(id) ||
     quickDislikeWorkerTabIds.has(id) ||
     quickLessLikeWorkerTabIds.has(id) ||
@@ -148,7 +150,7 @@ function isDedicatedWorkerTab(tab) {
 }
 
 function lowMemoryProtectedTab(tab) {
-  if (!tab || dsqChatExportTabProtected(tab) || dsqLorebookImportTabProtected(tab)) return true;
+  if (!tab || dsqReadWorkProtected(tab) || dsqChatExportTabProtected(tab) || dsqLorebookImportTabProtected(tab)) return true;
   // PC protection always keeps the tab the user is looking at. Pinned/audible
   // tabs and browser-declared non-discardable tabs are never sacrificed either.
   if (tab.active || tab.pinned || tab.audible || tab.autoDiscardable === false) return true;
@@ -305,6 +307,8 @@ async function runAutoAfkScan() {
     for (const tab of candidates) {
       if (needed <= 0) break;
       const lastActive = autoAfkLastActivity(tab, activity);
+      const current=await tabsGet(tab.id);
+      if (!current || lowMemoryProtectedTab(current) || isDedicatedWorkerTab(current)) continue;
       const result = await tabsDiscard(tab.id);
       if (result.ok) {
         summary.lruDiscarded += 1;
@@ -369,6 +373,8 @@ async function runAutoAfkScan() {
         continue;
       }
 
+      const current=await tabsGet(tab.id);
+      if (!current || autoAfkProtectedTab(current,action,settings) || isDedicatedWorkerTab(current)) {summary.protected += 1;continue;}
       summary.eligible += 1;
       if (action === "close") {
         const result = await tabsRemove(tab.id);

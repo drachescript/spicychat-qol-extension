@@ -7,6 +7,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const BUTTON_ID = "ds-character-token-optimizer-open";
   const MODAL_ID = "ds-character-token-optimizer-dialog";
   const STYLE_ID = "ds-character-token-optimizer-style";
+  const NATIVE_EDITOR_SHELL = ".markdownFormField,[data-testid$='-MarkdownField'],.markdownFormField-box,.chatV2MarkdownTextarea";
   const MAX_CHARS = 120000;
   const LABELS = Object.freeze({
     description: "Description / public title",
@@ -19,7 +20,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     loreContent: "Lorebook entry content"
   });
   const EDITOR_ROUTE = /^\/(?:[a-z]{2}\/)?chatbot\/(?:create(?:\/[^/?#]+)?|edit\/[^/?#]+|[^/?#]+\/edit)(?:\/|$)/i;
-  let active = false;
+  let mountedTarget = null;
 
   function isPersonaEditor() { return /^\/personas?\/(?:create|edit)(?:\/|$)/i.test(DS.normalizedRoutePath?.() || location.pathname); }
   function isLoreEditor() { return !!DS.getPageState?.().isLorebookEditor; }
@@ -180,7 +181,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement("style"); style.id = STYLE_ID;
     style.textContent = `
-      #${BUTTON_ID}{margin:8px 0;padding:6px 12px;font:600 13px system-ui;color:inherit;background:transparent;border:1px solid #64748b;border-radius:7px;cursor:pointer}
+      #${BUTTON_ID}{align-self:flex-start;margin:8px 0;padding:6px 12px;font:600 13px system-ui;color:inherit;background:transparent;border:1px solid #64748b;border-radius:7px;cursor:pointer}
       #${MODAL_ID}{position:fixed;inset:0;z-index:1000000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:12px}
       #${MODAL_ID} .ds-cto-box{box-sizing:border-box;max-width:980px;width:100%;max-height:94vh;overflow:auto;border:1px solid #475569;border-radius:12px;background:#171b22;color:#f8fafc;padding:16px;font:14px/1.45 system-ui,Arial,sans-serif}
       #${MODAL_ID} h2,#${MODAL_ID} h3{margin:0 0 8px}#${MODAL_ID} h2{font-size:20px}#${MODAL_ID} h3{font-size:15px}
@@ -393,23 +394,43 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     Promise.resolve().then(()=>DS.storageGet([GUIDE_KEY])).then(data=>{if(!overlay.isConnected||guideBusy||guide||!data?.[GUIDE_KEY]?.raw)return;guide=validateGuide(data[GUIDE_KEY].raw);renderGuide();guideNotice.textContent="Using cached guide. Refresh to check Archive for newer research.";}).catch(()=>{});
     refresh.focus();
   }
+  // Keep extension controls out of the native mirror / token-chip / textarea
+  // stack. Adding an in-flow sibling of the textarea offsets its layout while
+  // the absolutely positioned native mirror keeps its original origin.
+  function optimizerAnchor(target) {
+    let anchor = target;
+    for (let shell = anchor.closest(NATIVE_EDITOR_SHELL); shell; shell = anchor.parentElement?.closest(NATIVE_EDITOR_SHELL)) {
+      anchor = shell;
+    }
+    return anchor;
+  }
   function cleanup() {
     document.getElementById(BUTTON_ID)?.remove();
     document.getElementById(MODAL_ID)?.remove();
     document.getElementById(STYLE_ID)?.remove();
-    active = false;
+    mountedTarget = null;
   }
   DS.applyCharacterTokenOptimizer = function applyCharacterTokenOptimizer() {
     if (!DS.state?.settings?.enabled || !DS.state.settings.enableCharacterTokenOptimizer || !isEditor()) return cleanup();
     const existing = document.getElementById(BUTTON_ID);
-    if (existing?.isConnected) return;
+    // The normal slow pass is cheap; only rescan fields after a replacement.
+    if (existing?.isConnected && mountedTarget?.isConnected && isEditable(mountedTarget)) {
+      const anchor = optimizerAnchor(mountedTarget);
+      if (existing.parentElement === anchor.parentElement && !existing.closest(NATIVE_EDITOR_SHELL)) return;
+    }
     const available = collectFields();
     const target = (available.find(f => f.key === "personality") || available[0])?.control;
-    if (!target) return;
-    const button = btn("Optimize Tokens", event => { event.preventDefault(); event.stopPropagation(); openOptimizer(); });
+    if (!target) { existing?.remove(); mountedTarget = null; return; }
+    const anchor = optimizerAnchor(target);
+    if (!anchor.parentElement) return;
+    ensureStyle();
+    const button = existing || btn("Optimize Tokens", event => { event.preventDefault(); event.stopPropagation(); openOptimizer(); });
     button.id = BUTTON_ID; button.title = "Review local token estimates and individual safe suggestions without saving automatically";
-    target.insertAdjacentElement("beforebegin", button);
-    active = true;
+    button.setAttribute("data-ds-owned", "1");
+    // Keep legacy plain fields in their original placement. For layered
+    // Markdown editors, insert after the entire outer field (including footer).
+    anchor.insertAdjacentElement(anchor === target ? "beforebegin" : "afterend", button);
+    mountedTarget = target;
   };
   DS.removeCharacterTokenOptimizer = cleanup;
   DS.characterTokenOptimizer = Object.freeze({ estimate, findSuggestions, collectFields, applyToEditor, validateGuide, localGuideSignals });

@@ -2,6 +2,16 @@
 
 // Feature-owned background helpers: browser-tabs. Full QoL and Custom use the same source.
 
+const dsqIdleStatsProtectedTabs = new Set();
+function dsqResearchTabProtected(tab) {
+  return [tab?.url,tab?.pendingUrl].some(value=>{
+    try {const u=new URL(value);return u.protocol==='https:'&&['spicychat.ai','www.spicychat.ai'].includes(u.hostname)&&u.pathname==='/chats'&&u.searchParams.get('ds-research-export')==='1';}catch{return false;}
+  });
+}
+function dsqReadWorkProtected(tab) {
+  return dsqResearchTabProtected(tab)||dsqIdleStatsProtectedTabs.has(Number(tab?.id));
+}
+
 function storageSessionGet(keys) {
   return new Promise(resolve => {
     try {
@@ -545,6 +555,8 @@ async function runDuplicateTabScan(options = {}) {
         continue;
       }
 
+      const current=await tabsGet(tab.id);
+      if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current)) {summary.protected += 1;continue;}
       const result = await tabsRemove(tab.id);
       if (result.ok) {
         summary.closed += 1;

@@ -55,6 +55,8 @@ if (!(() => { try {
   let injected = false;
   let enabled = false;
   let quotaEnabled = false;
+  const lifecycle=globalThis.DSQAndroidLifecycle;
+  window.addEventListener("ds-qol-android-generation-v1",e=>{try{const row=JSON.parse(e.detail); lifecycle?.activity("generation",row.id,row.phase);}catch{}});
 
   window[BUFFER_KEY] = Array.isArray(window[BUFFER_KEY]) ? window[BUFFER_KEY] : [];
 
@@ -71,7 +73,7 @@ if (!(() => { try {
     window.postMessage({
       source: CONTROL_SOURCE,
       type: "DSQ_GENERATION_METADATA_ENABLED",
-      enabled, quotaEnabled
+      enabled, quotaEnabled, androidActivity: lifecycle?.managed === true
     }, "*");
   }
 
@@ -114,11 +116,11 @@ if (!(() => { try {
   function setEnabled(nextEnabled, nextQuota = quotaEnabled) {
     const next = !!nextEnabled, quota = !!nextQuota;
     if (enabled === next && quotaEnabled === quota) {
-      if ((next || quota) && !injected) injectBridge();
+      if ((next || quota || lifecycle?.managed) && !injected) injectBridge();
       return;
     }
     enabled = next; quotaEnabled = quota;
-    if (enabled || quotaEnabled) injectBridge();
+    if (enabled || quotaEnabled || lifecycle?.managed) injectBridge();
     else if (injected) sendState();
   }
 
@@ -175,11 +177,20 @@ if (!(() => { try {
 
   // A missing storage reply must not enable an optional interceptor.
   const compat = globalThis.DSQBrowserApiCompat;
-  void compat?.readLocal?.(["settings", ...watchedSettingNames.map(settingStorageKey)]).then(result => {
-    if (result) applySettings(hydrateWatchedSettings(result));
-  }).catch(() => {});
+  function refreshWatched(){
+    void compat?.readLocal?.(["settings", ...watchedSettingNames.map(settingStorageKey)]).then(result => {
+      if (result) applySettings(hydrateWatchedSettings(result));
+    }).catch(() => {});
+  }
+  if(lifecycle?.managed)injectBridge();
+  lifecycle?.subscribe((next,previous,reason)=>{
+    if(!previous)injectBridge();
+    else if(injected)sendState();
+    if(lifecycle.canStart()&&(!previous||!previous.foreground||!previous.appVisible||previous.handoff||reason==='account-change'))refreshWatched();
+  });
+  refreshWatched();
   compat?.watchLocal?.((changes, areaName) => {
-    if (areaName !== "local" || !applyWatchedChanges(changes)) return;
+    if (areaName !== "local" || lifecycle?.canStart()===false || !applyWatchedChanges(changes)) return;
     applySettings(watchedSettings);
   });
 })();

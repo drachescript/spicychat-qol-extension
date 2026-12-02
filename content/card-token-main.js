@@ -1401,30 +1401,33 @@ if (!(() => { try {
   // no fallback identity is substituted, and no scan runs without a page request.
   let statsIdentity = null, statsBusy = false;
   const statsUuid = v => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+  function statsReadError(code, message, httpStatus=0, observedStructure='unknown', observedRows=null) {
+    return Object.assign(Error(message),{code,httpStatus,observedStructure,observedRows});
+  }
   const statsAccountId = v => typeof v === 'string' && v.length > 0 && v.length <= 160 && !/[\s\x00-\x1f\x7f]/.test(v);
   window.addEventListener('ds-qol-your-stats-request-v1', async event => {
     const d=bridgeDetail(event), requestId=d.requestId;
     const speed=d.researchSpeed===true;
     if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
     if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata'].includes(d.action))return;
-    const send=(data)=>window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail:speed?JSON.stringify({requestId,...data}):{requestId,...data}}));
-    if(statsBusy){send({ok:false,error:'A native statistics read is already running.'});return;}
+    const send=(data)=>window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail:speed||typeof event.detail==='string'?JSON.stringify({requestId,...data}):{requestId,...data}}));
+    if(statsBusy){send({ok:false,error:'A native statistics read is already running.',...(speed?{code:'reader-busy'}:{})});return;}
     const token=capturedToken;
-    if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.'});return;}
+    if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}
     if(d.action!=='account'&&(!statsAccountId(d.accountId)||(d.idleRead!==true&&!['botMetadata','personaMetadata'].includes(d.action)&&!/^\/(?:[a-z]{2}\/)?chats\/?$/i.test(location.pathname)))){send({ok:false,error:'Scanning requires a verified account; manual scans require My Chats.'});return;}
     if(d.action==='history'&&(!statsUuid(d.botId)||!statsUuid(d.conversationId))||d.botId&&!statsUuid(d.botId)||d.cursor&&!statsUuid(d.cursor)){send({ok:false,error:'Invalid native read identifiers.'});return;}
-    statsBusy=true;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
-    const check=()=>{if(!active||token!==capturedToken)throw Error('Native session changed. Reconnect and resume.');};
+    statsBusy=true;let lastReadStatus=0;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
+    const check=()=>{if(!active||token!==capturedToken)throw statsReadError('session-changed','Native session changed. Reconnect and resume.');};
     const read=async(path)=>{
-      check();const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      check();lastReadStatus=0;const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
       const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
       if(capturedCountry)headers['x-country']=capturedCountry;
       if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
       const r=await nativeFetch('https://prod.nd-api.com'+path,{[Symbol.for('dsq.ownedHistoryRead')]:true,method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
-      check();if(!r.ok){if(r.status===401)statsIdentity=null;throw Error('Native request HTTP '+r.status+'; scan stopped without automatic retry.');}
-      const reader=r.body?.getReader();if(!reader)throw Error('Native response unavailable.');let size=0;const chunks=[];
-      try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16*1024*1024){await reader.cancel();throw Error('Native response exceeded 16 MB.');}chunks.push(value);}}finally{reader.releaseLock();}
-      const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}const json=JSON.parse(new TextDecoder().decode(bytes));check();return json;
+      lastReadStatus=r.status;check();if(!r.ok){if(r.status===401)statsIdentity=null;throw statsReadError('http','Native request HTTP '+r.status+(speed?'.':'; scan stopped without automatic retry.'),r.status);}
+      const reader=r.body?.getReader();if(!reader)throw statsReadError('response-unavailable','Native response unavailable.',r.status);let size=0;const chunks=[];
+      try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16*1024*1024){await reader.cancel();throw statsReadError('response-too-large','Native response exceeded 16 MB.',r.status);}chunks.push(value);}}finally{reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}let json;try{json=JSON.parse(new TextDecoder().decode(bytes));}catch{throw statsReadError('malformed-json','Native response was not valid JSON.',r.status,'invalid-json');}check();return json;
     };
     try{
       // Fresh on account selection; bounded reuse during a scan of the SAME bearer.
@@ -1435,7 +1438,7 @@ if (!(() => { try {
       }
       const identity=statsIdentity;
       if(d.action==='account'){send({ok:true,id:identity.id,username:identity.username,scopeKey:quotaScopeIdentity===quotaBearerIdentity(token)?quotaScopeKey:null});return;}
-      if(identity.id!==d.accountId)throw Error('Native account changed. Reconnect before continuing.');
+      if(identity.id!==d.accountId)throw statsReadError('account-changed','Native account changed. Reconnect before continuing.');
       if(d.action==='botMetadata'){
         if(!statsUuid(d.botId))throw Error('Invalid bot identity');
         const data=await read('/v2/characters/'+d.botId),b=data?.character||data?.data?.character||data?.data||data;
@@ -1463,12 +1466,22 @@ if (!(() => { try {
         send({ok:true,rows:speed?result.map(r=>({id:r.id,character_id:r.character_id,character_name:r.botName,num_messages:r.num_messages,message_count:r.message_count,createdAt:r.createdAt,user_persona_id:r.user_persona_id})):result});
       }else{
         const data=await read('/characters/'+d.botId+'/messages/'+d.conversationId+'?'+params+'&');
-        if(!Array.isArray(data?.messages)||data.messages.length>100)throw Error('Unexpected native history page.');
-        if(speed){send({ok:true,rows:data.messages,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});return;}
+        if(!Array.isArray(data?.messages)||data.messages.length>100){
+          const structure=Array.isArray(data)?'top-level-array':Array.isArray(data?.data?.messages)?'nested-messages-array':Array.isArray(data?.messages)?'messages-array':data==null?'null':typeof data!=='object'?'non-object':!Object.hasOwn(data,'messages')?'messages-missing':data.messages===null?'messages-null':'messages-not-array';
+          throw statsReadError(Array.isArray(data?.messages)?'page-too-large':'unexpected-structure','Unexpected native history page.',lastReadStatus,structure,Array.isArray(data?.messages)?data.messages.length:null);
+        }
+        if(speed){send({ok:true,httpStatus:lastReadStatus,rows:data.messages,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});return;}
         const rows=data.messages.map(m=>({id:m.id,conversation_id:m.conversation_id,createdAt:m.createdAt,role:m.role,content:m.content,is_alternative:m.is_alternative,image_url:typeof m.image_url==='string'&&m.image_url?'present':null,audio_url:(typeof m.audio_url==='string'&&m.audio_url||typeof m.greeting_audio_url==='string'&&m.greeting_audio_url)?'present':null,prev_id:m.prev_id}));
         send({ok:true,rows,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});
       }
-    }catch(e){send({ok:false,error:String(e.message||e).slice(0,200)});}finally{clearTimeout(timer);statsBusy=false;}
+    }catch(e){
+      if(speed){
+        const structured=typeof e.code==='string';
+        const code=structured?e.code:(e.name==='AbortError'?'timeout':e instanceof TypeError?'network-error':'native-read-failure');
+        // Only categorical, bounded metadata crosses the diagnostic boundary.
+        send({ok:false,error:structured?e.message:'Native read failed ('+code+').',code,httpStatus:e.httpStatus||lastReadStatus||0,observedStructure:e.observedStructure||'unknown',observedRows:Number.isSafeInteger(e.observedRows)?e.observedRows:null});
+      }else send({ok:false,error:String(e.message||e).slice(0,200)});
+    }finally{clearTimeout(timer);statsBusy=false;}
   });
 
   // The stats request handler is registered; distinguish updated scripts from stale tabs.

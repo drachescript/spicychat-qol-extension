@@ -92,6 +92,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     quickDislikeIdleMinutes: ["helperTabs"],
     showQuickDislikeButtons: ["helperTabs"],
 
+    creatorToolsIntegrationEnabled: ["backgroundWorkers"],
+    creatorToolsDiagnostics: ["backgroundWorkers"],
     // Desktop background checks/notifications.
     enableCreatorBotNotifications: ["backgroundWorkers"],
     creatorBotCheckMinutes: ["backgroundWorkers"],
@@ -151,6 +153,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function detectEnvironment() {
     const ua = String(root.navigator?.userAgent || "");
     const explicitAndroid = !!(
+      root.DSQAndroidLifecycle?.managed || root.__dsAndroidTabLifecycle ||
       root.__spicyChatQolAndroidWebView ||
       root.__spicyChatQolAndroidApp ||
       root.AndroidBridge ||

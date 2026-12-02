@@ -18,12 +18,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   let inspectorSignature='',inspectorSummary=null,inspectorPrevious=null;
   const resetInspectorEmission=()=>{inspectorSignature='';inspectorPrevious=null;};
   const inspectorRecording=()=>DS.isDiagnosticTraceActive?.('normal')===true&&['normal','deep'].includes(DS.getDiagnosticTraceLevel?.());
-  const runtime=(action,key,extra={})=>new Promise((resolve,reject)=>{
+  const rawRuntime=(action,key,extra={})=>new Promise((resolve,reject)=>{
     const requestEpoch=epoch;
     let settled=false;const finish=(r,e)=>{if(settled)return;settled=true;clearTimeout(timeout);e?reject(Error(e)):resolve(r);};
     const timeout=setTimeout(()=>finish(null,'Local observation storage did not respond'),15000);
-    try{chrome.runtime.sendMessage({type:'DS_GENERATION_QUOTA_RESEARCH',action,accountKey:key,...extra,quotaDiagnostic:inspectorRecording()},r=>{const e=chrome.runtime.lastError?.message;const error=e||(!r?.ok?r?.error||'Local observation storage unavailable':null);try{if(!settled&&!error&&requestEpoch===epoch&&account?.accountKey===key&&enabled()&&onChat()){const committed=action==='summary'?r:r.quotaState;if(committed){inspectorSummary=committed;emitInspectorQuotaState(committed);}}}catch{}finally{finish(r,error);}});}catch(e){finish(null,String(e?.message||e));}
+    try{chrome.runtime.sendMessage({type:'DS_GENERATION_QUOTA_RESEARCH',action,accountKey:key,...extra,quotaDiagnostic:inspectorRecording()},r=>{const e=chrome.runtime.lastError?.message;const error=e||(!r?.ok?r?.error||'Local observation storage unavailable':null);try{if(!settled&&!error&&DS.canStartForegroundWork()&&requestEpoch===epoch&&account?.accountKey===key&&enabled()&&onChat()){const committed=action==='summary'?r:r.quotaState;if(committed){inspectorSummary=committed;emitInspectorQuotaState(committed);}}}catch{}finally{finish(r,error);}});}catch(e){finish(null,String(e?.message||e));}
   });
+  const lifecycle=DS.androidLifecycle;
+  const observationActions=new Set(['record','pending','recoverHistory','bind']);
+  const deferredObservations=new Map();
+  function flushDeferredObservations(){
+    if(!DS.canStartForegroundWork())return;
+    for(const [id,row] of [...deferredObservations]){
+      if(row.running)continue;row.running=true;
+      rawRuntime(row.action,row.key,row.extra).then(result=>{deferredObservations.delete(id);row.resolve(result);},error=>{
+        row.running=false;
+        if(!lifecycle?.isRestriction(error)){deferredObservations.delete(id);row.reject(error);}
+      });
+    }
+  }
+  function runtime(action,key,extra={}){
+    if(!lifecycle?.managed)return rawRuntime(action,key,extra);
+    if(!observationActions.has(action)&&!DS.canStartForegroundWork())return Promise.reject(Error('foreground-tab-required'));
+    return rawRuntime(action,key,extra).catch(error=>{
+      if(!observationActions.has(action)||!lifecycle.isRestriction(error))throw error;
+      const id=JSON.stringify([action,key,extra.event?.id||extra.evidence?.id||extra.canonicalKey||extra.evidence?.startedAt||null,extra.evidence?.conversationKey||null]);
+      if(deferredObservations.has(id))return deferredObservations.get(id).promise;
+      if(deferredObservations.size>=256)throw Error('Observation defer buffer full');
+      const row={action,key,extra,running:false};row.promise=new Promise((resolve,reject)=>{row.resolve=resolve;row.reject=reject;});
+      deferredObservations.set(id,row);
+      // If a handoff finished while the callback was pending, make one attempt now.
+      if(DS.canStartForegroundWork())flushDeferredObservations();
+      return row.promise;
+    });
+  }
+  lifecycle?.subscribe(()=>{if(DS.canStartForegroundWork()){flushDeferredObservations();queueRefresh();}});
   const validKey=k=>typeof k==='string'&&/^[0-9a-f]{64}$/.test(k);
   const boundScopes=new Map(), pendingWrites=new Map();
   let latestScopeAt=0,traceSignature='',writeErrors=0,readErrors=0,unattributed=0,scopeGap=0,lastScopeInfo='';
@@ -133,7 +162,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(!validKey(row.key)){unattributed++;missed++;reportState(true);queueRefresh();return;}
     // A response from an older account may finish after account switch. Its
     // request scope, not the visible header, determines the ledger destination.
-    const plan=account?.accountKey===row.key?(DS.nativeSubscriptionTier?.()||account.tier):null;
+    const plan=account?.accountKey===row.key?(DS.canStartForegroundWork()?(DS.nativeSubscriptionTier?.()||account.tier):account.tier):null;
     storeObservation(row.key,row.payload,plan);
   }
   function remove(){button?.remove();panel?.remove();button=null;panel=null;}
@@ -248,18 +277,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const details=lines.join('\n');if(body.textContent!==details)body.textContent=details;
   }
   async function refresh(){
+    if(!DS.canStartForegroundWork())return;
     if(!enabled()||!onChat()){remove();return;}
-    if(document.hidden)return;
+    if(!DS.canStartForegroundWork() || (!DS.androidLifecycle?.managed && document.hidden))return;
+    const ownership=DS.foregroundWorkToken();
     if(refreshPending){refreshAgain=true;return refreshPending;}
     const p=(async()=>{await getAccount();const key=account?.accountKey,requestEpoch=epoch;if(key){try{
       const plan=DS.nativeSubscriptionTier?.()||account.tier; const scopeInfo=key+':'+plan;if(plan&&lastScopeInfo!==scopeInfo){await runtime('scopeInfo',key,{tier:plan,tierEvidence:DS.nativeSubscriptionTier?.()?'native-header':'native-profile'});if(requestEpoch!==epoch||account?.accountKey!==key)return;lastScopeInfo=scopeInfo;}
       const notice=scanNotice(true);
       if(notice&&!noticeSeen&&enabled()&&onChat()&&account?.accountKey===key){await runtime('nativeNotice',key,{limit:notice.limit,fresh:noticeWasAbsent});if(account?.accountKey===key){noticeSeen=true;noticeWasAbsent=false;}}
-      const r=await runtime('summary',key);if(requestEpoch===epoch&&account?.accountKey===key&&enabled()){summary=r;storageError=false;reportState();}
+      const r=await runtime('summary',key);if(DS.foregroundWorkCurrent(ownership)&&requestEpoch===epoch&&account?.accountKey===key&&enabled()){summary=r;storageError=false;reportState();}
     }catch{if(requestEpoch===epoch&&account?.accountKey===key){storageError=true;readErrors++;reportState(true);}}}else scanNotice(true);render();})();
     refreshPending=p;try{await p;}finally{if(refreshPending===p){refreshPending=null;if(refreshAgain){refreshAgain=false;queueRefresh();}}}
   }
-  function queueRefresh(){if(timer||document.hidden)return;timer=setTimeout(()=>{timer=null;void refresh();},1000);}
+  function queueRefresh(){if(timer||!DS.canStartForegroundWork()||(!DS.androidLifecycle?.managed&&document.hidden))return;timer=setTimeout(()=>{timer=null;void refresh();},1000);}
   window.addEventListener('message',event=>{
     if(event.source!==window||event.data?.source!==SOURCE||!enabled())return;
     const data=event.data;
@@ -279,7 +310,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   window.addEventListener('storage',event=>{if(/firebase|(?:^|[-_:])auth(?:$|[-_:])|access.?token|id.?token/i.test(String(event.key||''))){latestScopeAt=now();minPassiveAt=now();invalidate();queueRefresh();}});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkHeader();void refresh();}});
   window.addEventListener('popstate',()=>{if(!onChat())remove();else void refresh();});
-  DS.updateDailyMessageLimitStatus=()=>{if(!enabled()){if(account||accountPending)invalidate();remove();return;}if(!onChat()){remove();return;}if(now()-lastRender<1000)return;lastRender=now();checkHeader();const notice=scanNotice();render();if(!account||!summary||(notice&&!noticeSeen))queueRefresh();};
-  function start(){if(started)return;started=true;void refresh();setInterval(()=>{if(enabled()&&onChat()&&!document.hidden)void refresh();else if(!enabled()||!onChat()){if(!enabled()&&(account||accountPending))invalidate();remove();}},60000);}
+  DS.updateDailyMessageLimitStatus=()=>{if(!DS.canStartForegroundWork())return;if(!enabled()){if(account||accountPending)invalidate();remove();return;}if(!onChat()){remove();return;}if(now()-lastRender<1000)return;lastRender=now();checkHeader();const notice=scanNotice();render();if(!account||!summary||(notice&&!noticeSeen))queueRefresh();};
+  function start(){if(started)return;started=true;void refresh();setInterval(()=>{if(DS.canStartForegroundWork()&&enabled()&&onChat()&&(!document.hidden||lifecycle?.managed))void refresh();else if(!enabled()||!onChat()){if(!enabled()&&(account||accountPending))invalidate();remove();}},60000);}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();

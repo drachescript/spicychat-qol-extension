@@ -170,6 +170,8 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
   const failureStatuses = new Map();
   let creatorBlocked = 0;
   let unavailable = 0;
+  let ratingUnavailable = 0;
+  const ratingUnavailableIds = new Set();
   let failed = 0;
   let processed = 0;
   let consecutiveWorkerFailures = 0;
@@ -306,6 +308,7 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
       const remembered = applyQuickDislikeResponseToLocalHistory(id, name, response);
       const status = response?.status === "already-handled" ? response?.rememberedStatus : response?.status;
       const nativeVerified = response?.nativeUiConfirmed === true;
+      const ratingSkipped = status === "rating-unavailable" && response?.skipped === true && response?.requestSent === false;
       if (remembered && status === "disliked" && nativeVerified) {
         if (response?.status === "already-handled" || response?.requestSent !== true) {
           previouslyVerified += 1;
@@ -318,6 +321,7 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
       } else if (remembered && status === "already-rated-or-unavailable") alreadySet += 1;
       else if (remembered && status === "unavailable-creator-blocked") creatorBlocked += 1;
       else if (remembered && status === "unavailable-private-or-deleted") unavailable += 1;
+      else if (ratingSkipped) { ratingUnavailable++; ratingUnavailableIds.add(id); }
       else {
         failed += 1;
         failedIds.push(id);
@@ -325,7 +329,7 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
         failureStatuses.set(reason, (failureStatuses.get(reason) || 0) + 1);
       }
 
-      if (remembered) {
+      if (remembered || ratingSkipped) {
         consecutiveWorkerFailures = 0;
       } else {
         consecutiveWorkerFailures += 1;
@@ -349,7 +353,7 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
         status: blockedBulkDislikeStopRequested ? "paused" : "running",
         currentId: "",
         pendingIds: candidates.slice(index + 1),
-        failedIds: uniqueClean([...(quickDislikeBulkState.failedIds || []), ...failedIds]),
+        failedIds: uniqueClean([...(quickDislikeBulkState.failedIds || []), ...failedIds]).filter(id=>!ratingUnavailableIds.has(id)),
         runId,
         stopRequested: blockedBulkDislikeStopRequested
       });
@@ -362,7 +366,7 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
       const avgBotMs = timedBots ? Math.round(totalBotMs / timedBots) : 0;
       const stages = response?.stageMs;
       const stageSummary = stages ? ` · last helper ${Math.round(stages.prepareMs || 0)}ms / ready ${Math.round(stages.readyMs || 0)}ms / native ${Math.round(stages.nativeMs || 0)}ms${stages.controlsMs != null ? ` (controls ${Math.round(stages.controlsMs)}ms, submit ${Math.round(stages.submitMs || 0)}ms, verify ${Math.round(stages.verifyMs || 0)}ms)` : ""}` : "";
-      updateBlockedDislikeStatus(`${processed}/${candidates.length} checked · ${sentRequests} native Dislikes verified · ${alreadyDisliked + previouslyVerified} previously disliked · ${alreadySet} other rated · ${creatorBlocked} creator blocked · ${unavailable} unavailable · ${failed} failed · ${lastRemaining} remaining · avg ${avgBotMs}ms/bot${stageSummary}`);
+      updateBlockedDislikeStatus(`${processed}/${candidates.length} checked · ${sentRequests} native Dislikes verified · ${alreadyDisliked + previouslyVerified} previously disliked · ${alreadySet} other rated · ${creatorBlocked} creator blocked · ${unavailable} unavailable · ${ratingUnavailable} rating unavailable · ${failed} failed · ${lastRemaining} remaining · avg ${avgBotMs}ms/bot${stageSummary}`);
       OPTIONS_PERFORMANCE.bulkDislikeLastRun = { bots: timedBots, avgBotMs, lastBotMs: botElapsedMs, durationMs: Date.now() - startedAt };
 
       if (blockedBulkDislikeStopRequested) break;
@@ -393,7 +397,7 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
     const unfinished = uniqueClean([
       quickDislikeBulkState.currentId, ...(quickDislikeBulkState.pendingIds || [])
     ]).filter(id => (blockedState?.ids || []).includes(id) && !quickDislikeHistoryEntry(id));
-    const finalFailed = uniqueClean([...(quickDislikeBulkState.failedIds || []), ...failedIds])
+    const finalFailed = uniqueClean([...(quickDislikeBulkState.failedIds || []), ...failedIds]).filter(id=>!ratingUnavailableIds.has(id))
       .filter(id => (blockedState?.ids || []).includes(id) && !quickDislikeHistoryEntry(id));
     const hasPending = unfinished.length > 0;
     await persistQuickDislikeBulkState({
@@ -419,8 +423,8 @@ async function runBlockedBulkDislikeOwned(mode = "remaining") {
       showSettingsToast(autoPausedAfterFailures
         ? `Bulk Dislike paused after ${BULK_DISLIKE_FAILURE_PAUSE_THRESHOLD} failures in a row. ${autoPauseReason} ${finalFailed.length} total failed bot${finalFailed.length === 1 ? "" : "s"} saved across attempts. Retry failed bots rechecks those; Resume unfinished continues the remaining queue.`
         : stopped || hasPending
-          ? `Bulk Dislike ${stopped ? "stopped" : "finished this batch"}. ${sentRequests} new native Dislikes confirmed, ${alreadyDisliked + previouslyVerified} previously verified, ${unavailable} unavailable, ${failed} failed; ${unfinished.length} still eligible. Remaining IDs saved for Resume.${failedSuffix}`
-          : `Bulk Dislike completed all currently eligible blocked bots. ${sentRequests} new native Dislikes confirmed, ${alreadyDisliked + previouslyVerified} previously verified, ${alreadySet} other rated, ${creatorBlocked} creator blocked, ${unavailable} unavailable, ${failed} failed.${failedSuffix}`);
+          ? `Bulk Dislike ${stopped ? "stopped" : "finished this batch"}. ${sentRequests} new native Dislikes confirmed, ${alreadyDisliked + previouslyVerified} previously verified, ${unavailable} unavailable, ${ratingUnavailable} without rating controls (can retry later), ${failed} failed; ${unfinished.length} still eligible. Remaining IDs saved for Resume.${failedSuffix}`
+          : `Bulk Dislike completed all currently eligible blocked bots. ${sentRequests} new native Dislikes confirmed, ${alreadyDisliked + previouslyVerified} previously verified, ${alreadySet} other rated, ${creatorBlocked} creator blocked, ${unavailable} unavailable, ${ratingUnavailable} without rating controls (can retry later), ${failed} failed.${failedSuffix}`);
     }
   }
 }

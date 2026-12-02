@@ -1913,6 +1913,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function runOneAutoFillStep({ manual = false } = {}) {
+    if (!DS.canStartForegroundWork() || DS.androidLifecycle?.managed) return false;
     const settings = DS.state.settings;
     DS.resetAutoFillIfUrlChanged?.();
 
@@ -2012,6 +2013,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.applyListingAutoFill = async function applyListingAutoFill() {
+    if (!DS.canStartForegroundWork() || DS.androidLifecycle?.managed) return;
     if (LISTING_REFILL_WORKER) return;
     if (document.hidden && DS.state?.settings?.pauseQolInHiddenTabs !== false) return;
     removeDuplicateExtraCards();

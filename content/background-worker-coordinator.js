@@ -11,6 +11,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
   if (!DS || window.__DS_QOL14_HOTFIX__) return;
+  if (DS.androidLifecycle?.managed) return;
   window.__DS_QOL14_HOTFIX__ = true;
 
   const html = document.documentElement;

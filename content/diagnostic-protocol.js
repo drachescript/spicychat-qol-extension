@@ -3,7 +3,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   "use strict";
 
   const DS = window.DragonScriptQoL;
-  if (!DS || DS.__diagnosticProtocolInstalled) return;
+  if (!DS || DS.__diagnosticProtocolInstalled || DS.androidLifecycle?.managed) return;
   DS.__diagnosticProtocolInstalled = true;
 
   const PROTOCOL = "dragon-spicychat-qol-diagnostics-v1";
@@ -1401,6 +1401,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   function handleRequest(data) {
+    if (DS.androidLifecycle?.managed) return;
     if (!data || !SUPPORTED_PROTOCOLS.includes(data.protocol) || data.source !== INSPECTOR_SOURCE) return;
     const type = String(data.type || "");
     const isV2 = data.protocol === PROTOCOL_V2 || Number(data?.protocolVersion || data?.payload?.protocolVersion || 0) >= 2;
@@ -1474,6 +1475,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function sendDiscoveryHandshake(reason = "presence") {
+    if (DS.androidLifecycle?.managed) return;
     if (v2State.peerSupportsV2) return sendV2Handshake(reason);
     const legacy = sendHandshake(reason);
     sendV2Handshake(reason);
