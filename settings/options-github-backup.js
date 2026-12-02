@@ -19,6 +19,10 @@ function setupGithubBackupFoundation() {
     $g('ghBackupResearchLast').textContent=s.researchLastSyncedAt?`Last verified Research snapshot: ${new Date(s.researchLastSyncedAt).toLocaleString()}${s.researchLastSnapshot?` · ${s.researchLastSnapshot.slice(0,8)}`:''}`:'No verified Research snapshot recorded on this device yet';
     $g('ghBackupResearchError').textContent=s.researchError||'';
     const paused=s.paused||!s.categories?.includes('research')||s.provider==='cloud'||!s.unlocked||!s.connected;
+    const readable=s.readableProgress;
+    $g('ghBackupReadableResume').disabled=paused||!s.readableResearchCopy||!!s.readablePending;
+    $g('ghBackupReadableState').textContent=!s.readableResearchCopy?'Readable copy disabled. Existing remote files are not deleted.':s.readableError||
+      (s.readablePending?`Readable copy queued${paused?' — waiting for unlock or enabled backup':s.researchPending?' — encrypted backup has priority':''}${readable?.total?` · ${readable.completed}/${readable.total} verified`:''}.`:readable?.noResearch?'No verified Research records in the remote backup yet.':readable?.complete?`Readable copy verified: ${readable.completed}/${readable.total} records. Browse readable-research/v1/index.json.`:'No readable copy verified yet.');
     $g('ghBackupResearchResume').disabled=paused||!!s.researchPending;
     if(pr&&Number.isFinite(pr.total)&&pr.total>=0){
       const total=Math.max(0,pr.total), committed=Math.min(total,Math.max(0,Number(pr.completed)||0)), remaining=total-committed;
@@ -45,6 +49,7 @@ function setupGithubBackupFoundation() {
       $g('ghBackupCategory_'+category).checked=s.categories.includes(category);
       $g('ghBackupPlain_'+category).checked=s.plaintext.includes(category);
     }
+    $g('ghBackupReadableResearch').checked=s.readableResearchCopy===true;
     $g('ghBackupRemember').checked=s.remembered;
     $g('ghBackupAccount').textContent=s.connected?`GitHub: ${s.githubUser||'authorized'} · ${s.repository||'select a repository'}`:'GitHub not authorized';
     $g('ghBackupUnlockState').textContent=s.unlocked?'Encryption key unlocked':'Backup password required';
@@ -84,12 +89,20 @@ function setupGithubBackupFoundation() {
     provider:$g('ghBackupProvider').value,
     automatic:$g('ghBackupAuto').checked,paused:$g('ghBackupPause').checked,
     categories:['settings','lists','other','media','research'].filter(c=>$g('ghBackupCategory_'+c).checked),
-    plaintext:['settings','lists','other','media','research'].filter(c=>$g('ghBackupPlain_'+c).checked)
+    plaintext:['settings','lists','other','media','research'].filter(c=>$g('ghBackupPlain_'+c).checked),
+    readableResearchCopy:$g('ghBackupReadableResearch').checked
   });
   $g('ghBackupSave').addEventListener('click',async()=>{
     const p=options();
     if(p.plaintext.length && !confirm('The selected plaintext categories will be readable to anyone with repository access, despite the repository being private. Continue?'))return;
-    await run('CONFIGURE',{prefs:{...p,plaintextConfirmed:!!p.plaintext.length}},'Backup provider preferences saved.');
+    let confirmedRepository='';
+    if(p.readableResearchCopy){
+      const current=await call('STATUS');if(!current.ok){output(current.error,true);return;}
+      if(!current.repository||p.provider==='cloud'||!p.categories.includes('research')){output('Select a private GitHub repository and enable Verified Research Export data first.',true);return;}
+      if(!current.readableResearchCopy&&!confirm(`Publish a second, unencrypted copy of verified conversations, messages, Memories and character data to ${current.repository}? Anyone with repository access can read it without the backup password. Turning this off will not delete the files or Git history. Continue?`))return;
+      confirmedRepository=current.repository;
+    }
+    await run('CONFIGURE',{prefs:{...p,plaintextConfirmed:!!p.plaintext.length,readableResearchConfirmed:p.readableResearchCopy,readableResearchConfirmedRepository:confirmedRepository}},'Backup provider preferences saved.');
   });
   $g('ghBackupAddDevice')?.addEventListener('click',()=>{
     const button=$g('ghBackupAddDevice'), guide=$g('ghBackupAddDeviceHelp');
@@ -145,6 +158,7 @@ function setupGithubBackupFoundation() {
   $g('ghBackupSync').addEventListener('click',()=>run('SYNC',{},'Provider synchronization finished.'));
   $g('ghBackupRefresh').addEventListener('click',async()=>{const result=await status();if(result.ok&&!result.lastError&&!result.researchError)output('Status refreshed.');});
   $g('ghBackupResearchResume').addEventListener('click',()=>run('RESEARCH_RESUME'));
+  $g('ghBackupReadableResume').addEventListener('click',()=>run('READABLE_RESUME'));
   let checkingProgress=false;
   const refreshProgress=async()=>{
     if(manualProgress||checkingProgress||document.hidden||!$g('githubBackupCard')?.getClientRects().length||!$g('ghBackupProgress')?.getClientRects().length)return;

@@ -2389,3 +2389,24 @@ article[data-rulebook-id] :has(> .ds-rulebook-save-button) {
 [data-testid="RulebookListCard"].ds-bulk-block-selected > .ds-rulebook-save-button {left:44px !important;}
 
 .ds-rulebook-save-button.ds-rulebook-save-profile {width:auto !important; min-width:72px !important; padding:0 10px !important; font:600 13px/1 system-ui,sans-serif !important;}
+
+/* Native reply version switch uses fixed-width grid edges. QoL's extra
+   controls need flexible space, especially 1000+/1000+ counts. */
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) {
+  display:flex !important; flex-wrap:wrap !important; justify-content:flex-end;
+  width:auto !important; min-width:0 !important; max-width:100% !important;
+  gap:3px !important; grid-template-columns:none !important;
+}
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) :is([data-testid="VersionSwitch-StartEdge"],[data-testid="VersionSwitch-EndEdge"]) {
+  display:flex !important; width:auto !important; min-width:0 !important;
+  flex:0 0 auto !important; gap:2px;
+}
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) [data-testid="VersionSwitch-VersionCount"] {
+  width:auto !important; min-width:max-content !important; flex:0 0 auto !important;
+  white-space:nowrap !important; overflow:visible !important; text-overflow:clip !important;
+}
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) button { flex-shrink:0 !important; }
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) > [data-ds-swipe-target="number"] {
+  flex:0 0 auto; max-width:100%;
+}
+[data-testid="ReplyActionRow-Trailing"]:has(.ds-qol-swipe-jump) {min-width:0;max-width:100%;}

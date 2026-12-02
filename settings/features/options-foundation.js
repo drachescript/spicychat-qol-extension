@@ -663,9 +663,13 @@ function runtimeMessage(message) {
       });
       // Android's shim and Firefox may resolve a Promise instead of invoking
       // the Chrome-style callback. Never double-complete mixed transports.
-      if (pending && typeof pending.then === "function") {
-        pending.then(done, error => done(errorReply(error?.message || error)));
-      }
+      // Firefox may expose a cross-compartment return value even when the
+      // callback was accepted. A denied property read is not a failed request.
+      try {
+        if (pending && typeof pending.then === "function") {
+          pending.then(done, error => done(errorReply(error?.message || error)));
+        }
+      } catch { /* Keep waiting for the registered callback. */ }
     } catch (error) { done(errorReply(error?.message || error)); }
   });
 }

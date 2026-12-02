@@ -39,7 +39,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "chat-pins": ["enableChatPins"],
   "bulk-chat-research": ["showBulkChatResearchExport"],
   "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],
-  "daily-message-limit": ["dailyMessageLimitTrackerEnabled"],
+  "daily-message-limit": ["dailyMessageLimitTrackerEnabled", "dailyMessageLimitShowDetailed"],
   "model-selector": ["customizeModelQuickMenu", "modelQuickFavoritesOnly", "modelFavoriteNames", "modelHiddenNames", "expandModelSelectorDescriptions", "hideModelUpgradeButtons"],
   "generation-profiles": ["enableGenerationProfiles"],
   "generation-metadata": [

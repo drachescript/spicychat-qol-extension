@@ -1,0 +1,23 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const root=process.argv[2],read=f=>fs.readFileSync(path.join(root,f),'utf8');let n=0;
+function eq(a,b,m){assert.equal(a,b,m);n++}function ok(a,m){assert.ok(a,m);n++}
+(async()=>{
+const main=read('content/card-token-main.js'),info=read('content/card-token-info.js');
+const part=(s,start,end)=>s.slice(s.indexOf(start),s.indexOf(end,s.indexOf(start)));
+const c=vm.createContext({navigator:{userAgent:'Firefox/145.0'},document:{documentElement:{getAttribute:()=> '1'}}});
+vm.runInContext(part(main,'  function bridgeDetail(event)','  const REQUEST_EVENT')+part(info,'  function useJsonReads()','  function waitForMainBridge(')+';this.api={bridgeDetail,readResponseDetail,useJsonReads,readId,bridgePayload,bridgeResponse}',c);
+let a=c.api;eq(a.useJsonReads(),true);eq(a.readId('r'),'r-json');eq(typeof a.bridgePayload({requestId:'r-json',limit:100}),'string');eq(a.bridgeDetail({detail:a.bridgePayload({requestId:'r-json',limit:100})}).limit,100);eq(a.bridgeResponse({detail:a.readResponseDetail({requestId:'r-json',ok:true})}).ok,true);eq(a.bridgeResponse({detail:'invalid'}),null);eq(a.bridgeDetail({get detail(){throw Error('cross-world')}}).requestId,undefined);
+c.navigator.userAgent='Chrome/145.0';eq(a.useJsonReads(),false);eq(a.readId('r'),'r');eq(typeof a.bridgePayload({requestId:'r'}),'object');eq(typeof a.readResponseDetail({requestId:'r'}),'object');
+ok(main.includes('ds-qol-conversation-list-ack-v1'));ok(info.includes('bridge-request-not-acknowledged'));ok(info.includes('bridge-response-timeout'));
+const research=read('content/bulk-chat-research.js');let now=0,delay=[],phases=[],cancel=false,workerError=false,workerTime=0;
+const p=vm.createContext({performance:{now:()=>now},document:{hidden:false},archiveWorkerDisabled:false,ensureNotCancelled(){if(cancel)throw Error('cancelled')},addPhase(k,v){phases.push([k,v])},sleep:async ms=>{delay.push(ms);now+=ms},callArchiveWorker:async(type,{ms})=>{eq(type,'pace-delay');now+=workerTime;if(workerError)throw Error('worker unavailable');return {paced:true}}});
+vm.runInContext(part(research,'  async function paceDelay(ms)','  let exportPhase')+';this.pace=paceDelay',p);
+await p.pace(300);eq(now,300);eq(delay.length,1);p.document.hidden=true;workerTime=300;await p.pace(300);eq(now,600);eq(delay.length,1);workerTime=100;await p.pace(300);eq(now,900);eq(delay.at(-1),200);workerError=true;workerTime=70;await p.pace(300);eq(now,1200);eq(delay.at(-1),230);workerTime=12000;await p.pace(300);eq(now,13200);eq(delay.at(-1),230);cancel=true;await assert.rejects(p.pace(300),/cancelled/);n++;
+ok(research.includes("Promise.allSettled([withStore('put',cached),paceDelay(300)])"));ok(research.includes('fresh&&exclusive===true'));ok(research.includes("error?.status==='bridge-request-not-acknowledged'"));
+const dom=read('content/dom.js');const listeners={},d={now:0};let resumes=0;const loc={href:'https://fixture.invalid/chatbot/create'};const dc=vm.createContext({DS:{state:{settings:{enabled:true}},scheduleRun(){resumes++}},location:loc,normalizedRoutePath:()=>new URL(loc.href).pathname,document:{addEventListener(type,fn){(listeners[type]||=[]).push(fn)}},Date:{now:()=>d.now},setTimeout:()=>1,clearTimeout:()=>{},Array});
+vm.runInContext(part(dom,'  let nativePngImport=','  DS.syncNativeEditorAttachmentPicker ='),dc);const DS=dc.DS;
+const png={matches:()=>true,closest:()=>null,files:[{type:'image/png',name:'fixture.png'}]};const json={...png,files:[{type:'application/json',name:'fixture.json'}]};listeners.change[0]({target:json});eq(DS.nativePngImportQuiet(),false);listeners.change[0]({target:{...png,closest:()=>({})}});eq(DS.nativePngImportQuiet(),false);listeners.change[0]({target:png});eq(DS.nativePngImportQuiet(),true);eq(DS.nativePngImportedEditor(),true);d.now=3100;eq(DS.nativePngImportQuiet(),false);eq(resumes,1);eq(DS.nativePngImportedEditor(),true);loc.href='https://fixture.invalid/chatbot/edit/next';eq(DS.nativePngImportedEditor(),false);
+const popup=read('popup.js'),html=read('popup.html');for(const ua of ['Chrome/145.0','Firefox/145.0']){let classes=[];vm.runInNewContext(popup.split('const RELEASE_NOTICE_KEY')[0],{navigator:{userAgent:ua},document:{documentElement:{classList:{add(v){classes.push(v)}}}}});eq(classes.includes('ds-firefox-popup'),ua.startsWith('Firefox'));}ok(html.includes('html.ds-firefox-popup body'));ok(html.includes('width: 280px;'));
+console.log(`${n} isolated compatibility and pacing assertions passed (no browser/network).`);
+})().catch(e=>{console.error(e);process.exitCode=1});

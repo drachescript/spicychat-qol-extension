@@ -23,6 +23,15 @@ if (!(() => { try {
   // site's first authenticated history request or inject a redundant copy.
   try { setRootAttribute("data-ds-card-token-main-bridge", "2"); } catch {}
 
+  // Firefox page/content compartments cannot reliably share object-valued CustomEvent detail.
+  // Only clients that request the JSON transport get JSON responses; legacy callers keep objects.
+  function bridgeDetail(event) {
+    try { const value=event?.detail; return (typeof value==='string'?JSON.parse(value):value)||{}; }
+    catch { return {}; }
+  }
+  function readResponseDetail(detail) {
+    return String(detail?.requestId||'').endsWith('-json') ? JSON.stringify(detail) : detail;
+  }
   const REQUEST_EVENT = "ds-qol-card-token-request-v2";
   const RESPONSE_EVENT = "ds-qol-card-token-response-v2";
   const HISTORY_REQUEST_EVENT = "ds-qol-chat-history-request-v1";
@@ -686,15 +695,15 @@ if (!(() => { try {
     try { setRootAttribute("data-ds-card-token-main-active", active ? "1" : "0"); } catch {}
   }
 
-  window.addEventListener(CONTROL_EVENT, event => setActive(event?.detail?.enabled !== false));
+  window.addEventListener(CONTROL_EVENT, event => { const d=bridgeDetail(event); if(typeof d.enabled==="boolean")setActive(d.enabled); });
   installHooks();
 
   function send(detail) {
-    try { window.dispatchEvent(new CustomEvent(RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
     const requestId = clean(detail.requestId);
     const botId = clean(detail.botId).toLowerCase();
@@ -986,10 +995,10 @@ if (!(() => { try {
   const researchMemoryRequests = new Map();
   let researchMemoryBusy = false, lastResearchMemoryAt = 0, researchMemoryRun = "";
   function sendResearchMemory(detail) {
-    try { window.dispatchEvent(new CustomEvent(RESEARCH_MEMORY_RESPONSE, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(RESEARCH_MEMORY_RESPONSE, { detail: readResponseDetail(detail) })); } catch {}
   }
   window.addEventListener(RESEARCH_MEMORY_REQUEST, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     const requestId = clean(detail.requestId);
     const conversationId = clean(detail.conversationId).toLowerCase();
     const runId = clean(detail.runId);
@@ -1162,11 +1171,11 @@ if (!(() => { try {
   });
 
   function lorebookSend(detail) {
-    try { window.dispatchEvent(new CustomEvent(LOREBOOK_RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(LOREBOOK_RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(LOREBOOK_REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
     const requestId = clean(detail.requestId);
     const lorebookId = clean(detail.lorebookId).toLowerCase();
@@ -1265,11 +1274,11 @@ if (!(() => { try {
   });
 
   function historySend(detail) {
-    try { window.dispatchEvent(new CustomEvent(HISTORY_RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(HISTORY_RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(HISTORY_REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
 
     const requestId = clean(detail.requestId);
@@ -1282,6 +1291,7 @@ if (!(() => { try {
     if (!requestId || !/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(characterId)) return;
     if (conversationId && !/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(conversationId)) return;
     if (lastId && !/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(lastId)) return;
+    try { window.dispatchEvent(new CustomEvent('ds-qol-chat-history-ack-v1', {detail:readResponseDetail({requestId})})); } catch {}
 
     const resolved = resolveAuth(detail);
     const controller = new AbortController();
@@ -1393,9 +1403,11 @@ if (!(() => { try {
   const statsUuid = v => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
   const statsAccountId = v => typeof v === 'string' && v.length > 0 && v.length <= 160 && !/[\s\x00-\x1f\x7f]/.test(v);
   window.addEventListener('ds-qol-your-stats-request-v1', async event => {
-    const d=event.detail||{}, requestId=d.requestId;
+    const d=bridgeDetail(event), requestId=d.requestId;
+    const speed=d.researchSpeed===true;
+    if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
     if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata'].includes(d.action))return;
-    const send=(data)=>window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail:{requestId,...data}}));
+    const send=(data)=>window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail:speed?JSON.stringify({requestId,...data}):{requestId,...data}}));
     if(statsBusy){send({ok:false,error:'A native statistics read is already running.'});return;}
     const token=capturedToken;
     if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.'});return;}
@@ -1443,15 +1455,16 @@ if (!(() => { try {
         const ids=list.map(x=>typeof x==='string'?x:x?.character_id||x?.characterId||x?.id);if(ids.some(x=>!statsUuid(x)))throw Error('Incomplete favorites membership; prior backup retained.');
         send({ok:true,ids:[...new Set(ids.map(x=>x.toLowerCase()))]});return;
       }
-      const params=new URLSearchParams({limit:'100'});if(d.cursor)params.set('last_id',d.cursor);
+      const params=new URLSearchParams({limit:speed&&d.limit===50?'50':'100'});if(d.cursor)params.set('last_id',d.cursor);
       if(d.action==='list'){
         params.set('sort','latest');const rows=await read((d.botId?'/v2/characters/'+d.botId+'/conversations':'/v2/conversations')+'?'+params);
         if(!Array.isArray(rows)||rows.length>100)throw Error('Unexpected native conversation list.');
         const result=rows.map(r=>({id:r.id||r.conversation_id,character_id:r.character_id||r.character?.id||d.botId,createdAt:r.createdAt,user_persona_id:r.user_persona_id,num_messages:r.num_messages,message_count:r.message_count,updatedAt:r.updatedAt||r.last_message_at||r.last_activity_at||r.updated_at,last_message_id:r.last_message_id||r.last_message?.id,botName:typeof r.character?.name==='string'?r.character.name.slice(0,200):typeof r.character_name==='string'?r.character_name.slice(0,200):null,botTitle:typeof r.character?.title==='string'?r.character.title.slice(0,200):null,botAvatar:typeof r.character?.avatar_url==='string'?r.character.avatar_url.slice(0,1000):null}));
-        send({ok:true,rows:result});
+        send({ok:true,rows:speed?result.map(r=>({id:r.id,character_id:r.character_id,character_name:r.botName,num_messages:r.num_messages,message_count:r.message_count,createdAt:r.createdAt,user_persona_id:r.user_persona_id})):result});
       }else{
         const data=await read('/characters/'+d.botId+'/messages/'+d.conversationId+'?'+params+'&');
         if(!Array.isArray(data?.messages)||data.messages.length>100)throw Error('Unexpected native history page.');
+        if(speed){send({ok:true,rows:data.messages,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});return;}
         const rows=data.messages.map(m=>({id:m.id,conversation_id:m.conversation_id,createdAt:m.createdAt,role:m.role,content:m.content,is_alternative:m.is_alternative,image_url:typeof m.image_url==='string'&&m.image_url?'present':null,audio_url:(typeof m.audio_url==='string'&&m.audio_url||typeof m.greeting_audio_url==='string'&&m.greeting_audio_url)?'present':null,prev_id:m.prev_id}));
         send({ok:true,rows,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});
       }
@@ -1462,11 +1475,11 @@ if (!(() => { try {
   if(!setRootAttribute("data-dsq-your-stats-bridge", "1"))document.addEventListener("DOMContentLoaded",()=>setRootAttribute("data-dsq-your-stats-bridge", "1"),{once:true});
 
   function conversationListSend(detail) {
-    try { window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(CONVERSATION_LIST_REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
 
     const requestId = clean(detail.requestId);
@@ -1481,6 +1494,7 @@ if (!(() => { try {
     if (botId && (!uuid.test(botId) || location.pathname !== '/chats' ||
         new URLSearchParams(location.search).get('ds-research-export') !== '1')) return;
 
+    try { window.dispatchEvent(new CustomEvent('ds-qol-conversation-list-ack-v1', {detail: JSON.stringify({requestId})})); } catch {}
     const resolved = resolveAuth(detail);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
@@ -2601,6 +2615,8 @@ if (!(() => { try {
     setRootAttribute("data-ds-chat-history-main-response-ms", "0");
     setRootAttribute("data-ds-chat-history-main-successes", String(nativeHistorySuccesses));
     setRootAttribute("data-ds-chat-history-main-auth-401s", String(nativeHistoryAuth401s));
+    setRootAttribute("data-ds-card-token-json-reads", "1");
+    setRootAttribute("data-ds-chat-history-ack", "1");
     setRootAttribute("data-ds-card-token-main-bridge", "2");
     window.dispatchEvent(new CustomEvent("ds-qol-card-token-bridge-ready-v2", {
       detail: { capturedAuth: !!capturedToken, capturedAt }

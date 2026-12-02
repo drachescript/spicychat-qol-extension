@@ -24,6 +24,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return document.querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
   }
 
+  function getChatProfileAnchor() {
+    return getBotProfileAnchor() || document.querySelector("a[aria-label='chatbot-profile'][href*='/group/']");
+  }
+
   function getCreatorAnchor() {
     return document.querySelector("a[aria-label='creator-profile'][href*='/creator/']");
   }
@@ -343,7 +347,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function applyPerCharacterChatHistoryButtons() {
     const settings = DS.state.settings || {};
-    const profile = getBotProfileAnchor();
+    const profile = getChatProfileAnchor();
+    const isGroup = !!profile && /\/group\//.test(profile.pathname);
     const host = profile?.parentElement || (settings.chatAlwaysShowProfileLink ? getChatDropdownButton()?.parentElement : null);
 
     if (!host || (!profile && !settings.chatAlwaysShowProfileLink)) {
@@ -351,8 +356,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    const wantsHistory = !!settings.showPerCharacterChatHistory;
-    const wantsNewChat = !!settings.showQuickNewChatButton;
+    const wantsHistory = !isGroup && !!settings.showPerCharacterChatHistory;
+    const wantsNewChat = !isGroup && !!settings.showQuickNewChatButton;
     // On narrow screens the character name can be heavily truncated by native
     // and QoL controls. Keep an explicit Profile shortcut in the same stable
     // action row whenever Chat Top Bar tools are active so the profile remains
@@ -385,7 +390,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           event.stopPropagation();
           event.stopImmediatePropagation();
           const botId = getCurrentBotId();
-          const href = getBotProfileAnchor()?.href || (botId ? `${location.origin}/chatbot/${botId}` : "");
+          const href = getChatProfileAnchor()?.href || (botId ? `${location.origin}/chatbot/${botId}` : "");
           if (href) location.assign(href);
           else DS.setQuickStatus?.("No profile link is available for this bot.");
         }, true);
@@ -489,7 +494,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function applyChatExportButtons() {
     const settings = DS.state.settings || {};
-    const profile = getBotProfileAnchor();
+    const profile = getChatProfileAnchor();
     const host = profile?.parentElement;
 
     if (!profile || !host || !settings.showChatExportButton) {

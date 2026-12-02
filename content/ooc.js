@@ -278,7 +278,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function detectUserNameFromCheckedPersona() {
-    const checked = DS.qsa("input[type='radio']:checked")
+    const picker = DS.findNativePersonaPicker?.();
+    if (!picker) return "";
+    const checked = DS.qsa("input[type='radio']:checked", picker)
       .map(input => {
         const byFor =
           input.id && window.CSS?.escape
@@ -289,7 +291,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         const label = input.closest("label") || byFor;
 
-        return cleanName(label?.textContent);
+        return cleanName(label?.querySelector('[data-testid="PersonaCard-Name"]')?.textContent || label?.textContent);
       })
       .find(looksLikeName);
 
@@ -298,7 +300,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.detectOocUserName = function detectOocUserName() {
     return (
-      detectUserNameFromMessages() ||
+      DS.readNativeActivePersona?.()?.name || detectUserNameFromMessages() ||
       detectUserNameFromCheckedPersona() ||
       detectUserNameFromPersonas() ||
       "the user"

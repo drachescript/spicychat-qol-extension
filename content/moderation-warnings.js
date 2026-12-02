@@ -391,6 +391,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.applyCreatorModerationWarnings = function applyCreatorModerationWarnings() {
+    if (DS.nativePngImportQuiet?.()) return;
     if (!featureEnabledForPage()) {
       cleanup();
       return;

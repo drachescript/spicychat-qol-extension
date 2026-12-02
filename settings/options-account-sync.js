@@ -277,6 +277,17 @@ function setupAccountSyncCategorySelectionGuard() {
 }
 
 let accountSyncDevicesCache = [];
+let accountSyncDevicesScope = "";
+let accountSyncDevicesLoaded = false;
+let accountSyncDevicesError = "";
+let accountSyncUiEpoch = 0;
+function accountSyncDeviceErrorText(result) {
+  if (result?.__dsTimeout) return "The device list request timed out. Try Refresh devices again.";
+  if ([401, 403].includes(Number(result?.httpStatus)) || /valid device token|invalid device token|unauthori[sz]ed|token.*revoked/i.test(String(result?.message || ""))) {
+    return "The sync service rejected this browser's device credentials. Check the linked account on another device. If necessary, disconnect locally and link again using a new code. Local settings are kept.";
+  }
+  return result?.message || "Could not load linked devices. Try refreshing again.";
+}
 let accountSyncLastLinkCode = null;
 let accountSyncBusy = false;
 
@@ -294,9 +305,13 @@ function renderAccountSyncDevices(devices = [], currentDeviceId = "") {
   const host = $("accountSyncDevices");
   if (!host) return;
   host.replaceChildren();
+  if (accountSyncDevicesError) {
+    host.append(makeElement("p", { className: "hint account-sync-error", text: accountSyncDevicesError }));
+    if (devices.length) host.append(makeElement("p", { className: "hint", text: "Last known devices (not current). Refresh before unlinking." }));
+  }
   const list = Array.isArray(devices) ? devices : [];
   if (!list.length) {
-    host.append(makeElement("p", { className: "hint", text: "No linked devices were returned yet." }));
+    if (!accountSyncDevicesError) host.append(makeElement("p", { className: "hint", text: accountSyncDevicesLoaded ? "No linked devices were returned." : "Linked devices have not loaded yet." }));
     return;
   }
   for (const device of list) {
@@ -308,7 +323,7 @@ function renderAccountSyncDevices(devices = [], currentDeviceId = "") {
       makeElement("span", { className: "hint", text: `${device.platform || "unknown"}${device.clientVersion ? ` · v${device.clientVersion}` : ""} · last seen ${formatSyncTime(device.lastSeenAt)}` })
     );
     row.append(text);
-    if (!(device.current || device.id === currentDeviceId)) {
+    if (!accountSyncDevicesError && !(device.current || device.id === currentDeviceId)) {
       const remove = makeElement("button", { text: "Unlink", attrs: { type: "button" } });
       remove.addEventListener("click", async () => {
         if (!confirm(`Unlink ${device.name || "this device"} from the QoL account?`)) return;
@@ -358,9 +373,16 @@ function renderAccountSyncLinkCode() {
 async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
   const card = $("accountSyncCard");
   if (!card || !PLATFORM_API) return;
+  const epoch = ++accountSyncUiEpoch;
   const env = PLATFORM_API.detectEnvironment?.() || detectSettingsEnvironment();
   const localState = await ensureQolSyncState();
   const response = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_STATUS" }, 8000);
+  if (epoch !== accountSyncUiEpoch) return { stale: true };
+  if (!response?.ok) {
+    const node = $("accountSyncBackendStatus");
+    if (node) node.textContent = "Sync background service did not respond. Retry before changing your connection.";
+    return { deviceError: "Sync background service did not respond." };
+  }
   const state = normalizeQolSyncState(response?.state || localState);
   const linked = !!response?.linked;
   const desired = { ...DEFAULT_SETTINGS, ...(loadedSettingsSnapshot || {}) };
@@ -435,18 +457,34 @@ async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
   const pause = $("accountSyncPause");
   if (pause) pause.textContent = state.paused ? "Resume sync" : "Pause sync";
 
-  if (linked && (refreshDevices || !accountSyncDevicesCache.length)) {
-    const devices = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_LIST_DEVICES" }, 12000);
-    if (devices?.ok) accountSyncDevicesCache = devices.devices || [];
+  const scope = linked ? JSON.stringify([state.accountId, state.deviceId, state.linkedAt]) : "";
+  if (scope !== accountSyncDevicesScope) {
+    accountSyncDevicesScope = scope;
+    accountSyncDevicesCache = [];
+    accountSyncDevicesLoaded = false;
+    accountSyncDevicesError = "";
+  }
+  if (linked && (refreshDevices || !accountSyncDevicesLoaded)) {
+    const host = $("accountSyncDevices");
+    if (host) host.replaceChildren(makeElement("p", { className: "hint", text: "Loading linked devices…" }));
+    const devices = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_LIST_DEVICES" }, 35000);
+    if (epoch !== accountSyncUiEpoch || scope !== accountSyncDevicesScope) return { stale: true };
+    if (devices?.ok && Array.isArray(devices.devices)) {
+      accountSyncDevicesCache = devices.devices;
+      accountSyncDevicesLoaded = true;
+      accountSyncDevicesError = "";
+    } else {
+      accountSyncDevicesError = accountSyncDeviceErrorText(devices);
+      accountSyncDevicesLoaded = false;
+    }
   }
   if (linked) renderAccountSyncDevices(accountSyncDevicesCache, state.deviceId);
   else {
-    accountSyncDevicesCache = [];
     accountSyncLastLinkCode = null;
     renderAccountSyncLinkCode();
   }
   renderAccountSyncLinkCode();
-  return { state, linked };
+  return { state, linked, deviceError: accountSyncDevicesError };
 }
 
 const ACCOUNT_SYNC_LIST_LABELS = Object.freeze({
@@ -895,13 +933,17 @@ function setupAccountSyncFoundation() {
 
   $("accountSyncRefreshDevices")?.addEventListener("click", async () => {
     setAccountSyncBusy(true, "Refreshing linked devices…");
-    await refreshAccountSyncUi({ refreshDevices: true });
-    setAccountSyncBusy(false);
-    $("accountSyncActionStatus").textContent = "Device list refreshed.";
+    try {
+      const result = await refreshAccountSyncUi({ refreshDevices: true });
+      if (!result?.stale) $("accountSyncActionStatus").textContent = result?.deviceError || "Device list refreshed.";
+    } catch {
+      $("accountSyncActionStatus").textContent = "Could not refresh linked devices.";
+    } finally { setAccountSyncBusy(false); }
   });
 
   $("accountSyncDisconnectLocal")?.addEventListener("click", async () => {
     if (!confirm("Disconnect this browser from the QoL account locally? This does not delete your QoL settings. If you want to revoke the device from the account, use another linked device's Unlink button first.")) return;
+    ++accountSyncUiEpoch;
     setAccountSyncBusy(true, "Disconnecting this browser…");
     const result = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_DISCONNECT_LOCAL" }, 12000);
     setAccountSyncBusy(false);

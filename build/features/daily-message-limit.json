@@ -4,7 +4,8 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [
-    "dailyMessageLimitTrackerEnabled"
+    "dailyMessageLimitTrackerEnabled",
+    "dailyMessageLimitShowDetailed"
   ],
   "requiredHelpers": [],
   "settingsFiles": [
@@ -14,9 +15,5 @@
   "settingsIsolated": false,
   "stylesIsolated": false,
   "backgroundIsolated": false,
-  "browserVerified": false,
-  "backgroundFiles": [
-    "shared/your-stats-actions.js",
-    "background/features/background-stats-actions.js"
-  ]
+  "browserVerified": false
 }

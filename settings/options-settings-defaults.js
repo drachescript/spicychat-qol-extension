@@ -122,6 +122,7 @@ const DEFAULT_SETTINGS = {
 
   enableGenerationProfiles: false,
   dailyMessageLimitTrackerEnabled: true,
+  dailyMessageLimitShowDetailed: false,
   showGenerationMetadata: false,
   showMessageTimestamps: false,
   messageTimestamp24Hour: false,

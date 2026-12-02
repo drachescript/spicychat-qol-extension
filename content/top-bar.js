@@ -207,7 +207,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getPersonaNameFromOpenPicker() {
-    const checked = DS.qsa("input[type='radio']:checked")
+    const picker = DS.findNativePersonaPicker?.();
+    if (!picker) return "";
+    const checked = DS.qsa("input[type='radio']:checked", picker)
       .map(input => {
         const label =
           input.closest("label") ||
@@ -215,6 +217,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         if (!label) return "";
 
+        const nativeName = cleanText(label.querySelector('[data-testid="PersonaCard-Name"]')?.textContent);
+        if (nativeName) return nativeName;
         const texts = DS.qsa("p, span, h1, h2, h3", label)
           .map(el => cleanText(el.textContent))
           .filter(Boolean)
@@ -231,6 +235,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function getTopBarPersonaName() {
     return (
+      DS.readNativeActivePersona?.()?.name ||
       getPersonaNameFromOpenPicker() ||
       getActiveSavedPersonaName() ||
       "Default"

@@ -11,6 +11,9 @@
   const ALARM = 'ds-github-backup-12h-v1';
   const RESEARCH_ALARM = 'ds-github-research-next-v1';
   const RESEARCH_RESTORE_ALARM = 'ds-github-research-restore-v1';
+  const READABLE_ALARM = 'ds-github-readable-research-v1';
+  const READABLE_ROOT = `${ROOT}/readable-research/v1`;
+  const READABLE_BATCH = 16;
   // Public GitHub App OAuth client ID, shared by all users of this extension.
   // Never include a client secret, private key, installation token or PAT.
   const BUILTIN_CLIENT_ID = 'Iv23liKyoFU1H2F46kEE';
@@ -253,6 +256,8 @@
       automatic: source.automatic !== false,
       categories: Array.isArray(source.categories)?source.categories.filter(x=>['settings','lists','other','media','research'].includes(x)) : [...DEFAULT_CATEGORIES],
       plaintext: Array.isArray(source.plaintext)?source.plaintext.filter(x=>['settings','lists','other','media','research'].includes(x)) : [],
+      // Independent, repository-specific consent; never inferred from legacy plaintext flags.
+      readableResearchCopy:source.readableResearchCopy===true,
       rememberDevice:source.rememberDevice===true,
       paused:source.paused===true,
     };
@@ -377,10 +382,11 @@
       return {ok:true,repository:p.repository,alreadySelected:true};
     }
     unlocked=null;
-    await storeSet({[PREF_KEY]:{...p,repository:repo}});
+    await storeSet({[PREF_KEY]:{...p,repository:repo,readableResearchCopy:false}});
     await patchState({repository:repo,base:{},lastSnapshot:'',lastSyncedAt:0,conflicts:[],lastError:'',
-      researchBackupProgress:null,researchRetryCount:0,researchRetryAt:0,researchPending:false,researchLastSyncedAt:0,researchLastSnapshot:'',researchError:'',researchQueuedAt:0});
-    try{await chrome.alarms.clear(RESEARCH_ALARM);}catch{}
+      researchBackupProgress:null,researchRetryCount:0,researchRetryAt:0,researchPending:false,researchLastSyncedAt:0,researchLastSnapshot:'',researchError:'',researchQueuedAt:0,
+      readablePending:false,readableProgress:null,readableError:'',readableRetryAt:0,readableRetryCount:0});
+    try{await chrome.alarms.clear(RESEARCH_ALARM);await chrome.alarms.clear(READABLE_ALARM);}catch{}
     return {ok:true,repository:repo,alreadySelected:false};
   }
   async function fileRead(repo,filepath){
@@ -448,7 +454,7 @@
     if(remember){await privateValue('remembered',{...keys,repository:p.repository});}
     else await privateValue('remembered',null,true);
     await storeSet({[PREF_KEY]:{...p,rememberDevice:!!remember}});
-    await ensureResearchAlarm();
+    await ensureResearchAlarm();await ensureReadableAlarm();
     return {ok:true,remembered:!!remember};
   }
   async function getKeys(repo){
@@ -492,6 +498,7 @@
       return {id:digest,bytes:raw.length,plain};
     }
     const value=plain?{schema:'dsq-object-v1',encrypted:false,data:b64(raw)}:{schema:'dsq-object-v1',...await sealBytes(raw,keys.aes)};
+    checkCancelled();
     try{await fileWrite(repo,target,value);}catch(error){if(error.code!==409&&error.code!==422)throw error;}
     await verifyUploadedObject(repo,target,digest,keys,plain);
     return {id:digest,bytes:raw.length,plain};
@@ -521,6 +528,186 @@
     let total=0;for(const v of values)total+=v.length;
     const combined=new Uint8Array(total);let at=0;for(const v of values){combined.set(v,at);at+=v.length;}
     return JSON.parse(dec.decode(combined));
+  }
+  function readableAllowed(p){
+    return isActive(p)&&!!p.repository&&!p.paused&&p.categories.includes('research')&&p.readableResearchCopy===true;
+  }
+  const readablePath = suffix => `${READABLE_ROOT}/${suffix}`;
+  function readableRecordPath(key,sha){
+    if(!/^(?:conversation|character):[0-9a-f-]{36}$/.test(key)||!/^[a-f0-9]{64}$/.test(sha))
+      throw Error('Invalid verified Research record identity');
+    const [kind,uuid]=key.split(':');
+    return `records/${kind}/${uuid.slice(0,2)}/${uuid}-${sha}.json`;
+  }
+  const readableDigest=async value=>objectIdentity(enc.encode(JSON.stringify(value)),null);
+  const readableSource=async ref=>readableDigest(ref.parts.map(part=>part.id));
+  function validReadableRecord(record,key){
+    return record?.schema==='dsq-research-record-v1'&&record.key===key&&record.complete===true&&
+      (!key.startsWith('conversation:')||(record.history?.complete===true&&Array.isArray(record.history.messages)&&
+        !['unavailable','not-checked'].includes(record.nativeMemories?.status)));
+  }
+  async function verifyReadableFile(repo,target,value){
+    const expected=await readableDigest(value);
+    for(const delay of [0,250,550,1100,2000,3200]){
+      checkCancelled();if(delay)await sleep(delay);
+      const check=await fileRead(repo,target);
+      if(!check)continue;
+      if(await readableDigest(check.value)!==expected)throw Error('Readable Research file failed read-back verification');
+      return;
+    }
+    throw pendingReadback('Readable Research file read-back pending; existing indexed backup is unchanged.');
+  }
+  async function putReadableJson(repo,relative,value,knownMissing=false){
+    const target=readablePath(relative),old=knownMissing?null:await fileRead(repo,target);
+    if(old){
+      if(await readableDigest(old.value)!==await readableDigest(value))throw Error('Readable Research immutable file mismatch; refusing overwrite');
+      return;
+    }
+    checkCancelled();
+    try{await fileWrite(repo,target,value);}catch(error){if(error.code!==409&&error.code!==422)throw error;}
+    await verifyReadableFile(repo,target,value);
+  }
+  async function verifiedReadableRecord(repo,key,row,keys){
+    const relative=readableRecordPath(key,row.sha),target=readablePath(relative);
+    const existing=await fileRead(repo,target);
+    if(existing){
+      let record=existing.value;
+      if(record?.schema==='dsq-readable-research-chunks-v1'){
+        if(record.key!==key||record.sha!==row.sha||record.ref?.plain!==true||!record.ref.parts?.every(part=>part.plain===true))
+          throw Error('Readable Research chunk descriptor mismatch');
+        record=await readChunks(repo,record.ref,keys);
+      }
+      if(!validReadableRecord(record,key)||await readableDigest(record)!==row.sha)
+        throw Error('Existing readable Research record failed integrity verification');
+      return relative;
+    }
+    // Reuse verified local staging when available; otherwise decrypt the
+    // already-indexed remote record. No new SpicyChat retrieval is needed.
+    const local=await researchRecord(key);
+    let record=null;
+    if(local?.complete&&local.sha===row.sha&&local.record){
+      try{const value=JSON.parse(local.record);if(validReadableRecord(value,key)&&await readableDigest(value)===row.sha)record=value;}catch{}
+    }
+    if(!record)record=await readChunks(repo,row.ref,keys);
+    if(!validReadableRecord(record,key)||await readableDigest(record)!==row.sha)
+      throw Error('Encrypted Research source record failed completeness or checksum verification');
+    checkCancelled();
+    let value=record;
+    if(enc.encode(JSON.stringify(record)).length>MAX_CHUNK_BYTES){
+      // Large records use the existing verified plaintext chunks. The readable
+      // descriptor documents their ordered UTF-8/base64 representation.
+      const ref=await chunks(repo,record,keys,true);
+      value={schema:'dsq-readable-research-chunks-v1',key,sha:row.sha,encoding:'base64-utf8-json',objectRoot:`${ROOT}/objects`,ref};
+    }
+    await putReadableJson(repo,relative,value,true);
+    return relative;
+  }
+  async function readableResearchBatch(p){
+    if(!readableAllowed(p))return {complete:true,disabled:true};
+    const repo=p.repository,keys=await getKeys(repo);
+    // Repository visibility can change after initial selection. Refuse all
+    // plaintext writes unless GitHub confirms private write access this batch.
+    const details=await api(`/repos/${repo}`);
+    if(details.private!==true||details.archived||details.disabled||details.permissions?.push!==true)
+      throw Error('Readable Research copy requires a private, writable repository. No plaintext files uploaded in this batch.');
+    checkCancelled();
+    const sourceIndex=await readIndex(repo),latest=sourceIndex.value.snapshots?.[0];
+    const snapshot=await readSnapshot(repo,latest?.manifest,keys),ref=snapshot?.categories?.research;
+    if(!ref)return {complete:true,noResearch:true,total:0,completed:0};
+    const source=await readableSource(ref),target=readablePath('index.json');
+    const prior=await fileRead(repo,target);
+    if(prior&&prior.value?.schema!=='dsq-readable-research-index-v1')throw Error('Unknown readable Research index; refusing overwrite');
+    if(prior?.value.source===source&&prior.value.complete===true){
+      if(!Number.isSafeInteger(prior.value.total)||prior.value.total<0||prior.value.total!==prior.value.completed||
+        !Array.isArray(prior.value.catalogFiles)||prior.value.catalogFiles.reduce((n,row)=>n+Number(row.count||0),0)!==prior.value.total)
+        throw Error('Invalid completed readable Research index');
+      return {complete:true,source,total:prior.value.total,completed:prior.value.completed};
+    }
+    const catalog=await readChunks(repo,ref,keys);
+    if(catalog?.schema!=='dsq-research-catalog-v1'||!catalog.records||typeof catalog.records!=='object'||Array.isArray(catalog.records))
+      throw Error('Invalid verified Research catalog');
+    const records=Object.entries(catalog.records).sort(([a],[b])=>a.localeCompare(b));
+    // All catalog rows must be well-formed; never declare a partially skipped catalog complete.
+    for(const [key,row] of records){readableRecordPath(key,row?.sha);if(!row.ref?.parts?.length)throw Error('Invalid Research catalog reference');}
+    let completed=prior?.value.source===source?Number(prior.value.completed):0;
+    if(!Number.isSafeInteger(completed)||completed<0||completed>records.length||
+        (completed>0&&prior?.value.after!==records[completed-1][0]))throw Error('Invalid readable Research checkpoint; refusing to skip records');
+    const start=completed,started=Date.now();
+    for(;completed<records.length;completed++){
+      if(completed-start>=READABLE_BATCH||(completed>start&&Date.now()-started>70000))break;
+      checkCancelled();const [key,row]=records[completed];
+      await verifiedReadableRecord(repo,key,row,keys);
+      update('readable-research','Verified readable Research copy',completed+1,records.length);
+    }
+    const complete=completed===records.length;
+    const catalogFiles=[];
+    if(complete){
+      // Small directly readable JSON catalogs; immutable paths allow safe
+      // cross-device retries without overwriting another source version.
+      for(let at=0;at<records.length;at+=500){
+        checkCancelled();
+        const value={schema:'dsq-readable-research-catalog-v1',records:records.slice(at,at+500).map(([key,row])=>({key,sha:row.sha,path:readableRecordPath(key,row.sha)}))};
+        const hash=await readableDigest(value),relative=`catalog/${hash}.json`;
+        await putReadableJson(repo,relative,value);catalogFiles.push({path:relative,sha256:hash,count:value.records.length});
+      }
+    }
+    // If a newer primary snapshot was committed meanwhile, keep immutable
+    // files but do not publish a stale mirror pointer. Resume from latest.
+    checkCancelled();
+    const current=await readIndex(repo);
+    if(current.value.snapshots?.[0]?.id!==latest.id)throw pendingReadback('Primary Research snapshot changed; readable copy will resume against the latest snapshot.');
+    const index={schema:'dsq-readable-research-index-v1',source,sourceSnapshot:latest.id,updatedAt:new Date().toISOString(),
+      complete,total:records.length,completed,after:completed?records[completed-1][0]:'',catalogFiles,
+      recordLayout:'records/{conversation|character}/{first-two-id-characters}/{uuid}-{sha256}.json',
+      objectRoot:`${ROOT}/objects`,note:'Plaintext private-repository Research copy. Oversized records have ordered base64 UTF-8 JSON chunk descriptors. Older immutable files remain in Git history.'};
+    checkCancelled();
+    try{await fileWrite(repo,target,index,prior?.sha);}catch(error){
+      if(error.code===409||error.code===422)throw pendingReadback('Readable Research index changed on another device; retrying from verified checkpoint.');throw error;
+    }
+    await verifyReadableFile(repo,target,index);
+    return {complete,source,total:records.length,completed};
+  }
+  async function ensureReadableAlarm(){
+    const p=await prefs(),s=await state();
+    if(!readableAllowed(p)||!s.readablePending){try{await chrome.alarms.clear(READABLE_ALARM);}catch{}return;}
+    try{await getKeys(p.repository);if(!(await privateValue('oauth'))?.accessToken)return;
+      if(!await chrome.alarms.get(READABLE_ALARM))chrome.alarms.create(READABLE_ALARM,{when:Math.max(Date.now()+20000,Number(s.readableRetryAt)||0)});
+    }catch{}
+  }
+  async function queueReadableResearch(source=''){
+    const p=await prefs();if(!readableAllowed(p))return false;
+    const s=await state();
+    if(source&&s.readableProgress?.source===source&&s.readableProgress.complete)return false;
+    if(!s.readablePending){await patchState({readablePending:true,readableError:'',readableRetryCount:0,readableRetryAt:0});}
+    await ensureReadableAlarm();return true;
+  }
+  async function queueReadableAfterBackup(p,ref,pending){
+    if(!readableAllowed(p)||!ref||pending||cancelled)return;
+    // Mirror scheduling failures must never invalidate an encrypted backup.
+    try{await queueReadableResearch(await readableSource(ref));}catch(error){try{await patchState({readableError:cleanError(error)});}catch{}}
+  }
+  async function runReadableAlarm(){
+    const p=await prefs(),s=await state();
+    if(!readableAllowed(p)||!s.readablePending)return;
+    // The encrypted backup is the priority, including its retry/backoff.
+    if(s.researchPending){chrome.alarms.create(READABLE_ALARM,{when:Date.now()+120000});return;}
+    if(cancelled)return;
+    try{await getKeys(p.repository);}catch{await patchState({readableError:'Readable copy is waiting for the backup password to be unlocked.'});return;}
+    try{chrome.alarms.create(READABLE_ALARM,{when:Date.now()+15*60000});}catch{}
+    try{
+      const result=await readableResearchBatch(p);
+      checkCancelled();
+      await patchState({readableProgress:result,readablePending:!result.complete,readableError:'',readableRetryAt:0,readableRetryCount:0});
+      if(result.complete)await chrome.alarms.clear(READABLE_ALARM);
+      else chrome.alarms.create(READABLE_ALARM,{when:Date.now()+90000});
+    }catch(error){
+      if(cancelled){await chrome.alarms.clear(READABLE_ALARM);await patchState({readablePending:false,readableRetryAt:0});return;}
+      const attempt=Number((await state()).readableRetryCount||0)+1;
+      if(transientResearchError(error)&&attempt<=5){
+        const when=Date.now()+Math.max(Number(error.retryAfter||0)*1000,Math.min(180000*2**(attempt-1),2700000));
+        chrome.alarms.create(READABLE_ALARM,{when});await patchState({readablePending:true,readableRetryAt:when,readableRetryCount:attempt,readableError:`Readable copy paused; retry ${attempt}/5 scheduled. ${cleanError(error)}`});
+      }else{await chrome.alarms.clear(READABLE_ALARM);await patchState({readablePending:false,readableRetryAt:0,readableError:cleanError(error)});}
+    }finally{update('idle','');}
   }
   const partsEqual = (a,b) => JSON.stringify(a?.parts?.map(p=>p.id)||[])===JSON.stringify(b?.parts?.map(p=>p.id)||[]);
   async function verifySnapshotIndex(repo,snapshotId,manifest){
@@ -790,6 +977,7 @@
       await patchState({base:baseAfter,...(researchOnly?{}:{lastSyncedAt:Date.now(),lastError:'',conflicts:[]}),
         ...researchState(latest?.id),...(cancelled?{researchPending:false}:{})});
       if(needsContinuation&&!cancelled)try{chrome.alarms.create(RESEARCH_ALARM,{when:Date.now()+90000});}catch{}
+      await queueReadableAfterBackup(p,merged.research,needsContinuation);
       return {ok:true,unchanged:true,uploaded:0,downloaded:downloads.length,snapshots:index.value.snapshots?.length||0,pendingResearch:needsContinuation};
     }
     const newSnapshot={schema:'dsq-github-backup-snapshot-v1',snapshotId:id(),deviceId:(await state()).deviceId||id(),
@@ -811,6 +999,7 @@
     await patchState({base:baseAfter,...(researchOnly?{}:{lastSyncedAt:Date.now(),lastSnapshot:newSnapshot.snapshotId,lastError:'',conflicts:[]}),deviceId:newSnapshot.deviceId,
       ...researchState(newSnapshot.snapshotId),...(cancelled?{researchPending:false}:{})});
     if(needsContinuation&&!cancelled)try{chrome.alarms.create(RESEARCH_ALARM,{when:Date.now()+90000});}catch{}
+    await queueReadableAfterBackup(p,merged.research,needsContinuation);
     return {ok:true,uploaded:realUploads.length,downloaded:downloads.length,snapshot:newSnapshot.snapshotId,snapshots:nextIndex.snapshots.length,pendingResearch:needsContinuation};
   }
   // Research recovery is deliberately isolated from live SpicyChat storage.
@@ -947,7 +1136,14 @@
     }
     if(next.repository!==undefined && next.repository!==previous.repository)
       throw Error('Use Choose Repository to validate GitHub permissions before changing repository');
+    if(merged.readableResearchCopy&&!previous.readableResearchCopy){
+      if(next.readableResearchConfirmed!==true||next.readableResearchConfirmedRepository!==merged.repository||!merged.repository||!isActive(merged)||!merged.categories.includes('research'))
+        throw Error('Select a private GitHub repository and enable Research, then explicitly confirm the readable copy.');
+    }
     await storeSet({[PREF_KEY]:merged});await ensureAlarm();await ensureResearchAlarm();
+    if(!merged.readableResearchCopy)await patchState({readablePending:false,readableRetryAt:0});
+    else if(!previous.readableResearchCopy){cancelled=false;await patchState({readablePending:true,readableError:'',readableRetryCount:0,readableRetryAt:0});}
+    await ensureReadableAlarm();
     return {ok:true,provider:merged.provider};
   }
   async function ensureAlarm(){
@@ -998,6 +1194,8 @@
     const p=await prefs(),s=await state(),auth=await privateValue('oauth'),remember=await privateValue('remembered');
     return {ok:true,provider:p.provider,configured:!!p.clientId,publicClientId:p.clientId,connected:!!auth?.accessToken,githubUser:s.githubUser||'',
       repository:p.repository,automatic:p.automatic,paused:p.paused,categories:p.categories,plaintext:p.plaintext,
+      readableResearchCopy:p.readableResearchCopy,readablePending:!!s.readablePending,readableProgress:s.readableProgress||null,
+      readableError:s.readableError||'',readableRetryAt:s.readableRetryAt||0,
       remembered:!!remember?.aes && remember.repository===p.repository,
       unlocked:(!!unlocked?.aes && unlocked.repository===p.repository)||(!!remember?.aes && remember.repository===p.repository),
       lastSyncedAt:s.lastSyncedAt||0,lastError:s.lastError||'',conflicts:s.conflicts||[],
@@ -1016,8 +1214,9 @@
       case 'CHOOSE_REPO':return chooseRepo(String(message.repository||''));
       case 'UNLOCK':return unlock(String(message.password||''),!!message.remember);
       case 'LOCK':unlocked=null;await privateValue('remembered',null,true);return {ok:true};
-      case 'CANCEL':cancelled=true;await patchState({pendingRestore:null,researchPending:false,researchRetryAt:0});
-        try{await chrome.alarms.clear(RESEARCH_ALARM);}catch{}return {ok:true,cancelled:true};
+      case 'CANCEL':cancelled=true;await patchState({pendingRestore:null,researchPending:false,researchRetryAt:0,readablePending:false,readableRetryAt:0});
+        try{await chrome.alarms.clear(RESEARCH_ALARM);await chrome.alarms.clear(READABLE_ALARM);}catch{}return {ok:true,cancelled:true};
+      case 'READABLE_RESUME':{cancelled=false;const queued=await queueReadableResearch();return {ok:queued,queued,message:queued?'Readable Research copy queued; verified backup takes priority.':'Enable and save the readable Research copy preference first.'};}
       case 'RESEARCH_RESUME':{const queued=await queueResearch();return {ok:queued,queued,message:queued?'Saved Research upload scheduled.':'Check GitHub authorization, encryption unlock and Research preferences.'};}
       case 'BACKUP':{
         cancelled=false;
@@ -1055,7 +1254,7 @@
           !authorized?'Authorize GitHub Device Flow on this browser':'Unlock your GitHub backup password'};
       }
       case 'DISCONNECT':unlocked=null;await privateValue('oauth',null,true);await privateValue('remembered',null,true);
-        await patchState({researchPending:false,researchRetryAt:0});try{await chrome.alarms.clear(RESEARCH_ALARM);}catch{}return {ok:true};
+        await patchState({researchPending:false,researchRetryAt:0,readablePending:false,readableRetryAt:0});try{await chrome.alarms.clear(RESEARCH_ALARM);await chrome.alarms.clear(READABLE_ALARM);}catch{}return {ok:true};
       default:throw Error('Unsupported GitHub backup command');
     }
   }
@@ -1081,8 +1280,8 @@
     return true;
   });
   chrome.alarms.onAlarm.addListener(alarm=>{
-    if(alarm.name!==ALARM&&alarm.name!==RESEARCH_ALARM&&alarm.name!==RESEARCH_RESTORE_ALARM)return;
-    const work=alarm.name===RESEARCH_RESTORE_ALARM?async()=>{
+    if(alarm.name!==ALARM&&alarm.name!==RESEARCH_ALARM&&alarm.name!==RESEARCH_RESTORE_ALARM&&alarm.name!==READABLE_ALARM)return;
+    const work=alarm.name===READABLE_ALARM?runReadableAlarm:alarm.name===RESEARCH_RESTORE_ALARM?async()=>{
       const s=await state();const p=await prefs();
       if(p.paused||!s.pendingRestore)return;
       cancelled=false;await recoverResearchBatch(s.pendingRestore);
@@ -1124,4 +1323,5 @@
   });
   ensureAlarm().catch(()=>{});
   ensureResearchAlarm().catch(()=>{});
+  ensureReadableAlarm().catch(()=>{});
 })();

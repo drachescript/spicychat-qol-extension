@@ -1829,6 +1829,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pendingLanguagePass = hasPendingLanguageUnhideVerification();
     const filterKey = cardFilterKey();
     const routeKey = location.href;
+    const passStale=()=>!DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.() || routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.() || DS.isBotProfilePage?.();
     const dirty = DS.state.listingDirtyCards instanceof Set
       ? DS.state.listingDirtyCards
       : (DS.state.listingDirtyCards = new Set());
@@ -1884,7 +1885,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await new Promise(resolve => setTimeout(resolve, 0));
           traceYieldMs += performance.now() - waitStarted;
           sliceStarted = performance.now();
-          if (routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.()) {
+          if (passStale()) {
             DS.state.cardHidingHasFullPass = false;
             DS.state.listingDirtyNeedsFullPass = true;
             traceOutcome = 'cancelled';
@@ -1925,7 +1926,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         lastCardYieldAt = performance.now();
         filterYieldMs += performance.now() - yieldStarted;
         traceYieldMs = normalizationYieldMs + filterYieldMs;
-        if (routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.()) {
+        if (passStale()) {
           DS.state.cardHidingLastPassKey = "";
           DS.state.cardHidingHasFullPass = false;
           DS.state.listingDirtyNeedsFullPass = true;
@@ -2036,6 +2037,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // One aggregated marker per pass; no per-card telemetry or extra observer.
       DS.diagPerformance?.("card-blocked-id-fastpath", { skipped: alreadyBlockedSkips, examined: processed });
     }
+    if (passStale()) { DS.state.cardHidingLastPassKey=''; DS.state.cardHidingHasFullPass=false; DS.state.listingDirtyNeedsFullPass=true; traceOutcome='cancelled'; return; }
     const layoutStarted = cardTimingStart();
     DS.compactLayouts(cards);
     if (layoutStarted) recordCardPhase("layout", layoutStarted, cards.length);

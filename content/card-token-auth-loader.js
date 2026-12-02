@@ -23,7 +23,7 @@ if (!(() => { try {
 
   function sendControl(enabled) {
     try {
-      window.dispatchEvent(new CustomEvent(CONTROL_EVENT, { detail: { enabled: !!enabled } }));
+      window.dispatchEvent(new CustomEvent(CONTROL_EVENT, { detail: /Firefox\//i.test(navigator.userAgent||"") && document.documentElement?.getAttribute("data-ds-card-token-json-reads")==="1" ? JSON.stringify({enabled:!!enabled}) : { enabled: !!enabled } }));
     } catch {}
   }
 

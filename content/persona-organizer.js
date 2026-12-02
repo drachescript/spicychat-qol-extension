@@ -1529,7 +1529,9 @@ ${description}`);
   }
 
   function pickerLabels() {
-    return [...document.querySelectorAll("label")]
+    const root = DS.findNativePersonaPicker?.();
+    if (!root) return [];
+    return [...root.querySelectorAll("label")]
       .map(label => ({ label, input: label.querySelector("input[type='radio'][value]") }))
       .filter(item => item.input && cleanText(item.input.value))
       .filter(item => typeof DS.extractPersonaFromModalLabel !== "function" || !!DS.extractPersonaFromModalLabel(item.label));
@@ -1537,21 +1539,9 @@ ${description}`);
 
   function cleanupPickerOrganization() {
     document.querySelectorAll(".ds-persona-picker-meta, .ds-persona-picker-org-toolbar").forEach(el => el.remove());
-    const byParent = new Map();
-    document.querySelectorAll("[data-ds-persona-picker-original-index]").forEach(label => {
-      label.classList.remove("ds-persona-picker-group-hidden");
-      const parent = label.parentElement;
-      if (parent) {
-        if (!byParent.has(parent)) byParent.set(parent, []);
-        byParent.get(parent).push(label);
-      }
-    });
-    for (const [parent, labels] of byParent) {
-      labels
-        .sort((a, b) => Number(a.dataset.dsPersonaPickerOriginalIndex || 0) - Number(b.dataset.dsPersonaPickerOriginalIndex || 0))
-        .forEach(label => parent.appendChild(label));
-    }
-    document.querySelectorAll("[data-ds-persona-picker-original-index]").forEach(label => {
+    document.querySelectorAll('[data-ds-persona-picker-original-index]').forEach(label => {
+      label.classList.remove('ds-persona-picker-group-hidden');
+      label.style.removeProperty('--ds-persona-picker-order');
       delete label.dataset.dsPersonaPickerOriginalIndex;
     });
   }
@@ -1559,8 +1549,8 @@ ${description}`);
   function pickerFolderOptions(items, settings) {
     const configured = parseFolders(settings);
     const seen = new Set(configured);
-    for (const item of items) {
-      const folder = cleanText(org.meta[item.id]?.folder || "");
+    for (const id of new Set([...items.map(item => item.id), ...Object.keys(org.meta)])) {
+      const folder = cleanText(org.meta[id]?.folder || "");
       if (folder && !seen.has(folder)) {
         configured.push(folder);
         seen.add(folder);
@@ -1571,7 +1561,10 @@ ${description}`);
 
   function ensurePickerToolbar(parent, items, settings) {
     if (!parent) return null;
-    let toolbar = [...parent.children].find(child => child.classList?.contains("ds-persona-picker-org-toolbar"));
+    const nativeGrid = parent.matches('[data-testid="ChoosePersona-PersonaOptions"]');
+    let toolbar = nativeGrid && parent.previousElementSibling?.classList.contains('ds-persona-picker-org-toolbar')
+      ? parent.previousElementSibling
+      : [...parent.children].find(child => child.classList?.contains("ds-persona-picker-org-toolbar"));
     if (!toolbar) {
       toolbar = document.createElement("div");
       toolbar.className = "ds-persona-picker-org-toolbar";
@@ -1600,7 +1593,8 @@ ${description}`);
       sortLabel.appendChild(sort);
 
       toolbar.append(showLabel, sortLabel);
-      parent.insertBefore(toolbar, parent.firstChild);
+      if (nativeGrid) parent.before(toolbar);
+      else parent.insertBefore(toolbar, parent.firstChild);
     }
 
     const folders = pickerFolderOptions(items, settings);
@@ -1635,7 +1629,10 @@ ${description}`);
   }
 
   function applyPickerFilterAndSort(parent, items, folders) {
-    const filterMode = DS.state.personaPickerFilter || "all";
+    let filterMode = DS.state.personaPickerFilter || "all";
+    if (filterMode.startsWith('folder:') && !folders.includes(filterMode.slice(7))) {
+      filterMode = DS.state.personaPickerFilter = 'all';
+    }
     const sortMode = DS.state.personaPickerSort || (org.customOrder ? "custom" : "native");
     const configuredFolders = new Set((folders || []).map(cleanText));
 
@@ -1655,15 +1652,15 @@ ${description}`);
       return Number(a.label.dataset.dsPersonaPickerOriginalIndex || 0) - Number(b.label.dataset.dsPersonaPickerOriginalIndex || 0);
     });
 
-    // Re-appending every persona label on every QoL pass creates a React/
-    // MutationObserver feedback loop in the chat-start persona picker. Only
-    // touch the DOM when the requested order is actually different.
-    const labelSet = new Set(sorted.map(item => item.label));
-    const current = [...parent.children].filter(child => labelSet.has(child));
-    const needsReorder =
-      current.length !== sorted.length ||
-      sorted.some((item, index) => current[index] !== item.label);
-    if (needsReorder) sorted.forEach(item => parent.appendChild(item.label));
+    // Visual order only: preserve React's ownership of its radio children.
+    // Native tab/radio navigation stays in the site's DOM order.
+    sorted.forEach((item, index) => {
+      const value = sortMode === 'native' ? '' : String(index);
+      if (item.label.style.getPropertyValue('--ds-persona-picker-order') !== value) {
+        if (value) item.label.style.setProperty('--ds-persona-picker-order', value);
+        else item.label.style.removeProperty('--ds-persona-picker-order');
+      }
+    });
 
     for (const item of sorted) {
       const data = org.meta[item.id] || {};
@@ -1689,20 +1686,27 @@ ${description}`);
     const data = org.meta[id] || {};
     const folder = cleanText(data.folder || "");
     const note = cleanText(data.note || "");
-    if (!folder && !note) {
+    const favorite = !!data.favorite;
+    if (!folder && !note && !favorite) {
       existing?.remove();
       return;
     }
 
-    const signature = `${folder}\n${note}`;
+    const signature = `${folder}\n${note}\n${favorite}`;
     if (existing?.dataset.dsPersonaPickerMetaSignature === signature) return;
     existing?.remove();
 
-    const description = label.querySelector("span.line-clamp-3, span[class*='line-clamp-3']");
+    const description = label.querySelector("[data-testid='PersonaCard-Highlights'], span.line-clamp-3, span[class*='line-clamp-3']");
     const content = description?.parentElement || label.querySelector("div.flex.flex-col") || label;
     const meta = document.createElement("div");
     meta.className = "ds-persona-picker-meta";
     meta.dataset.dsPersonaPickerMetaSignature = signature;
+    if (favorite) {
+      const star = document.createElement("span");
+      star.className = "ds-persona-picker-folder";
+      star.textContent = "★ Favorite";
+      meta.appendChild(star);
+    }
     if (folder) {
       const folderChip = document.createElement("span");
       folderChip.className = "ds-persona-picker-folder";
@@ -1728,8 +1732,10 @@ ${description}`);
     }
 
     await ensureLoaded();
+    if (!DS.state?.settings?.enabled || !DS.state?.settings?.enablePersonaOrganizer) { cleanupPickerOrganization(); return; }
     const rawItems = pickerLabels();
     if (!rawItems.length) return;
+    DS.state.personaOrganizerWasActive = true;
 
     DS.state.personaPickerFilter ||= "all";
     DS.state.personaPickerSort ||= org.customOrder ? "custom" : "native";
@@ -1740,7 +1746,7 @@ ${description}`);
       const persona = typeof DS.extractPersonaFromModalLabel === "function" ? DS.extractPersonaFromModalLabel(item.label) : null;
       if (!byParent.has(item.label.parentElement)) byParent.set(item.label.parentElement, []);
       const group = byParent.get(item.label.parentElement);
-      if (!item.label.dataset.dsPersonaPickerOriginalIndex) {
+      if (item.label.parentElement.matches('[data-testid="ChoosePersona-PersonaOptions"]') || !item.label.dataset.dsPersonaPickerOriginalIndex) {
         item.label.dataset.dsPersonaPickerOriginalIndex = String(group.length);
       }
       group.push({ ...item, id, persona });
@@ -1849,6 +1855,7 @@ ${description}`);
     ensurePersonaMenuItems(folders);
   };
 
+  DS.removePersonaPickerOrganization = cleanupPickerOrganization;
   DS.removePersonaOrganizer = cleanup;
 
   try {

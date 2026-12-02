@@ -668,6 +668,7 @@ function applySettingsSectionDefault(settings = {}) {
   const additionalDeferredControls = Object.freeze({
     showPersonaLimitIndicator: "personas-memory",
     dailyMessageLimitTrackerEnabled: "writing",
+    dailyMessageLimitShowDetailed: "writing",
     dailyMessageLimitSettingsCard: "writing",
     "ds-feature-panel-daily-message-limit": "writing",
     enableCommandPalette: "control", commandPaletteShortcut: "control",

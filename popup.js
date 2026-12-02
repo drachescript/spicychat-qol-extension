@@ -1,3 +1,7 @@
+// Restrict intrinsic popup sizing changes to Firefox; Chrome remains unchanged.
+if (/Firefox\/|FxiOS\//i.test(navigator.userAgent || '')) {
+  document.documentElement.classList.add('ds-firefox-popup');
+}
 const RELEASE_NOTICE_KEY = "dsReleaseNotice";
 const STALE_RUNTIME_TABS_KEY = "dsQolStaleRuntimeTabsV1";
 const LAST_SEEN_VERSION_KEY = "dsLastSeenReleaseVersion";

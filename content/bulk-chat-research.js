@@ -7,10 +7,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   const DEFAULT_BOTS = 50, MAX_ZIP_BYTES = 300_000_000, PART_TARGET = 290_000_000;
   const DATABASE = 'dsBulkChatResearchPilotV1', encoder = new TextEncoder();
+  let activeDatabase=DATABASE, speedAccountId=null, speedButton;
   let runId = crypto.randomUUID().replaceAll('-', '');
   let cancelled = false, running = false, launching = false;
   let log, startButton, scanButton, quickScanButton, verifyButton, freshButton, cancelButton, githubButton, limitInput, allBotsInput, characterRetryInput;
-  let initialSelectionCache = null;
   let progressTitle, progressMeter, progressEta, progressDetail, progressState = null;
   let lastProgressRenderAt = -Infinity;
   let phaseTimingsLabel = null;
@@ -69,12 +69,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const now=performance.now();
     // One paint per ~750 ms during a long scan, with immediate stage/finish
     // changes. This is event-driven; no permanent timer or observer is added.
-    if (!force && now-lastProgressRenderAt < 750) return;
+    if (!force && (document.hidden || now-lastProgressRenderAt < 1000)) return;
     lastProgressRenderAt=now;
     const setText=(node,text)=>{ if (node.textContent!==text) node.textContent=text; };
     const state=progressState, steps=progressOrder(state.mode), step=Math.max(0,steps.indexOf(state.stage))+1;
     const total=state.total, count=state.count;
-    setText(progressTitle,state.done ? 'Complete' : `Step ${step}/${steps.length} · ${PROGRESS_LABELS[state.stage]}`);
+    setText(progressTitle,state.done ? 'Complete' : `Step ${step}/${steps.length} · ${state.mode==='speed'&&state.stage==='export'?'Read messages only':PROGRESS_LABELS[state.stage]}`);
     const percent=Math.round((total ? Math.min(1,count/total) : 0)*100);
     if (progressMeter.style.width!==`${percent}%`) progressMeter.style.width=`${percent}%`;
     const track=progressMeter.parentElement;
@@ -100,6 +100,54 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Local cooperative yields only. Native API pacing and download polling
+  // continue using their original positive-delay timers. A frozen document
+  // can still suspend all tasks, including MessageChannel.
+  function yieldLocal() {
+    if (typeof MessageChannel !== 'function') return sleep(0);
+    return new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
+      channel.port2.postMessage(0);
+    });
+  }
+  // Keep the existing post-request minimum delay. A dedicated worker timer
+  // avoids page-timer clamping where the browser permits; frozen documents
+  // still cannot run. No concurrency increase, rate-limit override or busy loop.
+  async function paceDelay(ms) {
+    ensureNotCancelled();
+    const started=performance.now();
+    addPhase('nativePacingRequested',ms);
+    if(document.hidden && !archiveWorkerDisabled) {
+      try { await callArchiveWorker('pace-delay',{ms}); }
+      catch(error) { ensureNotCancelled(); }
+    }
+    const remaining=ms-(performance.now()-started);
+    if(remaining>0)await sleep(remaining);
+    addPhase('nativePacingActual',performance.now()-started);
+    ensureNotCancelled();
+  }
+  let exportPhase = null, exportPhaseAt = 0, lastRetrievalStepAt = null;
+  function boundary(phase, counts = {}) {
+    const at = Date.now();
+    exportPhase = phase; exportPhaseAt = at;
+    try { if (DS.isDiagnosticTraceActive?.('normal')) DS.traceEvent?.('research-export','phase-boundary', {
+      phase, at, visibility: document.visibilityState, outstandingWorkerJobs: workerRequests.size,
+      lastRetrievalStepAt, ...counts
+    }); } catch {}
+  }
+  function exportVisibilityChanged() {
+    if (!running || !exportPhase) return;
+    if (DS.isDiagnosticTraceActive?.('normal')) DS.traceEvent?.('research-export','visibility-transition', {
+      phase: exportPhase, phaseAt: exportPhaseAt, at: Date.now(), visibility: document.visibilityState,
+      outstandingWorkerJobs: workerRequests.size, lastRetrievalStepAt
+    });
+    if (!document.hidden) {
+      if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+      if (pendingProgress) { applyProgress(pendingProgress); pendingProgress = ''; }
+      renderProgress(true); renderPhaseTimings();
+    }
+  }
   const phaseMs = Object.create(null);
   const phaseCount = Object.create(null);
   const phaseMaxMs = Object.create(null);
@@ -232,9 +280,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     ensureNotCancelled();
     const id = ++nextWorkerId;
     return new Promise((resolve, reject) => {
-      workerRequests.set(id, {resolve, reject});
+      let timeout=null;
+      const clear=()=>{if(timeout!==null)clearTimeout(timeout);};
+      workerRequests.set(id,{resolve:value=>{clear();resolve(value);},reject:error=>{clear();reject(error);}});
+      if(type==='pace-delay')timeout=setTimeout(()=>{workerRequests.delete(id);reject(Error('Research pacing acknowledgement timed out'));},10000);
       try { worker.postMessage({id, type, payload}, transferable); }
-      catch (error) {workerRequests.delete(id); reject(error);}
+      catch (error) {workerRequests.delete(id);clear();reject(error);}
     });
   }
   let displayedProgress = '', pendingProgress = '', progressTimer = null, lastProgressAt = 0;
@@ -258,7 +309,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return clean;
   }
   function update(message) {
-    if (!log || message === displayedProgress || message === pendingProgress) return;
+    if (!log || message === pendingProgress) return;
+    if (message === displayedProgress) { pendingProgress = ''; if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; } return; }
+    if (document.hidden && exportPhase) { pendingProgress = message; if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; } return; }
     if (performance.now() - lastProgressAt >= STATUS_PAINT_INTERVAL_MS) {
       if (progressTimer) {clearTimeout(progressTimer); progressTimer = null;}
       pendingProgress = '';
@@ -269,7 +322,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         progressTimer = null;
         const latest = pendingProgress;
         pendingProgress = '';
-        applyProgress(latest);
+        if (latest) { if (document.hidden && exportPhase) pendingProgress = latest; else applyProgress(latest); }
       }, STATUS_PAINT_INTERVAL_MS);
     }
   }
@@ -281,7 +334,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function openDb() {
     if (exportDb) return Promise.resolve(exportDb);
     return new Promise((resolve, reject) => {
-      const r = indexedDB.open(DATABASE, 1);
+      const r = indexedDB.open(activeDatabase, 1);
       r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('conversations')) r.result.createObjectStore('conversations', { keyPath: 'conversationId' }); };
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error || Error('Local checkpoint database unavailable'));
@@ -338,7 +391,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             ensureNotCancelled();
             if(index>=entries.length)return;
             const entry=entries[index++];
+            const dispatchAt=performance.now();
             const request=store.get(entry.conversationId);
+            addPhase('checkpointDispatchSync',performance.now()-dispatchAt);
             request.onsuccess=()=>{
               try {
                 rows.push([entry.conversationId,verifiedIndexRow(request.result)||{botId:entry.botId,backup:'pending'}]);
@@ -374,7 +429,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           if(i>=entries.length)return;
           const {id,row}=entries[i++];
           try {
+            const dispatchAt=performance.now();
             const request=store.get(id);
+            addPhase('checkpointDispatchSync',performance.now()-dispatchAt);
             request.onsuccess=()=>{
               try {
                 const old=request.result;
@@ -385,7 +442,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
                   state:row.memoryStatus==='unavailable'||row.memoryStatus==='not-checked'||!row.historyComplete||!row.memoryComplete?'verified-incomplete':'verified',lastVerifiedPart:filename};
                 const summary=verifiedIndexRow(verified);
                 const fullAudit=['initial-full','full-reconcile-audit','full-reconcile-missing-anchor'].includes(verified.history?.sync?.mode);
+                const putAt=performance.now();
                 const put=store.put(verified);
+                addPhase('checkpointDispatchSync',performance.now()-putAt);
                 put.onsuccess=()=>{if(summary)summaries.push({id,summary,fullAudit});next();};
               } catch(error){fail(error);}
             };
@@ -415,19 +474,53 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       });
     } finally { if (db !== exportDb) db.close(); }
   }
+  async function measureDiscovery(name,fn) {const started=performance.now();try{return await fn();}finally{addPhase(name,performance.now()-started);}}
   async function retry(operation, label, max = 3) {
     let last;
     for (let attempt = 0; attempt < max; attempt++) {
       ensureNotCancelled();
       try { return await operation(); } catch (error) {
         last = error;
+        if(speedAccountId) break; // account-verified speed reads fail closed, including native rate limits
         const http = Number(error?.httpStatus || 0);
-        if ((http && ![408, 425, 429].includes(http) && http < 500) || attempt + 1 === max) break;
+        if (error?.status==='bridge-request-not-acknowledged' || (http && ![408, 425, 429].includes(http) && http < 500) || attempt + 1 === max) break;
         update(`${label}: retry ${attempt + 1}/${max - 1}...`);
         await sleep([800, 1800][attempt] || 2500);
       }
     }
     throw last;
+  }
+  async function speedNativeRequest(action, fields={}) {
+    ensureNotCancelled();
+    if(window.__DSQ_TAB_GATE__?.paused||DS.state?.settings?.enabled!==true||DS.state?.settings?.showBulkChatResearchExport!==true||location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1')throw Error('Research Export is disabled or this tab has left the export page.');
+    window.DSCardTokenBridgeLoader?.ensure?.();
+    for(let i=0;i<30&&document.documentElement?.getAttribute('data-dsq-your-stats-bridge')!=='1';i++) {
+      await sleep(100);ensureNotCancelled();
+    }
+    if(document.documentElement?.getAttribute('data-dsq-your-stats-bridge')!=='1')throw Error('Native account reader not ready. Reload My Chats.');
+    const result=await new Promise((resolve,reject)=>{
+      const requestId=crypto.randomUUID(),event='ds-qol-your-stats-response-v1';
+      const finish=(error,value)=>{clearTimeout(timer);window.removeEventListener(event,on);error?reject(error):resolve(value);};
+      const on=e=>{try{if(typeof e.detail!=='string')return;const d=JSON.parse(e.detail);if(d.requestId===requestId)finish(null,d);}catch{}};
+      const timer=setTimeout(()=>finish(Error('Speed export native reader timed out. Reload My Chats and resume.')),28000);
+      window.addEventListener(event,on);
+      try{window.dispatchEvent(new CustomEvent('ds-qol-your-stats-request-v1',{detail:JSON.stringify({requestId,action,researchSpeed:true,accountId:speedAccountId,...fields})}));}
+      catch(e){finish(e);}
+    });
+    ensureNotCancelled();
+    if(!result?.ok)throw Error(result?.error||'Native read failed; resume after checking the session.');
+    return result;
+  }
+  async function researchListPage(options) {
+    if(!speedAccountId)return DS.fetchConversationListPage(options);
+    const r=await speedNativeRequest('list',{botId:options.botId||undefined,cursor:options.lastId||undefined});
+    if(!Array.isArray(r.rows)||r.rows.some(row=>!UUID.test(String(row?.id||''))||!UUID.test(String(row?.character_id||''))||(options.botId&&String(row.character_id).toLowerCase()!==options.botId)))throw Error('Native chat list returned an invalid conversation identity; Speed snapshot remains resumable.');
+    return {data:r.rows};
+  }
+  async function researchHistoryPage(botId,conversationId,options) {
+    if(!speedAccountId)return (DS.fetchChatHistoryPageShared||DS.fetchChatHistoryPage)(botId,conversationId,options);
+    const r=await speedNativeRequest('history',{botId,conversationId,cursor:options.lastId||undefined,limit:options.limit});
+    return {data:{messages:r.rows,num_messages:r.expected,userPersona:r.personaId?{id:r.personaId,name:r.personaName}:null}};
   }
   function getConversation(row, fallback = null) {
     const declaredBot = String(row?.character_id || row?.character?.id || '').toLowerCase();
@@ -477,7 +570,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       while (page < pageCap) {
         ensureNotCancelled();
         update(`Finding newest conversations: page ${page + 1} · ${recent.length} recent bots checked`);
-        const response = await retry(() => DS.fetchConversationListPage({limit:100,lastId:cursor}), 'Finding newest bots');
+        const response = await measureDiscovery('discoveryGlobalRequests',()=>retry(() => researchListPage({limit:100,lastId:cursor}), 'Finding newest bots'));
         const rows = response?.data;
         if (!Array.isArray(rows)) throw Error('Recent conversation list returned an unexpected response');
         page++;
@@ -501,7 +594,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if (!UUID.test(next) || next === cursor || cursors.has(next))
           throw Error('Recent bot discovery stopped advancing; saved selection was not replaced');
         cursors.add(next); cursor = next;
-        await sleep(300);
+        await paceDelay(300);
       }
       const merged = [...recent];
       for (const bot of known) if (!found.has(bot.botId)) { merged.push(bot); found.add(bot.botId); }
@@ -528,9 +621,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     let done = resume && prior.state === 'complete';
     while (!done && (limit === 'all' || bots.length < limit)) {
       ensureNotCancelled();
-      update(`Finding ${limit === 'all' ? 'all' : limit} recent bots: ${bots.length} found (${page} pages checked)...`);
+      update(`Finding ${limit === 'all' ? 'all' : `up to ${limit}`} recent bots: ${bots.length} found (${page} pages checked)...`);
       progressTick(bots.length,limit === 'all' ? null : limit,`${bots.length} distinct bots · ${page} pages checked`);
-      const response = await retry(() => DS.fetchConversationListPage({limit:100,lastId}), 'Finding recent bots');
+      const response = await measureDiscovery('discoveryGlobalRequests',()=>retry(() => researchListPage({limit:100,lastId}), 'Finding recent bots'));
       const rows = response?.data;
       if (!Array.isArray(rows)) throw Error('Conversation list returned an unexpected response');
       page++;
@@ -552,7 +645,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // every page. A few repeated pages after a crash are safe to dedupe.
       if (page % 5 === 0) await withStore('put', {conversationId:key,limit,cursorScheme,bots,
         cursors:[...seenCursors],lastId,pages:page,state:'scanning'});
-      await sleep(300);
+      await paceDelay(300);
     }
     await withStore('put', {conversationId:key,limit,cursorScheme,bots,
       cursors:[...seenCursors],lastId,pages:page,state:'complete'});
@@ -564,7 +657,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     let lastId = '', page = 0;
     while (true) {
       ensureNotCancelled();
-      const response = await retry(() => DS.fetchConversationListPage({botId:seed.botId,limit:100,lastId}), 'Finding bot conversations');
+      const response = await measureDiscovery('discoveryPerBotRequests',()=>retry(() => researchListPage({botId:seed.botId,limit:100,lastId}), 'Finding bot conversations'));
       const rows = response?.data;
       if (!Array.isArray(rows)) throw Error('Bot conversations returned an unexpected response');
       page++;
@@ -578,7 +671,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (!UUID.test(next) || next===lastId || cursors.has(next))
         throw Error('Bot conversation pagination stopped advancing');
       cursors.add(next);lastId=next;
-      await sleep(300);
+      await paceDelay(300);
     }
     if (!entries.length || !seen.has(seed.conversationId))
       throw Error(`Per-bot chat list did not include the known conversation for ${seed.botName || seed.botId}`);
@@ -613,9 +706,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       `${d.multipleBots.length} ${d.multipleBots.length === 1 ? 'bot has' : 'bots have'} multiple chats${multi.length?`: ${multi.join(', ')}`:''}. `+
       `All ${selection.entries.length} conversations selected across ${d.scannedBots} ${d.scannedBots === 1 ? 'bot' : 'bots'}.`;
   }
-  async function discoverSelection(limit, refresh = false, quick = false) {
+  async function discoverSelection(limit, refresh = false, quick = false, priorSelection = null, emptyExclusive = false) {
     progressStage('discover',limit === 'all' ? null : limit,'Finding distinct bots…');
-    update(`Finding ${limit === 'all' ? 'all available' : `the newest ${limit}`} distinct bots...`);
+    update(`Finding ${limit === 'all' ? 'all available' : `up to ${limit} recent`} distinct bots...`);
     const bots=await newestBots(limit, refresh, quick);
     if(!bots.length)throw Error('No conversations found');
     progressStage('conversations',bots.length,`0/${bots.length} bots checked`);
@@ -629,7 +722,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Reuse the *complete saved selection*, not thousands of separate IDB reads.
     // This also preserves older chats when a partial or transient API response
     // omits them. The normal scan never treats missing older bots as deletions.
-    const previous = quick ? await withStore('get','__pilot_selection__') : null;
+    const previous = quick ? priorSelection || await withStore('get','__pilot_selection__') : null;
     const previousByBot = new Map();
     if (quick && Array.isArray(previous?.entries)) {
       for (const entry of previous.entries) {
@@ -651,7 +744,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         update(`${quick ? 'Updating recent' : 'Checking'} bot ${i+1}/${bots.length} · ${seed.botName||seed.botId}`);
       let cached = null;
       if (!mustRefresh && priorEntries?.length) cached={entries:priorEntries,state:'complete'};
-      if (!mustRefresh && !cached) cached=await withStore('get',key);
+      if (!mustRefresh && !cached && !emptyExclusive) cached=await withStore('get',key);
       if (mustRefresh || !cached || cached.state!=='complete' || !Array.isArray(cached.entries)) {
         if (quick && !mustRefresh && i >= QUICK_SCAN_RECENT_BOTS) {
           // Initial recent scan must never silently turn into an exhaustive
@@ -661,14 +754,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         const entries=await scanBotConversations(seed);
         cached={conversationId:key,state:'complete',entries,createdAt:Date.now()};
-        await withStore('put',cached);
+        // Both the durable checkpoint and the full post-request spacing
+        // must complete before the next native request. Overlap only local
+        // persistence with the existing minimum delay.
+        const settled=await Promise.allSettled([withStore('put',cached),paceDelay(300)]);
+        for(const result of settled)if(result.status==='rejected')throw result.reason;
         rechecked++;
-        await sleep(300);
       } else reused++;
       groups.push({botId:seed.botId,botName:seed.botName,entries:cached.entries});
       if (i % 25 === 0 || i + 1 === bots.length)
         progressTick(i+1,bots.length,`${i+1}/${bots.length} known bots · ${rechecked} checked live · ${reused} reused`);
-      if (quick && i % 125 === 0) await sleep(0);
+      if (quick && i % 125 === 0) await yieldLocal();
     }
     const selected=chooseAllBotConversations(groups);
     const discovery={mode:'per-bot-all-v2',scannedBots:groups.length,
@@ -679,7 +775,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       multipleBots:groups.filter(g=>g.entries.length>1).map(g=>({botId:g.botId,name:g.botName,conversations:g.entries.length}))};
     const selection={conversationId:'__pilot_selection__',mode:'per-bot-all-v2',limit,entries:selected,discovery,createdAt:Date.now()};
     await withStore('put',selection);
-    initialSelectionCache = selection;
     await withStore('put',{conversationId:'__pilot_selection_summary__',limit,conversationCount:selected.length,at:Date.now()});
     return selection;
   }
@@ -722,7 +817,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       if(dirty>=250){await withStore('put',record);dirty=0;}
       if(i%48===0)update(`Preparing incremental export index: ${migrated}/${pending.length} legacy conversations checked`);
-      await sleep(0);
+      await yieldLocal();
     }
     if(dirty)await withStore('put',record);
     update(`Incremental catalog ready: ${catalog.length} conversations retained · ${migrated} legacy records indexed · ${missing} need backup or repair`);
@@ -802,7 +897,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       ensureNotCancelled();
       let res;
       try {
-        res = await retry(() => (DS.fetchChatHistoryPageShared || DS.fetchChatHistoryPage)(
+        res = await retry(() => researchHistoryPage(
           entry.botId, entry.conversationId, {limit:pageSize,lastId,forceRefresh:first}), 'Chat history');
       } catch (error) {
         if (first && [400, 413, 422].includes(Number(error?.httpStatus || 0)) && pageSize > 50) {
@@ -829,7 +924,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             throw Error('Conflicting message content under one ID');
         } else byId.set(id, clean);
         if (anchor && id === anchor) { anchorFound = true; break; }
-        if (i && i % 25 === 0) await sleep(0);
+        if (i && i % 25 === 0) await yieldLocal();
       }
       addPhase('historyParsing', performance.now() - parseStart);
       pages++; first = false;
@@ -841,7 +936,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const next = String(oldest?.id || '');
       if (!next || next === lastId || seenCursors.has(next)) throw Error('History pagination stopped advancing');
       seenCursors.add(next); lastId = next;
-      await sleep(260);
+      await paceDelay(260);
     }
     if (!complete) throw Error('History exceeded safe page limit; saved checkpoint kept');
     const fetched = [...byId.values()].reverse(); // API pages are newest-first.
@@ -884,7 +979,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if (JSON.stringify(fetched[i])!==JSON.stringify(previous.messages[i])) {
           identical=false;break;
         }
-        if (i%100===0) await sleep(0);
+        if (i%100===0) await yieldLocal();
       }
       if (identical) return {...previous,header,lastCheckedAt:checkedAt,
         sync:{mode:'unchanged',checkedAt,fetchedPages:pages,added:0,updated:0,anchorFound:false,fullAudit:true}};
@@ -1045,7 +1140,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           createdAt:message.createdAt || null, source:'user-message-text', ...directive});
       }
       // Bound the main-thread work for long chats, keeping all output in ZIP.
-      if (index && index % 200 === 0) { ensureNotCancelled(); await sleep(0); }
+      if (index && index % 200 === 0) { ensureNotCancelled(); await yieldLocal(); }
     }
     const rulebookStatus = definition || initialState || perMessage.length ? 'present' : 'not-exposed';
     const storyStatus = momentDefinition || researchObject(initialState?.meters?.['story-moments']) || journalSnapshots.length
@@ -1148,7 +1243,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // never loses previously downloaded older Memories.
       if (onPage) await onPage(failure('memory-pagination-pending'));
       update(`Loading older Memories · ${entry.botName || entry.conversationId} · ${items.length} saved (${pages} pages)...`);
-      await sleep(350); // Existing MAIN-world guard requires at least 300ms.
+      await paceDelay(350); // Existing MAIN-world guard requires at least 300ms.
     }
     return failure('memory-page-safety-limit');
   }
@@ -1166,7 +1261,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // One run may reference the same public Lorebook from many bots. Keep a
   // small, run-scoped read-through cache; never retain it after export ends.
   const linkedLorebookRunCache = new Map();
-  const MAX_LINKED_LOREBOOK_CACHE = 8;
+  const MAX_LINKED_LOREBOOK_CACHE = 16;
+  const linkedLorebookInFlight = new Map();
   const CHARACTER_FIELD_ALIASES = Object.freeze({
     botId: ['id','uuid','character_id','characterId'],
     name: ['name','character_name','characterName'],
@@ -1333,7 +1429,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           break;
         }
         cursors.add(pair);cursor=next;lastEntryId=nextId;
-        await sleep(350);
+        await paceDelay(350);
       }
       result.status=result.entries.length ? 'present' : result.paginationComplete ? 'empty' : result.status;
       if (!result.paginationComplete && result.status !== 'not_exposed') {
@@ -1349,15 +1445,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return result;
   }
   async function readLinkedLorebook(id) {
-    if (linkedLorebookRunCache.has(id)) return linkedLorebookRunCache.get(id);
-    const result=await collectLinkedLorebook(id);
-    if (['present','empty'].includes(result.status) && Array.isArray(result.entries) &&
-        result.entries.length<=100) {
-      if (linkedLorebookRunCache.size>=MAX_LINKED_LOREBOOK_CACHE)
-        linkedLorebookRunCache.delete(linkedLorebookRunCache.keys().next().value);
-      linkedLorebookRunCache.set(id,result);
+    if (linkedLorebookRunCache.has(id)) {
+      const cached=linkedLorebookRunCache.get(id);
+      linkedLorebookRunCache.delete(id); linkedLorebookRunCache.set(id,cached);
+      addPhase('linkedLorebookCacheHit',0); return cached;
     }
-    return result;
+    if (linkedLorebookInFlight.has(id)) { addPhase('linkedLorebookSharedWait',0); return linkedLorebookInFlight.get(id); }
+    const task=(async()=>{
+      const result=await collectLinkedLorebook(id);
+      if (['present','empty'].includes(result.status) && result.paginationComplete===true &&
+          Array.isArray(result.entries) && result.entries.length<=100) {
+        if (linkedLorebookRunCache.size>=MAX_LINKED_LOREBOOK_CACHE)
+          linkedLorebookRunCache.delete(linkedLorebookRunCache.keys().next().value);
+        linkedLorebookRunCache.set(id,result);
+      }
+      return result;
+    })();
+    linkedLorebookInFlight.set(id,task);
+    try { return await task; } finally { if(linkedLorebookInFlight.get(id)===task) linkedLorebookInFlight.delete(id); }
   }
   function repairCachedCharacterFields(record) {
     // Earlier exports retained raw API `dialogue` but accidentally marked
@@ -1391,12 +1496,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       errors};
     return record;
   }
-  async function readCharacter(seed, mode) {
+  const researchCharacterCheckpointVersions=new WeakMap();
+  function rememberResearchCharacterVersion(record,at){
+    if(record&&typeof record==='object')researchCharacterCheckpointVersions.set(record,Number(at)||0);
+    return record;
+  }
+  async function readCharacter(seed, mode, emptyFreshStore=false) {
     const key=`__character_${seed.botId}`;
-    const cached=await withStore('get',key);
+    const cached=emptyFreshStore?undefined:await withStore('get',key);
     const age=Date.now()-Number(cached?.at||0);
     const valid=cached?.record?.schema==='ds-research-character-v1';
     if (valid && repairCachedCharacterFields(cached.record)) {
+      cached.at=Date.now();
       await withStore('put',cached);
     }
     const staleIncomplete = mode==='reuse' && age >= CHARACTER_FAILED_CACHE_MS &&
@@ -1410,24 +1521,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       cached?.record?.httpStatus === 200 ? CHARACTER_EMPTY_RECORD_CACHE_MS : CHARACTER_FAILED_CACHE_MS;
     if (valid && mode!=='refresh' && !retry &&
         age < (cached.record.fetchStatus === 'present' ? CHARACTER_CACHE_MS : failureCacheMs))
-      return cached.record;
+      return rememberResearchCharacterVersion(cached.record,cached.at);
     if (valid && (mode==='retry-failed' || staleIncomplete) && cached.record.fetchStatus==='present' && !cached.record.lastRefreshError) {
       // A Lorebook-only retry should NOT refetch the character profile.
-      if(lorebookReadCircuit)return cached.record;
+      if(lorebookReadCircuit)return rememberResearchCharacterVersion(cached.record,cached.at);
       const changed=safeRaw(cached.record);
       for (let i=0;i<changed.linkedLorebooks.length;i++) {
         const old=changed.linkedLorebooks[i];
         if (!['restricted','fetch_failed'].includes(old.status) && !(old.status==='present' && old.paginationComplete===false))continue;
         ensureNotCancelled();
         if (lorebookReadCircuit) break;
+        const cachedInRun=linkedLorebookRunCache.has(old.id);
         const next=await measure('linkedLorebookRead',()=>readLinkedLorebook(old.id));
         changed.linkedLorebooks[i]=next;
         if (next.httpStatus===429 || next.httpStatus===401)lorebookReadCircuit={reason:next.error||'Lorebook API blocked'};
-        await sleep(350);
+        if(!cachedInRun)await paceDelay(350);
       }
       finishCharacterCompleteness(changed);
-      await withStore('put',{conversationId:key,record:changed,at:Date.now(),state:'complete'});
-      return changed;
+      const version=Date.now();
+      await withStore('put',{conversationId:key,record:changed,at:version,state:'complete'});
+      return rememberResearchCharacterVersion(changed,version);
     }
     update(`Reading character metadata · ${seed.botName || seed.botId}`);
     const api = characterReadCircuit
@@ -1446,8 +1559,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const preserved=safeRaw(cached.record);
       preserved.lastRefreshError={status:api.status||'fetch_failed',httpStatus:api.httpStatus||null,
         reason:String(api.reason||'API refresh failed').slice(0,240),attemptedAt:new Date().toISOString()};
-      await withStore('put',{conversationId:key,record:preserved,at:Date.now(),state:'stale-retained'});
-      return preserved;
+      const version=Date.now();
+      await withStore('put',{conversationId:key,record:preserved,at:version,state:'stale-retained'});
+      return rememberResearchCharacterVersion(preserved,version);
     }
     for (const id of record.linkedLorebookIds) {
       ensureNotCancelled();
@@ -1456,7 +1570,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const old = cached?.record?.linkedLorebooks?.find(b=>b.id===id);
       const useOld = old && mode!=='refresh' && old.paginationComplete &&
         !['restricted','fetch_failed'].includes(old.status) && age < CHARACTER_CACHE_MS;
-      const willRead=!useOld && !lorebookReadCircuit;
+      const willRead=!useOld && !lorebookReadCircuit && !linkedLorebookRunCache.has(id);
       const book = useOld ? old : lorebookReadCircuit
         ? {id,status:'fetch_failed',source:'lorebook-api',fetchedAt:new Date().toISOString(),
           entries:[],paginationComplete:false,error:`Skipped after ${lorebookReadCircuit.reason}`}
@@ -1464,11 +1578,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       record.linkedLorebooks.push(book);
       if (!useOld && (book.httpStatus===429 || book.httpStatus===401 || /auth unavailable|rate.limit/i.test(String(book.error||''))))
         lorebookReadCircuit={reason:String(book.error||'auth/rate limited').slice(0,120)};
-      if(willRead)await sleep(350);
+      if(willRead)await paceDelay(350);
     }
     finishCharacterCompleteness(record);
-    await withStore('put',{conversationId:key,record,at:Date.now(),state:'complete'});
-    return record;
+    const version=Date.now();
+    await withStore('put',{conversationId:key,record,at:version,state:'complete'});
+    return rememberResearchCharacterVersion(record,version);
   }
 
   // Cooperative legacy path, used only if the browser blocks worker creation.
@@ -1479,7 +1594,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     for (let i=0; i<bytes.length; i+=65536) {
       const stop=Math.min(i+65536,bytes.length);
       for (let j=i;j<stop;j++) c=crcTable[(c^bytes[j])&255]^(c>>>8);
-      if (stop<bytes.length) {ensureNotCancelled(); await sleep(0);}
+      if (stop<bytes.length) {ensureNotCancelled(); await yieldLocal();}
     }
     addPhase('crc32', performance.now() - start);
     return (c^0xffffffff)>>>0;
@@ -1524,7 +1639,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       addPhase('serialization',performance.now()-start);
       chunk.push(json);bytes+=encoder.encode(json).length;
       if(chunk.length>=150||bytes>=2_000_000)await finish();
-      if(i && i%8===0){ensureNotCancelled();await sleep(0);}
+      if(i && i%8===0){ensureNotCancelled();await yieldLocal();}
     }
     if(chunk.length||!messages.length)await finish();
     return {entries:result,nextChunkIndex:index};
@@ -1545,7 +1660,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       u32(w,0,0x02014b50);u16(w,4,20);u16(w,6,20);u16(w,8,0x800);u16(w,10,e.method);u16(w,12,tm);u16(w,14,dt);
       u32(w,16,e.crc);u32(w,20,e.data.length);u32(w,24,e.size);u16(w,28,n);u32(w,42,offset);c.set(e.nameBytes,46);
       central.push(c);offset+=l.length+e.data.length;centralSize+=c.length;
-      if(i && i%16===0){ensureNotCancelled();await sleep(0);}
+      if(i && i%16===0){ensureNotCancelled();await yieldLocal();}
     }
     const end=new Uint8Array(22),e=new DataView(end.buffer);
     u32(e,0,0x06054b50);u16(e,8,entries.length);u16(e,10,entries.length);u32(e,12,centralSize);u32(e,16,offset);
@@ -1577,18 +1692,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     });
   }
   async function downloadPart(entries, partNumber, report) {
+    boundary('archive-assembly-start',{partNumber,entries:entries.length});
     const blob=await measure('zipAssemblyTotal',()=>archiveBlob(entries,partNumber,report));
-    const filename=`spicychat-research-${runId}-part-${String(partNumber).padStart(3,'0')}.zip`;
+    boundary('archive-assembly-complete',{partNumber,bytes:blob.size});
+    const filename=`spicychat-research-${speedAccountId?'speed-':''}${runId}-part-${String(partNumber).padStart(3,'0')}.zip`;
     const after=Date.now();
     // Measure only the synchronous main-thread dispatch separately. The ZIP
     // worker and permission/download verification waits are not CPU time.
     const dispatchStart=performance.now();
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.download=filename;a.href=url;a.style.display='none';document.body.append(a);
+    boundary('download-initiation',{partNumber,bytes:blob.size});
     try { a.click(); } finally { a.remove(); }
     const dispatchMs=performance.now()-dispatchStart;
     addPhase('downloadDispatchSync',dispatchMs);
     phaseAttribution('downloadDispatchSync',dispatchMs);
+    boundary('download-verification-start',{partNumber});
     let result={ok:false,status:'download-not-found'};
     for (let i=0;i<40;i++) {
       await sleep(1000);result=await measure('downloadVerification',()=>verifyRequest(filename,blob.size,after));
@@ -1596,6 +1715,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     setTimeout(()=>URL.revokeObjectURL(url),60000);
     if (!result.ok) throw Error(`Part ${partNumber} download not verified (${result.status}). Check Downloads; the checkpoint remains resumable.`);
+    boundary('download-verified',{partNumber,bytes:blob.size});
     return {filename,bytes:blob.size};
   }
   // GitHub uploads run only after every Research Export ZIP part was
@@ -1654,7 +1774,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // Give Cancel and browser paints a turn during a large Research record.
       if (++processed >= 250 || length-lastYieldLength >= 48_000) {
         processed=0;lastYieldLength=length;
-        await sleep(0);
+        await yieldLocal();
       }
     }
     if (current) chunks.push(current);
@@ -1676,7 +1796,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(!response?.ok)throw Error(String(response?.error||'GitHub research staging unavailable'));
       if(i===total-1 && response.staged!==true && response.unchanged!==true)
         throw Error('GitHub research staging did not confirm all transfer chunks');
-      if(i%5===0)await sleep(0);
+      if(i%5===0)await yieldLocal();
     }
   }
   async function stageVerifiedResearchGithub(selection,characters,completedRunId){
@@ -1725,14 +1845,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       if(!visitedCharacters.has(entry.botId)){
         visitedCharacters.add(entry.botId);
-        const cachedCharacter=await withStore('get',`__character_${entry.botId}`);
-        const character=characters.get(entry.botId)||cachedCharacter?.record;
+        const inMemory=characters.get(entry.botId);
+        const cachedCharacter=inMemory?null:await withStore('get',`__character_${entry.botId}`);
+        const character=inMemory||cachedCharacter?.record;
         const incomplete=character?.linkedLorebooks?.some(b=>
           (b.status==='present'||b.status==='empty') && b.paginationComplete===false);
         // Character snapshots use their own checkpoint date, independent of chat messages.
         if(character?.fetchStatus==='present'&&!incomplete){
           const charKey=`__github_stage_character_${entry.botId}`;
-          const charVersion=Number(cachedCharacter?.at||0);
+          const charVersion=Number(cachedCharacter?.at||researchCharacterCheckpointVersions.get(character)||0);
           const marker=await withStore('get',charKey);
           if (charVersion && marker?.version===charVersion) reused++;
           else {
@@ -1750,7 +1871,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const checked=staged+skipped+reused;
       if(checked%12===0) {
         update(`GitHub research staging: ${checked}/${selection.length} verified records checked · ${staged} new`);
-        await sleep(0);
+        await yieldLocal();
       }
     }
     const finish=await new Promise(resolve=>{
@@ -1767,6 +1888,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     running=true;cancelled=false;
     startButton.disabled=true;freshButton.disabled=true;scanButton.disabled=true;quickScanButton.disabled=true;verifyButton.disabled=true;
     if (githubButton) githubButton.disabled=true;
+    if(speedButton)speedButton.disabled=true;
     cancelButton.disabled=false;
     try {
       let prefs;
@@ -1785,13 +1907,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       running=false;
       startButton.disabled=false;freshButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;
       if(githubButton) githubButton.disabled=false;
+      if(speedButton)speedButton.disabled=false;
       cancelButton.disabled=true;
       cancelled=false;
     }
   }
   async function scanOnly(limit, quick = true) {
     if (running) return;
-    running=true;cancelled=false;progressBegin('scan');
+    running=true;cancelled=false;archiveWorkerDisabled=false;archiveBackend='not-started';
+    for(const key of Object.keys(phaseMs)){delete phaseMs[key];delete phaseCount[key];delete phaseMaxMs[key];}
+    progressBegin('scan');boundary('discovery-start');document.addEventListener('visibilitychange',exportVisibilityChanged);
     startButton.disabled=true;freshButton.disabled=true;scanButton.disabled=true;quickScanButton.disabled=true;verifyButton.disabled=true;
     cancelButton.disabled=false;if(githubButton)githubButton.disabled=true;setLimitDisabled(true);
     try {
@@ -1800,7 +1925,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (typeof DS.fetchConversationListPage !== 'function')throw Error('Conversation reader unavailable');
       // Normal Scan bots refreshes recent conversations; Full scan is the
       // explicit exhaustive operation. Start / Resume remains checkpoint-first.
-      const selection=await discoverSelection(limit, true, quick);
+      exportDb=await openDb();
+      exportDb.onversionchange=()=>{exportDb?.close();exportDb=null;};
+      const selection=await measure('discovery',()=>discoverSelection(limit, true, quick));
+      boundary('discovery-complete',{conversations:selection.entries.length});
       update((quick ? 'Recent scan: ' : 'Full scan: ') +
         selectionNote(selection)+` ${selection.discovery.liveBotChecks} live per-bot checks; ${selection.discovery.reusedBotScans} cached lists reused` +
         (selection.discovery.unverifiedOlderBots ? `; ${selection.discovery.unverifiedOlderBots} old bots not yet scanned (use Full scan for exhaustive discovery)` : '') +
@@ -1811,6 +1939,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       update(error?.message==='cancelled'?'Bot scan cancelled. Completed bot scans are saved for Resume.':
         `Bot scan stopped: ${error?.message||error}. Completed scans remain saved.`);
     } finally {
+      boundary('scan-terminal');document.removeEventListener('visibilitychange',exportVisibilityChanged);
+      if(progressTimer){clearTimeout(progressTimer);progressTimer=null;}
+      if(pendingProgress){applyProgress(pendingProgress);pendingProgress='';}
+      renderPhaseTimings();stopArchiveWorker('Scan finished');
+      const db=exportDb;exportDb=null;try{db?.close();}catch{}
+      exportPhase=null;
       running=false;startButton.disabled=false;freshButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;
       cancelButton.disabled=true;if(githubButton)githubButton.disabled=false;setLimitDisabled(false);
     }
@@ -1849,7 +1983,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             Number.isSafeInteger(row?.messageCount) && row.messageCount>0 &&
             typeof row.newestMessageId==='string' && Number.isSafeInteger(row.verifiedAt))
           records.set(id,row);
-        await sleep(0);
+        await yieldLocal();
       }
     } catch (error) {
       if (cancelled) throw error;
@@ -1898,7 +2032,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       sync:{mode:'unchanged',checkedAt:Date.now(),fetchedPages:0,added:0,updated:0,anchorFound:true}};
     return mayReuseVerifiedArchive(checkpoint,entry,history,characterMode);
   }
-  async function run(limit, fresh = false, launchWaitMs = 0, verifyAll = false) {
+  async function run(limit, fresh = false, launchWaitMs = 0, verifyAll = false, exclusive = false) {
     const startupAt = performance.now();
     runId = crypto.randomUUID().replaceAll('-', ''); // Fresh filenames on each export, even in the same helper tab.
     characterReadCircuit=null;lorebookReadCircuit=null;linkedLorebookRunCache.clear();
@@ -1913,6 +2047,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       phase: 'discover-retrieve-pack-verify', parentOperationId: ''
     }) : null;
     let exportOutcome = 'completed';
+    lastRetrievalStepAt=null;
+    document.addEventListener('visibilitychange',exportVisibilityChanged);
+    boundary('startup');
     startButton.disabled=true;freshButton.disabled=true;scanButton.disabled=true;quickScanButton.disabled=true;verifyButton.disabled=true;cancelButton.disabled=false;if(githubButton)githubButton.disabled=true;setLimitDisabled(true);
     let selected=[],saved=0;const completed=new Map();let completeCount=0;const memoryStatusCounts={};
     const characterByBot=new Map(),characterPartByBot=new Map(),characterStatusCounts={},characterErrors=[];
@@ -1923,7 +2060,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       update('Checking Downloads permission (a browser permission prompt can make this wait; it is not ZIP CPU time)...');
       if (!await measure('downloadPermission',()=>DS.requestDownloadPermission?.())) throw Error('Downloads permission is needed to verify that ZIP parts actually saved.');
       if (fresh) {
-        initialSelectionCache = null;
         update('Starting a fresh download of chat history, native Memories and character metadata...');
         await clearResearchCheckpoints();
       }
@@ -1935,20 +2071,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         exportDb?.close();
         exportDb = null;
       };
-      const priorSelection = initialSelectionCache || await measure('selectionCheckpointRead',()=>withStore('get','__pilot_selection__'));
-      initialSelectionCache = null;
+      const priorSelection = fresh ? null : await measure('selectionCheckpointRead',()=>withStore('get','__pilot_selection__'));
       // Every Start / Resume refreshes the recent head and current per-bot
       // lists. A saved selection alone cannot discover new chats or bots.
       // Older cached scans are retained; Full scan stays the exhaustive path.
       const selection = !fresh && priorSelection?.mode==='per-bot-all-v2' &&
         priorSelection?.limit===limit && Array.isArray(priorSelection?.entries)
-        ? await measure('discovery',()=>discoverSelection(limit,true,true))
-        : await measure('discovery',()=>discoverSelection(limit));
+        ? await measure('discovery',()=>discoverSelection(limit,true,true,priorSelection))
+        : await measure('discovery',()=>discoverSelection(limit,false,false,null,fresh&&exclusive===true));
       const catalog=selection.entries;
+      boundary('discovery-complete',{conversations:catalog.length});
       const githubCoverage = await githubResearchCoverage(catalog,fresh);
-      const exportIndex=await measure('incrementalIndexRead',()=>loadVerifiedIndex(catalog));
+      // Fresh has just committed a clear of this database. There cannot be a
+      // legacy verified index to migrate in the exclusive export run. Pending
+      // rows are still written in the existing 64-item durable windows.
+      const freshExclusive=fresh&&exclusive===true;
+      const exportIndex=freshExclusive?{conversationId:EXPORT_INDEX_KEY,version:1,rows:{},auditCursor:0}:
+        await measure('incrementalIndexRead',()=>loadVerifiedIndex(catalog));
+      if(freshExclusive)boundary('fresh-index-initialized',{conversations:catalog.length});
+      await yieldLocal();
+      const planStarted=performance.now();
       const workplan=buildIncrementalQueue(catalog,exportIndex,githubCoverage.records,
         {fresh,verifyAll,characterMode:characterRetryInput?.value||'reuse'});
+      addPhase('workplanBuildSync',performance.now()-planStarted);
       selected=workplan.work;
       const fullAuditIds=workplan.auditIds;
       const entryById=new Map(selected.map(entry=>[entry.conversationId,entry]));
@@ -1990,7 +2135,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       let rulebookStateChats=0,storyMomentChats=0,oocDirectiveCount=0;
       let memoryAuthFailures=0;
       const remainingFiles = new Map();
-      const flush=async () => {
+      boundary('retrieval-start',{conversations:selected.length});
+      const flush=async (terminal = false) => {
         if (!staged.length) return;
         ensureNotCancelled();
         const stagedConversationCounts = new Map();
@@ -2044,16 +2190,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         // Finish verification bookkeeping even if cancellation arrived after
         // the file was saved; an interrupted transaction remains resumable.
+        boundary('verified-checkpoints-start',{partNumber,conversations:ready.length});
         for(let i=0;i<ready.length;i+=4){
           const committed=await commitVerifiedCheckpointSlice(ready.slice(i,i+4),info.filename);
           for(const {id,summary,fullAudit} of committed){
             const source=entryById.get(id);
             if(source)markVerifiedRow(source,summary,{fullAudit:fullAuditIds.has(id)||fullAudit});
           }
-          await sleep(0);
+          // Each committed IDB transaction already yields to the event loop.
+          // Do not add a throttled timer or another task for every four chats.
+          if ((i+4)%128===0) boundary('verified-checkpoints-progress',{partNumber,completed:Math.min(i+4,ready.length),conversations:ready.length});
         }
         await saveIndex();
+        boundary('verified-checkpoints-complete',{partNumber,conversations:ready.length});
         saved++;staged.length=0;partNumber++;
+        if (!terminal) boundary('retrieval-resumed',{conversations:completed.size,verifiedParts:saved});
       };
       let partSize=0;
       for (let index=0;index<selected.length;index++) {
@@ -2071,7 +2222,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         const entry=selected[index];
         update(`Conversation ${index+1}/${selected.length} · ${entry.botName||'Chat'} · ${totalMessages} messages · ${totalMemories} Memories · ${saved} saved parts`);
-        let checkpoint=await withStore('get',entry.conversationId);
+        let checkpoint=freshExclusive?undefined:await withStore('get',entry.conversationId);
         const verifiedBefore = checkpoint;
         if (wasLegacyCountOnlyMismatch(checkpoint)) {
           // Keep downloaded message and Memory records; rebuild only the
@@ -2096,7 +2247,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           completed.set(entry.conversationId,{conversationId:entry.conversationId,
             historyComplete:true,memoryStatus:checkpoint.memory.status,memoryComplete:true,reused:true});
           progressTick(index+1,selected.length,`${skippedGithubFast} GitHub-verified chats skipped without history requests · ${totalMessages} saved messages`);
-          if (index%25===0) await sleep(0);
+          if (index%25===0) await yieldLocal();
           continue;
         }
         if (!fresh && !verifyAll && !fullAuditIds.has(entry.conversationId) && (characterRetryInput?.value||'reuse')==='reuse' && remote &&
@@ -2117,7 +2268,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             completed.set(entry.conversationId,{conversationId:entry.conversationId,
               historyComplete:true,memoryStatus:'github-verified',memoryComplete:true,reusedGithub:true});
             progressTick(index+1,selected.length,`${skippedGithubRemoteOnly} conversations already backed up on GitHub · newest page verified`);
-            if (index%25===0) await sleep(0);
+            if (index%25===0) await yieldLocal();
             continue;
           }
         }
@@ -2127,6 +2278,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const savedHistory = checkpoint?.history;
         try {
           const history=await measure('historyReadTotal',()=>readHistory(entry,savedHistory,verifyAll||fullAuditIds.has(entry.conversationId)));
+          lastRetrievalStepAt=Date.now();
           const sync=history.sync || {};
           if (sync.mode === 'catch-up') {
             update(`Caught up conversation ${index+1}/${selected.length}: +${sync.added||0} messages, ${sync.updated||0} refreshed · ${sync.fetchedPages||0} pages checked`);
@@ -2152,7 +2304,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
               historyComplete:true,memoryStatus:oldMemory.status,memoryComplete:true,reused:true});
             progressTick(index+1,selected.length,
               `${skippedUnchanged} verified chats unchanged · ${totalMessages} messages retained · ${saved} new ZIP parts`);
-            if(index % 25===0)await sleep(0);
+            if(index % 25===0)await yieldLocal();
             continue;
           }
           checkpoint={...checkpoint,conversationId:entry.conversationId,entry,history,
@@ -2188,6 +2340,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           }));
           checkpoint={...checkpoint,memory,state:'staged',at:Date.now()};
           await withStore('put',checkpoint);
+          lastRetrievalStepAt=Date.now();
         }
         if (historyError) {
           // Catch-up failures must not erase previously saved native Memories.
@@ -2208,7 +2361,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // Each conversation points to its file; a later part may reference an
         // earlier part, so also record which ZIP contains the character JSON.
         if (!characterByBot.has(entry.botId)) {
-          const character=await measure('characterReadTotal',()=>readCharacter(entry,characterRetryInput?.value||'reuse'));
+          const character=await measure('characterReadTotal',()=>readCharacter(entry,characterRetryInput?.value||'reuse',freshExclusive));
+          lastRetrievalStepAt=Date.now();
           characterByBot.set(entry.botId,character);
           characterStatusCounts[character.fetchStatus]=(characterStatusCounts[character.fetchStatus]||0)+1;
           for (const err of character.completeness?.errors||[]) characterErrors.push({botId:entry.botId,...err});
@@ -2265,7 +2419,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           const packed=await zippedMessages(entry.conversationId,batch,chunkIndex);
           chunkIndex=packed.nextChunkIndex;
           fileList.push(...packed.entries);
-          await sleep(0);
+          await yieldLocal();
         }
         if(!history.messages.length){
           const packed=await zippedMessages(entry.conversationId,[],chunkIndex);
@@ -2284,7 +2438,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             {conversationId:entry.conversationId,status:'previously-saved-not-in-current-api-history',
              note:'Historical backup copy only. Do not treat these records as currently available messages.',
              messages:orphaned.slice(offset,offset+150)}));
-          await sleep(0);
+          await yieldLocal();
         }
         remainingFiles.set(entry.conversationId, fileList.length);
         for (const file of fileList) {
@@ -2302,10 +2456,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           throw Error('Native Memory access failed on multiple conversations. Stopped further Memory requests; completed data is checkpointed.');
         }
         progressTick(index+1,selected.length,`${index+1}/${selected.length} conversations · ${totalMessages} messages · ${totalMemories} Memories · ${saved} ZIP parts`);
-        await sleep(350);
+        if(index+1<selected.length)await paceDelay(350);
       }
-      await flush();
-      await saveIndex(); // includes audited/reused chats even when no new ZIP was needed
+      boundary('retrieval-loop-complete',{conversations:completed.size});
+      // All archive-entry calls above are individually awaited. This marker
+      // reports the observed queue size; it does not infer worker completion.
+      boundary('worker-entry-drain-observed',{entries:staged.length});
+      if (staged.length) await flush(true);
+      else await saveIndex(); // includes audited/reused chats even when no new ZIP was needed
+      boundary('local-export-complete',{verifiedParts:saved});
       progressFinish();
       renderPhaseTimings();
       const failedCharacters=characterStatusCounts.fetch_failed||0;
@@ -2321,11 +2480,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if (!selected.length) {
           update(`${exportSummary}\n\nNo changed Research records to stage; existing GitHub and ZIP backups are unchanged.`);
         } else {
-        const github=await stageVerifiedResearchGithub(selected,characterByBot,runId);
+        boundary('github-staging-start',{conversations:selected.length});
+        const github=await measure('githubStagingTotal',()=>stageVerifiedResearchGithub(selected,characterByBot,runId));
+        boundary('github-staging-complete',{configured:!!github?.configured});
         if(github?.configured)update(`${exportSummary}\n\nGitHub research ${github.queued?'upload queued':'staged but not queued'}: ${github.staged} changed records, ${github.reused} already staged, ${github.skipped} skipped. Check GitHub Backup for upload status. Keep earlier ZIP parts for unchanged chats.`);
         else update(`${exportSummary}\n\nGitHub research backup isn't configured here. ZIP exports are local; enable the Research category in GitHub Backup to send verified records.`);
         }
       } catch(error) {
+        boundary('github-staging-incomplete',{outcome:error?.message==='cancelled'?'cancelled':'failed'});
         update(`${exportSummary}\n\nZIP downloads are verified, but GitHub staging needs attention: ${error?.message||error}. Your saved exports are safe.`);
       }
     } catch (error) {
@@ -2334,8 +2496,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       update(error?.message==='cancelled' ? `Stopped. ${saved} archive parts verified; completed conversations remain locally checkpointed.` :
         `Stopped: ${error?.message||error}. ${saved} archive parts verified. Local checkpoints are preserved for Resume.`);
     } finally {
+      boundary('terminal-completion',{outcome:exportOutcome,verifiedParts:saved});
+      document.removeEventListener('visibilitychange',exportVisibilityChanged);
+      exportPhase=null;
       stopArchiveWorker();
       linkedLorebookRunCache.clear();
+      linkedLorebookInFlight.clear();
       if (progressTimer) {clearTimeout(progressTimer); progressTimer=null;}
       if (pendingProgress) {applyProgress(pendingProgress);pendingProgress='';}
       renderPhaseTimings();
@@ -2355,10 +2521,106 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       running=false;startButton.disabled=false;freshButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;cancelButton.disabled=true;if(githubButton)githubButton.disabled=false;setLimitDisabled(false);
     }
   }
+  // Separate, account-scoped messages-only snapshot. It never marks full
+  // Research checkpoints verified or stages anything to GitHub. A partial
+  // download may be repeated after interruption; only complete verified parts
+  // advance the saved cursor. New sessions always rediscover the entire account.
+  async function runSpeed(exclusive) {
+    if(!exclusive)throw Error('Speed export requires browser Web Locks to protect its checkpoints.');
+    running=true;cancelled=false;progressBegin('speed');archiveWorkerDisabled=false;archiveBackend='not-started';
+    for(const key of Object.keys(phaseMs)){delete phaseMs[key];delete phaseCount[key];delete phaseMaxMs[key];}
+    for(const b of [startButton,freshButton,scanButton,quickScanButton,verifyButton,githubButton,speedButton])b.disabled=true;
+    cancelButton.disabled=false;setLimitDisabled(true);
+    document.addEventListener('visibilitychange',exportVisibilityChanged);boundary('speed-startup');
+    let verifiedParts=0,outcome='failed';
+    try {
+      if(!DS.state?.settings?.enabled||!DS.state?.settings?.showBulkChatResearchExport)throw Error('Enable Research Export in QoL Settings first.');
+      if(!await measure('downloadPermission',()=>DS.requestDownloadPermission?.()))throw Error('Downloads permission is needed to verify saved ZIP parts.');
+      const account=await speedNativeRequest('account');
+      if(typeof account.id!=='string'||!account.id||account.id.length>160)throw Error('Native account identity unavailable.');
+      speedAccountId=account.id;
+      const digest=await crypto.subtle.digest('SHA-256',encoder.encode('dsq-research-speed-v1:'+speedAccountId));
+      activeDatabase=DATABASE+'-speed-'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+      exportDb=await openDb();exportDb.onversionchange=()=>{exportDb?.close();exportDb=null;cancelled=true;};
+      const stateKey='__speed_run_v1__';
+      let state=await withStore('get',stateKey);
+      if(!state||state.complete){
+        await clearResearchCheckpoints();
+        state={conversationId:stateKey,sessionId:crypto.randomUUID(),next:0,parts:0,messages:0,complete:false};
+        await withStore('put',state);
+      }
+      runId=crypto.randomUUID().replaceAll('-','');
+      // A completed selection belongs only to this interrupted snapshot. All
+      // new snapshots start with an empty speed database and an exhaustive scan.
+      let selection=await withStore('get','__pilot_selection__');
+      if(!selection||selection.limit!=='all'||!Array.isArray(selection.entries))selection=await measure('discovery',()=>discoverSelection('all'));
+      const catalog=selection.entries;
+      if(!catalog.length)throw Error('No conversations found.');
+      if(!Number.isSafeInteger(state.next)||state.next<0||state.next>catalog.length)throw Error('Speed checkpoint cursor is invalid.');
+      boundary('discovery-complete',{conversations:catalog.length});
+      progressStage('export',catalog.length,`${state.next}/${catalog.length} verified conversations`);
+      progressTick(state.next,catalog.length);
+      let entries=[],size=0,queued=0,pendingMessages=0;
+      const flush=async()=>{
+        if(!entries.length)return;
+        ensureNotCancelled();
+        const next=state.next+queued;
+        const report={exportMode:'messages-only-speed',snapshotId:state.sessionId,botSelection:'all',selectedConversations:catalog.length,
+          fromConversation:state.next+1,throughConversation:next,messagesInThisPart:pendingMessages,
+          includes:{messages:true,memories:false,characterDefinitions:false,lorebooks:false,rulebooks:false,storyResearch:false},
+          completeSnapshot:next===catalog.length};
+        const info=await downloadPart(entries,state.parts+1,report);
+        // No new API reads after this point until the verified cursor commits.
+        state={...state,next,parts:state.parts+1,messages:state.messages+pendingMessages,complete:next===catalog.length,lastVerifiedPart:info.filename};
+        await withStore('put',state);verifiedParts++;
+        entries=[];size=0;queued=0;pendingMessages=0;
+        boundary('verified-checkpoints-complete',{conversations:state.next,verifiedParts:state.parts});
+      };
+      boundary('retrieval-start',{conversations:catalog.length-state.next});
+      for(let i=state.next;i<catalog.length;i++){
+        ensureNotCancelled();const entry=catalog[i];
+        const history=await measure('historyReadTotal',()=>readHistory(entry,null,true));
+        const historyReadyAt=performance.now();lastRetrievalStepAt=Date.now();
+        // Minimal metadata is retained so each message file has a chat ID,
+        // bot ID, ordering and verification evidence; no definition fetches.
+        const files=[await zippedEntry(`conversations/${entry.conversationId}/conversation.json`,{
+          conversation:{conversationId:entry.conversationId,botId:entry.botId,botName:entry.botName,row:{id:entry.conversationId,character_id:entry.botId,createdAt:entry.row?.createdAt,user_persona_id:entry.row?.user_persona_id,num_messages:entry.row?.num_messages,message_count:entry.row?.message_count}},
+          history:{expected:history.expected,retrieved:history.messages.length,pages:history.pages,complete:true,countWarning:history.countWarning||null,sync:{checkedAt:history.lastCheckedAt},apiMetadata:history.header?.userPersona?{userPersona:history.header.userPersona}:null},
+          memoryStatus:'not-requested',exportMode:'messages-only-speed'})];
+        let chunkIndex=1;
+        for(let offset=0;offset<history.messages.length||offset===0;offset+=150){
+          ensureNotCancelled();const packed=await zippedMessages(entry.conversationId,history.messages.slice(offset,offset+150),chunkIndex);
+          files.push(...packed.entries);chunkIndex=packed.nextChunkIndex;
+        }
+        const bytes=files.reduce((sum,file)=>sum+file.data.length+file.nameBytes.length*2+250,0);
+        // Keep each conversation intact in one part for existing stats import.
+        if(bytes>PART_TARGET||files.length>60000)throw Error('One conversation exceeds the Speed archive part limit. Use full Research Export for this conversation.');
+        if(entries.length&&(size+bytes>PART_TARGET||entries.length+files.length>60000||queued>=100))await flush();
+        entries.push(...files);size+=bytes;queued++;pendingMessages+=history.messages.length;
+        progressTick(i+1,catalog.length,`${i+1}/${catalog.length} read · ${state.next} verified · ${state.messages+pendingMessages} messages`);
+        // Packing and verified downloads count toward the existing minimum
+        // post-history request spacing, rather than adding a redundant wait.
+        if(i+1<catalog.length){const remaining=350-(performance.now()-historyReadyAt);if(remaining>0)await paceDelay(remaining);}
+      }
+      boundary('retrieval-loop-complete',{conversations:catalog.length});
+      await flush();outcome='completed';progressFinish();
+      update(`Speed export complete: ${state.next} conversations, ${state.messages} messages, ${state.parts} verified ZIP parts. Keep all parts from this snapshot. Full Research and GitHub backups are unchanged.`);
+    }catch(error){
+      outcome=error?.message==='cancelled'?'cancelled':'failed';progressStop(outcome==='cancelled'?'Cancelled':'Stopped');
+      update(`Speed export ${outcome==='cancelled'?'cancelled': 'stopped: '+String(error?.message||error)}. ${verifiedParts} parts verified this attempt. Resume keeps verified parts and re-reads the unfinished batch.`);
+    }finally{
+      boundary('terminal-completion',{outcome,verifiedParts});document.removeEventListener('visibilitychange',exportVisibilityChanged);exportPhase=null;
+      stopArchiveWorker();const db=exportDb;exportDb=null;try{db?.close();}catch{}activeDatabase=DATABASE;speedAccountId=null;
+      if(progressTimer){clearTimeout(progressTimer);progressTimer=null;}if(pendingProgress){applyProgress(pendingProgress);pendingProgress='';}
+      renderPhaseTimings();running=false;for(const b of [startButton,freshButton,scanButton,quickScanButton,verifyButton,githubButton,speedButton])b.disabled=false;
+      cancelButton.disabled=true;setLimitDisabled(false);
+    }
+  }
   function setLimitDisabled(busy) {
     limitInput.disabled = busy || allBotsInput.checked;
     allBotsInput.disabled = busy;
     if(characterRetryInput) characterRetryInput.disabled=busy;
+    if(speedButton) speedButton.disabled=busy;
   }
   function chosenLimit() {
     if (allBotsInput.checked) return 'all';
@@ -2369,7 +2631,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function launch(action, fresh = false) {
     if (running || launching) return;
     let limit;
-    if (action !== 'github') {
+    if (action === 'speed') {
+      if(!window.confirm('Export all chats in messages-only Speed mode? This resumes any unfinished Speed snapshot. It skips Memories, character definitions and GitHub publication. Keep earlier verified Speed ZIP parts.'))return;
+    } else if (action !== 'github') {
       try { limit=chosenLimit(); } catch (error) { update(error.message); return; }
     }
     if (limit==='all' && action==='scan-full' && !window.confirm('Full scan will recheck ALL bots and conversations, potentially taking hours. Continue?')) return;
@@ -2377,7 +2641,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(action==='verify-all' && !window.confirm('Verify all saved chat histories, including older messages? This may take hours. Previous checkpoints and ZIP files are preserved. Continue?'))return;
     if (fresh && !window.confirm('Download all selected conversations, native Memories and character metadata again? This clears only the research exporter’s local checkpoints. Previously downloaded ZIP files are not removed.')) return;
     const requestAt=performance.now();
-    const job=()=>action==='github' ? sendSavedResearchGithub() : action==='scan' ? scanOnly(limit, true) : action==='scan-full' ? scanOnly(limit, false) : run(limit,fresh,performance.now()-requestAt,action==='verify-all');
+    const job=(exclusive=false)=>action==='speed'?runSpeed(exclusive):action==='github' ? sendSavedResearchGithub() : action==='scan' ? scanOnly(limit, true) : action==='scan-full' ? scanOnly(limit, false) : run(limit,fresh,performance.now()-requestAt,action==='verify-all',exclusive);
     // One manual export/scan per browser profile. No extra timers or tab
     // observers, and a second helper tab cannot race the same checkpoints.
     launching=true;
@@ -2386,7 +2650,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if (navigator.locks?.request) {
           await navigator.locks.request('dsq-research-export-v1',{mode:'exclusive',ifAvailable:true},async lock=>{
             if (!lock) {update('A Research Export is already running in another SpicyChat tab. Finish or cancel it there first.');return;}
-            await job();
+            await job(true);
           });
         } else await job(); // Browsers without Web Locks keep the old behavior.
       } catch (error) {update(`Research Export could not start: ${error?.message||error}`);}
@@ -2398,10 +2662,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const panel=document.createElement('section');panel.id='ds-bulk-research-panel';
     panel.style.cssText='position:fixed;z-index:2147483000;right:10px;top:70px;width:min(540px,calc(100vw - 20px));box-sizing:border-box;max-height:80vh;overflow-y:auto;overflow-x:hidden;padding:12px 14px;background:#181a22;color:#f5f5f5;border:1px solid #777;border-radius:12px;box-shadow:0 5px 35px #000a;font:13px/1.4 sans-serif';
     const title=document.createElement('h3');title.textContent='Bulk Chat, Memory & Character Research Export';title.style.cssText='margin:0 0 6px;font-size:17px;line-height:1.3';panel.append(title);
-    const hint=document.createElement('p');hint.textContent='Start / Resume checks recent changes and a small rotation of older chats, without looping over every saved conversation. The full catalog and older verified ZIP/GitHub backups remain necessary. Scan bots updates recent discovery; Full scan discovers every bot; Verify all checks every saved history; Fresh rebuilds a complete standalone archive. Older edits or native Memory changes may require Verify all / Fresh.';hint.style.cssText='margin:0 0 8px';panel.append(hint);
+    const hint=document.createElement('p');hint.textContent='Start / Resume checks recent changes and a small rotation of older chats, without looping over every saved conversation. The full catalog and older verified ZIP/GitHub backups remain necessary. Scan bots updates recent discovery; Full scan discovers every bot; Verify all checks every saved history; Fresh rebuilds a complete standalone archive. Older edits or native Memory changes may require Verify all / Fresh. Speed exports all chats, messages only, with separate resumable checkpoints.';hint.style.cssText='margin:0 0 8px';panel.append(hint);
     const selectors=document.createElement('div');selectors.style.cssText='display:flex;align-items:center;gap:12px;flex-wrap:wrap';
-    const label=document.createElement('label');label.textContent='Recent bots to export ';label.style.whiteSpace='nowrap';
-    limitInput=document.createElement('input');limitInput.type='number';limitInput.min='1';limitInput.step='1';limitInput.value=String(DEFAULT_BOTS);limitInput.style.cssText='width:65px;color:black';label.append(limitInput);selectors.append(label);
+    const label=document.createElement('label');label.textContent='Up to this many recent bots ';label.style.whiteSpace='nowrap';
+    limitInput=document.createElement('input');limitInput.type='number';limitInput.min='1';limitInput.step='1';limitInput.value=String(DEFAULT_BOTS);limitInput.title='Maximum number of distinct bots to select. If fewer are available, all available bots within the selection are used.';limitInput.style.cssText='width:65px;color:black';label.append(limitInput);selectors.append(label);
     const allLabel=document.createElement('label');allLabel.style.cssText='display:flex;align-items:center;gap:6px;white-space:nowrap';
     allBotsInput=document.createElement('input');allBotsInput.type='checkbox';allLabel.append(allBotsInput,document.createTextNode('All bots'));selectors.append(allLabel);panel.append(selectors);
     allBotsInput.addEventListener('change',()=>setLimitDisabled(false));
@@ -2420,6 +2684,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     quickScanButton=document.createElement('button');quickScanButton.textContent='Full scan';quickScanButton.title='Exhaustive bot and conversation discovery only (may take hours)';
     verifyButton=document.createElement('button');verifyButton.textContent='Verify all';verifyButton.title='Check every saved chat history and refresh native Memories, including old edits, without clearing previous archive parts';
     freshButton=document.createElement('button');freshButton.textContent='Fresh';freshButton.title='Download all chats, Memories and character metadata again, clearing only research checkpoints';freshButton.setAttribute('aria-label','Download fresh');
+    speedButton=document.createElement('button');speedButton.id='ds-research-speed-all';speedButton.textContent='Speed · all messages';speedButton.title='Export every conversation, messages only. Separate resumable snapshot; no Memories, character definitions, linked books or GitHub staging.';speedButton.disabled=true;
     githubButton=document.createElement('button');githubButton.textContent='Send saved research to GitHub';githubButton.title='Stage previously verified Research Export checkpoints for your configured private GitHub backup. Does not download chats or create new ZIPs.';
     cancelButton=document.createElement('button');cancelButton.textContent='Cancel';cancelButton.disabled=true;
     const close=document.createElement('button');close.textContent='Close';
@@ -2427,8 +2692,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Without this guard the UI defaults to 50 after a reload, even if the
     // saved checkpoint covered thousands of bots or All bots.
     startButton.disabled=true;scanButton.disabled=true;quickScanButton.disabled=true;verifyButton.disabled=true;freshButton.disabled=true;
-    for(const b of [startButton,quickScanButton,scanButton,verifyButton,freshButton,githubButton,cancelButton,close]) b.style.cssText='flex:0 1 auto;max-width:100%;padding:6px 8px;border-radius:6px;background:#343e5e;color:white;cursor:pointer;white-space:normal;overflow-wrap:anywhere;font:12px sans-serif';
-    buttons.append(startButton,quickScanButton,scanButton,verifyButton,freshButton,githubButton,cancelButton,close);panel.append(buttons);
+    for(const b of [startButton,quickScanButton,scanButton,verifyButton,freshButton,speedButton,githubButton,cancelButton,close]) b.style.cssText='flex:0 1 auto;max-width:100%;padding:6px 8px;border-radius:6px;background:#343e5e;color:white;cursor:pointer;white-space:normal;overflow-wrap:anywhere;font:12px sans-serif';
+    buttons.append(startButton,quickScanButton,scanButton,verifyButton,freshButton,speedButton,githubButton,cancelButton,close);panel.append(buttons);
     const progressBox=document.createElement('div');
     progressBox.style.cssText='padding:8px 0;margin:4px 0 8px;border-top:1px solid #3b4259;border-bottom:1px solid #3b4259';
     progressTitle=document.createElement('div');progressTitle.textContent='Ready · 3 steps';
@@ -2453,6 +2718,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     verifyButton.addEventListener('click',()=>launch('verify-all'));
     freshButton.addEventListener('click',()=>launch('export',true));
     githubButton.addEventListener('click',()=>launch('github'));
+    speedButton.addEventListener('click',()=>launch('speed'));
     cancelButton.addEventListener('click',()=>{
       const syncAt=performance.now();
       cancelled=true;cancelButton.disabled=true;stopArchiveWorker('cancelled');
@@ -2471,10 +2737,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         let summary = await withStore('get','__pilot_selection_summary__');
         if (!summary) {
           // Upgrade a previously saved selection once, after the panel paints.
-          await sleep(0);
+          await yieldLocal();
           const old = await withStore('get','__pilot_selection__');
           if (old?.mode==='per-bot-all-v2' && Array.isArray(old.entries)) {
-            initialSelectionCache = old;
             summary = {conversationId:'__pilot_selection_summary__',limit:old.limit,conversationCount:old.entries.length,at:Date.now()};
             await withStore('put',summary);
           } else {

@@ -268,7 +268,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (imageRestoreIds.has(marker)) return;
     imageRestoreIds.add(marker);
     const store = await imageStore();
-    if (DS.isNativeEditorAttachmentPickerOpen?.() || !control.isConnected || editorId() !== id) {
+    if (DS.nativePngImportQuiet?.() || DS.nativePngImportedEditor?.() || DS.isNativeEditorAttachmentPickerOpen?.() || !control.isConnected || editorId() !== id) {
       imageRestoreIds.delete(marker);
       observedEditorForm = null;
       return;
@@ -299,6 +299,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function scan() {
+    if (DS.nativePngImportQuiet?.()) { observedEditorForm=null; return; }
     if (DS.isNativeEditorAttachmentPickerOpen?.()) { observedEditorForm = null; return; }
     const id = editorId();
     if (!id) return;
@@ -333,7 +334,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (current && signature !== lastImagePromptSignature) {
           await saveImagePrompt(id, current);
           lastImagePromptSignature = signature;
-        } else if (!current) {
+        } else if (!current && !DS.nativePngImportedEditor?.()) {
           await restoreImagePrompt(id, control);
         }
       }
@@ -341,7 +342,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function onInput(event) {
-    if (!onEditor() || DS.isNativeEditorAttachmentPickerOpen?.()) return;
+    if (!onEditor() || DS.nativePngImportQuiet?.() || DS.isNativeEditorAttachmentPickerOpen?.()) return;
     const settings = DS.state?.settings || {};
     if (settings.rememberBotImagePrompt && imagePromptScore(event.target) >= 6) {
       const id = editorId();

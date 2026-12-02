@@ -1,7 +1,7 @@
 # SpicyChat QoL — Privacy Policy
 
 **Effective date:** July 7, 2026  
-**Last updated:** November 30, 2026
+**Last updated:** December 1, 2026
 
 ## 1. Overview and scope
 
@@ -101,6 +101,8 @@ Depending on those choices and feature support, the GitHub repository may receiv
 GitHub authentication may involve a device authorization code, a GitHub user access token, an expiring refresh token, and repository or installation selection metadata. Access and refresh tokens are stored on the user's device for authorized API requests and renewal; they should not be included in ordinary exports or support logs. GitHub receives authorization requests, repository operations, and stored backup content under GitHub's own policies. DragonScript does not operate an additional backup relay for this provider.
 
 Backup content is encrypted on the device by default using AES-GCM with keys derived from a backup password using PBKDF2. Users can explicitly confirm storing selected supported categories without encryption, including research data. Unencrypted content is readable by anyone with sufficient repository access; encoding is not encryption. Repository metadata, backup configuration and snapshot indexes are not all encrypted. Protect the backup password and repository credentials; encryption does not protect an already compromised local device.
+
+An independently confirmed, disabled-by-default **readable Research Export copy** can also publish already-verified conversation, message, Memory and character records as unencrypted JSON and, for oversized records, unencrypted encoded chunks in the selected private GitHub repository. It has its own readable index and does not change the ordinary encrypted snapshot format or upload credentials. The feature checks repository privacy before each batch and can resume from the verified remote backup without retrieving chat data again from SpicyChat. Anyone with repository access, including authorized third-party research tools, may read the copy without the backup password. Disabling the copy stops future publication; it does not erase previously published files, commits or Git history.
 
 When configured, scheduled backup and research continuation can upload saved records while the browser is running, including after the export dialog is closed or the browser restarts. Uploads use the selected repository and categories, with local checkpoints, retries and verification. Pausing or disconnecting the provider stops its future scheduled work as supported by the controls, but does not remove previously uploaded files.
 

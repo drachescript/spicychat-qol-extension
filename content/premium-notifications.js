@@ -125,23 +125,65 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return hasPopupShape && hasUpgradeText && !isModelSelector(el);
   }
 
+  const nativeDismissAttempts = new WeakSet();
+  function tryNativePopupDismiss(root, selector) {
+    if (!root?.isConnected || !root.getClientRects().length || root.closest('[hidden],[aria-hidden="true"]') || nativeDismissAttempts.has(root)) return false;
+    const candidates = [...root.querySelectorAll(selector)].filter(button => !button.disabled && button.getClientRects().length);
+    const close = candidates.length === 1 ? candidates[0] : null;
+    if (!close || close.disabled || !close.getClientRects().length) return false;
+    nativeDismissAttempts.add(root);
+    try { close.click(); return true; } catch { return false; }
+  }
+
+  const floatingCtaRootSelector = '[data-testid="FloatingUpgradeCta"]';
+  const floatingCtaCloseSelector = 'button[data-testid="FloatingUpgradeCta-DismissButton"]';
+  const floatingCtaDismissed = new WeakSet();
+
   function hideFloatingPremiumPopups() {
-    DS.qsa('[data-testid="FloatingUpgradeCta"]').forEach(el => {
-      DS.hideElement(el, "premium:floating-upgrade-cta");
+    // Prefer the exact native X, including variants without an outer test ID.
+    // Do not hide the card while React processes the dismissal; doing so can
+    // mask a failed dismissal and leave the native CTA state unchanged.
+    DS.qsa(floatingCtaCloseSelector).forEach(button => {
+      const root = button.closest(floatingCtaRootSelector);
+      if (root && ['premium:floating-upgrade-cta', 'premium:floating-context-limit'].includes(root.dataset.dsReason)) {
+        DS.unhideElement?.(root);
+      }
+      if (!button.isConnected || !button.getClientRects().length || button.closest('[hidden],[aria-hidden="true"]')) {
+        floatingCtaDismissed.delete(button);
+        return;
+      }
+      if (button.matches(':disabled,[aria-disabled="true"]') || floatingCtaDismissed.has(button)) return;
+      try {
+        floatingCtaDismissed.add(button);
+        button.click();
+      } catch {
+        floatingCtaDismissed.delete(button);
+      }
     });
 
-    DS.qsa('[data-testid="FloatingUpgradeCta-DismissButton"]').forEach(button => {
-      try {
-        DS.realClick(button);
-      } catch {}
+    DS.qsa(floatingCtaRootSelector).forEach(el => {
+      if (!el.isConnected || el.querySelector(floatingCtaCloseSelector)) return;
+      // Older variants without the dedicated native X retain their original
+      // close-or-hide fallback, restricted to the known CTA wrapper.
+      if (!tryNativePopupDismiss(el, 'button[aria-label="X-button"], button[aria-label="Close"]')) {
+        DS.hideElement(el, "premium:floating-upgrade-cta");
+      }
     });
 
     unhideIfReason("premium:floating-context-limit", isModelSelector);
 
     DS.qsa("div.fixed, [role='dialog'], [aria-modal='true']").forEach(el => {
-      if (isRealContextLimitPopup(el)) {
-        DS.hideElement(el, "premium:floating-context-limit");
-      }
+      // A floating upgrade CTA is not a context-limit dialog. In particular,
+      // its fixed wrapper contains "Upgrade Now" even after a native click.
+      // Exclude both the wrapper and any broad ancestor of the dedicated X.
+      if (el.closest(floatingCtaRootSelector) || el.querySelector(`${floatingCtaRootSelector}, ${floatingCtaCloseSelector}`)) return;
+      if (!isRealContextLimitPopup(el)) return;
+      // Only close an explicitly identified context-limit dialog; never
+      // click an arbitrary descendant of a broad upgrade-text container.
+      const exactContext = /context limit reached|reached the context limit|conversation is too long|memory limit reached/.test(normalizedText(el).slice(0, 900));
+      const dialog = el.matches('[role="dialog"], [aria-modal="true"], [aria-labelledby="confirmation modal"]');
+      if (exactContext && dialog && tryNativePopupDismiss(el, ':scope > button[aria-label="X-button"], :scope > button[aria-label="Close"]')) return;
+      DS.hideElement(el, "premium:floating-context-limit");
     });
   }
 
@@ -536,10 +578,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // SpicyChat now also uses AnnounceKit's booster modal for feature-release
     // notices. Keep this separate from the top-bar notification toggle so users
     // can retain the bell/badge while suppressing the floating release popup.
-    const releasePopups = DS.qsa(".announcekit-booster-modal")
-      .filter(el => el instanceof HTMLElement);
+    const releasePopups = DS.qsa(".announcekit-booster-modal, div[class*='announcekit-booster-modal-'][class*='-active']")
+      .filter(el => el instanceof HTMLElement && [...el.classList].some(name => name === 'announcekit-booster-modal' || /^announcekit-booster-modal-[a-z0-9]+-active$/i.test(name)));
     if (settings.hideFeatureReleasePopups) {
-      releasePopups.forEach(el => DS.hideElement(el, "notifications:release-popup"));
+      releasePopups.forEach(el => {
+        if (!el.isConnected || el.closest('[data-ds-reason="notifications:release-popup"]')) return;
+        if (!el.getClientRects().length) { nativeDismissAttempts.delete(el); return; }
+        if (tryNativePopupDismiss(el, 'button[aria-label="Close"], button[aria-label="X-button"], .announcekit-booster-modal-close')) return;
+        DS.hideElement(el, "notifications:release-popup");
+      });
     } else {
       unhideIfReason("notifications:release-popup");
     }

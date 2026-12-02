@@ -173,6 +173,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  function useJsonReads() {
+    return (/Firefox\//i.test(navigator.userAgent||'') || typeof globalThis.browser?.runtime?.getBrowserInfo === 'function') && document.documentElement?.getAttribute('data-ds-card-token-json-reads')==='1';
+  }
+  function readId(id) { return useJsonReads()?id+'-json':id; }
+  function bridgePayload(detail) { return String(detail?.requestId||'').endsWith('-json')?JSON.stringify(detail):detail; }
+  function bridgeResponse(event) {
+    try { const value=event?.detail; return (typeof value==='string'?JSON.parse(value):value)||null; } catch { return null; }
+  }
   function waitForMainBridge(timeoutMs = 1400) {
     if (document.documentElement?.getAttribute("data-ds-card-token-main-bridge") === "2") return Promise.resolve(true);
     return new Promise(resolve => {
@@ -201,7 +209,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       noteMainBridgeResult("bridge-unavailable");
       throw new Error("main-world character bridge unavailable");
     }
-    const requestId = `dsct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const requestId = readId(`dsct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
     const response = await new Promise(resolve => {
       let settled = false;
       const finish = value => {
@@ -212,20 +220,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         resolve(value || null);
       };
       const onResponse = event => {
-        if (String(event?.detail?.requestId || "") !== requestId) return;
-        finish(event.detail);
+        const detail=bridgeResponse(event);
+        if (String(detail?.requestId || "") !== requestId) return;
+        finish(detail);
       };
       const timer = setTimeout(() => finish({ ok: false, status: "bridge-timeout", elapsedMs: MAIN_BRIDGE_TIMEOUT_MS }), MAIN_BRIDGE_TIMEOUT_MS + 500);
       window.addEventListener(MAIN_RESPONSE_EVENT, onResponse);
       try {
         window.dispatchEvent(new CustomEvent(MAIN_REQUEST_EVENT, {
-          detail: {
+          detail: bridgePayload({
             requestId,
             botId,
             authToken: auth?.token || "",
             guestUserId: auth?.guest || "",
             authSource: auth?.source || "none"
-          }
+          })
         }));
       } catch {
         finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -259,7 +268,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const ready = await waitForMainBridge(2200);
     if (!ready) throw new Error("main-world Lorebook bridge unavailable");
 
-    const requestId = `dslb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const requestId = readId(`dslb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
     const response = await new Promise(resolve => {
       let settled = false;
       const finish = value => {
@@ -270,14 +279,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         resolve(value || null);
       };
       const onResponse = event => {
-        if (String(event?.detail?.requestId || "") !== requestId) return;
-        finish(event.detail);
+        const detail=bridgeResponse(event);
+        if (String(detail?.requestId || "") !== requestId) return;
+        finish(detail);
       };
       const timer = setTimeout(() => finish({ ok: false, status: "bridge-timeout", elapsedMs: LOREBOOK_BRIDGE_TIMEOUT_MS }), LOREBOOK_BRIDGE_TIMEOUT_MS + 700);
       window.addEventListener(LOREBOOK_RESPONSE_EVENT, onResponse);
       try {
         window.dispatchEvent(new CustomEvent(LOREBOOK_REQUEST_EVENT, {
-          detail: {
+          detail: bridgePayload({
             requestId,
             lorebookId,
             lastSortPriority: Number.isFinite(Number(lastSortPriority)) ? Number(lastSortPriority) : 0,
@@ -285,7 +295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             authToken: auth?.token || "",
             guestUserId: auth?.guest || "",
             authSource: auth?.source || "none"
-          }
+          })
         }));
       } catch {
         finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -995,28 +1005,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         };
       }
 
-      const requestId = `dsch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const requestId = readId(`dsch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
       const response = await new Promise(resolve => {
-        let settled = false;
+        let settled = false, acknowledged = false;
+        const ackEvent = 'ds-qol-chat-history-ack-v1';
+        const onAck = event => { if (bridgeResponse(event)?.requestId === requestId) acknowledged = true; };
         const finish = value => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           window.removeEventListener(HISTORY_RESPONSE_EVENT, onResponse);
+          window.removeEventListener(ackEvent, onAck);
           resolve(value || null);
         };
         const onResponse = event => {
-          if (String(event?.detail?.requestId || "") !== requestId) return;
-          finish(event.detail);
+          const detail=bridgeResponse(event);
+          if (String(detail?.requestId || "") !== requestId) return;
+          finish(detail);
         };
         const timer = setTimeout(
-          () => finish({ ok: false, status: "bridge-timeout", elapsedMs: 25500 }),
+          () => finish({ ok: false, status: document.documentElement?.getAttribute('data-ds-chat-history-ack') === '1' ? (acknowledged ? 'bridge-response-timeout' : 'bridge-request-not-acknowledged') : 'bridge-timeout', elapsedMs: 26000 }),
           26000
         );
         window.addEventListener(HISTORY_RESPONSE_EVENT, onResponse);
+        window.addEventListener(ackEvent, onAck);
         try {
           window.dispatchEvent(new CustomEvent(HISTORY_REQUEST_EVENT, {
-            detail: {
+            detail: bridgePayload({
               requestId,
               characterId,
               conversationId: conversationId || "",
@@ -1025,7 +1040,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               authToken: isolatedToken,
               guestUserId: auth?.guest || "",
               authSource: auth?.source || "none"
-            }
+            })
           }));
         } catch {
           finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -1141,7 +1156,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // that exact working bearer token before QoL creates its first API page.
     // This avoids falling back to DOM Load More just because isolated-world
     // storage cannot see SpicyChat's in-memory auth token.
-    if (!mainBridgeHasCapturedAuth()) await waitForMainBridgeCapturedAuth(5000);
+    // A usable isolated session already suffices. Do not add a five-second
+    // captured-auth wait to every page when the site's native request was missed.
+    if (!mainBridgeHasCapturedAuth()) {
+      const fallback=await discoverSpicychatAuth(false);
+      if (!fallback?.token && !fallback?.guest) await waitForMainBridgeCapturedAuth(5000);
+    }
 
     const requestOnce = async (forceAuth, previousIsolatedToken = null) => {
       const auth = await discoverSpicychatAuth(forceAuth);
@@ -1159,28 +1179,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         };
       }
 
-      const requestId = `dscl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const requestId = readId(`dscl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
       const response = await new Promise(resolve => {
-        let settled = false;
+        let settled = false, acknowledged=false;
+        const ackEvent="ds-qol-conversation-list-ack-v1";
+        const onAck=event=>{if(bridgeResponse(event)?.requestId===requestId)acknowledged=true;};
         const finish = value => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           window.removeEventListener(CONVERSATION_LIST_RESPONSE_EVENT, onResponse);
+          window.removeEventListener(ackEvent,onAck);
           resolve(value || null);
         };
         const onResponse = event => {
-          if (String(event?.detail?.requestId || "") !== requestId) return;
-          finish(event.detail);
+          const detail=bridgeResponse(event);
+          if (String(detail?.requestId || "") !== requestId) return;
+          finish(detail);
         };
         const timer = setTimeout(
-          () => finish({ ok: false, status: "bridge-timeout", elapsedMs: 26000 }),
+          () => finish({ ok: false, status: document.documentElement?.getAttribute("data-ds-card-token-json-reads")==="1"?(acknowledged?"bridge-response-timeout":"bridge-request-not-acknowledged"):"bridge-timeout", elapsedMs: 26000 }),
           26500
         );
         window.addEventListener(CONVERSATION_LIST_RESPONSE_EVENT, onResponse);
+        window.addEventListener(ackEvent,onAck);
         try {
           window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_REQUEST_EVENT, {
-            detail: {
+            detail: bridgePayload({
               requestId,
               lastId: String(lastId || "").trim().toLowerCase(),
               botId: scopedBot,
@@ -1188,7 +1213,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               authToken: isolatedToken,
               guestUserId: auth?.guest || "",
               authSource: auth?.source || "none"
-            }
+            })
           }));
         } catch {
           finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -1245,7 +1270,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!await waitForMainBridge(3000)) return {ok:false,status:'bridge-unavailable'};
     if (!mainBridgeHasCapturedAuth()) await waitForMainBridgeCapturedAuth(4500);
     if (!mainBridgeHasCapturedAuth()) return {ok:false,status:'auth-unavailable'};
-    const requestId = `dsrm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,12)}`;
+    const requestId = readId(`dsrm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,12)}`);
     const requestEvent = 'ds-qol-research-memory-request-v1';
     const responseEvent = 'ds-qol-research-memory-response-v1';
     return await new Promise(resolve => {
@@ -1256,12 +1281,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         resolve(value || {ok:false,status:'no-response'});
       };
       const onResponse = event => {
-        if (event?.detail?.requestId !== requestId || event?.detail?.conversationId !== id) return;
-        const {requestId:_requestId, ...result} = event.detail;finish(result);
+        const detail=bridgeResponse(event);
+        if (detail?.requestId !== requestId || detail?.conversationId !== id) return;
+        const {requestId:_requestId, ...result} = detail;finish(result);
       };
       const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),22500);
       window.addEventListener(responseEvent,onResponse);
-      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:{requestId,conversationId:id,runId,lastId:cursor}}));}
+      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:bridgePayload({requestId,conversationId:id,runId,lastId:cursor})}));}
       catch {finish({ok:false,status:'bridge-dispatch-failure'});}
     });
   };

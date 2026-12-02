@@ -104,7 +104,12 @@ self.onmessage = async event => {
   if (!id) return;
   const metrics = makeMetrics();
   try {
-    if (type === 'pack-json') {
+    if (type === 'pace-delay') {
+      const ms=Number(payload?.ms);
+      if(!Number.isFinite(ms)||ms<0||ms>1000)throw Error('Invalid Research pacing delay');
+      await new Promise(resolve=>setTimeout(resolve,ms));
+      self.postMessage({id,ok:true,result:{paced:true}});
+    } else if (type === 'pack-json') {
       const entry = await packJson(payload.name, payload.object, metrics);
       self.postMessage({id, ok: true, result: {entry, metrics}}, [entry.nameBytes.buffer, entry.data.buffer]);
     } else if (type === 'pack-messages') {

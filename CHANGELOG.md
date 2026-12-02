@@ -1,3 +1,26 @@
+## 0.3.9
+- Added a messages-only Speed mode for Research Export. Export every chat without downloading Memories, character definitions or linked books; unfinished exports can resume independently of normal backups.
+- Fixed reply version navigation overlapping when chats have large numbers of generated replies. Uses native first/last buttons when available.
+- Updated Persona quick switching and detection for SpicyChat’s new Playing as button. Persona groups, favorites, notes and sorting are available in the updated Persona picker when Persona Organizer is enabled.
+- Added the currently visible Persona to JSON chat exports without changing older message speaker names.
+- Improved feature-release and premium popup dismissal by clicking the native X, including the “Want More Control?” upgrade prompt.
+- Added a readable Research Export copy for private GitHub backups. Keep your normal backups encrypted while separately saving chat research as readable files.
+- The generation counter now stays hidden until you reach 90% of your known message limit or SpicyChat reports a restriction. Enable the detailed counter in Settings to keep it visible all the time.
+- Improved Research Export speed and recovery, especially when exporting in a background tab or resuming a saved export.
+- Improved Research Export progress information and reduced unnecessary repeated downloads of saved character and Lorebook data.
+- Fixed a character-data issue when sending saved Research Export data to GitHub.
+- Clarified that the recent-bot export count is a maximum, not a requirement.
+- Improved Firefox compatibility for Chat Export and Bulk Research Export, and made the page-loading fallback easier to find when full chat retrieval fails.
+- Fixed the Firefox popup sizing and horizontal scrolling. Chrome keeps its existing layout.
+- Improved compatibility with SpicyChat's native PNG character card importer.
+- Added Copy and Export buttons to Group Chat headers and improved Group Chat profile links.
+- Added visible Group Chat profile exports with member information. Chat exports preserve observed speaker names and identify unknown group speakers rather than guessing.
+- Improved linked-device loading and error messages in Account & Sync. Failed device requests no longer look like an empty account.
+- Improved the generation counter when switching accounts or using multiple tabs, including temporary storage errors.
+- Improved My Creations filtering and sorting, including restoring the original card order.
+- Improved card filtering and reduced unnecessary work when changing pages or disabling features.
+- Improved diagnostics for Research Export, generation tracking and performance testing.
+
 ## 0.3.8
 - Expanded retained-history character diversity and conversation-depth statistics; added observed Rulebook attachment operations without inferring activation or item counts.
 - Clarified Token Optimizer native versus estimated counts, title exclusion and model-dependent context; strengthened protected-text review and removed an unverified shared Lorebook budget assertion.

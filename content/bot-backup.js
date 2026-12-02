@@ -534,6 +534,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
+      if (DS.nativePngImportQuiet?.()) { scheduleOwnBackup(); return; }
       saveOwnBackup("Own bot editor idle backup").catch(() => {});
     }, 5000);
   }

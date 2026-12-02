@@ -270,7 +270,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("my-creations-backup",myCreations && any(settings,["enableMyCreationsBulkBackup","enableAccountMigrationAssistant"]));
     add("chat-export",chat && any(settings,["showChatExportButton","showQuickPanel","enableCommandPalette","showChatTopBarTools"]));
     add("persona-full-backup",PERSONAS.test(path) && settings.personaFullBackupEnabled === true);
-    add("profile-export",PROFILES.test(path) && settings.enableProfileExport === true);
+    add("profile-export",(PROFILES.test(path) || /^\/(?:[a-z]{2}\/)?group\/[0-9a-f-]{36}\/?$/i.test(path)) && settings.enableProfileExport === true);
     add("creator-writing-assistant",(botEditor||lorebookEditor) && settings.enableCreatorWritingAssistant === true);
     add("character-token-optimizer",(botEditor || lorebookEditor || /^\/(?:[a-z]{2}\/)?personas?\/(?:create|edit)(?:\/|$)/i.test(path)) && settings.enableCharacterTokenOptimizer === true);
     add("chat-continuation",chat && settings.enableChatContinuationAssistant === true);

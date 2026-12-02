@@ -616,6 +616,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function collectMessagesFast(settings = DS.state?.settings || {}, rootsOverride = []) {
     const botName = getBotName();
+    const isGroup = !!currentGroupProfile();
     const messages = [];
     const roots = Array.isArray(rootsOverride) ? rootsOverride.slice() : [];
     roots.sort((a, b) => {
@@ -642,7 +643,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       const named = cleanText(bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] p')?.textContent || bubble.querySelector("p")?.textContent || "");
-      const speaker = named && !looksLikeUiText(named) ? named : (isUser ? "You" : botName);
+      const groupSpeaker = !isUser && isGroup ? mountedGroupSpeaker(root) : null;
+      const speaker = groupSpeaker?.name || (!isUser && isGroup ? "Unknown group speaker" : (named && !looksLikeUiText(named) ? named : (isUser ? "You" : botName)));
       const text = cleanMessageBody(extractMessageTextFast(textContainer, settings), speaker, botName);
       const images = collectExportImageLinks(null, text, textContainer);
       const imageMetadata = domGeneratedImageMetadata(textContainer);
@@ -651,6 +653,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       messages.push({
         id: rawId.replace(/^message-/, ""),
         speaker,
+        ...(!isUser && isGroup ? {authorId:groupSpeaker?.authorId,speakerSource:groupSpeaker?.source || 'unverified'} : {}),
         text,
         role: isUser ? "user" : "bot",
         avatar: bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img')?.src || findSpeakerAvatar(root,textContainer),
@@ -662,6 +665,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function collectMessages(settings = DS.state?.settings || {}, rootsOverride = null) {
     const botName = getBotName();
+    const isGroup = !!currentGroupProfile();
     const seenIds = new Set();
     const renderedCopies = new Map();
     const messages = [];
@@ -678,9 +682,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const textContainer = findMessageTextContainer(bubble);
       if (!textContainer) continue;
 
-      const speaker = findSpeakerName(root, bubble, textContainer);
+      const detectedSpeaker = findSpeakerName(root, bubble, textContainer);
       const bubbleClass = classText(bubble);
-      const isUser = bubble.getAttribute("data-chat-bubble-side") === "user" || bubbleClass.includes("m-[0_10px_0_53px]") || bubbleClass.includes("bg-blumine") || speaker === "You";
+      const isUser = bubble.getAttribute("data-chat-bubble-side") === "user" || bubbleClass.includes("m-[0_10px_0_53px]") || bubbleClass.includes("bg-blumine") || detectedSpeaker === "You";
+      const groupSpeaker = !isUser && isGroup ? mountedGroupSpeaker(root) : null;
+      const speaker = groupSpeaker?.name || (!isUser && isGroup ? 'Unknown group speaker' : detectedSpeaker);
       const text = cleanMessageBody(extractMessageText(textContainer, settings), speaker, botName);
       const images = collectExportImageLinks(null, text, textContainer);
       const imageMetadata = domGeneratedImageMetadata(textContainer);
@@ -700,6 +706,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       messages.push({
         id: rawId.replace(/^message-/, ""),
         speaker,
+        ...(!isUser && isGroup ? {authorId:groupSpeaker?.authorId,speakerSource:groupSpeaker?.source || 'unverified'} : {}),
         text,
         role: isUser ? "user" : "bot",
         avatar: findSpeakerAvatar(root, textContainer),
@@ -819,6 +826,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return "";
   }
 
+  function currentGroupProfile() {
+    const link = document.querySelector("a[aria-label='chatbot-profile'][href*='/group/']");
+    return link && /\/group\/[0-9a-f-]{36}\/?$/i.test(link.pathname) ? link : null;
+  }
+  function mountedGroupSpeaker(root) {
+    const header = root?.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
+    const link = header?.querySelector('a[href*="/chatbot/"], a[href*="/group/"]');
+    const match = link?.origin === location.origin && link.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i);
+    const name = cleanInline(link?.querySelector('p.chatHeaderName')?.textContent || header?.querySelector('p.chatHeaderName')?.textContent || '');
+    return name ? {name,authorId:match ? match[1] : undefined,avatar:header?.querySelector('img')?.src || link?.querySelector('img')?.src || '',source:'mounted-message'} : null;
+  }
+  const groupSpeakerCache = new WeakMap();
+  function groupSpeakerEvidence(visibleBot) {
+    if (groupSpeakerCache.has(visibleBot)) return groupSpeakerCache.get(visibleBot);
+    const byId = new Map();
+    for (const root of getMessageRoots()) {
+      const speaker = mountedGroupSpeaker(root);
+      if (speaker) byId.set(String(root.id).replace(/^message-/, ''),speaker);
+    }
+    groupSpeakerCache.set(visibleBot,byId);
+    return byId;
+  }
+  // Legacy group captures may contain the group name for every AI row.
+  // Repair only the export copy using exact mounted IDs; never rewrite a saved checkpoint.
+  function groupExportRow(message, evidence) {
+    if (!evidence || !['bot','assistant','character'].includes(String(message.role || '').toLowerCase()) || message.speakerSource === 'mounted-message') return message;
+    const observed = evidence.get(message.id);
+    return {...message,speaker:observed?.name || 'Unknown group speaker',avatar:observed?.avatar || '',authorId:observed?.authorId,speakerSource:observed?.source || 'unverified'};
+  }
+  function visibleGroupMembers() {
+    const members = new Map();
+    for (const button of document.querySelectorAll('[data-testid="GroupChatCharacterSelector-MemberButton"]')) {
+      const image = button.querySelector('img');
+      const name = cleanInline(image?.alt || button.textContent);
+      if (name) members.set(name,{name,avatar:image?.src || ''});
+    }
+    // Name-only selector entries are observations, not verified member IDs.
+    return [...members.values()];
+  }
   function collectBotInfo() {
     const firstMessage = getMessageRoots()[0] || null;
     const info = {
@@ -848,11 +894,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       info[key] = cleanText(info[key]);
     }
 
+    if (currentGroupProfile()) {
+      info.type = 'group';
+      info.members = visibleGroupMembers();
+      info.membershipSource = 'visible-selector';
+    }
     return info;
   }
 
   async function collectAvailableBotInfo() {
     const visible = collectBotInfo();
+    if (visible.type === 'group') return { ...visible, source: 'visible-group-chat' };
     const botId = String(location.pathname.match(/^\/chat\/([^/]+)/)?.[1] || "").trim();
     let remote = null;
 
@@ -894,6 +946,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const lines = ["## Bot info"];
 
     if (botInfo.name) lines.push(`Name: ${botInfo.name}`);
+    if (botInfo.type === "group") lines.push(`Group members (visible): ${(botInfo.members || []).map(m=>m.name).join(", ") || "Not observed"}`);
     if (botInfo.creator) lines.push(`Creator: ${botInfo.creator}`);
     if (botInfo.profileUrl) lines.push(`Profile: ${botInfo.profileUrl}`);
     if (botInfo.tags.length) lines.push(`Tags: ${botInfo.tags.join(", ")}`);
@@ -1093,6 +1146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {
       exportedAt: new Date().toISOString(),
       chatUrl: location.href,
+      activePersonaAtExport: DS.readNativeActivePersona?.() || null,
       botInfo: await collectAvailableBotInfo(),
       rulebook: settings.chatExportIncludeRulebook === true ? (DS.snapshotVisibleRulebook?.() || null) : null,
       rulebookState: settings.chatExportIncludeRulebookState === true ? collectVisibleRulebookState(messages) : null,
@@ -1107,6 +1161,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function plainBotInfo(botInfo) {
     const lines = [];
     if (botInfo.name) lines.push(`Name: ${botInfo.name}`);
+    if (botInfo.type === "group") lines.push(`Group members (visible): ${(botInfo.members || []).map(m=>m.name).join(", ") || "Not observed"}`);
     if (botInfo.creator) lines.push(`Creator: ${botInfo.creator}`);
     if (botInfo.profileUrl) lines.push(`Profile: ${botInfo.profileUrl}`);
     if (botInfo.tags.length) lines.push(`Tags: ${botInfo.tags.join(", ")}`);
@@ -1156,6 +1211,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (opts.includeBotInfo) {
       parts.push("## Bot info");
       if (data.botInfo.name) parts.push(`**Name:** ${escapeMd(data.botInfo.name)}`);
+      if (data.botInfo.type === "group") parts.push(`**Group members (visible):** ${escapeMd((data.botInfo.members || []).map(m=>m.name).join(", ") || "Not observed")}`);
       if (data.botInfo.creator) parts.push(`**Creator:** ${escapeMd(data.botInfo.creator)}`);
       if (data.botInfo.profileUrl) parts.push(`**Profile:** ${data.botInfo.profileUrl}`);
       if (data.botInfo.tags.length) parts.push(`**Tags:** ${data.botInfo.tags.map(escapeMd).join(", ")}`);
@@ -1191,6 +1247,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       id: message.id || undefined,
       createdAt: message.createdAt || message.metadata?.createdAt || undefined,
       speaker: message.speaker, role: message.role || undefined, text: message.text,
+      authorId: message.authorId || undefined, speakerSource: message.speakerSource || undefined,
       avatar: opts.includeAvatars ? message.avatar || undefined : undefined,
       images: urls.length ? urls : undefined,
       imageMetadata: exportImageMetadata(message,opts),
@@ -1206,6 +1263,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       exportedAt: data.exportedAt,
       chatUrl: data.chatUrl,
       bot: opts.includeBotInfo ? data.botInfo : undefined,
+      activePersonaAtExport: opts.includeBotInfo && !opts.censored && data.activePersonaAtExport ? { name: data.activePersonaAtExport.name, source: data.activePersonaAtExport.source, avatar: opts.includeAvatars ? data.activePersonaAtExport.avatar || undefined : undefined } : undefined,
       rulebookSnapshot: opts.includeRulebook ? (data.rulebook || undefined) : undefined,
       rulebookState: opts.includeRulebookState ? (data.rulebookState || undefined) : undefined,
       history: data.captureStatus ? {
@@ -1334,6 +1392,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       <section class="bot-info">
         <h2>${escapeHtmlText(bot.name || "Bot")}</h2>
         ${bot.creator ? `<p class="muted">${escapeHtmlText(bot.creator)}</p>` : ""}
+        ${bot.type === "group" ? `<p>Group members (visible): ${escapeHtmlText((bot.members || []).map(m=>m.name).join(", ") || "Not observed")}</p>` : ""}
         ${bot.tags?.length ? `<div class="tags">${bot.tags.map(tag => `<span>${escapeHtmlText(tag)}</span>`).join("")}</div>` : ""}
         ${[["Description", bot.description], ["Personality", bot.personality], ["Scenario", bot.scenario], ["Lorebook", bot.lorebook], ["Definition", bot.definition]].filter(([,v]) => v).map(([label,v]) => `<details><summary>${label}</summary><div>${richTextHtml(v)}</div></details>`).join("")}
       </section>` : "";
@@ -1753,6 +1812,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const visibleBot = cachedVisibleBot || collectBotInfo();
     const botName = cleanInline(fallbackBotName || visibleBot?.name || "Bot") || "Bot";
     const botAvatar = normalizeApiAvatar(visibleBot?.avatar || "");
+    const groupEvidence = visibleBot?.type === 'group' ? groupSpeakerEvidence(visibleBot) : null;
 
     return rows.map(row => {
       const role = String(row?.role || "").toLowerCase();
@@ -1761,11 +1821,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const text = cleanMessageText(typeof rawContent === 'string' ? rawContent : '');
       const images = collectExportImageLinks(row, typeof rawContent === 'string' ? rawContent : '');
       const imageMetadata = nativeImageMetadata(row);
+      const id = String(row?.id || "").trim();
+      const observed = !isUser && groupEvidence ? groupEvidence.get(id) : null;
       return {
-        id: String(row?.id || "").trim(),
-        speaker: isUser ? personaName : botName,
+        id,
+        speaker: isUser ? personaName : groupEvidence ? observed?.name || 'Unknown group speaker' : botName,
+        ...(groupEvidence && !isUser ? {authorId:observed?.authorId,speakerSource:observed?.source || 'unverified'} : {}),
         text,
-        avatar: isUser ? userAvatar : botAvatar,
+        avatar: isUser ? userAvatar : groupEvidence ? observed?.avatar || '' : botAvatar,
         images, imageMetadata,
         createdAt: Number(row?.createdAt || row?.created_at || 0) || null,
         role: role || (isUser ? "user" : "bot")
@@ -2069,8 +2132,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       };
       const timer = setTimeout(() => finish(null, 'Checkpoint storage timed out; reopen Export to read the last committed page.'), action==='download-status'?3500:30000);
       try {
-        const returned = chrome.runtime.sendMessage({type:'DS_CHAT_EXPORT_CHECKPOINT', ...ids, action, ...payload}, result => finish(result, chrome.runtime.lastError?.message));
-        if (returned?.then) returned.then(result => finish(result), error => finish(null,error?.message));
+        // The chrome callback API is sufficient on both supported browsers.
+        // Firefox may return a cross-compartment object whose .then property
+        // cannot be inspected. Do not reject a pending callback on that basis.
+        chrome.runtime.sendMessage({type:'DS_CHAT_EXPORT_CHECKPOINT', ...ids, action, ...payload}, result => finish(result, chrome.runtime.lastError?.message));
       } catch (error) { finish(null,error?.message); }
     });
   }
@@ -2319,7 +2384,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       function rememberPage(page){
         for(const id of page.rawIds)rawIds.add(id);
         if(page.cursorBefore)visited.add(page.cursorBefore);
-        if(!diskOnly)for(const m of page.messages||[])if(exportMessageAllowed(m,settings))messages.push(m);
+        if(!diskOnly)for(const m of page.messages||[])if(exportMessageAllowed(m,settings))messages.push(groupExportRow(m,visibleBot.type==='group'?groupSpeakerEvidence(visibleBot):null));
       }
       function buildPage(data,cursorBefore){
         const rows=Array.isArray(data?.messages)?data.messages:null;
@@ -2975,6 +3040,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   async function* checkpointExportRows(status, includeOoc, metadata, onPage) {
     const ids=status.checkpointIds;
+    const groupEvidence=currentGroupProfile()?groupSpeakerEvidence({}):null;
     let readPages=0;
     for(const page of checkpointPageOrder(status)){
       const response=await exportCheckpointCall(ids,'page',{jobId:status.jobId,page});
@@ -2982,7 +3048,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(!Array.isArray(messages))throw Error('Checkpoint is missing message data.');
       const rows=[];
       for(let i=messages.length-1;i>=0;i--){
-        const m=messages[i];
+        const m=groupExportRow(messages[i],groupEvidence);
         if(!exportMessageAllowed(m,{chatExportIncludeOocDirectives:includeOoc}))continue;
         const captured=metadata[m.id]||null;
         rows.push({...m,metadata:captured?(m.createdAt&&!captured.createdAt?{...captured,createdAt:m.createdAt}:captured):(m.createdAt?{createdAt:m.createdAt}:null)});
@@ -3125,7 +3191,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Acquire the save destination inside the click's user activation by
         // building only synchronous metadata here; disk messages stream later.
         const opts={format:format.select.value,layout:layout.select.value,includeBotInfo:checks.bot.checked,includeRulebook:checks.rulebook.checked,includeRulebookState:checks.ruleState.checked,includeGenerationDetails:checks.generation.checked,numberMessages:checks.numbers.checked,includeAvatars:checks.avatars.checked,includeImageLinks:checks.images.checked,censored:checks.censored.checked,streamToDisk};
-        const snapshot={exportedAt:new Date().toISOString(),chatUrl:location.href,botInfo:collectBotInfo()||{},rulebook:checks.rulebook.checked?(DS.snapshotVisibleRulebook?.()||null):null,rulebookState:checks.ruleState.checked?collectVisibleRulebookState(collectMessages(settings)):null,appearanceTemplate:captureAppearanceTemplate(),messages:[],captureStatus:{...status,messages:undefined,filteredCount:status.rawUniqueCount-(checks.ooc.checked?status.allActiveCount:status.standardCount)},includesOocDirectives:checks.ooc.checked,messageCount:checks.ooc.checked?status.allActiveCount:status.standardCount};
+        const snapshot={exportedAt:new Date().toISOString(),chatUrl:location.href,activePersonaAtExport:DS.readNativeActivePersona?.()||null,botInfo:collectBotInfo()||{},rulebook:checks.rulebook.checked?(DS.snapshotVisibleRulebook?.()||null):null,rulebookState:checks.ruleState.checked?collectVisibleRulebookState(collectMessages(settings)):null,appearanceTemplate:captureAppearanceTemplate(),messages:[],captureStatus:{...status,messages:undefined,filteredCount:status.rawUniqueCount-(checks.ooc.checked?status.allActiveCount:status.standardCount)},includesOocDirectives:checks.ooc.checked,messageCount:checks.ooc.checked?status.allActiveCount:status.standardCount};
         const ids=status.checkpointIds;
         const execute=async owned=>{if(!owned){progress.textContent='Another tab is using this checkpoint.';return;}const current=(await exportCheckpointCall(ids,'get')).job;if(current?.jobId!==status.jobId||current.revision!==status.revision)throw Error('Saved capture changed. Close and reopen Export.');await downloadStreamedChat(snapshot,opts,{disk:true,onProgress:text=>progress.textContent=text});};
         // A picker invoked after a lock/metadata await may lose activation.
@@ -3294,6 +3360,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const LARGE_PREVIEW_MESSAGE_THRESHOLD = 3000;
     const opts = () => ({ format: format.value, layout: layout.value, includeBotInfo: botInfo.checked, includeRulebook: rulebook.checked, includeRulebookState: rulebookState.checked, includeGenerationDetails: generation.checked, numberMessages: numbers.checked, includeAvatars: avatars.checked, includeImageLinks: imageLinks.checked, censored: censored.checked });
     const exportExt = () => format.value === "markdown" ? "md" : format.value === "json.gz" ? "json.gz" : format.value === "json" ? "json" : format.value === "html" ? "html" : "txt";
+    let revealedCompatibility = false;
     const refresh = () => {
       // The user can enable the option inside Export even when the saved
       // preference was off at the time the preview was first prepared.
@@ -3314,6 +3381,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         perf.chatExportLastSerializedChars = rendered.text.length;
       }
       const status = workingData.captureStatus;
+      if (!revealedCompatibility && (status?.source === 'api-error' || (status?.source === 'api' && !status.complete && /bridge/i.test(status.reason || '')))) {
+        revealedCompatibility = true;
+        compatibility.open = true;
+      }
       clearCheckpointButton.hidden = !status?.checkpoint;
       auditCheckpointButton.hidden=!status?.checkpoint;
       appendCheckpointButton.hidden=!status?.checkpoint||!status?.terminal;
@@ -3327,7 +3398,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const explanation = difference < 0 ? ` ${-difference} more unique API rows than reported; this is not evidence of missing messages.` : difference > 0 ? ` ${difference} fewer API rows than reported; native counter or coverage may differ.` : "";
         count.textContent = `${messageLabel} available${raw}${omitted} · ${status.reason || "API capture"}: completeness unverified.${explanation}${status.checkpoint ? " Local checkpoint retained." : ""}`;
       } else if (status?.source === "api-error") {
-        count.textContent = `${messageLabel} mounted messages available · API fetch interrupted: ${status.error || "unknown error"}. Reopen Export to resume the saved checkpoint; Start fresh API capture is under Advanced / Compatibility.`;
+        count.textContent = `${messageLabel} mounted messages available · API fetch interrupted: ${status.error || "unknown error"}. Retry full chat fetch to resume saved progress, or use Load full chat through page under Advanced / Compatibility. The current export may be incomplete.`;
       } else if (status?.source === "dom") {
         const nativeStats = status?.mountedMessages
           ? ` · ${status.mountedMessages} mounted${Number.isFinite(Number(status.nativeRequests)) ? ` · ${Number(status.nativeRequests)} request${Number(status.nativeRequests) === 1 ? "" : "s"}` : ""}${Number.isFinite(Number(status.nativeSuccesses)) ? ` · ${Number(status.nativeSuccesses)} success${Number(status.nativeSuccesses) === 1 ? "" : "es"}` : ""}${status.authRaces ? ` · ${status.authRaces} auth race${status.authRaces === 1 ? "" : "s"}` : ""}${status.authRefreshes ? ` · ${status.authRefreshes} auth refresh${status.authRefreshes === 1 ? "" : "es"}` : ""}${status.resumes ? ` · resumed ${status.resumes}×` : ""}`
@@ -3486,6 +3557,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         refresh();
         return true;
       } catch (error) {
+        if (method === 'api' && !revealedCompatibility) { revealedCompatibility = true; compatibility.open = true; }
         count.textContent = method === "api"
           ? `Full chat fetch failed: ${String(error?.message || error)}. Retry the API fetch, or use Advanced / Compatibility if needed.`
           : `Page compatibility load failed: ${String(error?.message || error)}.`;

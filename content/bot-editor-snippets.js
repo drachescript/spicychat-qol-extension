@@ -197,7 +197,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function applyDefaultChatbotVisibility() {
     const mode = normalizeDefaultVisibility(settings().botEditorDefaultVisibility);
-    if (mode === "ignore" || normalizedCreationPath() !== "/chatbot/create") return;
+    if (mode === "ignore" || normalizedCreationPath() !== "/chatbot/create" || DS.nativePngImportedEditor?.()) return;
 
     const button = findChatbotVisibilityButton(mode);
     if (!button) return;
@@ -443,7 +443,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    if (DS.isNativeEditorAttachmentPickerOpen?.()) return;
+    if (DS.nativePngImportQuiet?.() || DS.isNativeEditorAttachmentPickerOpen?.()) return;
     applyLorebookAutoStartNew();
     applyDefaultChatbotVisibility();
     applyCreationGuidelinesAgreement();

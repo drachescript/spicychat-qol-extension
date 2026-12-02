@@ -131,6 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     enableGenerationProfiles: false,
     dailyMessageLimitTrackerEnabled: true,
+    dailyMessageLimitShowDetailed: false,
     showGenerationMetadata: false,
     showMessageTimestamps: false,
     messageTimestamp24Hour: false,

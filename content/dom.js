@@ -61,7 +61,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // Native selection surfaces are not discovery cards or advertisements.
   // Only use this at existing decoration/hide boundaries; no new observer.
-  const NATIVE_PICKER = "form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i], [data-testid='PersonaForm-LorebookSection-Picker'], [data-testid^='PersonaForm-LorebookSection-Picker-']";
+  const NATIVE_PICKER = "form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i], [data-testid='PersonaForm-LorebookSection-Picker'], [data-testid^='PersonaForm-LorebookSection-Picker-'], [data-testid='ChoosePersona'], [data-testid='ChoosePersona_index'], [data-testid='ChoosePersona-PersonaOptions']";
   // The chatbot editor's attachment chooser can be an ordinary portal div,
   // not a role=dialog or form. Recognize the actual chooser, not its launch
   // button or the editor's entire form. This is deliberately editor-only:
@@ -171,7 +171,46 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       break;
     }
   }
+  // Native character-card PNG import populates controlled fields asynchronously.
+  // Never intercept the file or change its values. Let the native form settle
+  // before QoL resumes decoration or local auto-capture. No persistent state.
+  let nativePngImport=null, nativePngTimer=null, nativePngImportedFormRoute="";
+  function pngEditorRoute() { return /^\/(?:chatbot\/(?:create|edit)(?:\/|$)|chatbot\/[^/]+\/edit(?:\/|$)|create(?:\/chatbot)?$)/i.test(normalizedRoutePath()); }
+  function finishPngImport() {
+    const previous=nativePngImport; nativePngImport=null;
+    clearTimeout(nativePngTimer); nativePngTimer=null;
+    if(previous && previous.route===location.href && DS.state?.settings?.enabled) {
+      DS.diagPerformance?.('native-png-import-quiet-end',{protected:true});
+      DS.invalidatePageStateCache?.();
+      DS.scheduleRun?.({priority:'both',dirty:'all',source:'native-png-import-settled'});
+    }
+  }
+  DS.nativePngImportQuiet = () => {
+    if(!nativePngImport)return false;
+    if(!DS.state?.settings?.enabled || nativePngImport.route!==location.href || Date.now()>=nativePngImport.until){finishPngImport();return false;}
+    return true;
+  };
+  function schedulePngResume() {
+    clearTimeout(nativePngTimer);
+    nativePngTimer=setTimeout(()=>{if(!DS.nativePngImportQuiet())return;schedulePngResume();},Math.max(1,nativePngImport.until-Date.now()));
+  }
+  function observeNativePngFile(event) {
+    const field=event.target;
+    if(!DS.state?.settings?.enabled || !pngEditorRoute() || !field?.matches?.('input[type="file"]') || field.closest?.('[data-ds-owned], [id^="ds-"], [class^="ds-"]'))return;
+    if(!Array.from(field.files||[]).some(f=>f.type==='image/png'||/\.png$/i.test(f.name||'')))return;
+    const now=Date.now();nativePngImportedFormRoute=location.href;nativePngImport={route:location.href,until:now+3000,cap:now+15000};
+    DS.diagPerformance?.('native-png-import-quiet-start',{protected:true});schedulePngResume();
+  }
+  document.addEventListener('change',observeNativePngFile,true);
+  document.addEventListener('input',observeNativePngFile,true);
+  // Default visibility applies to newly initialized editors, not imported cards.
+  DS.nativePngImportedEditor=()=>{if(nativePngImportedFormRoute!==location.href)nativePngImportedFormRoute='';return !!nativePngImportedFormRoute;};
+  document.addEventListener('input',event=>{
+    if(!DS.nativePngImportQuiet() || !event.target?.matches?.('textarea,input[type="text"],input:not([type]),[contenteditable="true"]') || event.target.closest?.('[data-ds-owned], [id^="ds-"]'))return;
+    nativePngImport.until=Math.min(nativePngImport.cap,Math.max(nativePngImport.until,Date.now()+1200));schedulePngResume();
+  },true);
   DS.syncNativeEditorAttachmentPicker = function syncNativeEditorAttachmentPicker(observeNativeCount = false) {
+    if(DS.nativePngImportQuiet())return true;
     if (!DS.state?.settings?.enabled) { lastProtectedAttachment = null; return false; }
     const picker = DS.getNativeEditorAttachmentPicker();
     const previous = lastProtectedAttachment;
@@ -200,6 +239,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.invalidatePageStateCache = function invalidatePageStateCache() {
+    DS.nativePngImportedEditor?.();
     pageStateCacheHref = "";
     pageStateCache = null;
     stablePageElements.clear();

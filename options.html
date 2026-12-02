@@ -1897,6 +1897,8 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input id="ghBackupCategory_research" type="checkbox"/>Verified Research Export data (incremental)</label><input id="ghBackupPlain_research" aria-label="Unencrypted research" type="checkbox"/>
 <p class="hint">Research ZIPs download locally. To upload the verified records, choose GitHub or Both, enable this category and save. If you already finished an export, open Research Export and click Send saved research to GitHub. Uploads run in small batches; check the snapshot status here.</p>
 </div>
+<label class="row"><input id="ghBackupReadableResearch" type="checkbox"/><span>Also store a readable (unencrypted) Research Export copy</span></label>
+<p class="hint">Separate from the normal backup and its encryption choices. Publishes verified conversation and character records as readable JSON in the selected private repository under <code>dragonscript-qol-backup/v1/readable-research/v1/</code>. Large records use indexed plaintext chunks. Anyone with repository access can read this copy, including connected research tools. Off by default. Disabling it stops future uploads; files and Git history remain.</p>
 <label class="row"><input id="ghBackupAuto" type="checkbox"/><span>Automatic GitHub sync every 12 hours while a SpicyChat tab is open</span></label>
 <label class="row"><input id="ghBackupPause" type="checkbox"/><span>Pause GitHub backups on this device</span></label>
 <div class="button-row"><button id="ghBackupSave" type="button">Save provider preferences</button><button id="ghBackupNow" type="button">Backup Now</button><button id="ghBackupSync" type="button">Sync Now</button><button id="ghBackupCancel" type="button">Cancel operation</button><button id="ghBackupRefresh" type="button">Check status</button></div>
@@ -1908,6 +1910,8 @@ step sister" spellcheck="false"></textarea></label>
 <p class="hint" id="ghBackupResearchError" role="status"></p>
 <div class="button-row"><button type="button" id="ghBackupResearchResume">Resume saved Research upload</button></div>
 
+<p class="hint" id="ghBackupReadableState" role="status" aria-live="polite"></p>
+<div class="button-row"><button type="button" id="ghBackupReadableResume" disabled>Publish / resume readable Research copy</button></div>
 <p class="hint" id="ghBackupConflicts"></p>
 <p class="hint">No implicit deletions: missing or unreadable local categories do not remove existing GitHub objects. If different devices modify the same category, sync stops and asks you to resolve it.</p>
 </div>

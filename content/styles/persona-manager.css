@@ -158,6 +158,10 @@
   font-size: 12px;
 }
 
+[data-ds-persona-picker-original-index][style*="--ds-persona-picker-order"] {
+  order: var(--ds-persona-picker-order);
+}
+
 .ds-persona-picker-group-hidden {
   display: none !important;
 }

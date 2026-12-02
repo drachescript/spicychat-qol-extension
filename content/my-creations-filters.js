@@ -242,9 +242,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const original = target.dataset.dsMyCreationsOriginalOrder;
         if (target.style.order !== original) target.style.order = original;
         delete target.dataset.dsMyCreationsOriginalOrder;
-      } else if (target.style.order) {
-        target.style.removeProperty("order");
-      }
+      } // No ownership marker: native or another feature owns the order.
     }
   }
 
@@ -269,8 +267,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       seen.add(card);
       return {
         id: botIdFromPair(item),
-        card,
-        target: DS.getBestHideTarget?.(card) || card
+        card
       };
     }).filter(Boolean);
   }
@@ -319,13 +316,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function ensureUi(total, matched, hasRecentActivity, hasAttention) {
     const host = findToolbarHost();
     if (!host) return null;
-    host.classList.add("ds-my-creations-filter-host");
+    if(!host.classList.contains("ds-my-creations-filter-host"))host.classList.add("ds-my-creations-filter-host");
 
     let root = document.getElementById(ROOT_ID);
     if (!root) {
       root = document.createElement("div");
       root.id = ROOT_ID;
       root.className = "ds-my-creations-filter-root";
+      root.dataset.dsOwned = "1";
 
       const button = document.createElement("button");
       button.type = "button";
@@ -472,7 +470,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const filters = state();
     root.querySelectorAll("select[data-ds-filter-key]").forEach(select => {
       const key = select.dataset.dsFilterKey;
-      select.value = filters[key] || DEFAULT_FILTERS[key];
+      const next=filters[key] || DEFAULT_FILTERS[key];
+      if(select.value!==next)select.value=next;
     });
 
     const recentButton = root.querySelector("[data-ds-recent-sort]");
@@ -480,20 +479,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const hasRecent = !!hasRecentActivity;
       recentButton.classList.toggle("is-active", filters.sort === "recent");
       recentButton.classList.toggle("is-empty", !hasRecent);
-      recentButton.textContent = filters.sort === "recent" ? "Recent ✓" : "Recent";
-      recentButton.title = hasRecent
+      const text=filters.sort === "recent" ? "Recent ✓" : "Recent";
+      if(recentButton.textContent!==text)recentButton.textContent=text;
+      const title = hasRecent
         ? "Sort loaded My Chatbots by the most recently used local bot history"
         : "No local recent-use history is available yet. QoL uses Recently Seen and Opened-chat history when available.";
+      if(recentButton.title!==title)recentButton.title=title;
     }
 
     const attentionButton = root.querySelector("[data-ds-attention-filter]");
     if (attentionButton) {
       attentionButton.classList.toggle("is-active", filters.workflow === "attention");
       attentionButton.classList.toggle("is-empty", !hasAttention);
-      attentionButton.textContent = filters.workflow === "attention" ? "Needs attention ✓" : "Needs attention";
-      attentionButton.title = hasAttention
+      const text=filters.workflow === "attention" ? "Needs attention ✓" : "Needs attention";
+      if(attentionButton.textContent!==text)attentionButton.textContent=text;
+      const title = hasAttention
         ? "Show loaded bots marked Needs work locally or currently flagged by Creation Audit"
         : "No currently loaded bots are marked Needs work or flagged by Creation Audit.";
+      if(attentionButton.title!==title)attentionButton.title=title;
     }
 
     const activeCount = Object.keys(DEFAULT_FILTERS).filter(key => filters[key] !== DEFAULT_FILTERS[key]).length;
@@ -507,13 +510,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanup() {
-    const list = entries();
-    restore(list);
-    restoreOrder(list);
+    // Restore only QoL-owned changes, without rescanning native card metadata.
+    for(const target of document.querySelectorAll(`.${HIDDEN_CLASS}`))target.classList.remove(HIDDEN_CLASS);
+    restoreOrder([...document.querySelectorAll("[data-ds-my-creations-original-order]")].map(target=>({target})));
     document.getElementById(ROOT_ID)?.remove();
     DS.state.myCreationsFiltersWasActive = false;
   }
 
+  let rememberedHydration=null;
   DS.applyMyCreationsFilters = async function applyMyCreationsFilters() {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !settings.enableMyCreationsFilters || !DS.isMyCreationsChatbotsPage?.()) {
@@ -523,9 +527,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.state.myCreationsFiltersWasActive = true;
     if (settings.rememberMyCreationsView && !DS.state.myCreationsFiltersRememberedHydrated) {
-      const remembered = await DS.getRememberedMyCreationsFilters?.();
-      DS.state.myCreationsFilters = { ...DEFAULT_FILTERS, ...(remembered || {}) };
-      DS.state.myCreationsFiltersRememberedHydrated = true;
+      const previous=DS.state.myCreationsFilters;
+      const previousSignature=JSON.stringify(previous??null);
+      if(!rememberedHydration){
+        const pending=Promise.resolve().then(()=>DS.getRememberedMyCreationsFilters?.());
+        rememberedHydration=pending;
+        void pending.finally(()=>{if(rememberedHydration===pending)rememberedHydration=null;}).catch(()=>{});
+      }
+      const remembered=await rememberedHydration;
+      const current=DS.state?.settings||{};
+      if(!current.enabled||!current.enableMyCreationsFilters||!current.rememberMyCreationsView||!DS.isMyCreationsChatbotsPage?.())return;
+      if(!DS.state.myCreationsFiltersRememberedHydrated){
+        // Do not overwrite a user interaction that happened during the read.
+        if(DS.state.myCreationsFilters===previous&&JSON.stringify(previous??null)===previousSignature)DS.state.myCreationsFilters={...DEFAULT_FILTERS,...(remembered||{})};
+        DS.state.myCreationsFiltersRememberedHydrated=true;
+      }else return; // The first continuation already applied the restored filters.
     } else if (!settings.rememberMyCreationsView) {
       DS.state.myCreationsFiltersRememberedHydrated = false;
     }

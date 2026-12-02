@@ -765,6 +765,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.setQuickStatus?.(message);
   }
 
+  function nativeSwipeJump(row, where) {
+    const button=row.wrapper.querySelector(`[data-testid="VersionSwitch-${where==='first'?'First':'Last'}VersionButton"]`);
+    return button && !button.hidden && button.getAttribute('aria-hidden')!=='true' && button.getClientRects().length ? button : null;
+  }
+
   function updateSwipeButtons(row, historyAvailable = !!historyForSwipe()) {
     if (!swipeSettings().buttons) return;
     for (const [where, text, description] of [
@@ -772,6 +777,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ["last", "⇥", "Go to most recent generated reply"]
     ]) {
       let btn = row.wrapper.querySelector(`.${SWIPE_CLASS}[data-ds-swipe-target='${where}']`);
+      const nativeJump=nativeSwipeJump(row,where);
+      // Native jumps already cover loaded replies. Preserve QoL First only
+      // when it can load older replies or provide a running Stop control.
+      if(nativeJump && !swipeNavigation.running && !(where==='first'&&historyAvailable)){btn?.remove();continue;}
       if (!btn) {
         btn = document.createElement("button");
         btn.type = "button";
@@ -816,7 +825,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       container = document.createElement("span");
       container.className = SWIPE_CLASS;
       container.dataset.dsSwipeTarget = "number";
-      container.style.cssText = "display:inline-flex;align-items:center;gap:3px;margin:0 2px;white-space:nowrap";
+      container.style.cssText = "display:inline-flex;align-items:center;gap:3px;margin:0 2px;white-space:nowrap;flex:0 0 auto;max-width:100%";
       const input = document.createElement("input");
       input.type = "number";
       input.min = "1";
@@ -824,7 +833,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       input.inputMode = "numeric";
       input.placeholder = "#";
       input.setAttribute("aria-label", "Generated reply number");
-      input.style.cssText = "width:65px;min-width:0;height:25px;box-sizing:border-box;padding:2px 4px;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:12px";
+      input.style.cssText = "width:76px;min-width:5ch;flex:0 1 76px;height:25px;box-sizing:border-box;padding:2px 4px;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:12px";
       input.addEventListener("input", () => {
         input.setCustomValidity("");
         const live = locateSwipeRow(container.closest("div[id^='message-']"));
@@ -874,7 +883,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Last when present, otherwise immediately after the native right arrow.
     const last = row.wrapper.querySelector(`.${SWIPE_CLASS}[data-ds-swipe-target='last']`);
     const reference = swipeSettings().buttons && last ? last : row.next;
-    if (container.previousElementSibling !== reference) reference.insertAdjacentElement("afterend", container);
+    if(row.wrapper.matches('[data-testid="VersionSwitch"]')){if(container.parentElement!==row.wrapper||container!==row.wrapper.lastElementChild)row.wrapper.append(container);}
+    else if (container.previousElementSibling !== reference) reference.insertAdjacentElement("afterend", container);
     const input = container.querySelector("input");
     const go = container.querySelector("button");
     if (!input || !go) return;
@@ -1026,7 +1036,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (!row) { stoppedReason = "native swipe controls changed"; break; }
         if (row.index === destination) break;
         if (destination > row.total) { stoppedReason = "target reply is no longer available"; break; }
-        const arrow = row.index > destination ? row.prev : row.next;
+        const nativeBoundary=destination===1?nativeSwipeJump(row,'first'):destination===row.total?nativeSwipeJump(row,'last'):null;
+        const arrow = nativeBoundary&&!nativeBoundary.disabled&&nativeBoundary.getAttribute('aria-disabled')!=='true' ? nativeBoundary : row.index > destination ? row.prev : row.next;
         if (!arrow || arrow.disabled || arrow.getAttribute?.("aria-disabled") === "true" || arrow.hasAttribute?.("data-disabled")) {
           stoppedReason = "native navigation is unavailable";
           break;

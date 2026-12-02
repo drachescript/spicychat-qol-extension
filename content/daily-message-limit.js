@@ -8,7 +8,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const LIMITS=Object.freeze({free:2000,paid_minimal:2000,paid_basic:5000,paid_premium:5000});
   const NAMES=Object.freeze({free:'Free',paid_minimal:'Get A Taste',paid_basic:'True Supporter',paid_premium:'All-In'});
   let account=null,accountPending=null,epoch=0,lastHeader=null,lastRender=0,summary=null,refreshPending=null,timer=null,button=null,panel=null,storageError=false,missed=0,started=false;
-  let minPassiveAt=0;
+  let minPassiveAt=0, refreshAgain=false;
   let noticeSeen=false,noticeAbsentAt=0,lastNoticeScan=0,nativeNotice=null,noticeWasAbsent=false,noticeRoute=null;
   const SUPPORT_WINDOW=24*60*60*1000;
   const enabled=()=>DS.state?.settings?.enabled===true&&DS.state.settings.dailyMessageLimitTrackerEnabled===true&&!window.__DSQ_TAB_GATE__?.paused;
@@ -28,7 +28,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const boundScopes=new Map(), pendingWrites=new Map();
   let latestScopeAt=0,traceSignature='',writeErrors=0,readErrors=0,unattributed=0,scopeGap=0,lastScopeInfo='';
   function headerIdentity(){const header=document.querySelector('[data-testid="UserAccountLink"]');return header?{avatar:header.querySelector('img')?.getAttribute('src')||'',tier:DS.nativeSubscriptionTier?.()||''}:null;}
-  function invalidate(){epoch++;account=null;accountPending=null;summary=null;noticeSeen=false;nativeNotice=null;lastNoticeScan=0;noticeAbsentAt=0;noticeWasAbsent=false;traceSignature='';resetInspectorEmission();inspectorSummary=null;}
+  function invalidate(){epoch++;account=null;accountPending=null;summary=null;storageError=false;lastScopeInfo='';remove();noticeSeen=false;nativeNotice=null;lastNoticeScan=0;noticeAbsentAt=0;noticeWasAbsent=false;traceSignature='';resetInspectorEmission();inspectorSummary=null;}
   function checkHeader(){const h=headerIdentity();if(lastHeader?.avatar&&h?.avatar&&h.avatar!==lastHeader.avatar){latestScopeAt=now();minPassiveAt=now();invalidate();}if(h)lastHeader=h;}
   function setScope(key,at,plan,source){
     if(!validKey(key)||at<latestScopeAt)return;
@@ -38,7 +38,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function bindScope(key,canonicalKey){
     if(!validKey(key)||!validKey(canonicalKey)||boundScopes.get(key)===canonicalKey)return;
     boundScopes.set(key,canonicalKey);
-    void runtime('bind',key,{canonicalKey}).then(()=>queueRefresh(),()=>{boundScopes.delete(key);writeErrors++;storageError=true;queueRefresh();});
+    if(account?.accountKey===key){epoch++;summary=null;inspectorSummary=null;resetInspectorEmission();lastScopeInfo='';render();}
+    void runtime('bind',key,{canonicalKey}).then(()=>queueRefresh(),()=>{boundScopes.delete(key);writeErrors++;if(account?.accountKey===key)storageError=true;queueRefresh();});
   }
   function passiveAccount(){
     if(!enabled()||!onChat())return null;
@@ -112,7 +113,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function storeObservation(key,row,plan){
     if(pendingWrites.has(row.id))return;
     if(pendingWrites.size>=256){scopeGap++;void runtime('gap',key,{count:1}).catch(()=>{});reportState(true);return;}
-    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
+    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,requestedModel:row.requestedModel,actualModel:row.actualModel,responseWords:row.responseWords,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
     pendingWrites.set(row.id,record);
     const attempt=n=>runtime('record',key,{event:record}).then(()=>{pendingWrites.delete(row.id);if(account?.accountKey===key){if((row.outcome==='success'&&summary?.episode?.active)||(row.status===429&&!summary?.episode?.active))void refresh();queueRefresh();}},()=>{
       writeErrors++;storageError=true;reportState(true);
@@ -169,9 +170,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     else{if(!noticeAbsentAt)noticeAbsentAt=now();if(now()-noticeAbsentAt>=15000){noticeSeen=false;noticeWasAbsent=true;}}
     return nativeNotice;
   }
+  // Visibility is independent of collection. A count is local evidence, not
+  // the server's remaining allowance. Unknown state must not look like zero.
+  function showQuotaCounter(detailed,cap,used,restriction,notice,ready){
+    return detailed===true || restriction===true || !!notice ||
+      (ready===true && Number.isSafeInteger(cap) && cap>0 && Number.isSafeInteger(used) && used>=Math.ceil(cap*0.9));
+  }
   function render(){
     if(!enabled()||!onChat()){remove();return;}
     if(document.hidden)return;
+    const cap=LIMITS[tier()],used=summary?.success,restriction=summary?.episode?.active===true;
+    if(!showQuotaCounter(DS.state?.settings?.dailyMessageLimitShowDetailed,cap,used,restriction,nativeNotice,!!account&&!storageError&&!!summary)){remove();return;}
     const anchor=document.querySelector("button[aria-label='chat-dropdown']");
     const fallback=nativeNotice?.node?.isConnected?nativeNotice.node:null;
     if(!anchor?.parentElement&&!fallback?.parentElement){remove();return;}
@@ -180,14 +189,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       button.setAttribute('aria-expanded','false');button.onclick=()=>{if(panel?.isConnected){panel.remove();panel=null;button.setAttribute('aria-expanded','false');}else{openPanel();void refresh();}};
       if(anchor?.parentElement)anchor.parentElement.insertBefore(button,anchor);else fallback.insertAdjacentElement("afterend",button);
     }
-    const cap=LIMITS[tier()],used=summary?.success,restriction=summary?.episode?.active===true;
     const estimate=account&&!storageError?recoveryEstimate(summary):null;
-    const count=Number.isInteger(used)?used.toLocaleString()+(cap?' / '+cap.toLocaleString():''):'…';
-    button.textContent=storageError||!account?'◔ ?':restriction?(estimate?(estimate.expired?'◷ est. passed':`◷ ~${estimate.remaining}`):'◷ ?'):`◔ ${count}`;
-    button.style.color=restriction?'#f3b34c':'inherit';
-    button.title=`Generation usage — ${count} locally observed (last 24h; partial coverage, not server remaining quota). Tap for details.`;
-    if(restriction)button.title+=estimate?` Suspected quota restriction. ${estimate.expired?'Support-based estimate passed; awaiting observed recovery.':`Support-based estimated 24h reference: ${estimate.remaining}. Recovery may be earlier.`}`:' Rate limit observed; recovery time unknown (incomplete evidence).';
-    button.setAttribute('aria-label',button.title);
+    const count=account&&!storageError&&Number.isInteger(used)?used.toLocaleString()+(cap?' / '+cap.toLocaleString():''):'…';
+    const label=nativeNotice&&!restriction?'◷ limit reached':storageError||!account?'◔ ?':restriction?(estimate?(estimate.expired?'◷ est. passed':`◷ ~${estimate.remaining}`):'◷ ?'):`◔ ${count}`;
+    const color=restriction||nativeNotice?'#f3b34c':'inherit';
+    if(button.textContent!==label)button.textContent=label;
+    if(button.style.color!==color)button.style.color=color;
+    let title=`Generation usage — ${count} locally observed (last 24h; partial coverage, not server remaining quota). Tap for details.`;
+    if(!summary||storageError||!account)title='Generation usage — local count not yet available. Tap for details.';
+    if(summary&&!summary.scopeLinked)title+=' Current local scope may not yet be linked to earlier observations.';
+    if(nativeNotice&&!restriction)title+=' Native message limit warning observed.';
+    if(restriction)title+=estimate?` Suspected quota restriction. ${estimate.expired?'Support-based estimate passed; awaiting observed recovery.':`Support-based estimated 24h reference: ${estimate.remaining}. Recovery may be earlier.`}`:' Rate limit observed; recovery time unknown (incomplete evidence).';
+    if(button.title!==title)button.title=title;
+    if(button.getAttribute('aria-label')!==title)button.setAttribute('aria-label',title);
     if(panel?.isConnected)renderPanel();
   }
   function openPanel(){
@@ -231,19 +245,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(summary)lines.push(`Retained records: ${summary.retained} · duplicate observations: ${summary.duplicates} · removed: ${summary.removed}`,`Known recording gaps: ${summary.coverageGaps||0}; unverified account observations this tab: ${unattributed}; pending writes: ${pendingWrites.size}.`);
     if(missed)lines.push(`${missed} observations were not stored in this tab.`);
     lines.push('No authoritative remaining quota. Other devices and unobserved sessions are not included. No generation is blocked. Timestamped observations are retained until explicitly cleared. Older previously expired records cannot be recovered.');
-    body.textContent=lines.join('\n');
+    const details=lines.join('\n');if(body.textContent!==details)body.textContent=details;
   }
   async function refresh(){
     if(!enabled()||!onChat()){remove();return;}
     if(document.hidden)return;
-    if(refreshPending)return refreshPending;
-    const p=(async()=>{await getAccount();const key=account?.accountKey;if(key){try{
-      const plan=DS.nativeSubscriptionTier?.()||account.tier; const scopeInfo=key+':'+plan;if(plan&&lastScopeInfo!==scopeInfo){await runtime('scopeInfo',key,{tier:plan,tierEvidence:DS.nativeSubscriptionTier?.()?'native-header':'native-profile'});lastScopeInfo=scopeInfo;}
+    if(refreshPending){refreshAgain=true;return refreshPending;}
+    const p=(async()=>{await getAccount();const key=account?.accountKey,requestEpoch=epoch;if(key){try{
+      const plan=DS.nativeSubscriptionTier?.()||account.tier; const scopeInfo=key+':'+plan;if(plan&&lastScopeInfo!==scopeInfo){await runtime('scopeInfo',key,{tier:plan,tierEvidence:DS.nativeSubscriptionTier?.()?'native-header':'native-profile'});if(requestEpoch!==epoch||account?.accountKey!==key)return;lastScopeInfo=scopeInfo;}
       const notice=scanNotice(true);
       if(notice&&!noticeSeen&&enabled()&&onChat()&&account?.accountKey===key){await runtime('nativeNotice',key,{limit:notice.limit,fresh:noticeWasAbsent});if(account?.accountKey===key){noticeSeen=true;noticeWasAbsent=false;}}
-      const r=await runtime('summary',key);if(account?.accountKey===key&&enabled()){summary=r;storageError=false;reportState();}
-    }catch{storageError=true;readErrors++;reportState(true);}}else scanNotice(true);render();})();
-    refreshPending=p;try{await p;}finally{if(refreshPending===p)refreshPending=null;}
+      const r=await runtime('summary',key);if(requestEpoch===epoch&&account?.accountKey===key&&enabled()){summary=r;storageError=false;reportState();}
+    }catch{if(requestEpoch===epoch&&account?.accountKey===key){storageError=true;readErrors++;reportState(true);}}}else scanNotice(true);render();})();
+    refreshPending=p;try{await p;}finally{if(refreshPending===p){refreshPending=null;if(refreshAgain){refreshAgain=false;queueRefresh();}}}
   }
   function queueRefresh(){if(timer||document.hidden)return;timer=setTimeout(()=>{timer=null;void refresh();},1000);}
   window.addEventListener('message',event=>{
@@ -265,7 +279,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   window.addEventListener('storage',event=>{if(/firebase|(?:^|[-_:])auth(?:$|[-_:])|access.?token|id.?token/i.test(String(event.key||''))){latestScopeAt=now();minPassiveAt=now();invalidate();queueRefresh();}});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkHeader();void refresh();}});
   window.addEventListener('popstate',()=>{if(!onChat())remove();else void refresh();});
-  DS.updateDailyMessageLimitStatus=()=>{if(!enabled()){if(account||accountPending)invalidate();remove();return;}if(!onChat()){remove();return;}if(now()-lastRender<1000)return;lastRender=now();if(!button?.isConnected)render();const notice=scanNotice();if(!account||!summary||(notice&&!noticeSeen))queueRefresh();};
+  DS.updateDailyMessageLimitStatus=()=>{if(!enabled()){if(account||accountPending)invalidate();remove();return;}if(!onChat()){remove();return;}if(now()-lastRender<1000)return;lastRender=now();checkHeader();const notice=scanNotice();render();if(!account||!summary||(notice&&!noticeSeen))queueRefresh();};
   function start(){if(started)return;started=true;void refresh();setInterval(()=>{if(enabled()&&onChat()&&!document.hidden)void refresh();else if(!enabled()||!onChat()){if(!enabled()&&(account||accountPending))invalidate();remove();}},60000);}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();
