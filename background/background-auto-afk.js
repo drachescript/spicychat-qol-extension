@@ -1,6 +1,7 @@
 "use strict";
 // Optional background service, imported before background event registration.
-function autoAfkProtectedTab(tab, action, settings) {
+function autoAfkProtectedTab(tab, action, settings, protectedIds) {
+  if (dsqProtectedConversationMatches(tab, protectedIds)) return true;
   if (!tab || dsqReadWorkProtected(tab) || dsqChatExportTabProtected(tab) || dsqLorebookImportTabProtected(tab)) return true;
   if (settings.autoAfkProtectActive !== false && tab.active) return true;
 
@@ -149,7 +150,8 @@ function isDedicatedWorkerTab(tab) {
   );
 }
 
-function lowMemoryProtectedTab(tab) {
+function lowMemoryProtectedTab(tab, protectedIds) {
+  if (dsqProtectedConversationMatches(tab, protectedIds)) return true;
   if (!tab || dsqReadWorkProtected(tab) || dsqChatExportTabProtected(tab) || dsqLorebookImportTabProtected(tab)) return true;
   // PC protection always keeps the tab the user is looking at. Pinned/audible
   // tabs and browser-declared non-discardable tabs are never sacrificed either.
@@ -238,6 +240,7 @@ async function runAutoAfkScan() {
     url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
   });
   summary.totalSpicyTabs = tabs.length;
+  const protectedIds = await dsqReadProtectedConversations();
 
   const activity = await getAutoAfkActivity();
   let activityChanged = false;
@@ -275,7 +278,7 @@ async function runAutoAfkScan() {
   // immediately ping-pong the tab back to sleep. During that grace we allow a
   // tiny +2 burst, then the normal one-minute scan trims back by LRU.
   if (lowMemoryEnabled && summary.loadedNormal > awakeLimit) {
-    const loadedCandidates = normalTabs.filter(tab => !tab.discarded && !lowMemoryProtectedTab(tab));
+    const loadedCandidates = normalTabs.filter(tab => !tab.discarded && !lowMemoryProtectedTab(tab, protectedIds));
     const graceCount = loadedCandidates.filter(tab => lowMemoryWakeGraceActive(tab.id, now)).length;
     const severeOverflow = summary.loadedNormal > awakeLimit + LOW_MEMORY_WAKE_BURST_ALLOWANCE + 2;
     const effectiveLimit = graceCount && !severeOverflow
@@ -308,7 +311,7 @@ async function runAutoAfkScan() {
       if (needed <= 0) break;
       const lastActive = autoAfkLastActivity(tab, activity);
       const current=await tabsGet(tab.id);
-      if (!current || lowMemoryProtectedTab(current) || isDedicatedWorkerTab(current)) continue;
+      if (!current || lowMemoryProtectedTab(current, protectedIds) || isDedicatedWorkerTab(current)) continue;
       const result = await tabsDiscard(tab.id);
       if (result.ok) {
         summary.lruDiscarded += 1;
@@ -323,6 +326,8 @@ async function runAutoAfkScan() {
           effectiveAwakeLimit: Number(summary.effectiveAwakeLimit || awakeLimit),
           remainingNeeded: needed
         });
+      } else if (result.protected) {
+        summary.protected += 1;
       } else {
         summary.failed += 1;
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
@@ -356,7 +361,7 @@ async function runAutoAfkScan() {
       const key = String(tab.id);
       const lastActive = autoAfkLastActivity(tab, activity);
 
-      if (autoAfkProtectedTab(tab, action, settings)) {
+      if (autoAfkProtectedTab(tab, action, settings, protectedIds)) {
         summary.protected += 1;
         continue;
       }
@@ -374,7 +379,7 @@ async function runAutoAfkScan() {
       }
 
       const current=await tabsGet(tab.id);
-      if (!current || autoAfkProtectedTab(current,action,settings) || isDedicatedWorkerTab(current)) {summary.protected += 1;continue;}
+      if (!current || autoAfkProtectedTab(current,action,settings,protectedIds) || isDedicatedWorkerTab(current)) {summary.protected += 1;continue;}
       summary.eligible += 1;
       if (action === "close") {
         const result = await tabsRemove(tab.id);
@@ -382,6 +387,8 @@ async function runAutoAfkScan() {
           summary.cleaned += 1;
           delete activity[key];
           activityChanged = true;
+        } else if (result.protected) {
+          summary.protected += 1;
         } else {
           summary.failed += 1;
           if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
@@ -392,6 +399,8 @@ async function runAutoAfkScan() {
       const result = await tabsDiscard(tab.id);
       if (result.ok) {
         summary.cleaned += 1;
+      } else if (result.protected) {
+        summary.protected += 1;
       } else {
         summary.failed += 1;
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);

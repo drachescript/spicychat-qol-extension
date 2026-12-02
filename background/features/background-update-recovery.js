@@ -441,6 +441,8 @@ async function matchOpenTabSessionItems(items, protectPinned = true) {
   const openTabs = await tabsQuery({ url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"] });
   const matches = [];
   let pinnedSkipped = 0;
+  let protectedSkipped = 0;
+  const protectedIds = await dsqReadProtectedConversations();
   const matchedKeys = new Set();
   for (const tab of openTabs) {
     if (!tab?.id) continue;
@@ -448,6 +450,7 @@ async function matchOpenTabSessionItems(items, protectPinned = true) {
     const key = tabSessionExactUrlKey(url);
     if (!key || !wanted.has(key)) continue;
     matchedKeys.add(key);
+    if (dsqProtectedConversationMatches(tab, protectedIds)) { protectedSkipped += 1; continue; }
     if (protectPinned && tab.pinned) {
       pinnedSkipped += 1;
       continue;
@@ -465,12 +468,13 @@ async function matchOpenTabSessionItems(items, protectPinned = true) {
     });
   }
   const missing = requested.filter(item => !matchedKeys.has(item.key)).length;
-  return { matches, pinnedSkipped, missing };
+  return { matches, pinnedSkipped, protectedSkipped, missing };
 }
 
 async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
   const ids = [...new Set((Array.isArray(tabIds) ? tabIds : []).map(Number).filter(Number.isFinite))];
   let closed = 0;
+  let protectedSkipped = 0;
   let pinnedSkipped = 0;
   let failed = 0;
   const errors = [];
@@ -486,11 +490,12 @@ async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
     }
     const result = await tabsRemove(tabId);
     if (result.ok) closed += 1;
+    else if (result.protected) protectedSkipped += 1;
     else {
       failed += 1;
       if (result.error) errors.push(result.error);
     }
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  return { closed, pinnedSkipped, failed, errors: errors.slice(0, 20) };
+  return { closed, pinnedSkipped, protectedSkipped, failed, errors: errors.slice(0, 20) };
 }

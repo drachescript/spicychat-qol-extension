@@ -245,8 +245,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function requestCurrentTabClose() {
     try {
-      chrome.runtime.sendMessage({ type: "DS_CLOSE_CURRENT_TAB" }, () => {
-        void chrome.runtime.lastError;
+      chrome.runtime.sendMessage({ type: "DS_CLOSE_CURRENT_TAB" }, response => {
+        const error = chrome.runtime.lastError;
+        if (!error && response?.protected) DS.setQuickStatus?.("Saved for later. Protected conversation tab kept open.");
       });
     } catch {}
   }

@@ -181,7 +181,21 @@ function tabsSendMessageWithTimeout(tabId, message, timeoutMs = 10000) {
   });
 }
 
-function tabsDiscard(tabId) {
+// Re-read durable preferences and current URL at the mutation boundary.
+// No page signal or temporary tab ID can grant or remove protection.
+async function dsqCheckDestructiveTabOperation(tabId) {
+  const ids = await dsqReadProtectedConversations();
+  if (ids === null) return { ok: false, protected: true, error: "Protected conversation preferences unavailable" };
+  if (!ids.size) return { ok: true };
+  const tab = await tabsGet(tabId);
+  if (!tab || (!tab.url && !tab.pendingUrl)) return { ok: false, protected: true, error: "Tab identity unavailable" };
+  if (dsqProtectedConversationMatches(tab, ids)) return { ok: false, protected: true, error: "Protected conversation" };
+  return { ok: true };
+}
+
+async function tabsDiscard(tabId) {
+  const permission = await dsqCheckDestructiveTabOperation(tabId);
+  if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs.discard !== "function") {
       resolve({ ok: false, error: "tabs.discard is not available in this browser" });
@@ -195,7 +209,9 @@ function tabsDiscard(tabId) {
   });
 }
 
-function tabsReload(tabId, reloadProperties = {}) {
+async function tabsReload(tabId, reloadProperties = {}) {
+  const permission = await dsqCheckDestructiveTabOperation(tabId);
+  if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs?.reload !== "function") {
       resolve({ ok: false, error: "tabs.reload is not available in this browser" });
@@ -212,7 +228,9 @@ function tabsReload(tabId, reloadProperties = {}) {
   });
 }
 
-function tabsRemove(tabId) {
+async function tabsRemove(tabId) {
+  const permission = await dsqCheckDestructiveTabOperation(tabId);
+  if (!permission.ok) return permission;
   return new Promise(resolve => {
     chrome.tabs.remove(tabId, () => {
       const error = chrome.runtime.lastError?.message || "";
@@ -221,7 +239,11 @@ function tabsRemove(tabId) {
   });
 }
 
-function tabsUpdate(tabId, updateProperties) {
+async function tabsUpdate(tabId, updateProperties) {
+  if (Object.hasOwn(updateProperties || {}, "url")) {
+    const permission = await dsqCheckDestructiveTabOperation(tabId);
+    if (!permission.ok) return permission;
+  }
   return new Promise(resolve => {
     chrome.tabs.update(tabId, updateProperties, tab => {
       const error = chrome.runtime.lastError?.message || "";
@@ -520,6 +542,7 @@ async function runDuplicateTabScan(options = {}) {
   const tabs = await tabsQuery({
     url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
   });
+  const protectedIds = await dsqReadProtectedConversations();
   const groups = new Map();
 
   for (const tab of tabs) {
@@ -550,13 +573,13 @@ async function runDuplicateTabScan(options = {}) {
 
       // Never auto-close pinned tabs. If multiple pinned copies exist, report them
       // as protected and leave the user's deliberate browser state alone.
-      if (tab.pinned) {
+      if (tab.pinned || dsqProtectedConversationMatches(tab, protectedIds)) {
         summary.protected += 1;
         continue;
       }
 
       const current=await tabsGet(tab.id);
-      if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current)) {summary.protected += 1;continue;}
+      if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current) || dsqProtectedConversationMatches(current, protectedIds)) {summary.protected += 1;continue;}
       const result = await tabsRemove(tab.id);
       if (result.ok) {
         summary.closed += 1;
@@ -565,6 +588,8 @@ async function runDuplicateTabScan(options = {}) {
           initiatorWasClosed = true;
           keeperToFocus = keeper;
         }
+      } else if (result.protected) {
+        summary.protected += 1;
       } else {
         summary.failed += 1;
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);

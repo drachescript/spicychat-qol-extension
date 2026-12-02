@@ -268,6 +268,13 @@
 <button id="duplicateTabCheckNow" type="button">Check duplicate tabs now</button>
 </div>
 <p class="hint" id="duplicateTabStatus">No duplicate-tab check recorded yet.</p>
+</section><section class="card" id="protectedConversationsCard">
+<h2>Protected conversations</h2>
+<p class="hint">Keep specific saved conversations safe from QoL tab cleanup, discarding and closing. Manual browser tab closing still works.</p>
+<label for="protectedConversationList">Conversation URLs or conversation UUIDs (one per line)</label>
+<textarea id="protectedConversationList" rows="5" spellcheck="false" placeholder="Paste a saved chat URL or conversation UUID"></textarea>
+<div class="button-row"><button id="saveProtectedConversations" type="button" disabled>Save protected conversations</button><button id="reloadProtectedConversations" type="button">Reload list</button></div>
+<p class="hint" id="protectedConversationStatus" role="status">Loading saved protection preferences…</p>
 </section><section class="card" id="tabCleanupDiagnosticCard">
 <h2>Tab cleanup &amp; session analysis</h2>
 <p class="hint">See what's open, group similar tabs and save a session before cleaning up. Scanning is manual; it uses saved bot info first and only opens one helper tab when needed.</p>
@@ -1349,7 +1356,7 @@ Testing" spellcheck="false"></textarea></label>
 </div>
 <div class="sub-card ds-lorebook-settings">
 <strong>Lorebook backups &amp; JSON import</strong>
-<p class="hint">Download a Lorebook as JSON, create a private copy, or import entries into an existing Lorebook. Nothing is published automatically.</p>
+<p class="hint">Download a Lorebook as JSON, create a private copy, or import entries into an existing Lorebook. Accepts QoL backups and plain Lorebook JSON with name, description and entries. Files without a cover pause for picture selection unless a backup can use the enabled placeholder. Nothing is published automatically.</p>
 <fieldset class="ds-lorebook-settings-group"><legend>Backup tools</legend>
 <label class="row"><input id="lorebookBackupToolsEnabled" type="checkbox"/><span>Show Lorebook download, import and history controls</span></label>
 <label class="row"><input id="lorebookBackupsEnabled" type="checkbox"/><span>Save a local backup when viewing or editing a Lorebook</span></label>
@@ -2356,6 +2363,6 @@ step sister" spellcheck="false"></textarea></label>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rulebook-diagnostics.js"></script>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-reading-layout.js"></script>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-list.js"></script>
-<script src="settings/options-runtime-state.js"></script><script src="settings/options-feature-presets.js"></script><script src="settings/options-bot-metadata.js"></script><script src="settings/options-saved-managers-state.js"></script><script src="settings/options-chat-bubble-config.js"></script><script src="settings/options-backup-schema.js"></script><script src="settings/options-ui-config.js"></script><script src="settings/options-preference-tools.js"></script><script src="options.js"></script><script src="settings/report-links-card.js"></script><script src="settings/options-guidance.js"></script><script src="background/bot-status-storage-cleanup.js"></script><script src="shared/storage-metrics.js"></script>
+<script src="settings/options-runtime-state.js"></script><script src="settings/options-feature-presets.js"></script><script src="settings/options-bot-metadata.js"></script><script src="settings/options-saved-managers-state.js"></script><script src="settings/options-chat-bubble-config.js"></script><script src="settings/options-backup-schema.js"></script><script src="settings/options-ui-config.js"></script><script src="settings/options-preference-tools.js"></script><script src="shared/protected-conversations.js"></script><script src="settings/options-protected-conversations.js"></script><script src="options.js"></script><script src="settings/report-links-card.js"></script><script src="settings/options-guidance.js"></script><script src="background/bot-status-storage-cleanup.js"></script><script src="shared/storage-metrics.js"></script>
 </body>
 </html>

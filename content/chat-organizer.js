@@ -401,7 +401,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const button of DS.qsa?.(".ds-chat-org-select") || []) button.remove();
     selectedKeys.clear();
     bulkMode = false;
+    if (!DS.isChatListPage?.()) DS.resetFilteredChatFill?.();
   }
+
+  DS.chatFolderViewState = function chatFolderViewState() {
+    const assignedKeys = folderFilter !== "all" && folderFilter !== "__unfoldered__" && !DS.state.settings?.enableChatSmartFolders
+      ? Object.entries(store().meta).filter(([,item]) => item.collections.includes(folderFilter)).map(([key]) => key.toLowerCase().replace(/^\/[a-z]{2}\/chat\//i, "/chat/").replace(/\/+$/, "")) : null;
+    return {filter:folderFilter, bulk:bulkMode, assignedKeys};
+  };
 
   DS.applyChatOrganizer = function applyChatOrganizer() {
     const settings = DS.state?.settings || {};

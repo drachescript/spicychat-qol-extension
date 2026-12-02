@@ -1034,6 +1034,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const payload = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
     if (!payload) throw new Error("That file is not a JSON Lorebook backup.");
     const book = payload.lorebook && typeof payload.lorebook === "object" ? payload.lorebook : payload;
+    const plainJson = book === payload && !Object.hasOwn(payload, "format") && Array.isArray(payload.entries);
+    // Generic/native-style documents carry no verified backup provenance.
+    // Validate before the legacy normalizer can silently drop excess keywords.
+    if (plainJson) {
+      if (typeof payload.name !== "string" || !payload.name.trim() ||
+          (Object.hasOwn(payload, "description") && typeof payload.description !== "string")) {
+        throw new Error("A plain Lorebook JSON needs a name and a text description if supplied.");
+      }
+      for (const [index, entry] of payload.entries.entries()) {
+        if (!entry || typeof entry.name !== "string" || !entry.name.trim() ||
+            typeof entry.content !== "string" || !entry.content.trim() ||
+            !Array.isArray(entry.keywords) || entry.keywords.some(k => typeof k !== "string" || !k.trim())) {
+          throw new Error(`Entry ${index + 1} must have a name, content and an array of text keywords. Nothing imported.`);
+        }
+        if (entry.name.trim().length > 50 || entry.content.length > 2000 || entry.keywords.length > 12 ||
+            entry.keywords.some(k => k.trim().length > 80)) {
+          throw new Error(`Entry ${index + 1} exceeds the native Lorebook entry limits. Nothing imported.`);
+        }
+      }
+      if (Array.isArray(payload.tags) && (payload.tags.length > 12 || payload.tags.some(t => typeof t !== "string" || !t.trim()))) {
+        throw new Error("Plain Lorebook JSON tags must contain at most 12 nonempty text values. Nothing imported.");
+      }
+    }
     // Existing v2 files may have either collection or both. Compare semantic
     // values, not key insertion order; never silently prefer conflicting data.
     const stable = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(stable) : Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])]))) : v;
@@ -1072,7 +1095,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       visibility: clean(book.visibility, 40),
       tags: unique(Array.isArray(book.tags) ? book.tags : String(book.tags || "").split(/[,;\n]/g), 12),
       image, imageData, entries,
-      completeness: payload.completeness && typeof payload.completeness === "object" ? {
+      ...(plainJson ? { sourceFormat: "plain-lorebook-json" } : {}),
+      completeness: !plainJson && payload.completeness && typeof payload.completeness === "object" ? {
         details: payload.completeness.details === true,
         entries: payload.completeness.entries === true,
         liveVerified: payload.completeness.liveVerified === true
@@ -1668,6 +1692,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.getElementById(PANEL_ID)?.insertAdjacentElement("afterend",box);
   }
 
+  function cloneNeedsCoverReview(data, prefs = settings()) {
+    return prefs.lorebookJsonPreferSelectedCover === true ||
+      ((!data?.image && !data?.imageData || prefs.lorebookJsonCopyCover === false) &&
+        (data?.sourceFormat === "plain-lorebook-json" || prefs.lorebookJsonAllowPlaceholderCover !== true));
+  }
+
   function renderCloneImportButton() {
     if (normalizedPath() !== "/lorebook/create") return false;
     const queued = cloneRecord();
@@ -1679,7 +1709,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     panel.id = CLONE_PANEL_ID;
     panel.style.cssText = "padding:10px;margin:10px 0;border:1px solid #8192ac;border-radius:8px;font:13px/1.5 system-ui";
     const description = document.createElement("span");
-    description.textContent = "Start a new private Lorebook from a QoL JSON backup: ";
+    description.textContent = "Start a new private Lorebook from a Lorebook JSON file or QoL backup: ";
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".json,application/json";
@@ -1729,11 +1759,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       (settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create it after your import approval; QoL will continue importing entries on the new page." : "Manual mode: review and save the native form yourself.") +
       (data.completeness?.entries !== true ? " This file is not verified to contain every original entry." : "");
     const tags = document.createElement("p");
-    tags.textContent = data.tags.length ? `JSON tags: ${data.tags.join(", ")}. ${settings().lorebookJsonPrivateAutoCreate !== false ? "Included automatically in full private-copy mode." : "Select manually in SpicyChat."}` : "No tags in this backup.";
+    tags.textContent = data.tags.length ? `JSON tags: ${data.tags.join(", ")}. ${settings().lorebookJsonPrivateAutoCreate !== false ? "Included automatically in full private-copy mode." : "Select manually in SpicyChat."}` : "No tags supplied in this JSON.";
     const status = document.createElement("p");
     status.setAttribute('role','status');
     status.textContent = data.imageData ? "An embedded cover is available to upload through SpicyChat." :
-      (data.image ? "QoL can try downloading the cover from an approved SpicyChat image host. Otherwise choose a local file." : "Optional: choose a cover picture below.");
+      (data.image ? "QoL can try downloading the cover from an approved SpicyChat image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
     const controls = document.createElement("div");
     controls.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
     const imageInput = document.createElement("input");
@@ -1809,16 +1839,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     cancel.addEventListener("click", () => { clearClone(); });
     controls.append(cancel);
     const after = document.createElement("p");
-    const autoCreateNeedsReview = settings().lorebookJsonPreferSelectedCover === true;
+    const autoCreateNeedsReview = cloneNeedsCoverReview(data);
     after.textContent = settings().lorebookJsonPrivateAutoCreate !== false
       ? (autoCreateNeedsReview
-          ? "QoL is waiting for you to choose a picture (or leave the original cover). When ready, press Create private copy."
+          ? "Review the picture before creating. Choose a local picture, keep the supplied cover if available, or use the temporary placeholder if enabled. When ready, press Create private copy within the existing five-minute approval window."
           : "QoL creates one private copy, transfers the approved details and entries, and opens its Entries tab. If creation cannot be verified, check My Lorebooks before retrying.")
       : "Manual mode: review the tags, cover and visibility, create the Lorebook using SpicyChat, then continue with the queued entry import.";
     panel.append(heading,info,tags,status,controls,after);
     if (tagCopyFallback) panel.insertBefore(tagCopyFallback, controls);
     if (settings().lorebookJsonPrivateAutoCreate !== false &&
-        settings().lorebookJsonPreferSelectedCover !== true) {
+        !autoCreateNeedsReview) {
       complete.textContent = 'Creating complete private copy…';
       complete.disabled = true;
       queueMicrotask(async () => {
@@ -1834,7 +1864,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function startPrivateCloneFromJson(file) {
     const payload = parseLorebookImportPayload(await readJsonFile(file));
-    if (!confirm(`Create a NEW private Lorebook from “${payload.name}” with ${payload.entries.length} entries?\n\n${settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create the private copy with its original tags and cover using SpicyChat's authenticated API, then import its entries after verifying the destination." : "QoL will fill the native form for your review; you choose the final Save/Create action."} Your existing Lorebooks won't be changed.${payload.completeness?.entries !== true ? "\n\nThis backup has not been verified as complete; some entries might be missing." : ""}`)) return false;
+    if (!confirm(`Create a NEW private Lorebook from “${payload.name}” with ${payload.entries.length} entries?\n\n${settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create the private copy with the supplied tags and an approved cover using SpicyChat's authenticated API, then import its entries after verifying the destination." : "QoL will fill the native form for your review; you choose the final Save/Create action."} Your existing Lorebooks won't be changed.${payload.completeness?.entries !== true ? "\n\nThis JSON is not a verified complete backup. Only the supplied entries will be imported." : ""}`)) return false;
     if (settings().lorebookJsonPrivateAutoCreate !== false && payload.entries.some(entry =>
       entry.name.length > 50 || entry.content.length > 2000 || entry.keywords.length > 12 ||
       entry.keywords.some(k => k.length > 80))) {

@@ -1381,9 +1381,10 @@ async function closeSelectedTabCleanup() {
   }
   const matches = Array.isArray(preview.matches) ? preview.matches : [];
   const pinnedSkipped = Number(preview.pinnedSkipped || 0);
+  const protectedSkipped = Number(preview.protectedSkipped || 0);
   const missing = Number(preview.missing || 0);
   if (!matches.length) {
-    if (status) status.textContent = `None of the selected URLs are currently open${pinnedSkipped ? `; ${pinnedSkipped} pinned tab${pinnedSkipped === 1 ? " was" : "s were"} protected` : ""}.`;
+    if (status) status.textContent = `No selected tabs can be closed. ${pinnedSkipped} pinned; ${protectedSkipped} protected by conversation preference; ${missing} saved URLs no longer open.`;
     return;
   }
   const sourceByKey = new Map(selected.map(tab => [tabCleanupExactUrlKey(tab.url), tab]));
@@ -1406,8 +1407,9 @@ async function closeSelectedTabCleanup() {
   const names = closingTabs.slice(0, 10).map(tab => tab.botName || tab.title || tab.url).filter(Boolean);
   const detail = names.length ? `\n\n${names.join("\n")}${closingTabs.length > names.length ? `\n… +${closingTabs.length - names.length} more` : ""}` : "";
   const pinNote = pinnedSkipped ? `\n${pinnedSkipped} pinned tab${pinnedSkipped === 1 ? " is" : "s are"} protected and will stay open.` : "";
+  const protectedNote = protectedSkipped ? `\n${protectedSkipped} configured protected conversation tab(s) will stay open.` : "";
   const missingNote = missing ? `\n${missing} selected saved URL${missing === 1 ? " is" : "s are"} no longer open and will be ignored.` : "";
-  if (!confirm(`Save a recovery session and close ${closingTabs.length} currently open SpicyChat tab${closingTabs.length === 1 ? "" : "s"}?\n\nThe recovery snapshot is written before any tab is closed.${pinNote}${missingNote}${detail}`)) return;
+  if (!confirm(`Save a recovery session and close ${closingTabs.length} currently open SpicyChat tab${closingTabs.length === 1 ? "" : "s"}?\n\nThe recovery snapshot is written before any tab is closed.${pinNote}${protectedNote}${missingNote}${detail}`)) return;
 
   let recovery = null;
   try {
@@ -1431,7 +1433,7 @@ async function closeSelectedTabCleanup() {
   await renderTabCleanupSessions();
   await renderTabCleanupSmartGroups();
   await renderTabCleanupSessionReview();
-  if (status) status.textContent = `Saved recovery session and closed ${Number(summary.closed || 0)} tab${Number(summary.closed || 0) === 1 ? "" : "s"}. ${Number(summary.pinnedSkipped || 0)} pinned protected; ${Number(summary.failed || 0)} failed. You are now reviewing the saved recovery session.`;
+  if (status) status.textContent = `Saved recovery session and closed ${Number(summary.closed || 0)} tab${Number(summary.closed || 0) === 1 ? "" : "s"}. ${Number(summary.pinnedSkipped || 0)} pinned protected; ${Number(summary.protectedSkipped || 0)} conversation-protected; ${Number(summary.failed || 0)} failed. You are now reviewing the saved recovery session.`;
 }
 
 async function deleteTabCleanupSession(id) {

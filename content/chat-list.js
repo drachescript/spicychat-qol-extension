@@ -797,6 +797,193 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.applyChatListExtras = applyChatListExtras;
 
+  // Fill filtered native chat cards, not the separate API-backed Chat Index.
+  // One native request at a time; no new work in hidden/retained tabs.
+  const CHAT_FILL_TARGET = 25;
+  const CHAT_FILL_PAGE_BUDGET = 20;
+  const CHAT_FILL_TIMEOUT = 12000;
+  let chatFillSession = null, chatFillPending = null, chatFillTimer = null;
+  let chatFillTimerAt = 0, chatFillNextAt = 0;
+
+  function chatFillAllowed() {
+    const s = DS.state?.settings || {};
+    return !!s.enabled && !!(s.showChatListTools || s.enableChatOrganizer) &&
+      DS.isChatListPage?.() && !document.hidden && !DS.isQolPausedForTab?.() &&
+      DS.canStartForegroundWork?.() !== false && !DS.isQolWorkerTab?.() &&
+      !DS.state?.loadAllChats?.running;
+  }
+
+  function chatFillKey(item) {
+    try {
+      const url = new URL(item.anchor?.href || '', location.origin);
+      const match = url.pathname.match(/^\/(?:[a-z]{2}\/)?chat\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/?$/i);
+      if (url.origin === location.origin && match) return `/chat/${match[1]}/${match[2]}`.toLowerCase();
+    } catch {}
+    return '';
+  }
+
+  function chatFillRows(rows) {
+    const keys = new Set(), visible = new Set();
+    for (const item of rows) {
+      const row = item.row, key = chatFillKey(item);
+      if (!key || !row?.isConnected || DS.isQolOwnedNode?.(row)) continue;
+      keys.add(key);
+      if (!row.hidden && !row.classList.contains('ds-chat-row-hidden-by-folder') &&
+          !row.classList.contains('ds-chat-row-hidden-by-filter') && !row.classList.contains('ds-chat-row-hidden-by-search') &&
+          visible.size < CHAT_FILL_TARGET && row.getClientRects().length) visible.add(key);
+    }
+    return {keys, visible: visible.size};
+  }
+
+  function chatFillPager(rows) {
+    // Exact native Load More label, not card expansion or QoL's own controls.
+    // If there is more than one candidate, do not guess which to click.
+    const candidates = DS.qsa('button').filter(button => {
+      if (!button.isConnected || button.hidden ||
+          (DS.normalize(button.textContent).trim().toLowerCase() !== 'load more' &&
+           !button.querySelector('[data-translate-key="common:loadMore"]'))) return false;
+      return !DS.isQolOwnedNode?.(button) &&
+          !button.closest('nav,[role="dialog"],dialog,[aria-modal="true"],#ds-chat-organizer-toolbar') &&
+          !rows.some(item => item.row?.contains(button)) && !!button.getClientRects().length;
+    });
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  function clearChatFillTimer() {
+    if (chatFillTimer !== null) clearTimeout(chatFillTimer);
+    chatFillTimer = null; chatFillTimerAt = 0;
+  }
+
+  function scheduleChatFill(at) {
+    if (chatFillTimer !== null && chatFillTimerAt <= at) return;
+    clearChatFillTimer(); chatFillTimerAt = at;
+    chatFillTimer = setTimeout(() => {
+      chatFillTimer = null; chatFillTimerAt = 0;
+      if (chatFillAllowed()) DS.applyChatListTools?.();
+    }, Math.max(0, at - Date.now()));
+  }
+
+  function chatFillStatus(text, action = '') {
+    const old = document.getElementById('ds-chat-autofill-status');
+    const host = document.getElementById('ds-chat-organizer-toolbar') || document.getElementById('ds-qol-chat-filter-summary')?.parentElement;
+    if (!text || !host) { old?.remove(); return; }
+    const node = old || document.createElement('span');
+    if (!old) {
+      node.id = 'ds-chat-autofill-status'; node.dataset.dsOwned = '1';
+      node.className = 'ds-chat-org-count'; node.style.whiteSpace = 'normal';
+      node.style.flexBasis = '100%'; node.setAttribute('role', 'status');
+    }
+    if (node.parentElement !== host) host.append(node);
+    if (node.dataset.dsText === text && node.dataset.dsAction === action) return;
+    node.dataset.dsText = text; node.dataset.dsAction = action;
+    node.textContent = text;
+    if (action) {
+      const button = document.createElement('button'); button.type = 'button';
+      button.textContent = action; button.style.marginInlineStart = '8px';
+      button.addEventListener('click', () => {
+        if (!chatFillSession) return;
+        if (action === 'Stop auto-loading') chatFillSession.stopped = true;
+        else { chatFillSession.stopped = false; chatFillSession.pages = 0; chatFillSession.reason = ''; }
+        clearChatFillTimer();
+        if (chatFillAllowed()) DS.applyChatListTools?.();
+      });
+      node.append(button);
+    }
+  }
+
+  function resetChatFill() {
+    clearChatFillTimer(); chatFillSession = null; chatFillPending = null; chatFillNextAt = 0;
+    chatFillStatus('');
+  }
+
+  function updateChatFill(rows) {
+    const s = DS.state?.settings || {};
+    if (!DS.isChatListPage?.() || !s.enabled || !(s.showChatListTools || s.enableChatOrganizer)) { resetChatFill(); return; }
+    if (!chatFillAllowed()) { clearChatFillTimer(); return; }
+    const folder = s.enableChatOrganizer ? DS.chatFolderViewState?.() : null;
+    const query = s.showChatListTools ? String(document.getElementById('ds-qol-chat-search')?.value || '').trim() : '';
+    const filters = s.showChatListTools ? ['message','saved','blocked'].map(kind => document.getElementById(`ds-qol-chat-${kind}-filter`)?.value || s[`chatList${kind[0].toUpperCase()}${kind.slice(1)}Filter`] || 'all') : [];
+    const active = (folder && folder.filter !== 'all') || !!query || filters.some(v => v !== 'all');
+    const now = Date.now();
+    // Drain our outstanding click even after the user changes a filter. Never
+    // start the new filter's next page while the preceding click is in flight.
+    if (!active && !chatFillPending) { resetChatFill(); return; }
+    const {keys, visible} = chatFillRows(rows);
+    const nativeQuery = document.querySelector('input[placeholder="Search conversations, names"]')?.value || '';
+    const nativeSort = DS.qsa('button').find(b => !DS.isQolOwnedNode?.(b) && /^(recent|most active|oldest|least active)$/i.test(String(b.textContent || '').trim()))?.textContent || '';
+    const scope = JSON.stringify([location.href, folder?.filter || 'all', query, filters, nativeQuery, nativeSort]);
+    if (chatFillSession?.scope !== scope) {
+      chatFillSession = {scope, pages:0, stopped:false, reason:''};
+      chatFillNextAt = now + 400; // debounce filter changes
+    }
+    const session = chatFillSession;
+    if (chatFillPending) {
+      const grew = keys.size > chatFillPending.keys.size && [...keys].some(key => !chatFillPending.keys.has(key));
+      const pager = chatFillPager(rows);
+      const busy = pager && (pager.disabled || pager.getAttribute('aria-disabled') === 'true' || pager.getAttribute('aria-busy') === 'true');
+      if (grew && !busy) {
+        chatFillPending = null; chatFillNextAt = now + 400;
+      } else if (now >= chatFillPending.deadline) {
+        session.reason = 'Load More did not return a new page. Use native Load More to retry.';
+        chatFillPending = null; chatFillNextAt = now + 400;
+      } else {
+        if (active) chatFillStatus(session.stopped ? `Auto-loading stopped. ${visible} matching chats; waiting for current page.` : `Loading more chats… ${visible}/${CHAT_FILL_TARGET} matching`, session.stopped ? '' : 'Stop auto-loading');
+        scheduleChatFill(chatFillPending.deadline); return;
+      }
+    }
+    if (!active) { resetChatFill(); return; }
+    if (visible >= CHAT_FILL_TARGET) { clearChatFillTimer(); chatFillStatus(''); return; }
+    if (folder?.bulk) { clearChatFillTimer(); chatFillStatus('Auto-loading paused while selecting chats.'); return; }
+    if (folder?.assignedKeys) {
+      if (!folder.assignedKeys.length) { clearChatFillTimer(); chatFillStatus('No chats assigned to this folder yet. Select All chat folders to add chats.'); return; }
+      if (folder.assignedKeys.every(key => keys.has(key))) { clearChatFillTimer(); chatFillStatus(`${visible} matching chats. All locally assigned chats are loaded.`); return; }
+    }
+    if (session.stopped || session.reason || session.pages >= CHAT_FILL_PAGE_BUDGET) {
+      clearChatFillTimer();
+      chatFillStatus(session.reason || (session.stopped ? `Auto-loading stopped. ${visible} matching chats.` : `${visible} matching chats after ${session.pages} more pages.`), 'Continue auto-loading');
+      return;
+    }
+    if (now < chatFillNextAt) { scheduleChatFill(chatFillNextAt); return; }
+    // Require a rendered native list, and avoid a click while a modal is open.
+    if (!keys.size || document.querySelector('[role="dialog"][aria-modal="true"],dialog[open]')) { clearChatFillTimer(); return; }
+    const pager = chatFillPager(rows);
+    if (!pager) { clearChatFillTimer(); chatFillStatus(`${visible} matching chats. No available Load More button.`); return; }
+    if (pager.disabled || pager.getAttribute('aria-disabled') === 'true' || pager.getAttribute('aria-busy') === 'true') { clearChatFillTimer(); return; }
+    const ownership = DS.foregroundWorkToken?.();
+    if (!chatFillAllowed() || DS.foregroundWorkCurrent?.(ownership) === false) return;
+    // Record before dispatch so a synchronous DOM update cannot double-click.
+    chatFillPending = {keys, scope, deadline:now + CHAT_FILL_TIMEOUT};
+    session.pages++;
+    try {
+      if (DS.realClick(pager, {scroll:false}) === false) throw new Error('click declined');
+    } catch {
+      chatFillPending = null; session.reason = 'Load More could not be clicked.';
+      chatFillStatus(session.reason, 'Continue auto-loading'); return;
+    }
+    chatFillStatus(`Loading more chats… ${visible}/${CHAT_FILL_TARGET} matching`, 'Stop auto-loading');
+    if (chatFillPending) scheduleChatFill(chatFillPending.deadline);
+  }
+
+  // The user remains free to click the native pager. Observe that request so
+  // the next automatic pass cannot race it; never intercept native clicks.
+  document.addEventListener('click', event => {
+    if (!event.isTrusted || !chatFillSession || !chatFillAllowed()) return;
+    const button = event.target?.closest?.('button');
+    if (!button || (DS.normalize(button.textContent).trim().toLowerCase() !== 'load more' &&
+        !button.querySelector('[data-translate-key="common:loadMore"]'))) return;
+    const rows = DS.collectChatRows();
+    if (button !== chatFillPager(rows)) return;
+    chatFillPending = {keys:chatFillRows(rows).keys, scope:chatFillSession.scope, deadline:Date.now()+CHAT_FILL_TIMEOUT};
+    scheduleChatFill(chatFillPending.deadline);
+  }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearChatFillTimer();
+    else if (chatFillSession && chatFillAllowed()) scheduleChatFill(Date.now()+400);
+  });
+  window.addEventListener('pagehide', clearChatFillTimer);
+  window.addEventListener('popstate', () => { if (!DS.isChatListPage?.()) resetChatFill(); });
+  DS.resetFilteredChatFill = resetChatFill;
+
   DS.applyChatListTools = function applyChatListTools() {
     const { settings } = DS.state;
     DS.applyChatListExtras?.();
@@ -808,6 +995,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         unhideOldSortContainers();
       }
       DS.state.chatListToolsWasActive = false;
+      updateChatFill(DS.isChatListPage() && settings.enabled && settings.enableChatOrganizer ? DS.collectChatRows() : []);
       return;
     }
 
@@ -817,6 +1005,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.applyChatListFilters(rows);
     DS.sortChatRows(rows);
     DS.applyChatOrganizer?.();
+    updateChatFill(rows);
     DS.updateQuickPanel?.();
   };
 })();

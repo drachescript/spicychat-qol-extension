@@ -8,6 +8,9 @@
 - Improved generation reconciliation to preserve interrupted network observations and native-history confirmations, resolve matching pending records without double-counting, and avoid assigning later subscription tiers to unknown attempts.
 - Added network-confirmed, history-recovered, interrupted and unknown-tier generation evidence breakdowns to Your Stats.
 - Improved Research Export performance diagnostics with phase-scoped pacing and native read timing, and fixed cancellation cleanup for archive workers still starting.
+- Added persistent protected conversations to prevent QoL tab cleanup, discarding and closing without pinning tabs.
+- Improved plain Lorebook JSON import compatibility with entry-limit validation and a cover selection step for files without a picture.
+- Automatically load more native conversation cards when folder or chat filters leave fewer than 25 matches visible, with bounded pagination and stop controls.
 
 ## 0.3.10
 - Fixed Speed Research Export stopping when native history pages contain more messages than requested; retains all returned rows within bounded response limits.

@@ -21,6 +21,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelMyCreationsAutoLoad?.();
     clearSlowThrottle();
     DS.invalidatePageStateCache?.();
+    if (!DS.isChatListPage?.()) DS.resetFilteredChatFill?.();
     DS.handleAutoVoiceRouteChange?.();
     DS.removeExcludedTagGrouping?.();
     DS.handleLorebookWorkflowRouteChange?.();

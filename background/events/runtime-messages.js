@@ -910,9 +910,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
 
-    chrome.tabs.remove(tabId, () => {
-      sendResponse({ ok: !chrome.runtime.lastError });
-    });
+    tabsRemove(tabId).then(sendResponse).catch(() => sendResponse({ ok: false, error: "Could not close tab" }));
 
     return true;
   }
