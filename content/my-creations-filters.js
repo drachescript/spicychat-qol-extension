@@ -113,7 +113,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           visibility: visibility(card),
           messages: DS.getExactBotMessageCount?.(id) ?? numberNearIcon(card, "lucide-message-square-text"),
           tokens: numberNearIcon(card, "lucide-blocks"),
-          lorebook: !!DS.cardHasLorebook?.(card),
+          lorebookState: DS.cardLorebookState?.(card, id) || "unknown",
           definition: definitionVisibility(card),
           lastUsedAt: Number(recent.get(id)) || 0,
           name: clean(DS.getCardTitle?.(card) || card.querySelector?.("h2, h3, p")?.textContent || ""),
@@ -275,8 +275,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function matches(meta, filters = state()) {
     if (filters.visibility !== "all" && meta.visibility !== filters.visibility) return false;
     if (!messageMatches(meta.messages, filters.messages)) return false;
-    if (filters.lorebook === "has" && !meta.lorebook) return false;
-    if (filters.lorebook === "missing" && meta.lorebook) return false;
+    if (filters.lorebook === "has" && meta.lorebookState !== "has") return false;
+    if (filters.lorebook === "missing" && meta.lorebookState !== "none") return false;
+    if (filters.lorebook === "unknown" && meta.lorebookState !== "unknown") return false;
     if (filters.definition !== "all" && meta.definition !== filters.definition) return false;
     if (!tokenMatches(meta.tokens, filters.tokens)) return false;
     if (!recentMatches(meta.lastUsedAt, filters.recent)) return false;
@@ -374,7 +375,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           ["all", "All"], ["0", "0"], ["1-9", "1–9"], ["10-49", "10–49"], ["50-99", "50–99"], ["100-499", "100–499"], ["500-999", "500–999"], ["1000+", "1,000+"], ["unknown", "Unknown"]
         ]),
         selectRow("Lorebook", "lorebook", [
-          ["all", "All"], ["has", "Has Lorebook"], ["missing", "No Lorebook"]
+          ["all", "All"], ["has", "Has Lorebook"], ["missing", "No Lorebook (confirmed)"], ["unknown", "Unknown"]
         ]),
         selectRow("Definition", "definition", [
           ["all", "All"], ["visible", "Definition visible"], ["hidden", "Definition hidden"], ["unknown", "Unknown"]

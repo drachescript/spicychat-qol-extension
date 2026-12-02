@@ -1,4 +1,8 @@
 ## 0.3.11
+- Improved Persona backup attachment readiness checks to allow native Rulebooks and Lorebooks to finish loading; retain unresolved conflicts and unknown UUIDs.
+- Added a direct folder button on conversation cards to add or remove local folder assignments without entering bulk selection.
+- Fixed Creation Audit and My Creations Lorebook filters reporting unchecked attachments as missing; distinguish confirmed attachments, confirmed none and unknown, and reuse manual profile checks.
+- Improved plain Lorebook JSON merge review directly on Entries without requiring a cover or detour through Details.
 - Improved language filtering for explicit language labels such as [FR] in bot descriptions and refreshed cached decisions when language evidence changes.
 - Added a Chat top bar setting to hide the native Playing as Persona section while preserving Persona detection and switching.
 - Improved Research Export mode-preserving resume, discovery scheduling and privacy-safe archive finalization diagnostics.

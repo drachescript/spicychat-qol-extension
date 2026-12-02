@@ -1443,6 +1443,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return sc;
   }
 
+  function auditApiLorebookState(sc, id) {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const returned = cleanText(sc?.id || sc?.uuid || sc?.character_id || sc?.characterId || "").toLowerCase();
+    if (!uuid.test(id) || returned !== id.toLowerCase()) return "unknown";
+    const values = [sc?.lorebook_id, sc?.lorebookId, sc?.lorebook,
+      ...(Array.isArray(sc?.lorebook_ids) ? sc.lorebook_ids : []),
+      ...(Array.isArray(sc?.lorebookIds) ? sc.lorebookIds : []),
+      ...(Array.isArray(sc?.lorebooks) ? sc.lorebooks : [])];
+    return values.some(v => uuid.test(typeof v === "string" ? v : String(v?.id || v?.uuid || ""))) ? "has" : "unknown";
+  }
+
+  function auditEditorLorebookState(doc, id, populated) {
+    if (!populated || !id) return "unknown";
+    const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || "";
+    let match;
+    try { match = new URL(canonical).pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/edit\/([0-9a-f-]{36})\/?$/i); } catch { return "unknown"; }
+    if (match?.[1]?.toLowerCase() !== id.toLowerCase()) return "unknown";
+    const section = doc.querySelector('[data-testid="LorebookSection"]');
+    if (!section) return "unknown";
+    const has = !!section.querySelector('[data-testid="lorebook-card"]');
+    const none = !!section.querySelector('[data-translate-key="chatbot:form.section.lorebook.emptyDescription"]');
+    return has === none ? "unknown" : has ? "has" : "none";
+  }
+
+  function reconcileAuditLorebookState(api, editor) {
+    if (api === "has" && editor === "none") return "unknown";
+    return editor === "has" || editor === "none" ? editor : api === "has" ? "has" : "unknown";
+  }
+
   DS.getCardProfileFieldInfo = async function getCardProfileFieldInfo(botId, options = {}) {
     const id = String(botId || "").trim().toLowerCase();
     if (!id) return null;
@@ -1498,7 +1527,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Its SSR markup contains the actual form controls without publishing or
     // changing anything. If access is denied we simply fall back to "unknown".
     const afterPublicTags = apiTags.length ? apiTags : (Array.isArray(htmlFields?.tags) && htmlFields.tags.length ? htmlFields.tags : []);
-    const needsOwner = !!options.ownerEditor && auditFieldsNeedFallback(fields, !!options.requireTags, afterPublicTags);
+    const needsOwner = !!options.ownerEditor && (auditFieldsNeedFallback(fields, !!options.requireTags, afterPublicTags) ||
+      (options.requireLorebookEvidence === true && auditApiLorebookState(sc, id) === "unknown"));
     if (needsOwner) {
       try {
         ownerFields = await fetchOwnerEditorHtml(id);
@@ -1541,6 +1571,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       tags,
       incomplete,
       auditHints: fieldAuditHints(fields, sc),
+      lorebookState: reconcileAuditLorebookState(auditApiLorebookState(sc, id), ownerFields?.lorebookState),
       source: sources.join("+") || "unknown"
     };
   };
@@ -1853,6 +1884,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return {
       ...fields,
+      lorebookState: auditEditorLorebookState(doc, botId, !!(controlFields.greeting && controlFields.personality && direct(["input[name='name']"]))),
       tags: [...new Set(tags)],
       verified: {
         // Non-empty data is positive evidence. A blank SSR control is unknown,

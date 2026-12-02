@@ -1547,6 +1547,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     } catch { return null; }
   }
 
+  function assertMergeContext(record, page) {
+    const current = mergeRecord(), route = routeInfo();
+    if (!current || current.startedAt !== record.startedAt || current.targetId !== record.targetId ||
+        JSON.stringify(current.payload) !== JSON.stringify(record.payload) || route?.id !== record.targetId || route?.page !== page) {
+      throw new Error("JSON merge or destination changed. Review the current merge again. Nothing further imported.");
+    }
+  }
+
   function clearMerge() {
     try { sessionStorage.removeItem(MERGE_KEY); } catch {}
     document.getElementById(MERGE_PANEL_ID)?.remove();
@@ -1567,14 +1575,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function startExistingLorebookMerge(file) {
+    if (importRunning) throw new Error("An entry import is already running. Finish or pause it first.");
     const info = routeInfo();
     if (!info?.id || !UUID_RE.test(info.id)) throw new Error("Open an owned private Lorebook editor first.");
     const payload = parseLorebookImportPayload(await readJsonFile(file));
     await verifyPrivateImportTarget(info.id);
+    if (routeInfo()?.id !== info.id || routeInfo()?.page !== info.page) throw new Error("Lorebook editor changed. Nothing imported.");
     if (!confirm(`Merge “${payload.name}” into your current PRIVATE Lorebook?\n\nQoL will not overwrite existing entries automatically. Name/description, tags, and cover remain separate choices, with a review before saving.`)) return false;
     try { sessionStorage.setItem(MERGE_KEY, JSON.stringify({version:1,targetId:info.id,startedAt:Date.now(),payload})); }
     catch { throw new Error("This JSON is too large for temporary session storage. No changes made."); }
-    if (info.page === "entries") location.href = `/lorebook/edit/${encodeURIComponent(info.id)}`;
+    document.getElementById(MERGE_PANEL_ID)?.remove();
+    if (info.page === "entries" && payload.sourceFormat === "plain-lorebook-json") {
+      offerMergeEntries(info);
+      setStatus("JSON entries ready for review. Existing details and cover stay unchanged unless you choose Review details.");
+    } else if (info.page === "entries") location.href = `/lorebook/edit/${encodeURIComponent(info.id)}`;
     else renderExistingLorebookMerge(info);
     return true;
   }
@@ -1600,7 +1614,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const btn = document.createElement("button"); btn.type = "button"; btn.textContent = label;
       btn.addEventListener("click", async () => {
         btn.disabled = true;
-        try { await verifyPrivateImportTarget(info.id); await fn(); }
+        try { assertMergeContext(rec, "details"); await verifyPrivateImportTarget(info.id); assertMergeContext(rec, "details"); await fn(); }
         catch (error) { status.textContent = error?.message || String(error); }
         finally { btn.disabled = false; }
       }); controls.append(btn); return btn;
@@ -1643,7 +1657,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function offerMergeEntries(info) {
     const record = mergeRecord();
-    if (!record || info?.page !== "entries" || info.id !== record.targetId || document.getElementById(MERGE_PANEL_ID)) return;
+    const host = document.getElementById(PANEL_ID);
+    if (!host?.isConnected || !record || info?.page !== "entries" || info.id !== record.targetId || document.getElementById(MERGE_PANEL_ID)) return;
     const box = document.createElement("section");box.id=MERGE_PANEL_ID;
     box.style.cssText = "padding:9px;border:1px solid #8192ac;border-radius:8px;margin:9px 0;font:13px/1.5 system-ui";
     const status = document.createElement("span");
@@ -1661,7 +1676,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!confirm(`Import ${record.payload.entries.length} entries using “${choice.selectedOptions[0].textContent}”?\n\n${policy === 'skip' ? 'Existing entries are left unchanged.' : 'Matching entries may be changed. QoL must prepare a verified fresh JSON backup before continuing.'}`))return;
       proceed.disabled=true;
       try {
+        assertMergeContext(record, "entries");
         await verifyPrivateImportTarget(info.id);
+        assertMergeContext(record, "entries");
         if (policy !== "skip") {
           if (!(await ensureLiveLorebookReader())) throw new Error("Live Lorebook backup reader is unavailable. Nothing changed.");
           status.textContent = "Checking current entries before allowing changes to matching names…";
@@ -1679,6 +1696,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             return;
           }
         }
+        assertMergeContext(record, "entries");
         const ok=await runLorebookImport(record.payload,info,{confirmed:true,duplicatePolicy:policy});
         if (ok) clearMerge();
         else {status.textContent="Some entries failed. This merge remains queued; retry only after checking the destination.";proceed.disabled=false;}
@@ -1687,9 +1705,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Discard merge";cancel.addEventListener("click",clearMerge);
     const actions = document.createElement("div");
     actions.className = "ds-lorebook-merge-actions";
-    actions.append(choice, proceed, cancel);
+    const details = document.createElement("button"); details.type = "button"; details.textContent = "Review details";
+    details.addEventListener("click", () => { if (!proceed.disabled && routeInfo()?.id === record.targetId) location.href = `/lorebook/edit/${encodeURIComponent(record.targetId)}`; });
+    actions.append(choice, proceed, details, cancel);
     box.append(status, actions);
-    document.getElementById(PANEL_ID)?.insertAdjacentElement("afterend",box);
+    host.insertAdjacentElement("afterend",box);
   }
 
   function cloneNeedsCoverReview(data, prefs = settings()) {
@@ -3111,6 +3131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     removeListeners();
     document.getElementById(PANEL_ID)?.remove();
     document.getElementById("ds-lorebook-import-job")?.remove();
+    document.getElementById(MERGE_PANEL_ID)?.remove();
     importViewRoute="";
     document.getElementById(STYLE_ID)?.remove();
     activeId = "";
@@ -3147,6 +3168,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const activeRoute = `${info.id}:${info.page}`;
     if (activeId !== activeRoute) {
+      document.getElementById(MERGE_PANEL_ID)?.remove();
       importViewRoute = "";
       document.getElementById("ds-lorebook-import-job")?.remove();
       activeId = activeRoute;

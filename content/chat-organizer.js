@@ -8,6 +8,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let bulkMode = false;
   let selectedKeys = new Set();
   let folderFilter = "all";
+  let folderDialog = null;
+  let folderSaving = false;
 
   function clean(value) {
     return String(value || "").replace(/\s+/g, " ").trim();
@@ -52,16 +54,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function store() {
-    DS.state.chatOrganization = normalizeStore(DS.state.chatOrganization);
-    return DS.state.chatOrganization;
+    return normalizeStore(DS.state.chatOrganization);
   }
 
   async function saveStore(next = store()) {
-    DS.state.chatOrganization = normalizeStore(next);
+    const normalized = normalizeStore(next);
     if (typeof DS.saveChatOrganization === "function") {
-      await DS.saveChatOrganization(DS.state.chatOrganization);
+      if (await DS.saveChatOrganization(normalized) === false) throw new Error("Could not save conversation folders. Please try again.");
     } else {
-      await DS.storageSet?.({ [DS.CHAT_ORGANIZER_KEY || "chatOrganization"]: DS.state.chatOrganization });
+      const previous = DS.state.chatOrganization;
+      if (await DS.storageSet?.({ [DS.CHAT_ORGANIZER_KEY || "chatOrganization"]: normalized }) !== true) throw new Error("Could not save conversation folders. Please try again.");
+      if (DS.state.chatOrganization === previous) DS.state.chatOrganization = normalized;
     }
   }
 
@@ -109,14 +112,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return entries;
   }
 
-  function assignedFolders(entry) {
-    const configured = new Set(configuredFolders());
-    return unique([...(store().meta?.[entry.key]?.collections || []), ...(DS.chatSmartFolders?.foldersFor?.(entry.key) || [])]).filter(name => configured.has(name));
+  function assignedFolders(entry, snapshot = store(), configured = new Set(configuredFolders())) {
+    return unique([...(snapshot.meta?.[entry.key]?.collections || []), ...(DS.chatSmartFolders?.foldersFor?.(entry.key) || [])]).filter(name => configured.has(name));
   }
 
-  function matchesFolder(entry) {
+  function matchesFolder(entry, snapshot, configured) {
     if (folderFilter === "all") return true;
-    const folders = assignedFolders(entry);
+    const folders = assignedFolders(entry, snapshot, configured);
     if (folderFilter === "__unfoldered__") return folders.length === 0;
     return folders.includes(folderFilter);
   }
@@ -299,6 +301,168 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-delete" });
   }
 
+  // A direct per-conversation action shares the manual folder store and does
+  // not change native chat state, smart rules, or other chats of the same bot.
+  function folderActionAllowed() {
+    const settings = DS.state?.settings || {};
+    return !!settings.enabled && !!settings.enableChatOrganizer && !!DS.isChatListPage?.() &&
+      !bulkMode && !document.hidden && !DS.isQolPausedForTab?.() && DS.canStartForegroundWork?.() !== false;
+  }
+
+  function exactFolderKey(href) {
+    try {
+      const url = new URL(href, location.origin);
+      if (url.origin !== location.origin || !/^\/chat\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(url.pathname)) return "";
+      return normalizeConversationKey(url.href);
+    } catch { return ""; }
+  }
+
+  function currentFolderEntry(row, key) {
+    if (!folderActionAllowed() || !row?.isConnected || !key) return null;
+    return collectEntries().find(entry => entry.row === row && entry.key === key && exactFolderKey(entry.href) === key) || null;
+  }
+
+  function closeFolderDialog() {
+    const current = folderDialog;
+    folderDialog = null;
+    if (current) {
+      if (current.node.open) current.node.close();
+      current.node.remove();
+    }
+  }
+
+  function folderChanges(next, entry, changes, allowed) {
+    if ([...changes.keys()].some(name => !allowed.has(name))) throw new Error("The folder list changed. Close and reopen this dialog.");
+    const previous = next.meta[entry.key] || {};
+    const membership = new Set(previous.collections || []);
+    for (const [name, add] of changes) {
+      if (add) membership.add(name);
+      else membership.delete(name);
+    }
+    if (!membership.size) delete next.meta[entry.key];
+    else next.meta[entry.key] = {
+      key: entry.key, title: entry.title || previous.title || "", url: entry.href || previous.url || "",
+      botId: entry.botId || previous.botId || "", collections: [...membership], updatedAt: Date.now()
+    };
+    return next;
+  }
+
+  function openFolderDialog(row, key) {
+    if (folderSaving) return;
+    const entry = currentFolderEntry(row, key);
+    if (!entry) return;
+    closeFolderDialog();
+    const ownership = DS.foregroundWorkToken?.();
+    const node = document.createElement("dialog");
+    if (typeof node.showModal !== "function") {
+      DS.setQuickStatus?.("Use Select chats to organize conversations in this browser.");
+      return;
+    }
+    node.id = "ds-chat-folder-dialog";
+    node.className = "ds-chat-folder-dialog";
+    node.dataset.dsOwned = "1";
+    node.setAttribute("aria-labelledby", "ds-chat-folder-dialog-title");
+    const heading = document.createElement("h2");
+    heading.id = "ds-chat-folder-dialog-title";
+    heading.textContent = "Conversation folders";
+    const title = document.createElement("p");
+    title.textContent = entry.title || "This conversation";
+    const note = document.createElement("p");
+    note.textContent = "Choose the local folders for this conversation. Other conversations stay unchanged.";
+    const list = document.createElement("div");
+    list.className = "ds-chat-folder-dialog-list";
+    const initial = new Set(store().meta[entry.key]?.collections || []);
+    const smart = new Set(DS.chatSmartFolders?.foldersFor?.(key) || []);
+    const folders = configuredFolders();
+    const inputs = new Map();
+    for (const name of folders) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = initial.has(name);
+      const text = document.createElement("span");
+      text.textContent = smart.has(name) ? `${name} (also assigned by Smart Folders)` : name;
+      label.append(input, text);
+      list.appendChild(label);
+      inputs.set(name, input);
+    }
+    if (!folders.length) note.textContent = "No folders yet. Use + Folder above the chat list to create one first.";
+    const status = document.createElement("p");
+    status.className = "ds-chat-folder-dialog-status";
+    status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "ds-chat-folder-dialog-actions";
+    const cancel = actionButton("Cancel", closeFolderDialog);
+    const save = actionButton("Save folders", async () => {
+      if (folderSaving || folderDialog?.node !== node || !currentFolderEntry(row, key) || DS.foregroundWorkCurrent?.(ownership) === false) {
+        closeFolderDialog(); return;
+      }
+      const changes = new Map([...inputs].filter(([name, input]) => input.checked !== initial.has(name)).map(([name, input]) => [name, input.checked]));
+      if (!changes.size) { closeFolderDialog(); return; }
+      folderSaving = true;
+      save.disabled = cancel.disabled = true;
+      for (const input of inputs.values()) input.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        // Apply only the user's changed memberships to the latest local state.
+        // Do not overwrite unrelated assignments changed while the dialog was open.
+        const live = currentFolderEntry(row, key);
+        if (!live || DS.foregroundWorkCurrent?.(ownership) === false) throw new Error("Conversation is no longer available.");
+        const next = folderChanges(store(), live, changes, new Set(configuredFolders()));
+        await saveStore(next);
+        if (folderDialog?.node === node) closeFolderDialog();
+        if (DS.foregroundWorkCurrent?.(ownership) === false || !folderActionAllowed()) return;
+        DS.setQuickStatus?.("Conversation folders saved.");
+        DS.scheduleRun?.({ priority: "slow", source: "chat-folder-card-save" });
+      } catch (error) {
+        status.textContent = error?.message || "Could not save conversation folders.";
+      } finally {
+        folderSaving = false;
+        save.disabled = cancel.disabled = false;
+        for (const input of inputs.values()) input.disabled = false;
+      }
+    }, "ds-chat-org-primary");
+    save.disabled = !folders.length;
+    actions.append(cancel, save);
+    node.append(heading, title, note, list, status, actions);
+    node.addEventListener("cancel", event => { event.preventDefault(); if (!folderSaving) closeFolderDialog(); });
+    node.addEventListener("close", () => { if (folderDialog?.node === node) folderDialog = null; node.remove(); });
+    folderDialog = { node, row, key, ownership };
+    document.body.appendChild(node);
+    try { node.showModal(); } catch { closeFolderDialog(); DS.setQuickStatus?.("Could not open conversation folders."); }
+  }
+
+  function ensureFolderButton(entry, snapshot, configured) {
+    let bar = entry.row.querySelector(":scope > .ds-chat-folder-card-action");
+    const key = exactFolderKey(entry.href);
+    if (bulkMode || !key || key !== entry.key) { bar?.remove(); return; }
+    if (bar && bar.dataset.dsFolderKey !== key) { bar.remove(); bar = null; }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "ds-chat-folder-card-action";
+      bar.dataset.dsOwned = "1";
+      bar.dataset.dsFolderKey = key;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.addEventListener("click", event => {
+        event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
+        openFolderDialog(entry.row, key);
+      }, true);
+      bar.appendChild(button);
+      // A sibling of the native link and menu, never a nested button.
+      entry.row.appendChild(bar);
+    }
+    const button = bar.firstElementChild;
+    const count = assignedFolders(entry, snapshot, configured).length;
+    const label = count ? `Folders (${count})` : "Add to folder";
+    if (button.dataset.label !== label) {
+      button.dataset.label = label;
+      button.title = label;
+    }
+    const accessibleLabel = `${label}: ${entry.title || "conversation"}`;
+    if (button.getAttribute("aria-label") !== accessibleLabel) button.setAttribute("aria-label", accessibleLabel);
+  }
+
   function actionButton(label, handler, className = "") {
     const button = document.createElement("button");
     button.type = "button";
@@ -398,7 +562,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const row of DS.qsa?.(".ds-chat-row-hidden-by-folder,.ds-chat-org-selected") || []) {
       row.classList.remove("ds-chat-row-hidden-by-folder", "ds-chat-org-selected");
     }
-    for (const button of DS.qsa?.(".ds-chat-org-select") || []) button.remove();
+    for (const button of DS.qsa?.(".ds-chat-org-select,.ds-chat-folder-card-action") || []) button.remove();
+    closeFolderDialog();
     selectedKeys.clear();
     bulkMode = false;
     if (!DS.isChatListPage?.()) DS.resetFilteredChatFill?.();
@@ -418,6 +583,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const entries = collectEntries();
+    const liveRows = new Set(entries.map(entry => entry.row));
+    for (const bar of DS.qsa?.(".ds-chat-folder-card-action") || []) {
+      if (!liveRows.has(bar.parentElement)) bar.remove();
+    }
+    if (folderDialog && (!folderActionAllowed() || DS.foregroundWorkCurrent?.(folderDialog.ownership) === false || !entries.some(entry => entry.row === folderDialog.row && entry.key === folderDialog.key))) closeFolderDialog();
     if (!entries.length) {
       document.getElementById("ds-chat-organizer-toolbar")?.remove();
       return;
@@ -425,8 +595,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const toolbar = buildToolbar(entries);
     DS.chatSmartFolders?.mount?.(toolbar);
+    const snapshot = store(), configured = new Set(configuredFolders());
     for (const entry of entries) {
-      entry.row.classList.toggle("ds-chat-row-hidden-by-folder", !matchesFolder(entry));
+      entry.row.classList.toggle("ds-chat-row-hidden-by-folder", !matchesFolder(entry, snapshot, configured));
+      ensureFolderButton(entry, snapshot, configured);
     }
     applySelectionState(entries);
     updateSummary(entries);

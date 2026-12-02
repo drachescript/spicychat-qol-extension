@@ -92,6 +92,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function associationComplete(editor, list) {
+    if (editor?.readiness && editor.readiness !== "settled-observation") return false;
     if (editor?.status === "none") return list?.status !== "attached";
     if (editor?.status !== "attached" || !editor.id) return false;
     return !(list?.status === "attached" && list.name && editor.name && list.name !== editor.name);

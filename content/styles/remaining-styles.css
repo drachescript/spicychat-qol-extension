@@ -2292,3 +2292,26 @@ html[data-ds-chat-bubbles="1"][data-ds-chat-bubble-user-dialogue-mode="custom"]
 /* Memory drafts share the responsive native import preview. */
 .ds-memory-draft-input { box-sizing: border-box; width: 100%; min-height: 100px; resize: vertical; border: 1px solid rgba(148,163,184,.36); border-radius: 7px; background: rgba(31,41,55,.34); color: inherit; padding: 9px; font: inherit; }
 .ds-memory-draft-sources { max-height: 30vh; flex: 0 1 auto; }
+
+/* Direct local conversation folder action; stay outside native chat anchors. */
+.ds-chat-folder-card-action { display: flex; justify-content: flex-end; padding: 0 10px 8px; }
+.ds-chat-folder-card-action > button, .ds-chat-folder-dialog-actions > button {
+  font: inherit; font-size: 13px; min-height: 34px; padding: 5px 10px;
+  border: 1px solid #666875; border-radius: 7px; background: #24252b; color: #f4f4f5; cursor: pointer;
+}
+/* CSS label does not pollute native conversation text search or row detection. */
+.ds-chat-folder-card-action > button::after { content: attr(data-label); }
+.ds-chat-folder-card-action > button:hover, .ds-chat-folder-dialog-actions > button:hover { background: #343640; }
+.ds-chat-folder-dialog { position: fixed; inset: 0; margin: auto; box-sizing: border-box;
+  width: min(420px, calc(100% - 24px)); max-height: 85vh; overflow: auto; padding: 16px;
+  background: #202126; color: #f4f4f5; border: 1px solid #777985; border-radius: 12px; }
+.ds-chat-folder-dialog::backdrop { background: rgba(0,0,0,.55); }
+.ds-chat-folder-dialog h2 { font-size: 18px; margin: 0 0 8px; }
+.ds-chat-folder-dialog p { font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
+.ds-chat-folder-dialog-list { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; }
+.ds-chat-folder-dialog-list label { display: flex; gap: 10px; align-items: center; padding: 6px; min-height: 36px; overflow-wrap: anywhere; cursor: pointer; }
+.ds-chat-folder-dialog-list input { flex: none; width: 18px; height: 18px; }
+.ds-chat-folder-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.ds-chat-folder-dialog-actions .ds-chat-org-primary { border-color: #6d9bec; }
+.ds-chat-folder-dialog-actions button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 720px) { .ds-chat-folder-card-action > button { min-height: 40px; } }

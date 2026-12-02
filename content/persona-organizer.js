@@ -342,11 +342,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const section = form?.querySelector(`[data-testid="PersonaForm-${kind}Section"]`);
     if (!section) return observation("unavailable");
     const closed = section.querySelector(`[data-testid="PersonaForm-${kind}Section-Section"]`) || section;
+    const pending = closed.getAttribute?.("aria-busy") === "true" || !!closed.querySelector('[aria-busy="true"], [role="progressbar"], [data-testid="PageSpinner"], [data-testid*="Section-Loading"], [data-testid*="Section-Skeleton"]');
+    if (pending) return observation("unknown", { reason: "editor-attachment-loading" });
     const inPicker = el => !!el.closest(`[data-testid*="PersonaForm-${kind}Section-Picker"], [role="dialog"]`);
     const card = [...closed.querySelectorAll(`[data-testid="PersonaForm-${kind}Section-Card"], [data-testid="${lower}-card"], [data-${lower}-id]`)].find(el => !inPicker(el));
     const buttons = [...closed.querySelectorAll("button")].filter(el => !inPicker(el));
-    const attached = buttons.some(b => b.getAttribute("data-testid") === `PersonaForm-${kind}Section-Detach` || new RegExp(`^(remove|replace|detach) ${kind}$`, "i").test(cleanText(b.getAttribute("aria-label") || b.textContent)));
-    const empty = buttons.some(b => new RegExp(`^attach ${kind}$`, "i").test(cleanText(b.textContent)) || !!b.querySelector(`[data-translate-key="chatbot:form.section.${lower}.button.attach"]`));
+    const attached = buttons.some(b => b.getAttribute("data-testid") === `PersonaForm-${kind}Section-Detach` || !!b.querySelector(`[data-translate-key="${kind === "Rulebook" ? "rulebookEditor:attach.button.replace" : "chatbot:form.section.lorebook.button.replace"}"]`) || new RegExp(`^(remove|replace|detach) ${kind}$`, "i").test(cleanText(b.getAttribute("aria-label") || b.textContent)));
+    const empty = buttons.some(b => new RegExp(`^attach ${kind}$`, "i").test(cleanText(b.textContent)) || !!b.querySelector(`[data-translate-key="${kind === "Rulebook" ? "rulebookEditor:attach.button.attach" : "chatbot:form.section.lorebook.button.attach"}"]`));
     if (!card && !attached) return observation(empty ? "none" : "unknown");
     if (empty && (card || attached)) return observation("unknown", { reason: "conflicting-editor-controls" });
     const name = String(card?.querySelector("p.font-bold, p")?.textContent || card?.querySelector("img[alt]")?.getAttribute("alt") || card?.querySelector("[aria-label]:not(svg)")?.getAttribute("aria-label") || "").trim();
@@ -387,7 +389,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   });
 
-  async function enrichPersonaFromEditPage(persona) {
+  async function enrichPersonaFromEditPage(persona, forBackup = false) {
     const source = { ...(persona || {}) };
     const id = String(source.id || "").trim();
     if (!id) return source;
@@ -411,9 +413,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // SpicyChat's Persona editor is client-rendered on some builds, so raw
     // fetches can contain only the app shell. Fall back to one inactive
     // rendered helper tab and read the actual form values from there.
-    if (!snapshot?.name || snapshot.highlights == null) {
-      const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id });
+    // A static HTML response cannot demonstrate that client-side attachment
+    // hydration is finished. Prefer the bounded rendered reader for backups.
+    const listEvidence = {};
+    for (const kind of ["lorebook", "rulebook"]) {
+      const list = source[`${kind}ListObservation`];
+      if (list?.status === "attached") listEvidence[kind] = { status: "attached", name: String(list.name || "").slice(0, 500) };
+    }
+    if (forBackup || !snapshot?.name || snapshot.highlights == null) {
+      const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id, listEvidence });
       if (response?.ok && response.persona?.id === id) snapshot = response.persona;
+      else if (forBackup && snapshot) {
+        for (const kind of ["lorebook", "rulebook"]) {
+          const key = `${kind}Attachment`;
+          snapshot[key] = { ...(snapshot[key] || {status: "unavailable"}), readiness: "static-unverified" };
+        }
+      }
     }
 
     if (!snapshot?.name || snapshot.highlights == null) return { ...source, source: "current-persona-editor-unavailable" };
@@ -454,7 +469,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Used only by a user-initiated full backup; never exported from old cached
   // local copies in place of the current editor.
   DS.readCurrentPersonaForBackup = async function readCurrentPersonaForBackup(persona) {
-    const refreshed = await enrichPersonaFromEditPage({ ...(persona || {}), avatarDataUrl: "" });
+    const refreshed = await enrichPersonaFromEditPage({ ...(persona || {}), avatarDataUrl: "" }, true);
     if (refreshed?.source !== "/personas/edit" || !refreshed.name || !refreshed.id) {
       throw new Error("Current Persona editor could not be read");
     }

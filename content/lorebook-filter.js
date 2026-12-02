@@ -37,8 +37,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return document.querySelector("[data-testid='creation-tab-chatbots']")?.closest?.("div.grow.flex.flex-col.relative") || null;
   }
 
-  function hasLorebook(card) {
-    return !!card?.querySelector?.("[aria-label='lorebook'][title='Lorebook attached'], [aria-label='lorebook']");
+  function nativeLorebookState(card) {
+    if (!card?.querySelectorAll) return "unknown";
+    let has = false, none = false;
+    const selector = "[aria-label='lorebook' i], [aria-label='Lorebook attached' i], [title='Lorebook attached' i], [data-tooltip-content='Lorebook attached' i], [data-lorebook-count], [data-lorebooks-count], [data-testid='no-lorebook'], [aria-label='No Lorebook' i], [title='No Lorebook' i]";
+    for (const el of [card, ...card.querySelectorAll(selector)]) {
+      if (el.closest?.("[role='menu'], [role='dialog'], [hidden], [aria-hidden='true'], [data-ds-owned='1']")) continue;
+      const attr = key => String(el.getAttribute?.(key) || "").trim().toLowerCase();
+      const labels = [attr("aria-label"), attr("title"), attr("data-tooltip-content")];
+      if (labels.some(x => x === "lorebook" || x === "lorebook attached")) has = true;
+      if (labels.includes("no lorebook") || attr("data-testid") === "no-lorebook") none = true;
+      for (const key of ["data-lorebook-count", "data-lorebooks-count"]) {
+        const value = attr(key);
+        if (!/^\d+$/.test(value)) continue;
+        if (Number(value) > 0) has = true; else none = true;
+      }
+    }
+    return has && none ? "conflict" : has ? "has" : none ? "none" : "unknown";
+  }
+
+  function hasLorebook(card) { return nativeLorebookState(card) === "has"; }
+
+  function combinedLorebookState(card, id) {
+    const observed = nativeLorebookState(card);
+    if (observed === "conflict") return "unknown";
+    const scanned = DS.isMyCreationsChatbotsPage?.() && id ? DS.getCreationAuditLorebookState?.(id) : "unknown";
+    if (scanned !== "has" && scanned !== "none") return observed;
+    return observed === "unknown" || observed === scanned ? scanned : "unknown";
   }
 
   function getCardEntries() {
@@ -69,7 +94,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         target.dataset.dsLorebookOriginalIndex = String(indices.get(target) ?? 0);
       }
 
-      entries.push({ card, target, parent, lorebook: hasLorebook(card) });
+      const href = item.anchor?.href || card.querySelector?.("a[href*='/chat/'], a[href*='/chatbot/']")?.href || "";
+      const lorebookState = combinedLorebookState(card, DS.botIdFromHref?.(href) || DS.chatIdFromHref?.(href));
+      entries.push({ card, target, parent, lorebook: lorebookState === "has", lorebookState });
     }
 
     return entries;
@@ -121,10 +148,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     for (const [parent, group] of byParent) {
       group.sort((a, b) => {
-        if (a.lorebook !== b.lorebook) {
-          if (mode === "lorebook-first") return a.lorebook ? -1 : 1;
-          if (mode === "no-lorebook-first") return a.lorebook ? 1 : -1;
-        }
+        const ranks = mode === "lorebook-first" ? {has:0,none:1,unknown:2} : {none:0,has:1,unknown:2};
+        const difference = ranks[a.lorebookState] - ranks[b.lorebookState];
+        if (difference) return difference;
         return Number(a.target.dataset.dsLorebookOriginalIndex || 0) - Number(b.target.dataset.dsLorebookOriginalIndex || 0);
       });
       reorderParentIfNeeded(parent, group);
@@ -132,13 +158,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function applyFilter(entries, mode) {
-    const strict = !!DS.state?.settings?.lorebookUnknownSafeFilter;
     for (const entry of entries) {
-      // No card-metadata inspection is needed for the unfiltered view.
-      const state = mode === "all" ? null : DS.cardLorebookState(entry.card);
+      // Reuse evidence already collected for the summary and sorting.
+      const state = entry.lorebookState;
       const hidden = mode === "has" ? state !== "has" :
-        mode === "none" ? (strict ? state !== "none" : entry.lorebook) :
-        mode === "unknown" ? (!strict || state !== "unknown") : false;
+        mode === "none" ? state !== "none" :
+        mode === "unknown" ? state !== "unknown" : false;
       if (entry.target.classList.contains("ds-lorebook-filter-hidden") !== hidden) {
         entry.target.classList.toggle("ds-lorebook-filter-hidden", hidden);
       }
@@ -227,17 +252,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const filter = toolbar.querySelector("#ds-lorebook-filter-mode");
     const sort = toolbar.querySelector("#ds-lorebook-sort-mode");
     if (filter) {
-      const unknown = filter.querySelector('option[value="unknown"]');
-      if (unknown) unknown.hidden = !DS.state?.settings?.lorebookUnknownSafeFilter;
-      filter.value = DS.state.lorebookFilterMode === "unknown" && !DS.state?.settings?.lorebookUnknownSafeFilter
-        ? "all" : (DS.state.lorebookFilterMode || "all");
+      filter.value = DS.state.lorebookFilterMode || "all";
     }
     if (sort) sort.value = DS.state.lorebookSortMode || "default";
 
     const total = entries.length;
     const withLorebook = entries.filter(entry => entry.lorebook).length;
     const count = toolbar.querySelector("#ds-lorebook-count");
-    const countText = `📖 ${withLorebook}/${total} loaded${total ? ` · ${total - withLorebook} without` : ""}`;
+    const without = entries.filter(entry => entry.lorebookState === "none").length;
+    const countText = `📖 ${withLorebook} attached · ${without} confirmed none · ${total - withLorebook - without} unknown`;
     if (count && count.textContent !== countText) count.textContent = countText;
 
     const needs = toolbar.querySelector("#ds-lorebook-needs");
@@ -267,17 +290,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // Three-way status: absence of an icon is not always proof of no Lorebook.
   // Only explicit data/labels that state zero count as a confirmed "none".
-  DS.cardLorebookState = function cardLorebookState(card) {
-    if (hasLorebook(card)) return "has";
-    if (!card) return "unknown";
-    const explicit = card.querySelector?.('[data-lorebook-count], [data-lorebooks-count], [data-testid="no-lorebook"], [aria-label="No Lorebook"], [title="No Lorebook"]');
-    if (explicit) {
-      const count = explicit.getAttribute("data-lorebook-count") ?? explicit.getAttribute("data-lorebooks-count");
-      if (count !== null && Number.isFinite(Number(count))) return Number(count) > 0 ? "has" : "none";
-      if (/no lorebook/i.test(explicit.getAttribute("aria-label") || explicit.getAttribute("title") || explicit.getAttribute("data-testid") || "")) return "none";
-    }
-    return "unknown";
-  };
+  DS.cardLorebookState = combinedLorebookState;
 
   DS.cardHasLorebook = hasLorebook;
 

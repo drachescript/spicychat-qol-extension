@@ -616,6 +616,19 @@ function personaSnapshotSender(sender, allowCreate = false) {
     return u;
   } catch { return null; }
 }
+// Observe attachment hydration in the existing helper only. A list badge
+// may extend the settling window; it never supplies an editor association.
+function personaAttachmentSettle(previous, observed, expected, now) {
+  const value = observed || {status: "unavailable"};
+  const signature = JSON.stringify([value.status, value.name || "", value.id || "", value.reason || ""]);
+  const same = previous?.signature === signature;
+  const first = same ? previous.first : now;
+  const samples = same ? previous.samples + 1 : 1;
+  const conflict = expected?.status === "attached" && (value.status !== "attached" || !!(expected.name && value.name && expected.name !== value.name));
+  const stable = samples >= 3 && now - first >= 1800;
+  const resolved = stable && !conflict && (value.status === "attached" || value.status === "none");
+  return { signature, first, samples, resolved, conflict, value };
+}
 async function runPersonaRenderedSnapshotWorker(message, sender) {
   const caller = personaSnapshotSender(sender);
   const id = String(message?.personaId || "");
@@ -641,6 +654,7 @@ async function runPersonaRenderedSnapshotWorker(message, sender) {
     helperId = created.tab.id;
     personaRefreshWorkerTabIds.add(helperId);
     const deadline = Date.now() + 18000;
+    let firstFormAt = null, states = {}, formSignature = null, formSince = 0;
     while (Date.now() < deadline) {
       if (!await sourceCurrent()) return {ok:false,status:"source-changed"};
       const tab = await tabsGet(helperId);
@@ -648,12 +662,36 @@ async function runPersonaRenderedSnapshotWorker(message, sender) {
       if (matches(tab)) {
         const response = await tabsSendMessageWithTimeout(helperId,{type:"DS_PERSONA_RENDERED_SNAPSHOT_READ",personaId:id},1200);
         if (response?.ok && response.persona?.id === id && typeof response.persona.highlights === "string" && String(response.persona.name || "").trim()) {
-          const finalTab = await tabsGet(helperId);
-          if (!await sourceCurrent() || !matches(finalTab) || finalTab.active || finalTab.cookieStoreId !== sender.tab.cookieStoreId || !!finalTab.incognito !== !!sender.tab.incognito) return {ok:false,status:"source-changed"};
-          return response;
+          const now = Date.now();
+          const persona = response.persona;
+          if (firstFormAt === null) firstFormAt = now;
+          const signature = JSON.stringify([persona.name, persona.highlights, persona.avatar || ""]);
+          if (signature !== formSignature) { formSignature = signature; formSince = now; }
+          for (const kind of ["lorebook", "rulebook"]) {
+            states[kind] = personaAttachmentSettle(states[kind], persona[`${kind}Attachment`], message.listEvidence?.[kind], now);
+          }
+          const formStable = now - formSince >= 1800;
+          const ready = formStable && Object.values(states).every(state => state.resolved);
+          const boundedEnd = now - firstFormAt >= 6500 || now + 700 >= deadline;
+          if (ready || boundedEnd) {
+            const finalTab = await tabsGet(helperId);
+            if (!await sourceCurrent() || !matches(finalTab) || finalTab.active || finalTab.cookieStoreId !== sender.tab.cookieStoreId || !!finalTab.incognito !== !!sender.tab.incognito) return {ok:false,status:"source-changed"};
+            // Keep observed editor state even when it disagrees with the list.
+            // Mark unresolved/unstable evidence incomplete, rather than guessing.
+            for (const kind of ["lorebook", "rulebook"]) {
+              const state = states[kind];
+              persona[`${kind}Attachment`] = {...state.value,
+                readiness: state.resolved && formStable ? "settled-observation" : state.conflict ? "list-conflict-unresolved" : "settling-timeout",
+                samples: state.samples, stableForMs: now - state.first};
+            }
+            return response;
+          }
+        } else {
+          // A missing response breaks continuity of the observation window.
+          states = {}; formSignature = null;
         }
       } else if (tab.status === "complete") return {ok:false,status:"editor-unavailable"};
-      await new Promise(resolve=>setTimeout(resolve,350));
+      await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(deadline - Date.now(), firstFormAt === null ? 350 : 700))));
     }
     return {ok:false,status:"editor-timeout"};
   } finally {
