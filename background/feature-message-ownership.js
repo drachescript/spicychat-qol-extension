@@ -32,6 +32,7 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_CONTEXT_WINDOW_NOTIFICATION": "generation-metadata",
   "DS_GENERATION_QUOTA_RESEARCH": "daily-message-limit",
   "DSQ_STATS_ACTION": "daily-message-limit",
+  "DSQ_STATS_DIAGNOSTIC": "core",
   "DS_CONTEXT_KEEPER_MUTATE": "context-keeper",
   "DS_CREATOR_BOT_SCAN_NOW": "creator-workspace",
   "DS_CREATOR_BOT_WEBHOOK_TEST": "creator-workspace",
