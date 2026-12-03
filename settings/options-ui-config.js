@@ -194,6 +194,7 @@ let DS_FEATURE_INDEX_REFRESH = null;
 
 
 const SETTING_DEPENDENCY_GROUPS = [
+  { parent: "creatorToolsIntegrationEnabled", name: "Creator Tools integration", children: ["creatorToolsDiagnostics"] },
   { parent: "autoAfkEnabled", name: "Inactive tab cleanup (Auto-AFK)", children: ["autoAfkMinutes", "autoAfkChats", "autoAfkHome", "autoAfkProfiles", "autoAfkProtectActive", "autoAfkResetOnActivate"] },
   { parent: "lowMemoryProtectionEnabled", name: "Low memory / PC protection", children: ["maxAwakeSpicyTabs"] },
   { parent: "duplicateTabGuardEnabled", name: "Duplicate SpicyChat Tab Guard", children: ["duplicateTabChats", "duplicateTabHome", "duplicateTabProfiles", "duplicateTabFocusExisting"] },

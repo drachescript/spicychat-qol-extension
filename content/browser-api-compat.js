@@ -1,3 +1,74 @@
+// Native retained-document ownership (independent of document.hidden).
+(() => {
+  "use strict";
+  if (globalThis.DSQAndroidLifecycle) return;
+  const root = globalThis, name = "ds-android-tab-lifecycle-v1";
+  let state = null, revision = 0, accountRevision = 0;
+  const subscribers = new Set(), active = new Map(), retiredHints = new Map();
+  const MAX = 64, TTL = 15 * 60 * 1000;
+  let activityTimer = null;
+  const valid = v => v && [1, name, "android-tab-lifecycle-v1"].includes(v.schema) &&
+    Number.isSafeInteger(v.epoch) && v.epoch >= 0 &&
+    [v.instanceId, v.tabId].every(x => (typeof x === "string" && x.length > 0 && x.length <= 160) || Number.isSafeInteger(x)) &&
+    [v.foreground, v.appVisible, v.retained, v.desktopTabs].every(x => typeof x === "boolean");
+  const canStart = () => !state || (state.foreground && state.appVisible && !state.handoff);
+  const capture = () => revision;
+  const current = token => !state || (token === revision && canStart());
+  const isRestriction = value => /foreground-tab-required/i.test(String(value?.error?.message || value?.error || value?.code || value?.message || value || ""));
+  function publish() {
+    if (!state) return;
+    const at = Date.now();
+    for (const [id, row] of active) if (row.until <= at) { active.delete(id); retireHint(id, at); }
+    for (const [id, until] of retiredHints) if (until <= at) retiredHints.delete(id);
+    const generation = [...active.values()].filter(x => x.kind === "generation").length;
+    const chatExport = [...active.values()].filter(x => x.kind === "chat-export").length;
+    const detail = {schema:1, instanceId:state.instanceId, tabId:state.tabId, epoch:state.epoch, generation, chatExport, observedAt:at, expiresAt:active.size ? Math.max(...[...active.values()].map(x=>x.until)) : at};
+    try { root.dispatchEvent(new CustomEvent("ds-qol-android-activity-v1", {detail})); } catch {}
+    clearTimeout(activityTimer); activityTimer = null;
+    if (active.size) activityTimer = setTimeout(publish, Math.max(1, Math.min(...[...active.values()].map(x=>x.until))-at));
+  }
+  function update() {
+    const v = root.__dsAndroidTabLifecycle;
+    if (!valid(v)) return;
+    const next = {schema:1, epoch:v.epoch, instanceId:v.instanceId, tabId:v.tabId, foreground:v.foreground, appVisible:v.appVisible, retained:v.retained, desktopTabs:false, handoff:!!v.handoff};
+    // A document never adopts another document's identity or a stale native epoch.
+    if (state && (next.instanceId !== state.instanceId || next.tabId !== state.tabId || next.epoch < state.epoch)) return;
+    if (state && JSON.stringify(next) === JSON.stringify(state)) return;
+    const previous = state; state = Object.freeze(next); revision++;
+    for (const fn of [...subscribers]) try { fn(state, previous); } catch {}
+    publish();
+  }
+  // A retired hint suppresses duplicate activity only. Expiry is not proof
+  // of native generation completion and never records a quota observation.
+  function retireHint(key, at = Date.now()) {
+    retiredHints.delete(key); retiredHints.set(key, at + TTL);
+    while (retiredHints.size > MAX * 2) retiredHints.delete(retiredHints.keys().next().value);
+  }
+  function activity(kind, id, phase) {
+    if (!state || !["generation", "chat-export"].includes(kind) || typeof id !== "string" || id.length > 100 || !id) return;
+    const key = kind + ":" + id;
+    if (phase === "end") { if (active.delete(key)) { retireHint(key); publish(); } return; }
+    if ((retiredHints.get(key) || 0) > Date.now()) return;
+    if (phase === "start" && active.has(key)) return;
+    if (phase !== "start" && !(phase === "touch" && active.has(key))) return;
+    if (active.size >= MAX && !active.has(key)) return;
+    active.set(key, {kind, until:Date.now()+TTL}); publish();
+  }
+  const subscribe = fn => { subscribers.add(fn); return () => subscribers.delete(fn); };
+  const waitForeground = () => canStart() ? Promise.resolve() : new Promise(resolve => {
+    const off = subscribe(() => { if (canStart()) { off(); resolve(); } });
+  });
+  root.DSQAndroidLifecycle = Object.freeze({get state(){return state;}, get managed(){return !!state;}, get accountRevision(){return accountRevision;}, canStart, capture, current, subscribe, waitForeground, isRestriction, activity});
+  root.addEventListener(name, update);
+  root.document?.addEventListener(name, update);
+  root.addEventListener("storage", e => {
+    if (!state || !/firebase|(?:^|[-_:])auth(?:$|[-_:])|access.?token|id.?token/i.test(String(e.key||""))) return;
+    accountRevision++; revision++;
+    for (const fn of [...subscribers]) try { fn(state, state, "account-change"); } catch {}
+  });
+  update();
+})();
+
 // One-shot WebExtension API compatibility for early document-start loaders.
 // Orion/iOS can expose a working runtime without runtime.id, and some
 // implementations accept only Promise calls (or only callback calls).
@@ -13,6 +84,9 @@
   }
 
   function readLocal(keys) {
+    const lifecycle = globalThis.DSQAndroidLifecycle;
+    if (lifecycle?.canStart() === false) return Promise.resolve(null);
+    const ownership = lifecycle?.capture();
     const providers = uniqueProviders(root => root?.storage?.local)
       .filter(store => typeof store.get === "function");
     if (!providers.length) return Promise.resolve(null);
@@ -26,7 +100,7 @@
         done = true;
         clearTimeout(deadline);
         clearTimeout(sourceTimer);
-        resolve(value && typeof value === "object" && !Array.isArray(value) ? value : null);
+        resolve(lifecycle?.current(ownership) !== false && value && typeof value === "object" && !Array.isArray(value) ? value : null);
       }
       function nextProvider() {
         if (done) return;
@@ -38,6 +112,7 @@
           if (done || !active) return;
           active = false;
           clearTimeout(sourceTimer);
+          if (globalThis.DSQAndroidLifecycle?.isRestriction(value)) return finish(null);
           if (failed || !value || typeof value !== "object" || Array.isArray(value)) nextProvider();
           else finish(value);
         };

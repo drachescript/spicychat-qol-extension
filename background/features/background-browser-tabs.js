@@ -2,6 +2,16 @@
 
 // Feature-owned background helpers: browser-tabs. Full QoL and Custom use the same source.
 
+const dsqIdleStatsProtectedTabs = new Set();
+function dsqResearchTabProtected(tab) {
+  return [tab?.url,tab?.pendingUrl].some(value=>{
+    try {const u=new URL(value);return u.protocol==='https:'&&['spicychat.ai','www.spicychat.ai'].includes(u.hostname)&&u.pathname==='/chats'&&u.searchParams.get('ds-research-export')==='1';}catch{return false;}
+  });
+}
+function dsqReadWorkProtected(tab) {
+  return dsqResearchTabProtected(tab)||dsqIdleStatsProtectedTabs.has(Number(tab?.id));
+}
+
 function storageSessionGet(keys) {
   return new Promise(resolve => {
     try {
@@ -113,8 +123,11 @@ function tabsGet(tabId) {
   });
 }
 
-function tabsQuery(queryInfo) {
-  return new Promise(resolve => chrome.tabs.query(queryInfo, tabs => resolve(tabs || [])));
+function tabsQuery(queryInfo, observeAvailability) {
+  return new Promise(resolve => chrome.tabs.query(queryInfo, tabs => {
+    if (observeAvailability) observeAvailability(!chrome.runtime.lastError && Array.isArray(tabs));
+    resolve(tabs || []);
+  }));
 }
 
 async function querySpicyChatTabsRobust() {
@@ -171,7 +184,21 @@ function tabsSendMessageWithTimeout(tabId, message, timeoutMs = 10000) {
   });
 }
 
-function tabsDiscard(tabId) {
+// Re-read durable preferences and current URL at the mutation boundary.
+// No page signal or temporary tab ID can grant or remove protection.
+async function dsqCheckDestructiveTabOperation(tabId) {
+  const ids = await dsqReadProtectedConversations();
+  if (ids === null) return { ok: false, protected: true, protectionReason: "preferences-unavailable", error: "Protected conversation preferences unavailable" };
+  if (!ids.size) return { ok: true };
+  const tab = await tabsGet(tabId);
+  if (!tab || (!tab.url && !tab.pendingUrl)) return { ok: false, protected: true, error: "Tab identity unavailable" };
+  if (dsqProtectedConversationMatches(tab, ids)) return { ok: false, protected: true, protectionReason: "conversation", error: "Protected conversation" };
+  return { ok: true };
+}
+
+async function tabsDiscard(tabId) {
+  const permission = await dsqCheckDestructiveTabOperation(tabId);
+  if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs.discard !== "function") {
       resolve({ ok: false, error: "tabs.discard is not available in this browser" });
@@ -185,7 +212,9 @@ function tabsDiscard(tabId) {
   });
 }
 
-function tabsReload(tabId, reloadProperties = {}) {
+async function tabsReload(tabId, reloadProperties = {}) {
+  const permission = await dsqCheckDestructiveTabOperation(tabId);
+  if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs?.reload !== "function") {
       resolve({ ok: false, error: "tabs.reload is not available in this browser" });
@@ -202,7 +231,9 @@ function tabsReload(tabId, reloadProperties = {}) {
   });
 }
 
-function tabsRemove(tabId) {
+async function tabsRemove(tabId) {
+  const permission = await dsqCheckDestructiveTabOperation(tabId);
+  if (!permission.ok) return permission;
   return new Promise(resolve => {
     chrome.tabs.remove(tabId, () => {
       const error = chrome.runtime.lastError?.message || "";
@@ -211,7 +242,11 @@ function tabsRemove(tabId) {
   });
 }
 
-function tabsUpdate(tabId, updateProperties) {
+async function tabsUpdate(tabId, updateProperties) {
+  if (Object.hasOwn(updateProperties || {}, "url")) {
+    const permission = await dsqCheckDestructiveTabOperation(tabId);
+    if (!permission.ok) return permission;
+  }
   return new Promise(resolve => {
     chrome.tabs.update(tabId, updateProperties, tab => {
       const error = chrome.runtime.lastError?.message || "";
@@ -486,7 +521,43 @@ async function writeDuplicateTabStatus(status) {
   } catch {}
 }
 
+// Counts only; never send URLs, tab IDs, preference contents or errors.
+function dsqCleanupDiagnostics(feature) {
+  const started = Date.now(), checked = new Set(), eligible = new Set(), cleaned = new Set(), discarded = new Set(), closed = new Set(), failed = new Set(), skips = new Map();
+  let preferencesAvailable = null, inventoryAvailable = null;
+  const observeInventory = available => {inventoryAvailable=available;};
+  const observePreferences = ids => { if (preferencesAvailable !== false) preferencesAvailable = ids instanceof Set; };
+  function skip(tab, ids, result, forcedReason) {
+    const key = tab?.id;
+    if (!key) return;
+    let reason = 'other';
+    if (forcedReason) reason = forcedReason;
+    else if (result?.protectionReason === 'preferences-unavailable' || ids === null) { reason = 'preferencesUnavailableSkipped'; preferencesAvailable = false; }
+    else if (tab.pinned) reason = 'pinnedSkipped';
+    else if (result?.protectionReason === 'conversation' || (ids instanceof Set && dsqProtectedConversationMatches(tab,ids))) reason = 'conversationProtectedSkipped';
+    else if ((typeof isDedicatedWorkerTab === "function" && isDedicatedWorkerTab(tab)) || dsqReadWorkProtected(tab) || (typeof dsqChatExportTabProtected === "function" && dsqChatExportTabProtected(tab)) || (typeof dsqLorebookImportTabProtected === "function" && dsqLorebookImportTabProtected(tab))) reason = 'workProtectedSkipped';
+    skips.set(key,reason);
+  }
+  function finish(outcome) {
+    if (outcome === "disabled") return; // No scan took place.
+    const unknownInventory = inventoryAvailable===false || (outcome==='failed' && inventoryAvailable===null && !checked.size);
+    const count = reason => unknownInventory?null:[...skips.values()].filter(v=>v===reason).length;
+    const size = set => unknownInventory?null:set.size;
+    try { qolBackgroundTrace('feature-event',feature,{
+      event:'scan-summary', checked:size(checked), eligible:size(eligible), cleaned:size(cleaned),
+      discarded:size(discarded), closed:size(closed), protected:size(skips), failed:size(failed),
+      pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
+      workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'),
+      preferencesAvailable, durationMs:Math.max(0,Date.now()-started), outcome:inventoryAvailable===false?"inventory-unavailable":outcome
+    },{critical:true}); } catch {}
+  }
+  return {checked,eligible,cleaned,discarded,closed,failed,skip,observePreferences,observeInventory,finish};
+}
+
 async function runDuplicateTabScan(options = {}) {
+  const diag = dsqCleanupDiagnostics("duplicate-tabs");
+  let outcome = "failed";
+  try {
   const settings = await getDuplicateTabSettings();
   const summary = {
     at: Date.now(),
@@ -504,19 +575,22 @@ async function runDuplicateTabScan(options = {}) {
 
   if (!summary.enabled) {
     await writeDuplicateTabStatus(summary);
-    return summary;
+    outcome = "disabled"; return summary;
   }
 
   const tabs = await tabsQuery({
     url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
-  });
+  },diag.observeInventory);
+  const protectedIds = await dsqReadProtectedConversations();
+  diag.observePreferences(protectedIds);
   const groups = new Map();
 
   for (const tab of tabs) {
-    if (!tab?.id || isDedicatedWorkerTab(tab) || tabCleanupWorkerTabIds.has(Number(tab.id)) || quickDislikeWorkerTabIds.has(Number(tab.id)) || quickLessLikeWorkerTabIds.has(Number(tab.id)) || botStatusWorkerTabIds.has(Number(tab.id)) || listingRefillWorkerTabIds.has(Number(tab.id)) || isQuickDislikeWorkerUrl(tab.url || tab.pendingUrl) || isQuickLessLikeWorkerUrl(tab.url || tab.pendingUrl) || isBotStatusWorkerUrl(tab.url || tab.pendingUrl) || isListingRefillWorkerUrl(tab.url || tab.pendingUrl)) continue;
+    if (!tab?.id) continue;
+    if (isDedicatedWorkerTab(tab) || tabCleanupWorkerTabIds.has(Number(tab.id)) || quickDislikeWorkerTabIds.has(Number(tab.id)) || quickLessLikeWorkerTabIds.has(Number(tab.id)) || botStatusWorkerTabIds.has(Number(tab.id)) || listingRefillWorkerTabIds.has(Number(tab.id)) || isQuickDislikeWorkerUrl(tab.url || tab.pendingUrl) || isQuickLessLikeWorkerUrl(tab.url || tab.pendingUrl) || isBotStatusWorkerUrl(tab.url || tab.pendingUrl) || isListingRefillWorkerUrl(tab.url || tab.pendingUrl)) {diag.checked.add(tab.id);diag.skip(tab,protectedIds,null,"workProtectedSkipped");continue;}
     const key = duplicateTabKey(tab.url || tab.pendingUrl, settings);
     if (!key) continue;
-    summary.checked += 1;
+    summary.checked += 1; diag.checked.add(tab.id);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(tab);
   }
@@ -540,21 +614,26 @@ async function runDuplicateTabScan(options = {}) {
 
       // Never auto-close pinned tabs. If multiple pinned copies exist, report them
       // as protected and leave the user's deliberate browser state alone.
-      if (tab.pinned) {
-        summary.protected += 1;
+      if (tab.pinned || dsqProtectedConversationMatches(tab, protectedIds)) {
+        summary.protected += 1; diag.skip(tab,protectedIds);
         continue;
       }
 
+      const current=await tabsGet(tab.id);
+      if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current) || dsqProtectedConversationMatches(current, protectedIds)) {summary.protected += 1;diag.skip(current || tab,protectedIds);continue;}
+      diag.eligible.add(tab.id);
       const result = await tabsRemove(tab.id);
       if (result.ok) {
-        summary.closed += 1;
+        summary.closed += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
         await removeAutoAfkActivity(tab.id);
         if (initiatorTabId && Number(tab.id) === initiatorTabId) {
           initiatorWasClosed = true;
           keeperToFocus = keeper;
         }
+      } else if (result.protected) {
+        summary.protected += 1; diag.skip(current,protectedIds,result);
       } else {
-        summary.failed += 1;
+        summary.failed += 1; diag.failed.add(tab.id);
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
       }
     }
@@ -566,5 +645,141 @@ async function runDuplicateTabScan(options = {}) {
   }
 
   await writeDuplicateTabStatus(summary);
-  return summary;
+  outcome = summary.failed ? "partial" : "completed"; return summary;
+  } finally { diag.finish(outcome); }
+}
+
+// Persona Manager's existing read-only helper protocol. One bounded editor
+// reader at a time, in the caller's browser/container, with no native writes.
+let personaSnapshotInFlight = false;
+function personaSnapshotSender(sender, allowCreate = false) {
+  try {
+    const u = new URL(sender?.url || sender?.tab?.url || "");
+    if (!sender?.tab?.id || sender.frameId > 0 || !isSpicyChatUrl(u.href) || u.port || u.username || u.password || !(/^\/personas(?:\/edit\/[0-9a-f-]{36})?\/?$/i.test(u.pathname) || (allowCreate && /^\/personas\/create\/?$/i.test(u.pathname))) || u.searchParams.has("dsPersonaRefresh")) return null;
+    return u;
+  } catch { return null; }
+}
+// Observe attachment hydration in the existing helper only. A list badge
+// may extend the settling window; it never supplies an editor association.
+function personaAttachmentSettle(previous, observed, expected, now) {
+  const value = observed || {status: "unavailable"};
+  const signature = JSON.stringify([value.status, value.name || "", value.id || "", value.reason || ""]);
+  const same = previous?.signature === signature;
+  const first = same ? previous.first : now;
+  const samples = same ? previous.samples + 1 : 1;
+  const conflict = expected?.status === "attached" && (value.status !== "attached" || !!(expected.name && value.name && expected.name !== value.name));
+  const stable = samples >= 3 && now - first >= 1800;
+  const resolved = stable && !conflict && (value.status === "attached" || value.status === "none");
+  return { signature, first, samples, resolved, conflict, value };
+}
+async function runPersonaRenderedSnapshotWorker(message, sender) {
+  const caller = personaSnapshotSender(sender);
+  const id = String(message?.personaId || "");
+  if (!caller || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return {ok:false,status:"invalid-source"};
+  if (personaSnapshotInFlight) return {ok:false,status:"busy"};
+  if (!chrome.tabs?.create || !chrome.tabs?.sendMessage) return {ok:false,status:"unavailable"};
+  personaSnapshotInFlight = true;
+  let helperId = 0;
+  const target = new URL(`/personas/edit/${id}?dsPersonaRefresh=1`,caller.origin);
+  const matches = tab => {
+    try { const u = new URL(tab?.url || tab?.pendingUrl || ""); return u.origin === target.origin && u.pathname.replace(/\/$/, "") === target.pathname && u.searchParams.get("dsPersonaRefresh") === "1"; } catch { return false; }
+  };
+  const sourceCurrent = async () => {
+    const tab = await tabsGet(sender.tab.id);
+    try { const u = new URL(tab?.url || ""); return u.origin === caller.origin && u.pathname === caller.pathname && tab.cookieStoreId === sender.tab.cookieStoreId && !!tab.incognito === !!sender.tab.incognito; } catch { return false; }
+  };
+  try {
+    if (!await sourceCurrent()) return {ok:false,status:"source-changed"};
+    const props = {url:target.href,active:false,windowId:sender.tab.windowId};
+    if (sender.tab.cookieStoreId) props.cookieStoreId = sender.tab.cookieStoreId;
+    const created = await tabsCreate(props);
+    if (!created.ok || !created.tab?.id) return {ok:false,status:"unavailable"};
+    helperId = created.tab.id;
+    personaRefreshWorkerTabIds.add(helperId);
+    const deadline = Date.now() + 18000;
+    let firstFormAt = null, states = {}, formSignature = null, formSince = 0;
+    while (Date.now() < deadline) {
+      if (!await sourceCurrent()) return {ok:false,status:"source-changed"};
+      const tab = await tabsGet(helperId);
+      if (!tab || tab.active || tab.cookieStoreId !== sender.tab.cookieStoreId || !!tab.incognito !== !!sender.tab.incognito) return {ok:false,status:"helper-changed"};
+      if (matches(tab)) {
+        const response = await tabsSendMessageWithTimeout(helperId,{type:"DS_PERSONA_RENDERED_SNAPSHOT_READ",personaId:id},1200);
+        if (response?.ok && response.persona?.id === id && typeof response.persona.highlights === "string" && String(response.persona.name || "").trim()) {
+          const now = Date.now();
+          const persona = response.persona;
+          if (firstFormAt === null) firstFormAt = now;
+          const signature = JSON.stringify([persona.name, persona.highlights, persona.avatar || ""]);
+          if (signature !== formSignature) { formSignature = signature; formSince = now; }
+          for (const kind of ["lorebook", "rulebook"]) {
+            states[kind] = personaAttachmentSettle(states[kind], persona[`${kind}Attachment`], message.listEvidence?.[kind], now);
+          }
+          const formStable = now - formSince >= 1800;
+          const ready = formStable && Object.values(states).every(state => state.resolved);
+          const boundedEnd = now - firstFormAt >= 6500 || now + 700 >= deadline;
+          if (ready || boundedEnd) {
+            const finalTab = await tabsGet(helperId);
+            if (!await sourceCurrent() || !matches(finalTab) || finalTab.active || finalTab.cookieStoreId !== sender.tab.cookieStoreId || !!finalTab.incognito !== !!sender.tab.incognito) return {ok:false,status:"source-changed"};
+            // Keep observed editor state even when it disagrees with the list.
+            // Mark unresolved/unstable evidence incomplete, rather than guessing.
+            for (const kind of ["lorebook", "rulebook"]) {
+              const state = states[kind];
+              persona[`${kind}Attachment`] = {...state.value,
+                readiness: state.resolved && formStable ? "settled-observation" : state.conflict ? "list-conflict-unresolved" : "settling-timeout",
+                samples: state.samples, stableForMs: now - state.first};
+            }
+            for (const kind of ["lorebook", "rulebook"]) {
+              const a = persona[`${kind}Attachment`];
+              try { qolBackgroundTrace('feature-event','persona-backup',{
+                event:'attachment-readiness', attachmentKind:kind,
+                attachmentStatus:['attached','none','unavailable','unknown'].includes(a.status)?a.status:'unknown',
+                readiness:a.readiness, samples:a.samples, stableForMs:a.stableForMs
+              },{critical:true}); } catch {}
+            }
+            return response;
+          }
+        } else {
+          // A missing response breaks continuity of the observation window.
+          states = {}; formSignature = null;
+        }
+      } else if (tab.status === "complete") return {ok:false,status:"editor-unavailable"};
+      await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(deadline - Date.now(), firstFormAt === null ? 350 : 700))));
+    }
+    for (const kind of ["lorebook", "rulebook"]) {
+      try { qolBackgroundTrace('feature-event','persona-backup',{
+        event:'attachment-readiness',attachmentKind:kind,attachmentStatus:'unknown',readiness:'settling-timeout',
+        samples:states[kind]?.samples??null,stableForMs:null
+      },{critical:true}); } catch {}
+    }
+    return {ok:false,status:"editor-timeout"};
+  } finally {
+    try {
+      if (helperId) {
+        const tab = await tabsGet(helperId);
+        // Do not close a helper the user took over or navigated elsewhere.
+        if (tab && !tab.active && matches(tab)) await tabsRemove(helperId);
+        personaRefreshWorkerTabIds.delete(helperId);
+      }
+    } finally { personaSnapshotInFlight = false; }
+  }
+}
+
+// Fallback for the existing avatar reader: fixed image hosts and avatar paths,
+// anonymous GET, no redirects, finite response size and time.
+async function fetchPersonaImageDataUrl(raw, sender) {
+  if (!personaSnapshotSender(sender, true)) return {ok:false,error:"Invalid source"};
+  let url;
+  try { url = new URL(String(raw || "")); } catch { return {ok:false,error:"Invalid image URL"}; }
+  if (url.protocol !== "https:" || !["cdn.nd-api.com","spicychat.ai","www.spicychat.ai"].includes(url.hostname) || url.port || url.username || url.password || url.hash || !/^\/avatars\/[A-Za-z0-9._/-]{1,250}\.(png|jpe?g|webp)$/i.test(url.pathname) || url.pathname.includes("..") || (url.search && !/^\?class=avatar\d{2,4}x\d{2,4}$/.test(url.search))) return {ok:false,error:"Unsupported image URL"};
+  const ctrl = new AbortController(), timer = setTimeout(()=>ctrl.abort(),9000), max = 4*1024*1024;
+  try {
+    const response = await fetch(url.href,{credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-store",signal:ctrl.signal});
+    const type = String(response.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
+    if (!response.ok || !["image/png","image/jpeg","image/webp"].includes(type) || Number(response.headers.get("content-length")||0)>max || !response.body?.getReader) return {ok:false,error:"Image unavailable"};
+    const reader=response.body.getReader(), chunks=[];let length=0;
+    while(true){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>max){await reader.cancel();return {ok:false,error:"Image too large"};}chunks.push(value);}
+    const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    const valid=type==="image/png"?length>=8&&[137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n):type==="image/jpeg"?length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255:length>=12&&String.fromCharCode(...bytes.subarray(0,4))==="RIFF"&&String.fromCharCode(...bytes.subarray(8,12))==="WEBP";
+    if(!valid)return {ok:false,error:"Invalid image"};let binary="";for(let i=0;i<bytes.length;i+=0x6000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x6000));
+    return {ok:true,dataUrl:`data:${type};base64,${btoa(binary)}`};
+  } catch { return {ok:false,error:"Image unavailable"}; } finally { clearTimeout(timer); }
 }

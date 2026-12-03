@@ -173,6 +173,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  function useJsonReads() {
+    return (/Firefox\//i.test(navigator.userAgent||'') || typeof globalThis.browser?.runtime?.getBrowserInfo === 'function') && document.documentElement?.getAttribute('data-ds-card-token-json-reads')==='1';
+  }
+  function readId(id) { return useJsonReads()?id+'-json':id; }
+  function bridgePayload(detail) { return String(detail?.requestId||'').endsWith('-json')?JSON.stringify(detail):detail; }
+  function bridgeResponse(event) {
+    try { const value=event?.detail; return (typeof value==='string'?JSON.parse(value):value)||null; } catch { return null; }
+  }
   function waitForMainBridge(timeoutMs = 1400) {
     if (document.documentElement?.getAttribute("data-ds-card-token-main-bridge") === "2") return Promise.resolve(true);
     return new Promise(resolve => {
@@ -201,7 +209,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       noteMainBridgeResult("bridge-unavailable");
       throw new Error("main-world character bridge unavailable");
     }
-    const requestId = `dsct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const requestId = readId(`dsct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
     const response = await new Promise(resolve => {
       let settled = false;
       const finish = value => {
@@ -212,20 +220,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         resolve(value || null);
       };
       const onResponse = event => {
-        if (String(event?.detail?.requestId || "") !== requestId) return;
-        finish(event.detail);
+        const detail=bridgeResponse(event);
+        if (String(detail?.requestId || "") !== requestId) return;
+        finish(detail);
       };
       const timer = setTimeout(() => finish({ ok: false, status: "bridge-timeout", elapsedMs: MAIN_BRIDGE_TIMEOUT_MS }), MAIN_BRIDGE_TIMEOUT_MS + 500);
       window.addEventListener(MAIN_RESPONSE_EVENT, onResponse);
       try {
         window.dispatchEvent(new CustomEvent(MAIN_REQUEST_EVENT, {
-          detail: {
+          detail: bridgePayload({
             requestId,
             botId,
             authToken: auth?.token || "",
             guestUserId: auth?.guest || "",
             authSource: auth?.source || "none"
-          }
+          })
         }));
       } catch {
         finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -259,7 +268,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const ready = await waitForMainBridge(2200);
     if (!ready) throw new Error("main-world Lorebook bridge unavailable");
 
-    const requestId = `dslb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const requestId = readId(`dslb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
     const response = await new Promise(resolve => {
       let settled = false;
       const finish = value => {
@@ -270,14 +279,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         resolve(value || null);
       };
       const onResponse = event => {
-        if (String(event?.detail?.requestId || "") !== requestId) return;
-        finish(event.detail);
+        const detail=bridgeResponse(event);
+        if (String(detail?.requestId || "") !== requestId) return;
+        finish(detail);
       };
       const timer = setTimeout(() => finish({ ok: false, status: "bridge-timeout", elapsedMs: LOREBOOK_BRIDGE_TIMEOUT_MS }), LOREBOOK_BRIDGE_TIMEOUT_MS + 700);
       window.addEventListener(LOREBOOK_RESPONSE_EVENT, onResponse);
       try {
         window.dispatchEvent(new CustomEvent(LOREBOOK_REQUEST_EVENT, {
-          detail: {
+          detail: bridgePayload({
             requestId,
             lorebookId,
             lastSortPriority: Number.isFinite(Number(lastSortPriority)) ? Number(lastSortPriority) : 0,
@@ -285,7 +295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             authToken: auth?.token || "",
             guestUserId: auth?.guest || "",
             authSource: auth?.source || "none"
-          }
+          })
         }));
       } catch {
         finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -841,7 +851,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return withWrapperMetadata(direct);
   }
 
-  async function fetchProfileApi(botId, card, forceAuth = false, includePublicMeta = false, requireGreeting = true) {
+  function previewFieldsFromApiCharacter(sc, botId, card) {
+    const meta = publicMetadataFromApiCharacter(sc);
+    if (String(meta.characterId).toLowerCase() !== botId) throw new Error("Character identity could not be verified");
+    const visibility = String(meta.visibility).toLowerCase();
+    if (!["public", "published"].includes(visibility)) throw new Error("Public visibility could not be verified");
+    // Definition access must be positively indicated by the native card. An
+    // owner-only or hidden-definition field in a response is not permission.
+    const profile = card?.querySelector?.("a[aria-label='character-info'],a[href*='/chatbot/']");
+    const marker = profile?.closest?.("[data-tooltip-content]")?.getAttribute("data-tooltip-content") || "";
+    const explicitlyPublic = /^(?:character )?definition visible(?: publicly)?$/i.test(marker.trim());
+    const explicitPrivate = [sc?.definition_visible, sc?.definitionVisible, sc?.show_definition, sc?.showDefinition].some(v => v === false);
+    const definitionAllowed = visibility === "public" && !explicitPrivate && explicitlyPublic;
+    const plain = value => typeof value === "string" ? value : "";
+    const alternatives = sc?.alternative_greetings ?? sc?.alternativeGreetings ?? sc?.alternate_greetings;
+    const greeting = plain(sc?.greeting ?? sc?.first_message ?? sc?.firstMessage);
+    const fields = fieldsFromApiCharacter(sc, definitionAllowed);
+    // Keep newlines/formatting, do not interpret returned text as HTML.
+    const publicAttachment = value => {
+      if (!value || typeof value !== "object" || String(value.visibility || "").toLowerCase() !== "public") return "";
+      return plain(value.name || value.title);
+    };
+    return { ...meta, greeting, alternatives: Array.isArray(alternatives) ? alternatives.slice(0, 30).map(v => plain(typeof v === "string" ? v : v?.greeting ?? v?.text)).filter(Boolean) : [],
+      personality: definitionAllowed ? plain(sc.persona ?? sc.personality ?? sc.definition) : "",
+      scenario: definitionAllowed ? plain(sc.scenario) : "",
+      examples: definitionAllowed ? plain(sc.dialogue ?? sc.example_dialogue ?? sc.exampleDialogue ?? sc.example_dialogues ?? sc.exampleDialogues) : "",
+      definitionAllowed, lorebook: publicAttachment(sc.lorebook), rulebook: publicAttachment(sc.rulebook),
+      description: meta.description || fields.description };
+  }
+
+  async function fetchProfileApi(botId, card, forceAuth = false, includePublicMeta = false, requireGreeting = true, preview = false) {
     const auth = await discoverSpicychatAuth(forceAuth);
     let mainError = null;
 
@@ -864,6 +903,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const fields = fieldsFromApiCharacter(sc, definitionVisibleFromCard(card));
       if (requireGreeting && !fields.greeting) throw new Error("main-world character API returned no greeting");
       DS.diagNetworkEnd?.(mainNet, { status: 200, ok: true, outcome: "main-world-success" });
+      if (preview) {
+        try { return previewFieldsFromApiCharacter(sc, botId, card); }
+        catch { return null; }
+      }
       return includePublicMeta ? { ...fields, ...publicMetadataFromApiCharacter(sc) } : fields;
     } catch (error) {
       DS.diagNetworkEnd?.(mainNet, { status: Number(error?.httpStatus || 0), ok: false, outcome: error?.name === "AbortError" ? "timeout" : "main-world-failed" });
@@ -873,6 +916,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         throw error;
       }
     }
+
+    if (preview) throw mainError || new Error("Public preview unavailable");
 
     // The background worker cannot reuse a MAIN-world-only captured token. If
     // no explicit token was found, another fetch would just repeat the failure.
@@ -905,8 +950,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!sc || typeof sc !== "object") throw new Error("character API returned no character data");
     const fields = fieldsFromApiCharacter(sc, definitionVisibleFromCard(card));
     if (requireGreeting && !fields.greeting) throw new Error("character API returned no greeting");
+    if (preview) { try { return previewFieldsFromApiCharacter(sc, botId, card); } catch { return null; } }
     return includePublicMeta ? { ...fields, ...publicMetadataFromApiCharacter(sc) } : fields;
   }
+
+  DS.fetchQuickBotPreview = async function(botId, card, anchor) {
+    const id = String(botId || "").toLowerCase();
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+        !DS.state?.settings?.enabled || !DS.state.settings.showQuickBotPreview ||
+        DS.canStartForegroundWork?.() === false || DS.isChatListPage?.() ||
+        (DS.isMyCreationsPage?.() && !card?.querySelector?.('button[aria-label="Public" i]')) ||
+        !card?.isConnected || !anchor?.isConnected || !card.contains(anchor) ||
+        DS.botIdFromHref?.(anchor.href)?.toLowerCase() !== id) return null;
+    const route = location.href, owner = DS.foregroundWorkToken?.();
+    try { window.DSCardTokenBridgeLoader?.ensure?.(); } catch {}
+    const result = await fetchProfileApi(id, card, false, true, false, true);
+    if (location.href !== route || !DS.state.settings?.enabled || !DS.state.settings.showQuickBotPreview ||
+        DS.foregroundWorkCurrent?.(owner) === false ||
+        (DS.isMyCreationsPage?.() && !card.querySelector('button[aria-label="Public" i]')) || !card.isConnected || !anchor.isConnected || !card.contains(anchor) ||
+        DS.botIdFromHref?.(anchor.href)?.toLowerCase() !== id) return null;
+    return result;
+  };
 
   // Shared public-data helper for Local Bot Archive. This deliberately uses
   // the same already-working character request path as token estimates, but
@@ -995,28 +1059,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         };
       }
 
-      const requestId = `dsch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const requestId = readId(`dsch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
       const response = await new Promise(resolve => {
-        let settled = false;
+        let settled = false, acknowledged = false;
+        const ackEvent = 'ds-qol-chat-history-ack-v1';
+        const onAck = event => { if (bridgeResponse(event)?.requestId === requestId) acknowledged = true; };
         const finish = value => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           window.removeEventListener(HISTORY_RESPONSE_EVENT, onResponse);
+          window.removeEventListener(ackEvent, onAck);
           resolve(value || null);
         };
         const onResponse = event => {
-          if (String(event?.detail?.requestId || "") !== requestId) return;
-          finish(event.detail);
+          const detail=bridgeResponse(event);
+          if (String(detail?.requestId || "") !== requestId) return;
+          finish(detail);
         };
         const timer = setTimeout(
-          () => finish({ ok: false, status: "bridge-timeout", elapsedMs: 25500 }),
+          () => finish({ ok: false, status: document.documentElement?.getAttribute('data-ds-chat-history-ack') === '1' ? (acknowledged ? 'bridge-response-timeout' : 'bridge-request-not-acknowledged') : 'bridge-timeout', elapsedMs: 26000 }),
           26000
         );
         window.addEventListener(HISTORY_RESPONSE_EVENT, onResponse);
+        window.addEventListener(ackEvent, onAck);
         try {
           window.dispatchEvent(new CustomEvent(HISTORY_REQUEST_EVENT, {
-            detail: {
+            detail: bridgePayload({
               requestId,
               characterId,
               conversationId: conversationId || "",
@@ -1025,7 +1094,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               authToken: isolatedToken,
               guestUserId: auth?.guest || "",
               authSource: auth?.source || "none"
-            }
+            })
           }));
         } catch {
           finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -1141,7 +1210,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // that exact working bearer token before QoL creates its first API page.
     // This avoids falling back to DOM Load More just because isolated-world
     // storage cannot see SpicyChat's in-memory auth token.
-    if (!mainBridgeHasCapturedAuth()) await waitForMainBridgeCapturedAuth(5000);
+    // A usable isolated session already suffices. Do not add a five-second
+    // captured-auth wait to every page when the site's native request was missed.
+    if (!mainBridgeHasCapturedAuth()) {
+      const fallback=await discoverSpicychatAuth(false);
+      if (!fallback?.token && !fallback?.guest) await waitForMainBridgeCapturedAuth(5000);
+    }
 
     const requestOnce = async (forceAuth, previousIsolatedToken = null) => {
       const auth = await discoverSpicychatAuth(forceAuth);
@@ -1159,28 +1233,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         };
       }
 
-      const requestId = `dscl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const requestId = readId(`dscl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
       const response = await new Promise(resolve => {
-        let settled = false;
+        let settled = false, acknowledged=false;
+        const ackEvent="ds-qol-conversation-list-ack-v1";
+        const onAck=event=>{if(bridgeResponse(event)?.requestId===requestId)acknowledged=true;};
         const finish = value => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           window.removeEventListener(CONVERSATION_LIST_RESPONSE_EVENT, onResponse);
+          window.removeEventListener(ackEvent,onAck);
           resolve(value || null);
         };
         const onResponse = event => {
-          if (String(event?.detail?.requestId || "") !== requestId) return;
-          finish(event.detail);
+          const detail=bridgeResponse(event);
+          if (String(detail?.requestId || "") !== requestId) return;
+          finish(detail);
         };
         const timer = setTimeout(
-          () => finish({ ok: false, status: "bridge-timeout", elapsedMs: 26000 }),
+          () => finish({ ok: false, status: document.documentElement?.getAttribute("data-ds-card-token-json-reads")==="1"?(acknowledged?"bridge-response-timeout":"bridge-request-not-acknowledged"):"bridge-timeout", elapsedMs: 26000 }),
           26500
         );
         window.addEventListener(CONVERSATION_LIST_RESPONSE_EVENT, onResponse);
+        window.addEventListener(ackEvent,onAck);
         try {
           window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_REQUEST_EVENT, {
-            detail: {
+            detail: bridgePayload({
               requestId,
               lastId: String(lastId || "").trim().toLowerCase(),
               botId: scopedBot,
@@ -1188,7 +1267,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               authToken: isolatedToken,
               guestUserId: auth?.guest || "",
               authSource: auth?.source || "none"
-            }
+            })
           }));
         } catch {
           finish({ ok: false, status: "bridge-dispatch-failure" });
@@ -1245,7 +1324,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!await waitForMainBridge(3000)) return {ok:false,status:'bridge-unavailable'};
     if (!mainBridgeHasCapturedAuth()) await waitForMainBridgeCapturedAuth(4500);
     if (!mainBridgeHasCapturedAuth()) return {ok:false,status:'auth-unavailable'};
-    const requestId = `dsrm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,12)}`;
+    const requestId = readId(`dsrm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,12)}`);
     const requestEvent = 'ds-qol-research-memory-request-v1';
     const responseEvent = 'ds-qol-research-memory-response-v1';
     return await new Promise(resolve => {
@@ -1256,12 +1335,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         resolve(value || {ok:false,status:'no-response'});
       };
       const onResponse = event => {
-        if (event?.detail?.requestId !== requestId || event?.detail?.conversationId !== id) return;
-        const {requestId:_requestId, ...result} = event.detail;finish(result);
+        const detail=bridgeResponse(event);
+        if (detail?.requestId !== requestId || detail?.conversationId !== id) return;
+        const {requestId:_requestId, ...result} = detail;finish(result);
       };
       const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),22500);
       window.addEventListener(responseEvent,onResponse);
-      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:{requestId,conversationId:id,runId,lastId:cursor}}));}
+      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:bridgePayload({requestId,conversationId:id,runId,lastId:cursor})}));}
       catch {finish({ok:false,status:'bridge-dispatch-failure'});}
     });
   };
@@ -1417,6 +1497,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return sc;
   }
 
+  function auditApiLorebookState(sc, id) {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const returned = cleanText(sc?.id || sc?.uuid || sc?.character_id || sc?.characterId || "").toLowerCase();
+    if (!uuid.test(id) || returned !== id.toLowerCase()) return "unknown";
+    const values = [sc?.lorebook_id, sc?.lorebookId, sc?.lorebook,
+      ...(Array.isArray(sc?.lorebook_ids) ? sc.lorebook_ids : []),
+      ...(Array.isArray(sc?.lorebookIds) ? sc.lorebookIds : []),
+      ...(Array.isArray(sc?.lorebooks) ? sc.lorebooks : [])];
+    return values.some(v => uuid.test(typeof v === "string" ? v : String(v?.id || v?.uuid || ""))) ? "has" : "unknown";
+  }
+
+  function auditEditorLorebookState(doc, id, populated) {
+    if (!populated || !id) return "unknown";
+    const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || "";
+    let match;
+    try { match = new URL(canonical).pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/edit\/([0-9a-f-]{36})\/?$/i); } catch { return "unknown"; }
+    if (match?.[1]?.toLowerCase() !== id.toLowerCase()) return "unknown";
+    const section = doc.querySelector('[data-testid="LorebookSection"]');
+    if (!section) return "unknown";
+    const has = !!section.querySelector('[data-testid="lorebook-card"]');
+    const none = !!section.querySelector('[data-translate-key="chatbot:form.section.lorebook.emptyDescription"]');
+    return has === none ? "unknown" : has ? "has" : "none";
+  }
+
+  function reconcileAuditLorebookState(api, editor) {
+    if (api === "has" && editor === "none") return "unknown";
+    return editor === "has" || editor === "none" ? editor : api === "has" ? "has" : "unknown";
+  }
+
   DS.getCardProfileFieldInfo = async function getCardProfileFieldInfo(botId, options = {}) {
     const id = String(botId || "").trim().toLowerCase();
     if (!id) return null;
@@ -1472,7 +1581,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Its SSR markup contains the actual form controls without publishing or
     // changing anything. If access is denied we simply fall back to "unknown".
     const afterPublicTags = apiTags.length ? apiTags : (Array.isArray(htmlFields?.tags) && htmlFields.tags.length ? htmlFields.tags : []);
-    const needsOwner = !!options.ownerEditor && auditFieldsNeedFallback(fields, !!options.requireTags, afterPublicTags);
+    const needsOwner = !!options.ownerEditor && (auditFieldsNeedFallback(fields, !!options.requireTags, afterPublicTags) ||
+      (options.requireLorebookEvidence === true && auditApiLorebookState(sc, id) === "unknown"));
     if (needsOwner) {
       try {
         ownerFields = await fetchOwnerEditorHtml(id);
@@ -1515,6 +1625,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       tags,
       incomplete,
       auditHints: fieldAuditHints(fields, sc),
+      lorebookState: reconcileAuditLorebookState(auditApiLorebookState(sc, id), ownerFields?.lorebookState),
       source: sources.join("+") || "unknown"
     };
   };
@@ -1827,6 +1938,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return {
       ...fields,
+      lorebookState: auditEditorLorebookState(doc, botId, !!(controlFields.greeting && controlFields.personality && direct(["input[name='name']"]))),
       tags: [...new Set(tags)],
       verified: {
         // Non-empty data is positive evidence. A blank SSR control is unknown,

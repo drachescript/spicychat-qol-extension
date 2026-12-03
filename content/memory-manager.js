@@ -12,6 +12,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let scanningPinnedOrder = false;
   let applyingPinnedOrder = false;
   let importingMemories = false;
+  let importPreviewDispose = null;
+  let importPreviewRoute = null;
   let vaultBusy = false;
   const MEMORY_VAULT_KEY = "dsMemoryVaultV1";
   const MEMORY_LAYOUT_STORAGE_KEY = "dsMemoryCompactLayoutV1";
@@ -254,13 +256,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Only read from a native, uniquely identified V2 card. SpicyChat has
       // shipped variants without the original p.break-words class or action
       // buttons. Those are still real memory rows, not failed native saves.
+      // A native edit card may only contain a character counter. Never
+      // mistake that counter for a saved memory. Existing automatic memories
+      // can exceed the new editor's 250-character input limit.
+      if (card.querySelector('textarea, [contenteditable="true"]')) continue;
       const textNode = card.querySelector('[data-testid^="MemoryManagerCard-Text"], [data-testid^="MemoryManagerCard-Content"], [data-testid^="MemoryManagerCard-Body"]') ||
         card.querySelector('p.text-paragraph-sm.break-words') ||
         [...card.querySelectorAll('p, blockquote')].find(node =>
           !node.closest('button, [role="button"], [data-testid^="MemoryManagerCard-Actions"]') &&
           cleanText(node.textContent).length >= 2 && [...cleanText(node.textContent)].length <= 250);
       const rawText = String(textNode?.textContent || nativeMemoryText(card) || '').trim();
-      if (!rawText || [...rawText].length > 250) continue;
+      if (!rawText) continue;
       const pinButton = card.querySelector('button[data-testid^="MemoryManagerCard-Pin-"]');
       const editButton = card.querySelector('button[data-testid^="MemoryManagerCard-Edit-"]');
       const deleteButton = card.querySelector('button[data-testid^="MemoryManagerCard-Delete-"]');
@@ -281,6 +287,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return "unknown";
   }
 
+  // Native V2 selection changes each card from role=group to role=checkbox.
+  // Do not run QoL selection/destructive actions over that separate mode.
+  function nativeMemorySelectionActive(manager = getManager()) {
+    return !!manager?.querySelector('[data-testid="MemoryManagerV2-SelectBar"]');
+  }
+
+  function nativeMemoryEditActive(manager = getManager()) {
+    return !!manager?.querySelector('[data-testid^="MemoryManagerCard-"][role="group"] textarea, [data-testid^="MemoryManagerCard-"][role="group"] [contenteditable="true"]');
+  }
+
   function getMemoryManagerCompatibility() {
     const manager = getManager();
     const version = detectMemoryManagerVersion(manager);
@@ -290,7 +306,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // The count is deliberately metadata only; not a memory-text export.
       visibleRows: manager && version === "v2" ? getNewMemoryCardRows(manager).length
         : manager && version === "legacy" ? getLegacyMemoryRows(manager).length : 0,
-      canImport: !!manager && version !== "unknown" && (version !== "v2" || !!manager.querySelector('[data-testid="MemoryManagerV2-List"]'))
+      canImport: !!manager && version !== "unknown" && !nativeMemorySelectionActive(manager) && !nativeMemoryEditActive(manager) && (version !== "v2" || !!manager.querySelector('[data-testid="MemoryManagerV2-List"]'))
     };
   }
   DS.getMemoryManagerCompatibility = getMemoryManagerCompatibility;
@@ -498,6 +514,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // V2 can reorder automatically managed memories on its own; re-pinning
     // does not establish a stable user-defined order, so disable the legacy
     // re-pin algorithm instead of silently changing native memory priorities.
+    const consolidate = toolbar.querySelector('.ds-memory-consolidate');
+    const draftUnavailable = !nativeV2 || !manager.querySelector('[data-testid="MemoryManagerV2-List"]') || nativeMemoryEditActive(manager);
+    if (consolidate) consolidate.disabled = busy || count < 2 || draftUnavailable;
+    const messageDrafts = toolbar.querySelector('.ds-memory-message-drafts');
+    if (messageDrafts) messageDrafts.disabled = busy || draftUnavailable || !DS.isSingleChatPage?.();
     const reorder = toolbar.querySelector('.ds-memory-reorder-pinned');
     if (reorder) {
       reorder.disabled = busy || nativeV2;
@@ -561,9 +582,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function setStatus(message, tone = "") {
     const status = getManager()?.querySelector(".ds-memory-bulk-status");
-    if (!status) return;
-    status.textContent = message || "";
-    status.dataset.tone = tone;
+    if (status) {
+      status.textContent = message || "";
+      status.dataset.tone = tone;
+    }
+    if (importingMemories) setImportPreviewStatus(message, tone);
   }
 
   function waitFor(predicate, timeoutMs = 1600, intervalMs = 50) {
@@ -1208,7 +1231,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   }
 
-  async function loadAllMemories(manager = getManager()) {
+  async function loadAllMemories(manager = getManager(), stillCurrent = () => true) {
     if (!manager || loadingMoreMemories) return 0;
     loadingMoreMemories = true;
     updateToolbar(manager);
@@ -1216,6 +1239,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let activeManager = manager;
     try {
       for (let i = 0; i < 100; i++) {
+        if (!stillCurrent()) break;
         activeManager = getManager() || activeManager;
         const button = findLoadMoreMemoriesButton(activeManager);
         if (!button) break;
@@ -1224,6 +1248,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         try { button.click(); } catch { DS.realClick?.(button); }
         batches++;
         const progressed = await waitForMemoryLoadProgress(activeManager, before, button);
+        if (!stillCurrent()) break;
         activeManager = getManager() || activeManager;
         for (const item of getMemoryRows(activeManager)) decorateMemoryRow(item);
         updateToolbar(activeManager);
@@ -1823,6 +1848,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function inlineMemoryCreateEditor(manager = getManager()) {
     if (!manager) return null;
     const fields = memoryCreateFields(manager);
+    // Prefer the actual V2 Add panel observed in the native editor captures.
+    const exact = manager.querySelector('[data-testid="MemoryManagerV2-AddPanel"]');
+    const exactField = exact?.querySelector('textarea[data-testid="MemoryManagerV2-AddInput"]');
+    const exactSave = exact?.querySelector('button[data-testid="MemoryManagerV2-AddConfirm"]');
+    if (isVisible(exactField) && isVisible(exactSave)) return { root: exact, field: exactField, save: exactSave, inline: true };
     const field = fields.find(isNativeMemoryCreateField);
     if (!field) return null;
     const save = findNativeMemorySubmitButton(field, manager);
@@ -1913,8 +1943,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return scored[0]?.score > 0 ? scored[0].trigger : null;
   }
 
-  async function openMemoryCreateEditor(manager = getManager()) {
-    if (!manager) return null;
+  async function openMemoryCreateEditor(manager = getManager(), stillCurrent = () => true) {
+    if (!manager || !stillCurrent()) return null;
 
     let editor = visibleMemoryCreateEditor();
     if (editor) return editor;
@@ -1926,6 +1956,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (editor) return editor;
     }
 
+    if (!stillCurrent()) return null;
     let menuItem = findVisibleAddNewMemoryMenuItem();
     if (!menuItem) {
       const trigger = findMemoryManagerMenuTrigger(manager);
@@ -1935,7 +1966,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }
 
-    if (menuItem) {
+    if (menuItem && stillCurrent()) {
       try { menuItem.click(); } catch { DS.realClick?.(menuItem); }
       editor = await waitFor(visibleMemoryCreateEditor, 2800, 45);
       if (editor) return editor;
@@ -1961,18 +1992,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   const MEMORY_IMPORT_RESULT_KEY = 'dsMemoryImportLastResultV1';
-  function recordMemoryImportResult(stage, outcome, manager = getManager()) {
+  function recordMemoryImportResult(stage, outcome, manager = getManager(), counts = {}) {
     // Never store source JSON, memory text, chat IDs, browser paths, native
     // error messages, or DOM element IDs in a support record.
-    const safeStages = ['editor-missing', 'save-unavailable', 'editor-value-rejected', 'unconfirmed', 'confirmed'];
+    const safeStages = ['editor-missing', 'save-unavailable', 'editor-value-rejected', 'unconfirmed', 'confirmed', 'preview-opened', 'started', 'not-started', 'duplicates-only', 'stopped'];
     if (!safeStages.includes(stage)) return;
     try {
       const list = manager?.querySelector('[data-testid="MemoryManagerV2-List"]');
       chrome.storage.local.set({ [MEMORY_IMPORT_RESULT_KEY]: {
-        schema: 1, at: Date.now(), outcome: outcome === 'ok' ? 'ok' : 'failed',
+        schema: 1, at: Date.now(), outcome: ['ok', 'pending'].includes(outcome) ? outcome : 'failed',
         stage, ui: detectMemoryManagerVersion(manager),
         nativeCards: Math.min(10000, list?.querySelectorAll('[data-testid^="MemoryManagerCard-"][role="group"]').length || 0),
-        recognizedRows: Math.min(10000, getMemoryRows(manager).length)
+        recognizedRows: Math.min(10000, getMemoryRows(manager).length),
+        ...Object.fromEntries(["selected", "imported", "skipped", "pinFailures"].filter(key => Number.isInteger(counts[key])).map(key => [key, Math.max(0, Math.min(10000, counts[key]))]))
       } });
     } catch {}
   }
@@ -1983,7 +2015,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return getMemoryRows(manager).filter(item => item.text === wanted).length;
   }
 
-  async function createNativeMemory(text) {
+  async function createNativeMemory(text, stillCurrent = () => true) {
     const wanted = cleanText(text);
     const manager = getManager();
     if (!manager) return { ok: false, reason: "The SpicyChat Memories manager is not open." };
@@ -1991,18 +2023,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!compatibility.canImport) return { ok: false, reason: "Memory Manager is still loading or its layout is unrecognized. Reopen it and copy the Memory UI status in Support Info. No memory was added." };
     if (!wanted) return { ok: false, reason: "The memory is empty." };
 
+    if (!stillCurrent()) return { ok: false, reason: "The chat or Memories manager changed. Import stopped." };
     const beforeCount = countMemoryRowsByText(wanted, manager);
-    const editor = await openMemoryCreateEditor(manager);
+    const editor = await openMemoryCreateEditor(manager, stillCurrent);
     if (!editor) {
-      recordMemoryImportResult('editor-missing', 'failed', manager);
       return {
-        ok: false,
+        ok: false, stage: "editor-missing",
         reason: looksLikeBrandNewChat()
           ? newChatMemoryImportHelp()
           : "QoL could not identify SpicyChat's native New memory editor and Save control. No memory was submitted."
       };
     }
 
+    if (!stillCurrent()) return { ok: false, reason: "The chat or Memories manager changed. No memory was submitted." };
+    // Never overwrite an existing native draft or silently truncate a memory.
+    const originalValue = editor.field?.matches?.('[contenteditable="true"]') ? editor.field.textContent : editor.field?.value;
+    if (cleanText(originalValue)) return { ok: false, stage: "editor-not-empty", reason: "A native memory draft is already open. Save or cancel it first; QoL did not overwrite it." };
+    const maxLength = editor.field?.maxLength;
+    if (Number.isInteger(maxLength) && maxLength > 0 && wanted.length > maxLength) return { ok: false, stage: "memory-too-long", reason: `This memory exceeds SpicyChat's ${maxLength}-character limit. Shorten it before importing.` };
     setMemoryEditorValue(editor.field, wanted);
     // A React controlled input can reject an externally dispatched value.
     // Confirm the live field still contains the value before submitting.
@@ -2011,28 +2049,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const liveValue = liveField?.matches?.('[contenteditable="true"]')
       ? cleanText(liveField.textContent) : cleanText(liveField?.value);
     if (liveValue !== wanted) {
-      recordMemoryImportResult('editor-value-rejected', 'failed', manager);
-      return { ok: false, reason: "SpicyChat's New memory editor did not retain the text. No memory was submitted." };
+      return { ok: false, stage: "editor-value-rejected", reason: "SpicyChat's New memory editor did not retain the text. No memory was submitted." };
     }
     const save = await waitFor(() => {
       const candidate = editor.save?.isConnected ? editor.save : findNativeMemorySubmitButton(editor.field, getManager());
       return candidate && isVisible(candidate) && !candidate.disabled ? candidate : null;
     }, 1800, 45);
     if (!save) {
-      recordMemoryImportResult('save-unavailable', 'failed', manager);
       return {
-        ok: false,
+        ok: false, stage: "save-unavailable",
         reason: looksLikeBrandNewChat() ? newChatMemoryImportHelp() :
           "SpicyChat's New memory Save button did not become available. No memory was submitted."
       };
     }
 
     await DS.sleep?.(50);
+    if (!stillCurrent()) return { ok: false, reason: "The chat or Memories manager changed. No memory was submitted." };
     try { save.click(); } catch { DS.realClick?.(save); }
 
     const created = await waitFor(() => {
       const currentManager = getManager();
-      if (!currentManager) return null;
+      if (!currentManager || !stillCurrent()) return null;
       const count = countMemoryRowsByText(wanted, currentManager);
       if (count > beforeCount) return true;
       return null;
@@ -2042,10 +2079,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // One final scan handles a late React render without ever clicking Add a
       // second time, which could create a duplicate if the first request won.
       await DS.sleep?.(250);
-      if (countMemoryRowsByText(wanted, getManager()) <= beforeCount) {
-        recordMemoryImportResult('unconfirmed', 'failed');
+      if (!stillCurrent() || countMemoryRowsByText(wanted, getManager()) <= beforeCount) {
         return {
-          ok: false,
+          ok: false, stage: "unconfirmed",
           saveUnconfirmed: true,
           // Never click Save again automatically: the first request might have
           // succeeded on the server while React failed to render a new card.
@@ -2059,66 +2095,205 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { ok: true };
   }
 
+  function setImportPreviewStatus(message, tone = "") {
+    const status = document.querySelector("#ds-memory-import-preview .ds-memory-import-status");
+    if (status) {
+      status.textContent = message || "";
+      status.dataset.tone = tone;
+    }
+  }
+
   function closeMemoryImportPreview() {
+    importPreviewDispose?.();
+    importPreviewDispose = null;
+    importPreviewRoute = null;
     document.getElementById("ds-memory-import-preview")?.remove();
   }
 
-  async function importMemoryRows(rows, { allowDuplicates = false } = {}) {
-    if (importingMemories) return;
+  function fitMemoryImportPreview(overlay) {
+    const viewport = window.visualViewport;
+    const resize = () => {
+      if (!overlay.isConnected) return;
+      if (viewport && viewport.width > 0 && viewport.height > 0) {
+        overlay.style.setProperty("--ds-memory-preview-width", `${viewport.width}px`);
+        overlay.style.setProperty("--ds-memory-preview-height", `${viewport.height}px`);
+        overlay.style.setProperty("--ds-memory-preview-top", `${viewport.offsetTop}px`);
+        overlay.style.setProperty("--ds-memory-preview-left", `${viewport.offsetLeft}px`);
+      }
+    };
+    resize();
+    viewport?.addEventListener("resize", resize);
+    viewport?.addEventListener("scroll", resize);
+    window.addEventListener("resize", resize);
+    return () => {
+      viewport?.removeEventListener("resize", resize);
+      viewport?.removeEventListener("scroll", resize);
+      window.removeEventListener("resize", resize);
+    };
+  }
+
+  async function importMemoryRows(rows, { allowDuplicates = false, stillCurrent = () => true } = {}) {
     let manager = getManager();
-    if (!manager) return;
-    if (!getMemoryManagerCompatibility().canImport) {
-      setStatus("Memory Manager layout is unknown or still loading. Import was not started; reopen Memories and check Support Info.", "error");
-      return;
+    const counts = { selected: rows.length, imported: 0, skipped: 0, pinFailures: 0 };
+    if (importingMemories || deleting || checkingPins || pinningSelected || scanningPinnedOrder || applyingPinnedOrder || vaultBusy) {
+      recordMemoryImportResult('not-started', 'failed', manager, counts);
+      return { ok: false, message: "Another Memories operation is running. Wait for it to finish and retry.", retry: true };
+    }
+    if (!manager || !stillCurrent() || !getMemoryManagerCompatibility().canImport) {
+      recordMemoryImportResult('not-started', 'failed', manager, counts);
+      return { ok: false, message: "Memory Manager is closed, loading or its layout is unknown. Reopen Memories and retry.", retry: false };
+    }
+    if (detectMemoryManagerVersion(manager) === "v2" && rows.some(row => cleanText(row.text).length > 250)) {
+      return { ok: false, message: "One or more memories exceed the new Memory Manager's 250-character limit. Shorten or split them before importing. No memory was submitted.", retry: false };
     }
     importingMemories = true;
-    updateToolbar(manager);
-    let imported = 0;
-    let skipped = 0;
+    recordMemoryImportResult('started', 'pending', manager, counts);
+    let failedStage = 'stopped';
     try {
+      updateToolbar(manager);
+      setStatus(`Preparing ${rows.length} selected memories…`);
+      // Do not race the automatic native list expansion or start a second one.
+      if (loadingMoreMemories && !await waitFor(() => !loadingMoreMemories || !stillCurrent(), 30000, 250)) {
+        throw new Error("Memory list is still loading. Try again when it finishes.");
+      }
+      if (!stillCurrent()) throw new Error("The chat or Memories manager changed. Import stopped.");
       if (findLoadMoreMemoriesButton(manager)) {
-        await loadAllMemories(manager);
+        await loadAllMemories(manager, stillCurrent);
         manager = getManager() || manager;
       }
+      if (!stillCurrent()) throw new Error("The chat or Memories manager changed. Import stopped.");
       const existing = new Set(getMemoryRows(manager).map(item => item.text.toLowerCase()));
-      // New memories normally appear at the top of SpicyChat's list. Import from
-      // the end first so the visible relative order stays as close as possible
-      // to the source file without reusing source chat IDs.
       const ordered = [...rows].sort((a, b) => Number(b.order || 0) - Number(a.order || 0));
       for (let index = 0; index < ordered.length; index += 1) {
+        if (!stillCurrent()) throw new Error("The chat or Memories manager changed. Import stopped.");
         const row = ordered[index];
         const key = cleanText(row.text).toLowerCase();
-        if (!key || (!allowDuplicates && existing.has(key))) { skipped += 1; continue; }
-        setStatus(`Importing memory ${index + 1} of ${ordered.length}…`);
-        const result = await createNativeMemory(row.text);
+        if (!key || (!allowDuplicates && existing.has(key))) { counts.skipped += 1; continue; }
+        setStatus(`Importing memory ${index + 1} of ${ordered.length}… (${counts.imported} confirmed)`);
+        const result = await createNativeMemory(row.text, stillCurrent);
         if (!result.ok) {
           const error = new Error(result.reason || "Memory import failed.");
           error.saveUnconfirmed = result.saveUnconfirmed === true;
+          failedStage = result.stage || (error.saveUnconfirmed ? 'unconfirmed' : 'stopped');
           throw error;
         }
         existing.add(key);
-        imported += 1;
-        if (row.pinned) {
+        counts.imported += 1;
+        if (row.pinned && stillCurrent()) {
           const pin = await setMemoryPinned(cleanText(row.text), true);
-          if (!pin.ok) setStatus(`Imported ${imported}; pin state could not be restored for one memory.`, "error");
+          if (!pin.ok) counts.pinFailures += 1;
         }
         await DS.sleep?.(100);
       }
-      if (imported) recordMemoryImportResult('confirmed', 'ok');
-      setStatus(`Imported ${imported} ${imported === 1 ? "memory" : "memories"}${skipped ? `; skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}` : ""}.`, "ok");
-      closeMemoryImportPreview();
+      recordMemoryImportResult(counts.imported ? 'confirmed' : 'duplicates-only', 'ok', getManager(), counts);
+      const message = `Imported ${counts.imported} ${counts.imported === 1 ? "memory" : "memories"}${counts.skipped ? `; skipped ${counts.skipped} duplicates` : ""}.${counts.pinFailures ? ` ${counts.pinFailures} pin states could not be restored.` : ""}`;
+      setStatus(message, counts.pinFailures ? "error" : "ok");
+      return { ok: true, message, warning: !!counts.pinFailures };
     } catch (error) {
       const retryNote = error?.saveUnconfirmed
         ? "A save was attempted but not confirmed. Check SpicyChat's memories before retrying to avoid duplicates."
-        : "You can retry; recognized memories already added are skipped by default.";
-      setStatus(`Import stopped after ${imported}: ${error?.message || error} ${retryNote}`, "error");
+        : "Recognized memories already added are skipped by default.";
+      const message = `Import stopped after ${counts.imported}: ${error?.message || error} ${retryNote}`;
+      recordMemoryImportResult(failedStage, 'failed', getManager(), counts);
+      setStatus(message, "error");
+      // Close and reopen before retrying any partially completed operation.
+      return { ok: false, message, retry: false };
     } finally {
       importingMemories = false;
       updateToolbar(getManager() || manager);
     }
   }
 
+  function memoryDraftRows(text) {
+    const seen = new Set();
+    const rows = [];
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const value = cleanText(line);
+      if (!value) continue;
+      if (value.length > 250) throw new Error("Each draft must be 250 characters or fewer. Split longer drafts into separate lines.");
+      if (seen.has(value.toLowerCase())) continue;
+      seen.add(value.toLowerCase());
+      rows.push({ text: value, order: rows.length, pinned: false });
+      if (rows.length > 50) throw new Error("Review at most 50 draft memories at a time.");
+    }
+    if (!rows.length) throw new Error("Write at least one memory draft first.");
+    return rows;
+  }
+
+  function openMemoryDraftReview(kind) {
+    const manager = getManager();
+    if (importingMemories || deleting || checkingPins || pinningSelected || loadingMoreMemories || scanningPinnedOrder || applyingPinnedOrder || vaultBusy || !getMemoryManagerCompatibility().canImport) return;
+    const fromMessages = kind === "messages";
+    let sources;
+    if (fromMessages) {
+      // Read loaded messages only, on demand. Do not fetch chat history or start a model request.
+      if (!DS.isSingleChatPage?.() || typeof DS.getCachedMessageText !== "function") return setStatus("Open a supported chat first.", "error");
+      const roots = [...document.querySelectorAll('div[id^="message-"]')].filter(root => !root.parentElement?.closest('div[id^="message-"]'));
+      sources = roots.slice(-100).map((root, index) => ({ label: `Message ${Math.max(0, roots.length - 100) + index + 1}`, text: String(DS.getCachedMessageText(root) || "").trim() })).filter(row => row.text);
+    } else {
+      sources = selectedMemoryRows(manager).map((item, index) => ({ label: `Memory ${index + 1}`, text: item.rawText || item.text }));
+      if (sources.length < 2) return setStatus("Select at least two memories using the QoL checkboxes first.", "error");
+      if (sources.length > 50) return setStatus("Review at most 50 memories at a time.", "error");
+    }
+    if (!sources.length) return setStatus("No loaded source messages were recognized.", "error");
+    closeMemoryImportPreview();
+    const route = location.pathname;
+    importPreviewRoute = route;
+    const overlay = document.createElement("div");
+    overlay.id = "ds-memory-import-preview";
+    overlay.className = "ds-memory-import-preview";
+    overlay.dataset.dsOwned = "1";
+    const panel = document.createElement("div");
+    panel.className = "ds-memory-import-panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", fromMessages ? "Prepare memories from messages" : "Consolidate memories");
+    const make = (tag, text, className) => { const node = document.createElement(tag); if (text) node.textContent = text; if (className) node.className = className; if (tag === "button") node.type = "button"; return node; };
+    const head = make("div", "", "ds-memory-import-head");
+    const close = make("button", "Close");
+    close.addEventListener("click", closeMemoryImportPreview);
+    head.append(make("strong", fromMessages ? "Prepare memories from messages" : "Consolidate memories"), close);
+    const note = make("p", fromMessages ? "Select messages from up to the last 100 loaded messages, then write one or more memory drafts. QoL does not generate AI summaries or send these messages anywhere." : "Review the selected memories and write a shorter version without losing details. Originals are never edited or deleted by this tool.");
+    const list = make("div", "", "ds-memory-import-list ds-memory-draft-sources");
+    sources.forEach((source, index) => {
+      const label = make("label", "", "ds-memory-import-row");
+      const check = make("input"); check.type = "checkbox"; check.checked = !fromMessages; check.dataset.index = String(index);
+      label.append(check, make("span", source.text), make("small", source.label)); list.append(label);
+    });
+    const chosen = () => [...list.querySelectorAll("input:checked")].map(box => sources[Number(box.dataset.index)]).filter(Boolean);
+    const draftLabel = make("label", "Write or edit draft memories (one per line, maximum 250 characters each)");
+    const draft = make("textarea", "", "ds-memory-draft-input"); draft.rows = 5; draft.setAttribute("aria-label", "Memory drafts, one per line");
+    const status = make("div", "", "ds-memory-import-status"); status.setAttribute("role", "status");
+    const actions = make("div", "", "ds-memory-import-actions");
+    const copy = make("button", "Copy selected sources");
+    const review = make("button", "Review drafts for saving", "ds-memory-import-apply");
+    const refresh = () => {
+      const selected = chosen().length;
+      const lines = draft.value.split(/\r?\n/).map(cleanText).filter(Boolean);
+      const over = lines.filter(line => line.length > 250).length;
+      status.textContent = `${selected} sources selected · ${lines.length} drafts${over ? ` · ${over} over 250 characters` : ""}`;
+      status.dataset.tone = over ? "error" : "";
+      copy.disabled = !selected;
+      review.disabled = !selected || !lines.length || !!over || lines.length > 50;
+    };
+    if (!fromMessages) draft.value = sources.map(row => cleanText(row.text)).filter((value, index, all) => all.indexOf(value) === index).join("\n");
+    list.addEventListener("change", refresh); draft.addEventListener("input", refresh);
+    copy.addEventListener("click", async () => {
+      const text = chosen().map(row => `${row.label}: ${row.text}`).join("\n\n");
+      if (text && await copyTextToClipboard(text)) status.textContent = "Selected sources copied.";
+      else status.textContent = "Could not copy selected sources.";
+    });
+    review.addEventListener("click", () => {
+      if (!overlay.isConnected || location.pathname !== route || getManager() !== manager || !getMemoryManagerCompatibility().canImport || !chosen().length) return closeMemoryImportPreview();
+      try { const rows = memoryDraftRows(draft.value); showMemoryImportPreview(rows, fromMessages ? "message drafts" : "consolidated drafts — originals kept"); }
+      catch (error) { status.textContent = error.message; status.dataset.tone = "error"; }
+    });
+    actions.append(copy, review);
+    panel.append(head, note, list, draftLabel, draft, status, actions);
+    overlay.append(panel); document.body.append(overlay); importPreviewDispose = fitMemoryImportPreview(overlay); refresh();
+  }
+
   function showMemoryImportPreview(memories, filename = "") {
+    if (importingMemories) return;
     closeMemoryImportPreview();
     const manager = getManager();
     if (!manager) return;
@@ -2127,6 +2302,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const overlay = document.createElement("div");
     overlay.id = "ds-memory-import-preview";
     overlay.className = "ds-memory-import-preview";
+    overlay.dataset.dsOwned = "1";
+    const route = location.pathname;
+    importPreviewRoute = route;
+    const stillCurrent = () => overlay.isConnected && location.pathname === route && !!getManager() && DS.state?.settings?.enabled !== false && DS.state?.settings?.enableBulkMemoryManager !== false;
     const panel = document.createElement("div");
     panel.className = "ds-memory-import-panel";
     const head = document.createElement("div");
@@ -2144,6 +2323,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? "Choose which memories to add. Exact duplicates are unchecked by default. If this brand-new chat has not been created by SpicyChat yet, QoL will tell you exactly what to do instead of failing with a generic Add Memory error."
       : "Choose which memories to add to this chat. Exact duplicates are unchecked by default. Source chat IDs are never reused.";
     note.textContent += " Imported memories become manually added SpicyChat memories, even if they were Auto memories in the source chat.";
+    if (detectMemoryManagerVersion(manager) === "v2") note.textContent += " Clear any native memory search and filters before starting, so QoL can see and confirm the new memories.";
     const list = document.createElement("div");
     list.className = "ds-memory-import-list";
     memories.forEach((memory, index) => {
@@ -2180,20 +2360,56 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const duplicateText = document.createElement("span");
     duplicateText.textContent = "Import exact duplicates too";
     duplicateLabel.append(duplicateToggle, duplicateText);
+    const status = document.createElement("div");
+    status.className = "ds-memory-import-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
     const apply = document.createElement("button");
     apply.type = "button";
+    apply.className = "ds-memory-import-apply";
     apply.textContent = "Import selected";
-    apply.addEventListener("click", () => {
+    let started = false;
+    let settled = false;
+    apply.addEventListener("click", async () => {
+      if (settled) return closeMemoryImportPreview();
+      if (started) return;
       const chosen = [...list.querySelectorAll("input[type='checkbox']:checked")]
         .map(box => memories[Number(box.dataset.index)])
         .filter(Boolean);
-      if (!chosen.length) return setStatus("Select at least one memory to import.", "error");
-      importMemoryRows(chosen, { allowDuplicates: duplicateToggle.checked });
+      if (!chosen.length) {
+        recordMemoryImportResult('not-started', 'failed', getManager(), { selected: 0 });
+        return setImportPreviewStatus("Select at least one memory to import.", "error");
+      }
+      started = true;
+      const controls = [...panel.querySelectorAll("button, input")];
+      controls.forEach(control => { control.disabled = true; });
+      apply.textContent = "Importing…";
+      panel.setAttribute("aria-busy", "true");
+      setImportPreviewStatus(`Starting import of ${chosen.length} memories…`);
+      let result;
+      try { result = await importMemoryRows(chosen, { allowDuplicates: duplicateToggle.checked, stillCurrent }); }
+      catch { result = { ok: false, message: "Import interrupted. Check native Memories before retrying.", retry: false }; }
+      if (!overlay.isConnected) return;
+      panel.removeAttribute("aria-busy");
+      setImportPreviewStatus(result.message, result.ok && !result.warning ? "ok" : "error");
+      close.disabled = false;
+      close.textContent = result.ok ? "Done" : "Close";
+      if (result.retry) {
+        started = false;
+        controls.forEach(control => { control.disabled = false; });
+        apply.textContent = "Import selected";
+      } else {
+        settled = true;
+        apply.disabled = false;
+        apply.textContent = result.ok ? "Done" : "Close";
+      }
     });
     actions.append(selectNew, selectAll, duplicateLabel, apply);
-    panel.append(head, note, list, actions);
+    panel.append(head, note, list, status, actions);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
+    importPreviewDispose = fitMemoryImportPreview(overlay);
+    recordMemoryImportResult('preview-opened', 'pending', manager, { selected: list.querySelectorAll("input:checked").length });
   }
 
   function chooseMemoryImportFile() {
@@ -2329,6 +2545,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         <button type="button" class="ds-memory-load-all">Load all memories</button>
         <button type="button" class="ds-memory-export-all">Export all</button>
         <button type="button" class="ds-memory-quality-review" aria-expanded="false">Review quality</button>
+        <button type="button" class="ds-memory-message-drafts">Memories from messages</button>
+        <button type="button" class="ds-memory-consolidate" disabled>Consolidate selected</button>
         <button type="button" class="ds-memory-layout-report">Copy layout report</button>
         <button type="button" class="ds-memory-export-selected" disabled>Export selected</button>
         <button type="button" class="ds-memory-import-json">Import JSON</button>
@@ -2418,6 +2636,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
       if (!panel.hidden) reviewLoadedMemoryQuality(getManager() || manager, panel);
     });
+
+    toolbar.querySelector(".ds-memory-message-drafts")?.addEventListener("click", () => openMemoryDraftReview("messages"));
+    toolbar.querySelector(".ds-memory-consolidate")?.addEventListener("click", () => openMemoryDraftReview("memories"));
 
     toolbar.querySelector(".ds-memory-layout-report")?.addEventListener("click", () => {
       copyTextToClipboard(sanitizedMemoryUiReport(manager)).then(ok => setStatus(ok
@@ -2653,7 +2874,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     loadingMoreMemories = false;
     scanningPinnedOrder = false;
     applyingPinnedOrder = false;
-    importingMemories = false;
     pinnedOrderDraft = [];
     closeMemoryImportPreview();
     lastManager = null;
@@ -2664,6 +2884,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyMemoryManagerTools = function applyMemoryManagerTools() {
     const settings = DS.state?.settings || {};
     const manager = getManager();
+    const preview = document.getElementById("ds-memory-import-preview");
+    if (preview && (!manager || nativeMemorySelectionActive(manager) || !settings.enabled || !settings.enableBulkMemoryManager || importPreviewRoute !== location.pathname)) closeMemoryImportPreview();
     // Nothing to clean up until the manager has actually been opened.
     if (!manager && !lastManager &&
         !document.querySelector("#ds-memory-bulk-toolbar,.ds-memory-select-control,.ds-memory-row,.ds-memory-copy-action,.ds-memory-copy-menuitem")) return;
@@ -2671,10 +2893,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       rememberObservedMemoryManager(manager);
       applyMemoryLayout(manager);
     }
-    const bulkEnabled = !!(settings.enabled && settings.enableBulkMemoryManager && manager);
+    const nativeSelecting = nativeMemorySelectionActive(manager);
+    const bulkEnabled = !!(settings.enabled && settings.enableBulkMemoryManager && manager && !nativeSelecting);
     if (manager?.querySelector("#ds-memory-bulk-toolbar") && !!manager.querySelector("#ds-memory-vault-panel") !== !!settings.enableMemoryVault) manager.querySelector("#ds-memory-bulk-toolbar")?.remove();
     const copyEnabled = !!(settings.enabled && settings.showCopyMemoryAction && manager);
-    const autoLoadEnabled = !!(settings.enabled && settings.memoryAutoLoadAll && manager);
+    const autoLoadEnabled = !!(settings.enabled && settings.memoryAutoLoadAll && manager && !nativeSelecting);
 
     if (!bulkEnabled) {
       document.querySelectorAll("#ds-memory-bulk-toolbar").forEach(el => el.remove());
@@ -2720,7 +2943,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (autoLoadEnabled && !autoLoadedManagers.has(manager)) {
       autoLoadedManagers.add(manager);
       setTimeout(() => {
-        loadAllMemories(manager).catch(error => {
+        if (importingMemories || manager !== getManager()) { autoLoadedManagers.delete(manager); return; }
+        const route = location.pathname;
+        loadAllMemories(manager, () => location.pathname === route && !!getManager()).catch(error => {
           loadingMoreMemories = false;
           setStatus(`Memory auto-load failed: ${error?.message || error}`, "error");
           updateToolbar(manager);
@@ -2749,7 +2974,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function relevantMemoryMutation(mutations) {
     const gateSelector = '[data-testid="ChatMemoryManagerCapabilityGate"]';
-    const rowsSelector = 'button[data-slot="trigger"][aria-haspopup="true"], [data-testid="ModalConversationMemories-LoadMoreButton"], [data-testid^="MemoryManagerCard-"], [data-testid="MemoryManagerV2-List"]';
+    const rowsSelector = 'button[data-slot="trigger"][aria-haspopup="true"], [data-testid="ModalConversationMemories-LoadMoreButton"], [data-testid^="MemoryManagerCard-"], [data-testid="MemoryManagerV2-List"], [data-testid="MemoryManagerV2-SelectBar"]';
     for (const mutation of mutations) {
       if (mutation.type !== "childList") continue;
       const target = mutation.target instanceof Element ? mutation.target : null;
@@ -2767,7 +2992,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       for (const node of mutation.removedNodes) {
         if (!(node instanceof Element)) continue;
-        if (node.matches?.('#ds-memory-bulk-toolbar, .ds-memory-layout-toggle, [data-testid="ChatMemoryManagerCapabilityGate"], [data-testid^="MemoryManagerCard-"]') ||
+        if (node.matches?.('#ds-memory-bulk-toolbar, .ds-memory-layout-toggle, [data-testid="ChatMemoryManagerCapabilityGate"], [data-testid^="MemoryManagerCard-"], [data-testid="MemoryManagerV2-SelectBar"]') ||
             (!inGate && node.childElementCount <= 24 && node.querySelector?.(gateSelector))) return true;
       }
     }

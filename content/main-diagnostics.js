@@ -268,7 +268,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             heapBytes: Number(performance?.memory?.usedJSHeapSize || 0),
             effectiveRuntimeMode: runtimeProfile(),
             recentLongTaskMs10s: Number(DS.state?.runtimePerformance?.autoPressureLongTask10s || 0),
-            recentLongTaskMs30s: Number(DS.state?.runtimePerformance?.autoPressureLongTask30s || 0)
+            recentLongTaskMs30s: Number(DS.state?.runtimePerformance?.autoPressureLongTask30s || 0),
+            observedLongTaskWindow: DS.getObservedLongTaskWindow?.() || null
           },
           listingRefill: DS.getListingAutoFillStatus?.() || null,
           chatLayout,

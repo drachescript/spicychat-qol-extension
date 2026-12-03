@@ -958,6 +958,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         <div class="ds-qol-row" id="ds-qol-auto-voice-row">
           <button id="ds-qol-auto-voice" type="button">Auto voice: Off</button>
+          <button id="ds-qol-voice-controls" type="button" title="Open voice controls without enabling automatic playback">Voice controls</button>
         </div>
 
         <div class="ds-qol-row" id="ds-qol-auto-asterisk-row">
@@ -1036,6 +1037,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.applyAutoVoice?.();
       DS.updateQuickPanel?.();
     });
+
+    panel.querySelector("#ds-qol-voice-controls")?.addEventListener("click", () => DS.openVoiceControls?.());
 
     panel.querySelector("#ds-qol-auto-asterisk")?.addEventListener("click", async () => {
       await DS.toggleAutoPairAsterisks?.();
@@ -1735,6 +1738,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         : "Waiting for SpicyChat's Listen button to become available";
     }
     setShown(autoVoiceButton, showAutoVoice);
+    setShown(document.getElementById("ds-qol-voice-controls"), showAutoVoice && typeof DS.openVoiceControls === "function");
     setShown(document.getElementById("ds-qol-auto-voice-row"), showAutoVoice, "flex");
 
     const autoAsteriskEnabled = !!settings.autoPairAsterisks;

@@ -213,7 +213,7 @@ function setupControlCenterControls() {
     if (status) status.textContent = downloaded
       ? (isAndroidSupportWebView()
           ? (lastAndroidSupportExportState === "verified"
-              ? "Android verified that the support report was saved; included history was cleared if its checkpoint was confirmed."
+              ? "Android verified that the support report was saved; saved history was retained."
               : lastAndroidSupportExportState === "native"
               ? "Android accepted the support export request. Check Downloads; completion isn't verified and history was kept."
               : "Android couldn't save a file. The report was copied instead, and saved history was kept.")
@@ -463,15 +463,16 @@ const DS_MEMORY_MANAGER_UI_OBSERVATION_KEY = "dsMemoryManagerUiObservationV1";
 const DS_MEMORY_IMPORT_RESULT_KEY = "dsMemoryImportLastResultV1";
 
 function formatNativeMemoryImportResult(value) {
-  const stages = new Set(['editor-missing', 'save-unavailable', 'editor-value-rejected', 'unconfirmed', 'confirmed']);
+  const stages = new Set(['editor-missing', 'save-unavailable', 'editor-value-rejected', 'unconfirmed', 'confirmed', 'preview-opened', 'started', 'not-started', 'duplicates-only', 'stopped']);
   if (!value || value.schema !== 1 || !stages.has(value.stage) ||
-      !['ok', 'failed'].includes(value.outcome)) return 'Native Memory import: no recorded attempt.';
+      !['ok', 'failed', 'pending'].includes(value.outcome)) return 'Native Memory import: no recorded attempt.';
   const nativeCards = Math.max(0, Math.min(10000, Math.floor(Number(value.nativeCards) || 0)));
   const recognizedRows = Math.max(0, Math.min(10000, Math.floor(Number(value.recognizedRows) || 0)));
   const date = Number(value.at);
   const at = Number.isFinite(date) && date > 0 && date <= Date.now() + 60000
     ? new Date(date).toISOString() : 'unknown';
-  return `Native Memory import (last attempt): ${value.outcome}; stage ${value.stage}; UI ${value.ui === 'v2' ? 'New V2' : value.ui === 'legacy' ? 'Legacy' : 'Unknown'}; native cards ${nativeCards}; recognized cards ${recognizedRows}; at ${at}. No memory text or chat IDs included.`;
+  const counts = ["selected", "imported", "skipped", "pinFailures"].filter(key => Number.isInteger(value[key])).map(key => `${key} ${Math.max(0, Math.min(10000, value[key]))}`).join("; ");
+  return `Native Memory import (last attempt): ${value.outcome}; stage ${value.stage}; UI ${value.ui === 'v2' ? 'New V2' : value.ui === 'legacy' ? 'Legacy' : 'Unknown'}; native cards ${nativeCards}; recognized cards ${recognizedRows}${counts ? `; ${counts}` : ""}; at ${at}. No memory text or chat IDs included.`;
 }
 
 
@@ -540,7 +541,19 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
   if (!largeStatsValue) partialSources.push("large-data counts");
 
   const settings = { ...DEFAULT_SETTINGS, ...(result.settings || {}) };
-  const enabledFeatures = OPTIONAL_FEATURE_KEYS.filter(key => settings[key] === true);
+  const availableFeatureKeys = [...new Set(OPTIONAL_FEATURE_KEYS)].filter(key => !isSettingOwnedByExcludedFeature(key));
+  const configuredFeatures = availableFeatureKeys.filter(key => settings[key] === true);
+  const device = PLATFORM_API?.detectEnvironment?.() || detectSettingsEnvironment();
+  const effective = PLATFORM_API?.applyEffectiveSettings?.(settings, DEFAULT_SETTINGS, device)?.settings || settings;
+  const isSupported = key => PLATFORM_API?.settingCompatibility?.(key, device)?.supported !== false;
+  const featureActive = (key, seen = new Set()) => {
+    if (seen.has(key) || settings.enabled === false || effective[key] !== true || !isSupported(key)) return false;
+    const parent = dependencyParentFor(key)?.parent;
+    return !parent || featureActive(parent, new Set([...seen, key]));
+  };
+  const enabledFeatures = configuredFeatures.filter(key => featureActive(key));
+  const inactiveFeatures = configuredFeatures.filter(key => !featureActive(key));
+  const unavailableFeatures = availableFeatureKeys.filter(key => !isSupported(key));
   const personas = Array.isArray(result[PERSONAS_KEY]) ? result[PERSONAS_KEY] : result[LEGACY_PERSONAS_KEY];
 
   const diagnosticLines = [
@@ -600,8 +613,9 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
         ? String(current) : "unavailable (no confirmed current-chat bookmark scope)";
       return [`Message bookmarks: ${total} across ${values.length} chats; current chat: ${currentText}`];
     })(),
-    `Enabled optional features: ${enabledFeatures.length} of ${OPTIONAL_FEATURE_KEYS.length} available; ${supportFeatureCounts(enabledFeatures)}`,
-    ...(supportIncludeFeatureNames() ? [`Enabled feature names (sharing enabled): ${enabledFeatures.join(", ") || "none"}`] : []),
+    `Configured feature switches: ${configuredFeatures.length} of ${availableFeatureKeys.length} included; active by settings ${enabledFeatures.length}; enabled but inactive ${inactiveFeatures.length}; unsupported on device ${unavailableFeatures.length} (not a live runtime feature count).`,
+    `Active setting categories: ${supportFeatureCounts(enabledFeatures)}`,
+    ...(supportIncludeFeatureNames() ? [`Active setting names (sharing enabled): ${enabledFeatures.join(", ") || "none"}`, `Inactive enabled setting names: ${inactiveFeatures.join(", ") || "none"}`] : []),
     ...(partialSources.length ? [`Partial diagnostics: ${partialSources.join(", ")} timed out or were unavailable; the rest of this section is still valid.`] : [])
   ];
 
@@ -733,8 +747,8 @@ function performanceWarningLines(context, settings) {
   for (const entry of perf.slice(0, 20)) {
     const max = Number(entry?.maxMs || 0);
     if (max >= 5000) lines.push(`CRITICAL wall-time spike: ${entry.name} max ${max} ms (may include async waiting; compare browser long tasks).`);
-    else if (max >= 1000) lines.push(`Large wall-time spike: ${entry.name} max ${max} ms.`);
-    else if (max >= 250) lines.push(`Slow QoL step: ${entry.name} max ${max} ms.`);
+    else if (max >= 1000) lines.push(`Large wall-time spike: ${entry.name} max ${max} ms (may include waiting).`);
+    else if (max >= 250) lines.push(`Slow QoL step: ${entry.name} max ${max} ms wall time.`);
   }
   const visibility = context?.pageDiagnostics?.runtimeContext?.chatVisibility;
   if (visibility?.recentForegroundEvent?.lastAt) {
@@ -746,6 +760,9 @@ function performanceWarningLines(context, settings) {
       Number(visibility.qolFolded || 0) === 0) {
     lines.push(`Possible hidden-chat UI: all ${Number(visibility.inspected)} recent message roots are present but not rendered; ${Number(visibility.cssHidden || 0)} CSS-hidden, ${Number(visibility.zeroLayout || 0)} no-size, ${Number(visibility.transparent || 0)} transparent. ${visibility.sourceTabVisible === false ? "The source chat tab was in the background when checked, so this alone cannot confirm a visible-page failure." : "The source chat tab was visible when checked."} This does not prove messages were deleted or that QoL caused it.`);
   }
+  const window = context?.pageDiagnostics?.runtimeContext?.observedLongTaskWindow;
+  if (window && (Number(window.count30s) >= 30 || Number(window.totalMs30s) >= 1500)) lines.push(`Sustained browser main-thread load: ${Number(window.count30s)} observed long tasks / ${Number(window.totalMs30s)} ms in the last 30 seconds. This is browser work, not QoL CPU attribution.`);
+  if (Number(runtime.longTaskTotalMs || 0) >= 10000) lines.push(`Cumulative browser long-task time: ${Number(runtime.longTaskTotalMs).toFixed(0)} ms across the sampled runtime (not a rate or QoL attribution).`);
   const invalidations = Number(runtime.messageCacheInvalidations || 0);
   const requests = Number(runtime.messageCacheInvalidationRequests || 0);
   if (requests >= 500 && invalidations / Math.max(1, requests) > 0.8) lines.push(`High message-cache churn: ${invalidations}/${requests} invalidation requests caused real invalidations.`);
@@ -840,6 +857,7 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
     `Listing name sort: ${runtime.listingSortMode || "native"}; ${Number(runtime.listingSortLoadedCards || 0)} loaded cards; ${Number(runtime.listingSortReorders || 0)} DOM reorders; ${Number(runtime.listingSortNoopSkips || 0)} identical passes skipped; ${Number(runtime.listingSortAlreadyOrdered || 0)} first-pass no-ops; ${Number(runtime.listingSortRevisionSkips || 0)} unchanged-revision scans skipped`,
     `Notification auto-read: ${Number(runtime.notificationAutoReadAttempts || 0)} attempts; ${Number(runtime.notificationAutoReadClicks || 0)} native clicks; ${Number(runtime.notificationAutoReadSuccesses || 0)} cleared; ${Number(runtime.notificationAutoReadUncleared || 0)} still unread; ${Number(runtime.notificationAutoReadMissingButtons || 0)} missing-button checks; ${Number(runtime.notificationAutoReadFailures || 0)} failures; last source ${runtime.notificationAutoReadLastSource || "none"}`,
     `Message cache: ${Number(runtime.messageCacheHits || 0)} hits; ${Number(runtime.messageCacheMisses || 0)} misses; ${Number(runtime.messageCacheInvalidations || 0)} actual invalidations; ${Number(runtime.messageCacheInvalidationRequests || 0)} requests; ${Number(runtime.messageCacheInvalidationDeduped || 0)} duplicates avoided; ${Number(runtime.messageCacheNonTextSkips || 0)} non-text mutations kept cached; ${Number(runtime.messageCacheFingerprintSkips || 0)} unchanged-text invalidations skipped; observer collapsed ${Number(runtime.messageCacheMutationCandidateNodes || 0)} changed nodes to ${Number(runtime.messageCacheMutationRoots || 0)} message-root targets (${Number(runtime.messageCacheMutationNodesCollapsed || 0)} node walks avoided)`,
+    `Message lane empty runs: ${Number(runtime.messageLaneEmptyRuns || 0)}; drained continuation skips: ${Number(runtime.messageLaneEmptyChunkSkips || 0)}; concurrent card filter coalesces: ${Number(runtime.cardFilterConcurrentCoalesces || 0)}`,
     `Browser long tasks: ${Number(runtime.longTasks || 0)}; max ${Number(runtime.maxLongTaskMs || 0)} ms; last ${Number(runtime.lastLongTaskMs || 0)} ms; QoL-overlap ${Number(runtime.longTasksWithQolOverlap || 0)}; no-QoL-overlap ${Number(runtime.longTasksWithoutQolOverlap || 0)}; last overlap ${runtime.lastLongTaskOverlap || "none"}`,
     `Native click timing (Event Timing, slow events only): ${Number(runtime.nativeSlowClickSamples || 0)} samples; worst input delay ${Number(runtime.nativeWorstInputDelayMs || 0)} ms; worst click duration ${Number(runtime.nativeWorstClickMs || 0)} ms; last category ${runtime.nativeLastSlowClickCategory || "none"}; optional work delayed for native actions ${Number(runtime.nativeActionQuietDeferrals || 0)} times`,
     `Mobile native text-selection quieting: ${Number(runtime.mobileTextSelectionStarts || 0)} touch starts; ${Number(runtime.mobileTextSelectionChanges || 0)} selected-text changes; no native selection events blocked`,
@@ -1172,6 +1190,13 @@ async function buildAllSupportInfo({ history = null, historyPromise: suppliedHis
   if (String(baselineText || "").trim()) {
     sections.push("", "===== PERFORMANCE BASELINE COMPARISON =====", baselineText);
   }
+  const statsDiag = await promiseWithValueTimeout(storageGet(['dsqStatsDiagnosticV1:account','dsqStatsDiagnosticV1:dashboard','dsqStatsDiagnosticV1:import-finished','dsqStatsDiagnosticV1:scan-finished','dsqIdleReadConfigV1']), 1500, {});
+  sections.push('', '===== YOUR STATS =====');
+  for (const kind of ['account','dashboard','import-finished','scan-finished']) {
+    const row=statsDiag?.['dsqStatsDiagnosticV1:'+kind];
+    sections.push(kind+': '+(row?Object.entries(row).filter(([k,v])=>/^(at|ok|changedAccount|durationMs|conversations|records|processed|stored|duplicate|older|conflict|complete|partial|failed|fileIndex|fileCount|bots|visited|skipped|cancelled|checkpoint|requests)$/.test(k)&&(typeof v==='boolean'||Number.isFinite(v))).map(([k,v])=>k+'='+v).join(' · '):'unavailable'));
+  }
+  sections.push('Idle scanning: '+(statsDiag?.dsqIdleReadConfigV1?.enabled?'enabled':'disabled'));
   const saved = await (historyPromise || historyRead());
   if (saved?.ok && saved.count) sections.push("", "===== SAVED SUPPORT HISTORY =====", saved.text);
   else sections.push("", "===== SAVED SUPPORT HISTORY =====", saved?.ok ? "No saved checks yet." : `Could not read saved support history: ${saved?.text || "unknown error"}`);
@@ -1244,6 +1269,11 @@ async function downloadAllSupportInfoOnce() {
             : "Android file export was unavailable. The report remains in Support report text below; support history was kept.")
         : "Report download started, but saving the file could not be verified. Support history was kept.";
       await refreshSavedSupportStatus();
+      return true;
+    }
+    if (isAndroidSupportWebView()) {
+      await refreshSavedSupportStatus();
+      if (status) status.textContent = "Full support report saved. Android support history was retained for comparison; clear it manually if desired.";
       return true;
     }
     if (!history?.ok || !history.through) {

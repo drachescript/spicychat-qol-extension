@@ -23,6 +23,15 @@ if (!(() => { try {
   // site's first authenticated history request or inject a redundant copy.
   try { setRootAttribute("data-ds-card-token-main-bridge", "2"); } catch {}
 
+  // Firefox page/content compartments cannot reliably share object-valued CustomEvent detail.
+  // Only clients that request the JSON transport get JSON responses; legacy callers keep objects.
+  function bridgeDetail(event) {
+    try { const value=event?.detail; return (typeof value==='string'?JSON.parse(value):value)||{}; }
+    catch { return {}; }
+  }
+  function readResponseDetail(detail) {
+    return String(detail?.requestId||'').endsWith('-json') ? JSON.stringify(detail) : detail;
+  }
   const REQUEST_EVENT = "ds-qol-card-token-request-v2";
   const RESPONSE_EVENT = "ds-qol-card-token-response-v2";
   const HISTORY_REQUEST_EVENT = "ds-qol-chat-history-request-v1";
@@ -365,6 +374,7 @@ if (!(() => { try {
         if(quotaProfile&&token!==capturedToken&&quotaBearerIdentity(token)!==quotaProfile.bearer)invalidateQuotaProfile();
         capturedToken = token;
         capturedAt = Date.now();
+        if(quotaProfileWanted!==false&&quotaProfileRoute())rememberQuotaScope(token);
         announceCapturedAuth();
       }
     } else if (key === "x-guest-userid" && isGuest(raw)) {
@@ -417,6 +427,12 @@ if (!(() => { try {
     // An unrecognized identity cannot safely be matched across requests.
     return null;
   }
+  let quotaScopeIdentity=null,quotaScopeKey=null;
+  function rememberQuotaScope(token){
+    const identity=quotaBearerIdentity(token);if(identity===quotaScopeIdentity)return;
+    quotaScopeIdentity=identity;quotaScopeKey=null;if(!identity)return;
+    void crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-bearer-v1:'+identity)).then(bytes=>{if(quotaScopeIdentity===identity)quotaScopeKey=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');}).catch(()=>{});
+  }
   function quotaProfileRequest(input,method){
     if(!active||quotaProfileWanted===false||!quotaProfileRoute()||String(method||'GET').toUpperCase()!=='GET')return false;
     const u=parseApiUrl(input);return u?.origin==='https://prod.nd-api.com'&&u.pathname==='/v2/users';
@@ -429,7 +445,10 @@ if (!(() => { try {
     const tier=roles.map(v=>String(v||'').toLowerCase()).find(v=>['free','paid_minimal','paid_basic','paid_premium'].includes(v))||null;
     try{const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-account-v1:'+u.id));
       if(!active||quotaProfileWanted===false||bearer!==quotaBearerIdentity(capturedToken)||quotaProfile?.verifiedAt>at)return;
-      quotaProfile={accountKey:Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join(''),tier,verifiedAt:at,bearer};quotaProfileInvalidatedAt=0;
+      const scopeBytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-bearer-v1:'+bearer));
+      if(!active||quotaProfileWanted===false||bearer!==quotaBearerIdentity(capturedToken)||quotaProfile?.verifiedAt>at)return;
+      quotaProfile={accountKey:Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join(''),scopeKey:Array.from(new Uint8Array(scopeBytes),x=>x.toString(16).padStart(2,'0')).join(''),tier,verifiedAt:at,bearer};quotaProfileInvalidatedAt=0;
+      if(quotaProfileWanted===true)window.dispatchEvent(new CustomEvent('ds-qol-quota-scoped-v1',{detail:JSON.stringify({type:'bind',key:quotaProfile.scopeKey,accountKey:quotaProfile.accountKey,tier})}));
     }catch{}
   }
   function invalidateQuotaProfile(){if(quotaProfile)quotaProfileInvalidatedAt=Date.now();quotaProfile=null;}
@@ -440,8 +459,9 @@ if (!(() => { try {
   window.addEventListener('ds-qol-quota-profile-read-v1',event=>{
     const requestId=event.detail?.requestId;if(typeof requestId!=='string'||requestId.length>80||!active||quotaProfileWanted===false||!quotaProfileRoute())return;
     if(quotaProfile&&quotaProfile.bearer!==quotaBearerIdentity(capturedToken))invalidateQuotaProfile();
+    rememberQuotaScope(capturedToken);
     const q=quotaProfile;
-    window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:q?{requestId,accountKey:q.accountKey,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,invalidatedAt:quotaProfileInvalidatedAt}}));
+    window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt}}));
   });
 
   // Favorited IDs are taken ONLY from a successful native authenticated
@@ -675,15 +695,15 @@ if (!(() => { try {
     try { setRootAttribute("data-ds-card-token-main-active", active ? "1" : "0"); } catch {}
   }
 
-  window.addEventListener(CONTROL_EVENT, event => setActive(event?.detail?.enabled !== false));
+  window.addEventListener(CONTROL_EVENT, event => { const d=bridgeDetail(event); if(typeof d.enabled==="boolean")setActive(d.enabled); });
   installHooks();
 
   function send(detail) {
-    try { window.dispatchEvent(new CustomEvent(RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
     const requestId = clean(detail.requestId);
     const botId = clean(detail.botId).toLowerCase();
@@ -804,6 +824,42 @@ if (!(() => { try {
     } catch (error) {
       reply({ ok: false, status: error?.name === "AbortError" ? "timeout" : "network-error" });
     } finally { clearTimeout(timer); }
+  });
+
+  // Managed health: one bounded, read-only profile observation, on demand.
+  // This is not an authorization proof and never returns a token, account name or ID.
+  let managedHealthLastAt=0, managedHealthBusy=false;
+  window.addEventListener('ds-qol-managed-health-read-v1', async event => {
+    const {requestId,expectedHash}=event?.detail||{};
+    if(!/^[a-f0-9-]{36}$/i.test(requestId||'')||!/^[a-f0-9]{64}$/.test(expectedHash||''))return;
+    const send=status=>window.dispatchEvent(new CustomEvent('ds-qol-managed-health-result-v1',{detail:{requestId,status}}));
+    if(!active||!nativeFetch||managedHealthBusy||Date.now()-managedHealthLastAt<60000){send('session-verification-unavailable');return;}
+    if(!isJwt(capturedToken)){send('session-verification-unavailable');return;}
+    const token=capturedToken;
+    managedHealthBusy=true;managedHealthLastAt=Date.now();
+    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),3500);
+    try{
+      const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');
+      if(version&&version.length<80)headers['x-app-version']=version;
+      if(capturedCountry)headers['x-country']=capturedCountry;
+      if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      const response=await nativeFetch('https://prod.nd-api.com/v2/users',{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
+      if(token!==capturedToken){send('session-verification-unavailable');return;}
+      if(response.status===401){send('authentication-required');return;}
+      if(response.status>=500){send('native-website-unavailable');return;}
+      if(!response.ok){send('session-verification-unavailable');return;}
+      const reader=response.body?.getReader();if(!reader){send('session-verification-unavailable');return;}
+      let size=0,parts=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>262144){void reader.cancel().catch(()=>{});send('session-verification-unavailable');return;}parts.push(value);}}finally{reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}
+      const data=JSON.parse(new TextDecoder().decode(bytes));
+      const user=data?.user||data?.data?.user||data?.data||data;
+      const handle=typeof user?.username==='string'?user.username.trim().replace(/^@/,'').toLowerCase():'';
+      if(typeof user?.id!=='string'||!user.id||!/^[a-z0-9_.-]{1,64}$/.test(handle)){send('session-verification-unavailable');return;}
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-sct-expected-account-v1:'+handle))),x=>x.toString(16).padStart(2,'0')).join('');
+      send(token!==capturedToken?'session-verification-unavailable':digest===expectedHash?'authenticated-operational':'unexpected-account');
+    }catch(e){send(e?.name==='AbortError'?'session-verification-unavailable':e instanceof SyntaxError?'session-verification-unavailable':'native-website-unavailable');}
+    finally{clearTimeout(timer);managedHealthBusy=false;}
   });
 
   // Read-only, allowlisted native-auth bridge. It does not expose the Bearer
@@ -939,10 +995,10 @@ if (!(() => { try {
   const researchMemoryRequests = new Map();
   let researchMemoryBusy = false, lastResearchMemoryAt = 0, researchMemoryRun = "";
   function sendResearchMemory(detail) {
-    try { window.dispatchEvent(new CustomEvent(RESEARCH_MEMORY_RESPONSE, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(RESEARCH_MEMORY_RESPONSE, { detail: readResponseDetail(detail) })); } catch {}
   }
   window.addEventListener(RESEARCH_MEMORY_REQUEST, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     const requestId = clean(detail.requestId);
     const conversationId = clean(detail.conversationId).toLowerCase();
     const runId = clean(detail.runId);
@@ -1115,11 +1171,11 @@ if (!(() => { try {
   });
 
   function lorebookSend(detail) {
-    try { window.dispatchEvent(new CustomEvent(LOREBOOK_RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(LOREBOOK_RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(LOREBOOK_REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
     const requestId = clean(detail.requestId);
     const lorebookId = clean(detail.lorebookId).toLowerCase();
@@ -1218,11 +1274,11 @@ if (!(() => { try {
   });
 
   function historySend(detail) {
-    try { window.dispatchEvent(new CustomEvent(HISTORY_RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(HISTORY_RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(HISTORY_REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
 
     const requestId = clean(detail.requestId);
@@ -1235,6 +1291,7 @@ if (!(() => { try {
     if (!requestId || !/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(characterId)) return;
     if (conversationId && !/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(conversationId)) return;
     if (lastId && !/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(lastId)) return;
+    try { window.dispatchEvent(new CustomEvent('ds-qol-chat-history-ack-v1', {detail:readResponseDetail({requestId})})); } catch {}
 
     const resolved = resolveAuth(detail);
     const controller = new AbortController();
@@ -1340,12 +1397,123 @@ if (!(() => { try {
 
 
 
+  // Your Stats uses the exact captured native session. No bearer leaves MAIN,
+  // no fallback identity is substituted, and no scan runs without a page request.
+  let statsIdentity = null, statsBusy = false;
+  const statsUuid = v => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+  function statsReadError(code, message, httpStatus=0, observedStructure='unknown', observedRows=null) {
+    return Object.assign(Error(message),{code,httpStatus,observedStructure,observedRows});
+  }
+  const statsAccountId = v => typeof v === 'string' && v.length > 0 && v.length <= 160 && !/[\s\x00-\x1f\x7f]/.test(v);
+  window.addEventListener('ds-qol-your-stats-request-v1', async event => {
+    const d=bridgeDetail(event), requestId=d.requestId;
+    const speed=d.researchSpeed===true;
+    if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
+    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata'].includes(d.action))return;
+    const now=()=>typeof performance!=='undefined'?performance.now():Date.now(),handlerAt=now();
+    const timing={version:1,nativeRequests:0,accountRequests:0,fetchBodyMs:0,decodeMs:0};
+    const send=(data)=>{
+      let detail={requestId,...data};
+      if(speed){
+        const serializeAt=now(),payload=JSON.stringify(detail);
+        // Measure serialization of the original envelope once. Append a
+        // compact numeric timing object without reserializing message rows.
+        const serializeMs=Math.max(0,now()-serializeAt);
+        detail=payload.slice(0,-1)+',"timing":'+JSON.stringify({...timing,serializeMs,handlerMs:Math.max(0,now()-handlerAt)})+'}';
+      }else if(typeof event.detail==='string')detail=JSON.stringify(detail);
+      window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail}));
+    };
+    if(statsBusy){send({ok:false,error:'A native statistics read is already running.',...(speed?{code:'reader-busy'}:{})});return;}
+    const token=capturedToken;
+    if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}
+    if(d.action!=='account'&&(!statsAccountId(d.accountId)||(d.idleRead!==true&&!['botMetadata','personaMetadata'].includes(d.action)&&!/^\/(?:[a-z]{2}\/)?chats\/?$/i.test(location.pathname)))){send({ok:false,error:'Scanning requires a verified account; manual scans require My Chats.'});return;}
+    if(d.action==='history'&&(!statsUuid(d.botId)||!statsUuid(d.conversationId))||d.botId&&!statsUuid(d.botId)||d.cursor&&!statsUuid(d.cursor)){send({ok:false,error:'Invalid native read identifiers.'});return;}
+    statsBusy=true;let lastReadStatus=0;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
+    const check=()=>{if(!active||token!==capturedToken)throw statsReadError('session-changed','Native session changed. Reconnect and resume.');};
+    const read=async(path)=>{
+      check();lastReadStatus=0;const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
+      if(capturedCountry)headers['x-country']=capturedCountry;
+      if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      const fetchAt=now();let r,size=0,chunks=[];
+      if(speed){timing.nativeRequests++;if(path==='/v2/users')timing.accountRequests++;}
+      try { r=await nativeFetch('https://prod.nd-api.com'+path,{[Symbol.for('dsq.ownedHistoryRead')]:true,method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
+      lastReadStatus=r.status;check();if(!r.ok){if(r.status===401)statsIdentity=null;throw statsReadError('http','Native request HTTP '+r.status+(speed?'.':'; scan stopped without automatic retry.'),r.status);}
+      const reader=r.body?.getReader();if(!reader)throw statsReadError('response-unavailable','Native response unavailable.',r.status);
+      try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16*1024*1024){await reader.cancel();throw statsReadError('response-too-large','Native response exceeded 16 MB.',r.status);}chunks.push(value);}}finally{reader.releaseLock();}
+      }finally{if(speed)timing.fetchBodyMs+=Math.max(0,now()-fetchAt);}
+      const decodeAt=now();
+      try{const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}let json;try{json=JSON.parse(new TextDecoder().decode(bytes));}catch{throw statsReadError('malformed-json','Native response was not valid JSON.',r.status,'invalid-json');}check();return json;}finally{if(speed)timing.decodeMs+=Math.max(0,now()-decodeAt);}
+    };
+    try{
+      // Fresh on account selection; bounded reuse during a scan of the SAME bearer.
+      if(d.action==='account'||!statsIdentity||statsIdentity.token!==token||Date.now()-statsIdentity.at>60000){
+        const data=await read('/v2/users'),u=data?.user||data?.data?.user||data?.data||data;
+        if(!statsAccountId(u?.id))throw Error('Native profile returned no supported account ID.');
+        statsIdentity={token,id:u.id,username:String(u.username||'').slice(0,80),at:Date.now()};
+      }
+      const identity=statsIdentity;
+      if(d.action==='account'){send({ok:true,id:identity.id,username:identity.username,scopeKey:quotaScopeIdentity===quotaBearerIdentity(token)?quotaScopeKey:null});return;}
+      if(identity.id!==d.accountId)throw statsReadError('account-changed','Native account changed. Reconnect before continuing.');
+      if(d.action==='botMetadata'){
+        if(!statsUuid(d.botId))throw Error('Invalid bot identity');
+        const data=await read('/v2/characters/'+d.botId),b=data?.character||data?.data?.character||data?.data||data;
+        if(String(b?.id||'').toLowerCase()!==d.botId.toLowerCase())throw Error('Character identity unavailable');
+        send({ok:true,name:String(b.name||'').slice(0,200),title:String(b.title||'').slice(0,200),avatar:String(b.avatar_url||'').slice(0,1000)});return;
+      }
+      if(d.action==='personaMetadata'){
+        const data=await read('/personas'),rows=Array.isArray(data)?data:data?.personas||data?.data?.personas||data?.data;
+        if(!Array.isArray(rows)||rows.length>5000)throw Error('Persona list unavailable');
+        send({ok:true,rows:rows.filter(p=>statsUuid(p?.id)).map(p=>({id:p.id.toLowerCase(),name:String(p.name||'').slice(0,200)}))});return;
+      }
+      if(d.action==='favorites'){
+        const data=await read('/users/settings');
+        const keys=['favorite_characters','favorite_character_ids','favorite_characters_ids','favoriteCharacters','favoriteCharacterIds','favoriteCharactersIds'];
+        let list;for(const obj of [data,data?.data,data?.settings,data?.data?.settings,data?.user?.settings]){for(const k of keys){if(Array.isArray(obj?.[k])){list=obj[k];break;}}if(list)break;}
+        if(!list||list.length>50000)throw Error('Native favorites membership unavailable; prior backup retained.');
+        const ids=list.map(x=>typeof x==='string'?x:x?.character_id||x?.characterId||x?.id);if(ids.some(x=>!statsUuid(x)))throw Error('Incomplete favorites membership; prior backup retained.');
+        send({ok:true,ids:[...new Set(ids.map(x=>x.toLowerCase()))]});return;
+      }
+      const params=new URLSearchParams({limit:speed&&d.limit===50?'50':'100'});if(d.cursor)params.set('last_id',d.cursor);
+      if(d.action==='list'){
+        params.set('sort','latest');const rows=await read((d.botId?'/v2/characters/'+d.botId+'/conversations':'/v2/conversations')+'?'+params);
+        if(!Array.isArray(rows)||rows.length>100)throw Error('Unexpected native conversation list.');
+        const result=rows.map(r=>({id:r.id||r.conversation_id,character_id:r.character_id||r.character?.id||d.botId,createdAt:r.createdAt,user_persona_id:r.user_persona_id,num_messages:r.num_messages,message_count:r.message_count,updatedAt:r.updatedAt||r.last_message_at||r.last_activity_at||r.updated_at,last_message_id:r.last_message_id||r.last_message?.id,botName:typeof r.character?.name==='string'?r.character.name.slice(0,200):typeof r.character_name==='string'?r.character_name.slice(0,200):null,botTitle:typeof r.character?.title==='string'?r.character.title.slice(0,200):null,botAvatar:typeof r.character?.avatar_url==='string'?r.character.avatar_url.slice(0,1000):null}));
+        send({ok:true,rows:speed?result.map(r=>({id:r.id,character_id:r.character_id,character_name:r.botName,num_messages:r.num_messages,message_count:r.message_count,createdAt:r.createdAt,user_persona_id:r.user_persona_id})):result});
+      }else{
+        const data=await read('/characters/'+d.botId+'/messages/'+d.conversationId+'?'+params+'&');
+        // The native history API may return more rows than requested (for
+        // example, a page with additional message records). Speed must retain
+        // all rows, not truncate them at the requested pagination hint.
+        // Keep the existing 16 MiB response bound and a separate row safety cap.
+        const historyRowCap=speed?10000:100;
+        if(!Array.isArray(data?.messages)||data.messages.length>historyRowCap){
+          const structure=Array.isArray(data)?'top-level-array':Array.isArray(data?.data?.messages)?'nested-messages-array':Array.isArray(data?.messages)?'messages-array':data==null?'null':typeof data!=='object'?'non-object':!Object.hasOwn(data,'messages')?'messages-missing':data.messages===null?'messages-null':'messages-not-array';
+          throw statsReadError(Array.isArray(data?.messages)?'page-too-large':'unexpected-structure','Unexpected native history page.',lastReadStatus,structure,Array.isArray(data?.messages)?data.messages.length:null);
+        }
+        if(speed){send({ok:true,httpStatus:lastReadStatus,rows:data.messages,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});return;}
+        const rows=data.messages.map(m=>({id:m.id,conversation_id:m.conversation_id,createdAt:m.createdAt,role:m.role,content:m.content,is_alternative:m.is_alternative,image_url:typeof m.image_url==='string'&&m.image_url?'present':null,audio_url:(typeof m.audio_url==='string'&&m.audio_url||typeof m.greeting_audio_url==='string'&&m.greeting_audio_url)?'present':null,prev_id:m.prev_id}));
+        send({ok:true,rows,expected:data.num_messages,personaId:data.userPersona?.id,personaName:typeof data.userPersona?.name==='string'?data.userPersona.name.slice(0,200):null});
+      }
+    }catch(e){
+      if(speed){
+        const structured=typeof e.code==='string';
+        const code=structured?e.code:(e.name==='AbortError'?'timeout':e instanceof TypeError?'network-error':'native-read-failure');
+        // Only categorical, bounded metadata crosses the diagnostic boundary.
+        send({ok:false,error:structured?e.message:'Native read failed ('+code+').',code,httpStatus:e.httpStatus||lastReadStatus||0,observedStructure:e.observedStructure||'unknown',observedRows:Number.isSafeInteger(e.observedRows)?e.observedRows:null});
+      }else send({ok:false,error:String(e.message||e).slice(0,200)});
+    }finally{clearTimeout(timer);statsBusy=false;}
+  });
+
+  // The stats request handler is registered; distinguish updated scripts from stale tabs.
+  if(!setRootAttribute("data-dsq-your-stats-bridge", "1"))document.addEventListener("DOMContentLoaded",()=>setRootAttribute("data-dsq-your-stats-bridge", "1"),{once:true});
+
   function conversationListSend(detail) {
-    try { window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_RESPONSE_EVENT, { detail })); } catch {}
+    try { window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_RESPONSE_EVENT, { detail: readResponseDetail(detail) })); } catch {}
   }
 
   window.addEventListener(CONVERSATION_LIST_REQUEST_EVENT, async event => {
-    const detail = event?.detail || {};
+    const detail = bridgeDetail(event);
     if (!active) return;
 
     const requestId = clean(detail.requestId);
@@ -1360,6 +1528,7 @@ if (!(() => { try {
     if (botId && (!uuid.test(botId) || location.pathname !== '/chats' ||
         new URLSearchParams(location.search).get('ds-research-export') !== '1')) return;
 
+    try { window.dispatchEvent(new CustomEvent('ds-qol-conversation-list-ack-v1', {detail: JSON.stringify({requestId})})); } catch {}
     const resolved = resolveAuth(detail);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
@@ -2480,6 +2649,8 @@ if (!(() => { try {
     setRootAttribute("data-ds-chat-history-main-response-ms", "0");
     setRootAttribute("data-ds-chat-history-main-successes", String(nativeHistorySuccesses));
     setRootAttribute("data-ds-chat-history-main-auth-401s", String(nativeHistoryAuth401s));
+    setRootAttribute("data-ds-card-token-json-reads", "1");
+    setRootAttribute("data-ds-chat-history-ack", "1");
     setRootAttribute("data-ds-card-token-main-bridge", "2");
     window.dispatchEvent(new CustomEvent("ds-qol-card-token-bridge-ready-v2", {
       detail: { capturedAuth: !!capturedToken, capturedAt }

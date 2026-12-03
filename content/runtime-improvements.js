@@ -208,8 +208,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (snapshot) queueBrowseSave(snapshot);
     }
   }
-  setInterval(discoverVisibleCards, 5000);
-  setTimeout(discoverVisibleCards, 1800);
+  DS.registerForegroundCheck?.("bot-discovery", {
+    wanted: () => {
+      if (DS.isSingleChatPage?.() || /^\/(?:[a-z]{2}\/)?chat\/[0-9a-f-]{20,}/i.test(location.pathname)) return false;
+      const params = new URLSearchParams(location.search || "");
+      return !document.documentElement.hasAttribute("data-ds-qol-background-worker") &&
+        ![...params.keys()].some(key => /^ds(?:Qol)?(?:ListingRefill|Quick|BotStatus|Recommendation|LessLike)/i.test(key)) &&
+        !DS.state?.quickLessLikeWorker && !DS.state?.quickDislikeWorker && !DS.state?.botStatusWorker;
+    },
+    initialDelay: 1800, minInterval: 5000,
+    // Known listings already report card mutations through the shared observer.
+    // Retain the old 30s unchanged-listing full refresh for lazy image/text data.
+    interval: () => ["listing", "creator-listing", "lorebook-listing"].includes(DS.getPageState?.()?.routeType) ? 30000 : 5000,
+    run: discoverVisibleCards
+  });
 
   // Adaptive long-chat escalation. The existing performance-mode file does the
   // rendering/window work; this watcher decides when to force its strongest tier.

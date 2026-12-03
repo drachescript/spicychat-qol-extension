@@ -39,6 +39,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       list.replaceChildren(...cards);
     };
     modal.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();});search.oninput=render;sort.onchange=render;modal.querySelector("[data-close]").onclick=()=>modal.remove();modal.onclick=e=>{if(e.target===modal)modal.remove();};render();search.focus();
+    if(DS.state.settings.trackFavoriteBots===true){const link=document.createElement('a');link.href=chrome.runtime.getURL('your-stats.html#idle');link.target='_blank';link.rel='noopener';link.textContent='Account-verified Favorites backup & idle scanning';link.style.cssText='color:#9ecbff;margin:0 0 8px;display:block';summary.before(link);}
+
   }
   function cleanup(){document.getElementById(BTN_ID)?.remove();document.getElementById(MODAL_ID)?.remove();}
   DS.applySavedListsOverlay=function(){const s=DS.state.settings||{};if(!s.enabled||!s.enableSavedListsOverlay)return cleanup();if(!DS.isFavoriteBotsPage?.()&&!/^\/recommended-bots\/?$/i.test(location.pathname))return cleanup();if(document.getElementById(BTN_ID))return;const h=[...document.querySelectorAll("h1,h2,h3")].find(el=>/favorites|recommend/i.test(clean(el.textContent)));if(!h?.parentElement)return;const b=document.createElement("button");b.id=BTN_ID;b.type="button";b.textContent="Saved lists";b.style.cssText="margin-left:8px;border:1px solid rgba(148,163,184,.35);border-radius:7px;background:transparent;color:inherit;padding:6px 9px;cursor:pointer;font:600 12px system-ui";b.onclick=e=>{e.preventDefault();e.stopPropagation();open();};h.insertAdjacentElement("afterend",b);};

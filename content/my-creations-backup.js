@@ -26,6 +26,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let lastFailures = [];
   let lastFailureKind = "";
   let lastBackupSummary = "";
+  let lastRetrySct = false;
+  let lastRetryRemaining = false;
   let shortcutInstalled = false;
 
   function settings() {
@@ -206,13 +208,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  async function fetchAllOwnedChatbots() {
+  async function fetchAllOwnedChatbots(job = activeJob) {
     const map = new Map();
     const visited = new Set();
     const limit = 50;
     let lastKey = "";
     for (let page = 0; page < 60; page += 1) {
+      if(job?.cancelled)throw Error("Backup cancelled.");
       const payload = await requestOwnedListPage(lastKey, limit);
+      if(job?.cancelled)throw Error("Backup cancelled.");
       const rows = extractOwnedRows(payload);
       if (!Array.isArray(rows)) throw new Error("Owned chatbot API changed its list format; no incomplete all-bot backup was downloaded.");
       let newRows = 0;
@@ -443,8 +447,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return reasons;
   }
 
-  async function verifyBotViaRenderedEditor(snapshot, item) {
-    const response = await runtimeMessage({ type: "DS_BOT_EXPORT_HELPER", id: item.id });
+  function cancelBackupJob(job,keepPartial=false){
+    if(!job)return;
+    job.keepPartial=keepPartial;
+    if(job.cancelled)return;
+    job.cancelled=true;
+    if(job.kind==="chatbots")void runtimeMessage({type:"DS_BOT_EXPORT_HELPER",action:"cancel",runId:job.runId});
+  }
+  async function verifyBotViaRenderedEditor(snapshot, item, job) {
+    if(job.cancelled || pageKind()!==job.kind)throw new Error("Backup cancelled.");
+    const response = await runtimeMessage({ type: "DS_BOT_EXPORT_HELPER", id: item.id, runId:job.runId });
     if (!response?.ok || response.id !== item.id || !response.fields || !response.present) {
       throw new Error(`Fresh owner editor verification failed: ${clean(response?.error || "unavailable", 300)}`);
     }
@@ -681,6 +693,58 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return new Blob([...localParts, ...centralParts, end], { type: "application/zip" });
   }
 
+  // Optional index in the existing v1 manifest. Original JSON files remain byte-for-byte
+  // unchanged and older restore readers can ignore this additive manifest field.
+  async function buildSctImportIndex(kind, files, manifest, items, cancelled) {
+    const strictId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const id = value => {
+      if (typeof value !== "string" || !strictId.test(value)) throw Error("Invalid native creation identity in SCT export.");
+      return value.toLowerCase();
+    };
+    const uniqueIds = values => {
+      const list = values.map(id);
+      if (new Set(list).size !== list.length) throw Error("Duplicate native creation identity in SCT export.");
+      return list;
+    };
+    if (!["chatbots", "lorebooks"].includes(kind) || files.length > 65533) throw Error("Unsupported SCT export size or creation type.");
+    const requestedIds = uniqueIds(items.map(item => item.id));
+    const success = new Set(uniqueIds(manifest.successfulIds));
+    const failed = new Set(uniqueIds(manifest.failures.map(row => row.id)));
+    const requested = new Set(requestedIds);
+    if (manifest.requested !== requestedIds.length || manifest.succeeded !== success.size || manifest.failed !== failed.size || files.length !== success.size || [...success].some(x => !requested.has(x) || failed.has(x)) || [...failed].some(x => !requested.has(x))) throw Error("SCT export counts do not match the backup.");
+    const remainingIds = requestedIds.filter(x => !success.has(x) && !failed.has(x));
+    if (remainingIds.length && !cancelled) throw Error("SCT export has unaccounted creations.");
+    const seen = new Set(), paths = new Set(), records = [];
+    const encoder = new TextEncoder();
+    let totalBytes = 0;
+    for (const file of files) {
+      const path = file.name;
+      if (typeof path !== "string" || !path.startsWith(kind + "/") || path.split("/").length !== 2 || /[\\\u0000-\u001f]/.test(path) || paths.has(path)) throw Error("Invalid SCT backup path.");
+      const raw = JSON.parse(file.data);
+      const ext = raw.data?.extensions?.spicychat_qol;
+      const bot = kind === "chatbots";
+      const nativeId = id(bot ? ext?.spicychat_id : raw.lorebook?.id);
+      if (!success.has(nativeId) || seen.has(nativeId) || !path.toLowerCase().endsWith(" - " + nativeId + ".json")) throw Error("SCT backup file identity mismatch.");
+      if (bot ? raw.spec !== "chara_card_v2" || raw.spec_version !== "2.0" || ext.export_format !== "spicychat-qol-current-own-bot" || ext.export_version !== 1 : raw.format !== "spicychat-qol-lorebook-backup" || raw.version !== 2) throw Error("Unsupported SCT backup item format.");
+      const count = bot ? null : raw.lorebook?.entries?.length;
+      const entriesVerified = !bot && raw.completeness?.details === true && raw.completeness?.entries === true && raw.completeness?.entryCountVerified === true && Array.isArray(raw.lorebook.entries) && count === raw.lorebook.entryCount;
+      const bytes = encoder.encode(file.data);
+      totalBytes += bytes.length;
+      if (totalBytes > 0xf0000000) throw Error("SCT export exceeds the ZIP32 safety limit. Select smaller batches.");
+      const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
+      const references = bot && Array.isArray(ext.lorebook_ids) ? [...new Set(ext.lorebook_ids.filter(x => typeof x === "string" && strictId.test(x)).map(x => x.toLowerCase()))] : [];
+      records.push({ type: bot ? "chatbot" : "lorebook", nativeId, path, bytes: bytes.length, sha256,
+        definitionCoverage: bot ? (ext.owner_editor_verified === true && ext.owner_listing_checked === true ? "owner-editor-observed" : "unverified") : (entriesVerified ? "entry-count-verified" : "unverified"),
+        imageCoverage: (bot ? ext.avatar_url : raw.lorebook?.image) ? "reference-only" : "unverified",
+        associations: { lorebookIds: references, coverage: references.length ? "observed-references" : "unverified", nativePersistenceVerified: false },
+        ...(bot ? { latestUnpublishedRevisionVerified: ext.latest_unpublished_revision_verified === true } : { entryCount: Number.isSafeInteger(count) ? count : null }) });
+      seen.add(nativeId); paths.add(path);
+    }
+    return { schema: "spicychat-qol-sct-bulk-index", version: 1, requestedIds, remainingIds,
+      cancelled: !!cancelled, complete: !cancelled && failed.size === 0 && remainingIds.length === 0,
+      completenessScope: "requested-backup-items-only", records };
+  }
+
   // Prepare a local, portable package from files exported with the EXISTING
   // owner-verified backup tool. Never reads cookies or touches the destination.
   async function readMigrationBackup(file, expectedKind) {
@@ -779,7 +843,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (bots.files?.length) chosen.push(await readMigrationBackup(bots.files[0], "chatbots"));
         if (lorebooks.files?.length) chosen.push(await readMigrationBackup(lorebooks.files[0], "lorebooks"));
         const failures = chosen.flatMap(group => group.manifest.failures || []);
-        if (failures.length && !confirm(`${failures.length} source items were not backed up. Continue with only the successfully verified files?`)) {
+        const incompleteCount = chosen.reduce((sum, group) => sum + Math.max(0, Number(group.manifest.requested) - Number(group.manifest.succeeded) || 0), 0);
+        if ((incompleteCount || failures.length || chosen.some(group => group.manifest.cancelled === true)) && !confirm(`${Math.max(incompleteCount, failures.length)} source items were not backed up, or a source export was interrupted. Continue with only the successfully verified files?`)) {
           status.textContent = "Cancelled; no package was downloaded."; return;
         }
         const payload = chosen.flatMap(group => group.files);
@@ -791,6 +856,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             lorebooks: payload.filter(entry => entry.name.startsWith("lorebooks/")).length },
           missingCategories: ["chatbots", "lorebooks"].filter(kind => !chosen.some(group => group.manifest.kind === kind)),
           failedSourceItems: failures.length,
+          incompleteSourceItems: Math.max(incompleteCount, failures.length),
           note: "Files are portable copies from owner-verified QoL bulk backups, not a transfer of ownership or conversation history."
         };
         const readme = `QoL Account Migration — reviewed local exports\n\n1. Sign in to your NEW SpicyChat account.\n2. Enable QoL bot import, open /chatbot/create, and choose Import bot. Select this ZIP and choose one bot. Review fields and save normally. Repeat per bot.\n3. Extract this ZIP and import each lorebooks/*.json using QoL's private Lorebook importer. Reattach Lorebooks manually after import.\n4. Restore pictures manually if their original URLs do not load.\n5. Compare counts and check any failures in the original backup ZIPs. Do not delete the old account until you have verified everything.\n\nThis package does NOT transfer conversations, memories, bot IDs, followers, or ownership. It does not save or publish anything.\n`;
@@ -834,20 +900,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const index = next++;
         if (index >= items.length) return;
         await worker(items[index], index);
+        if(!job.cancelled)await sleep(0);
       }
     });
     await Promise.all(runners);
   }
 
-  async function runBackup(kind, requestedItems = null, scope = "") {
+  async function runBackup(kind, requestedItems = null, scope = "", forceSct = false) {
     if (activeJob) return;
     const button = document.querySelector(`#${BAR_ID} [data-role='backup']`);
     const select = document.querySelector(`#${BAR_ID} [data-role='select']`);
     const filter = document.querySelector(`#${BAR_ID} [data-role='filter']`);
     const cancel = document.querySelector(`#${BAR_ID} [data-role='cancel']`);
     const retry = document.querySelector(`#${BAR_ID} [data-role='retry']`);
-    const job = { kind, scope, cancelled: false, completed: 0, failures: [], success: [] };
+    const sctOption = document.querySelector(`#${BAR_ID} [data-role='sct-index']`);
+    const sct = forceSct || sctOption?.checked === true;
+    if (sct && !globalThis.crypto?.subtle) { setStatus("SCT index requires secure browser hashing. Turn off the option for a normal backup."); return; }
+    const job = { kind, scope, runId:crypto.randomUUID(), cancelled: false, completed: 0, failures: [], success: [], sct };
+    if (sctOption) sctOption.disabled = true;
     activeJob = job;
+    const leave=()=>cancelBackupJob(job);
+    window.addEventListener("pagehide",leave,{once:true});
     DS.state.myCreationsBulkBackupRunning = true;
     if (button) button.disabled = true;
     if (select) select.disabled = true;
@@ -871,6 +944,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let indexedBotMetadata = new Map();
       if (kind === "chatbots") {
         setStatus(`Reading chatbot dates from SpicyChat's index…`);
+        if(job.cancelled)return;
         indexedBotMetadata = await fetchIndexedBotMetadata(items, job);
       }
       setStatus(`Fetching current owner ${kind === "chatbots" ? "chatbots" : "Lorebooks"}… 0 / ${items.length}`);
@@ -940,7 +1014,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
           if (kind === "chatbots") {
             setStatus(`Verifying current owner editor: ${job.completed + 1} / ${items.length}`);
-            snapshot = await verifyBotViaRenderedEditor(snapshot, item);
+            snapshot = await verifyBotViaRenderedEditor(snapshot, item, job);
+            if(job.cancelled)return;
             const indexed = indexedBotMetadata.get(String(item.id || "").toLowerCase()) || null;
             snapshot.ownedVisibility = item.visibility || "";
             snapshot.ownedListingChecked = true;
@@ -995,7 +1070,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       }, job);
 
-      if (job.cancelled) {
+      if (job.cancelled && (!sct || !job.keepPartial)) {
         setStatus("Bulk backup cancelled. Nothing was downloaded.");
         return;
       }
@@ -1026,6 +1101,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         successfulIds: job.success,
         failures: job.failures
       };
+      if (sct) {
+        if (cancel) cancel.hidden = true;
+        setStatus("Preparing SCT import index locally…");
+        manifest.sctImport = await buildSctImportIndex(kind, files, manifest, items, job.cancelled);
+        // The legacy manifest remains readable. Interrupted items are not errors or deletions.
+        if (job.cancelled && !job.keepPartial) return;
+        manifest.cancelled = manifest.sctImport.cancelled;
+        manifest.remaining = manifest.sctImport.remainingIds.length;
+      }
       files.unshift({ name: "manifest.json", data: JSON.stringify(manifest, null, 2) });
       files.push({
         name: "README.txt",
@@ -1037,17 +1121,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       downloadBlob(storedZipBlob(files), `spicychat-my-creations-${label}-${stamp}.zip`);
       lastFailures = job.failures.map(row => ({ ...row }));
       lastFailureKind = kind;
-      lastBackupSummary = backupSummary(label, job.success.length, lastFailures);
+      lastRetrySct = sct;
+      lastRetryRemaining = !!manifest.sctImport?.remainingIds.length;
+      if (lastRetryRemaining) {
+        const remaining = new Set(manifest.sctImport.remainingIds);
+        lastFailures.push(...items.filter(item => remaining.has(String(item.id).toLowerCase())).map(item => ({ ...item, error: "Not completed before cancellation" })));
+      }
+      lastBackupSummary = sct ? `SCT-indexed backup ZIP prepared: ${job.success.length} ${label} · ${job.failures.length} failed · ${manifest.remaining} remaining${manifest.sctImport.cancelled ? " · interrupted" : ""}. Import the original files in SCT when supported.${lastFailures.length ? " Retry remaining/failed items without repeating successful items." : ""}` : backupSummary(label, job.success.length, lastFailures);
       setStatus(lastBackupSummary);
       const liveBar = document.getElementById(BAR_ID);
       if (liveBar?.dataset.kind === kind) renderBackupFailures(liveBar, kind);
       DS.diagUserAction?.("my-creations-backup", "download", { kind, succeeded: job.success.length, failed: job.failures.length });
     } catch (error) {
-      setStatus(`Backup failed: ${error?.message || String(error)}`);
+      setStatus(job.cancelled ? "Bulk backup cancelled." : `Backup failed: ${error?.message || String(error)}`);
     } finally {
+      window.removeEventListener("pagehide",leave);
       activeJob = null;
       DS.state.myCreationsBulkBackupRunning = false;
       updateSelectionCounts();
+      if (sctOption) sctOption.disabled = false;
       if (button) button.disabled = false;
       if (select) select.disabled = false;
       if (filter) filter.hidden = false;
@@ -1073,12 +1165,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function renderBackupFailures(bar, kind) {
     const rows = lastFailureKind === kind ? lastFailures : [];
     const retry = bar.querySelector('[data-role="retry"]');
-    if (retry) { retry.hidden = !rows.length; retry.textContent = `Retry failed (${rows.length})`; }
+    if (retry) { retry.hidden = !rows.length; retry.textContent = `${lastRetryRemaining ? "Retry remaining / failed" : "Retry failed"} (${rows.length})`; }
     const details = bar.querySelector('[data-role="failure-details"]');
     if (!details) return;
     details.hidden = rows.length < 2;
     details.open = false;
-    details.querySelector('summary').textContent = `View all failure reasons (${rows.length})`;
+    details.querySelector('summary').textContent = `View remaining / failed items (${rows.length})`;
     const list = details.querySelector('ul');
     list.replaceChildren();
     // Render potentially long lists only when requested. Use textContent for
@@ -1445,9 +1537,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     cancel.hidden = true;
     cancel.addEventListener("click", () => {
       if (!activeJob) return;
-      activeJob.cancelled = true;
+      cancelBackupJob(activeJob,activeJob.sct===true);
       cancel.disabled = true;
-      setStatus("Cancelling after the current requests finish…");
+      setStatus(activeJob.sct ? "Stopping capture; preparing completed items for local SCT export…" : "Cancelling after the current requests finish…");
       setTimeout(() => { cancel.disabled = false; }, 1000);
     });
 
@@ -1456,13 +1548,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     retry.dataset.role = "retry";
     retry.textContent = "Retry failed";
     retry.hidden = !(lastFailureKind === kind && lastFailures.length);
-    if (!retry.hidden) retry.textContent = `Retry failed (${lastFailures.length})`;
+    if (!retry.hidden) retry.textContent = `${lastRetryRemaining ? "Retry remaining / failed" : "Retry failed"} (${lastFailures.length})`;
     retry.addEventListener("click", () => {
       if (!lastFailures.length || lastFailureKind !== kind) return;
-      runBackup(kind, lastFailures.map(row => ({ ...row })));
+      runBackup(kind, lastFailures.map(row => ({ ...row })), "selected-or-retry", lastRetrySct);
     });
 
-    bar.append(title, status, backup, select);
+    const sctLabel = document.createElement("label");
+    const sctIndex = document.createElement("input");
+    sctIndex.type = "checkbox"; sctIndex.dataset.role = "sct-index";
+    sctLabel.append(sctIndex, document.createTextNode(" Include SCT import index"));
+    sctLabel.title = "Optional local package index with native IDs and hashes. Cancel saves completed items; retry remaining items in this tab. SCT bulk import support is required. No upload or publishing.";
+    bar.append(title, status, backup, select, sctLabel);
     if (settings().enableAccountMigrationAssistant === true) {
       const migrate = document.createElement("button");
       migrate.type = "button"; migrate.dataset.role = "migration";
@@ -1562,6 +1659,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const enabled = cfg.enabled !== false;
     const bulkEnabled = cfg.enableMyCreationsBulkBackup === true;
     const editEnabled = kind === "lorebooks" && cfg.showMyLorebookEditButtons === true;
+    if(activeJob && (!bulkEnabled || !enabled || activeJob.kind!==kind))cancelBackupJob(activeJob);
     if (!kind || !enabled || (!bulkEnabled && !editEnabled)) {
       DS.removeMyCreationsBackupTools?.();
       return;
@@ -1604,7 +1702,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.removeMyCreationsBackupTools = function removeMyCreationsBackupTools() {
     document.getElementById("ds-account-migration-modal")?.remove();
     closeSelection();
-    if (activeJob) activeJob.cancelled = true;
+    if (activeJob) cancelBackupJob(activeJob);
     document.getElementById(BAR_ID)?.remove();
     document.querySelectorAll(".ds-my-lorebook-edit-button").forEach(node => node.remove());
     document.getElementById(STYLE_ID)?.remove();

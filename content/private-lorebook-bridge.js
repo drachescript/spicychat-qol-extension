@@ -879,6 +879,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let syncSubscribed = false;
   let lastAutoRun = 0;
   async function synchronizeRecent() {
+    if (!DS.canStartForegroundWork()) return;
+    const ownership=DS.foregroundWorkToken();
     const config = settings();
     if (syncBusy || !config.enabled || !config.enablePrivateLorebookBridge ||
         config.privateLorebookSyncMode !== 'on-change' || config.privateLorebookAllowArchiveAutoSync !== true ||
@@ -896,7 +898,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let done=0;
       let moreFresh=false;
       for(const fact of facts) {
-        if(!sameRoute(s)) break;
+        if(!DS.foregroundWorkCurrent(ownership)||!sameRoute(s)) break;
         const previous=byId.get(fact.id);
         // Only newly established facts; no resync loops or mass imports on enable.
         if (previous?.remote?.id || ['pending','handoff'].includes(previous?.remote?.status)) continue;
@@ -921,6 +923,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     finally {syncBusy=false;}
   }
   function onKeeperChanged(changes,area) {
+    if (!DS.canStartForegroundWork()) return;
     if(area!=='local'||!changes?.contextKeeperData || Date.now()-lastAutoRun<30000) return;
     clearTimeout(syncTimer);
     syncTimer=setTimeout(()=>{syncTimer=0;synchronizeRecent().catch(()=>{});},8000);

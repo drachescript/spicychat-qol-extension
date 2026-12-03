@@ -10,6 +10,125 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let lastSidebarSettingsSignature = "";
   let personasOriginalSlot = null;
 
+  // SpicyChat 4.13.4 toggles the retained submenu state while expanding the
+  // 54px native sidebar. Redirect the mini menu click to the ordinary native
+  // sidebar toggle, which retains both submenu states. Open only the requested
+  // submenu if the full-layout render confirms it is closed.
+  const miniMenuSpecs = new Map([
+    ["Navigation-CreateMenuButton", { fullId: "navigation-button-create", items: '[data-testid="Navigation-CreateChatbotLink"],[data-testid="nav-create-lorebook"],[data-testid="nav-create-rulebook"],[data-testid="nav-create-group"],[data-testid="Navigation-CreateVoiceLink"]' }],
+    ["Navigation-MyCreationsMenuButton", { fullId: "navigation-button-creations", items: '[data-testid="Navigation-MyChatbotsLink"],[data-testid="Navigation-MyLorebooksLink"],[data-testid="nav-my-rulebooks"],[data-testid="Navigation-MyGroupChatsLink"],[data-testid="Navigation-MyVoicesLink"]' }]
+  ]);
+  const nativeNavSelector = 'nav[data-testid="Navigation"]';
+  const miniMenuSelector = [...miniMenuSpecs.keys()].map(id => `button[data-testid="${id}"]`).join(",");
+  let pendingMiniMenu = null;
+  function miniMenuAllowed() {
+    const s = DS.state?.settings;
+    return s?.enabled === true && !s.redesignedSidebarEnabled &&
+      !window.__DSQ_TAB_GATE__?.paused && !DS.isQolPausedForTab?.() &&
+      !DS.isQolWorkerTab?.() && DS.canStartForegroundWork?.() !== false &&
+      document.visibilityState === "visible";
+  }
+  function nativeMenuVisible(button) {
+    return !!(button?.isConnected && !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
+      button.getClientRects().length && getComputedStyle(button).visibility === "visible" &&
+      !button.closest('[hidden],[inert],[aria-hidden="true"],.ds-hidden,[data-ds-hidden="1"],[data-dsq-nav-replaced]'));
+  }
+  function nativeSidebarWidth(nav, width) {
+    // Require the captured desktop layout, not a narrow mobile drawer or
+    // an in-progress width transition.
+    return nav?.style.width === `${width}px` && Math.abs(nav.getBoundingClientRect().width - width) <= 3;
+  }
+  function nativeFullMenuState(nav, button, spec) {
+    // The full-layout markup is the authoritative mode evidence. Do not wait
+    // for the visual width animation once React has committed the full menu.
+    if (nav?.style.width !== "220px" || button?.id !== spec.fullId || !nativeMenuVisible(button)) return null;
+    const up = !!button.querySelector("svg.lucide-chevron-up");
+    const down = !!button.querySelector("svg.lucide-chevron-down");
+    const row = button.parentElement;
+    if (!row || !nav.contains(row) || up === down) return null;
+    // In the native full layout, submenu links are siblings of the button.
+    // Count mounted links even if the user's Sidebar cleanup hides them.
+    const items = row.querySelectorAll(spec.items).length;
+    const aria = button.getAttribute("aria-expanded");
+    if (up && items > 0 && aria !== "false") return "open";
+    if (down && items === 0 && aria !== "true") return "closed";
+    return null;
+  }
+  function cancelMiniMenu() {
+    const pending = pendingMiniMenu;
+    if (!pending) return;
+    pendingMiniMenu = null;
+    clearTimeout(pending.timer);
+    pending.observer?.disconnect();
+    pending.abort.abort();
+  }
+  function observeMiniMenu(pending) {
+    if (pendingMiniMenu !== pending) return;
+    if (!miniMenuAllowed() || location.href !== pending.href ||
+        Number(DS.state?.routeWorkEpoch || 0) !== pending.epoch ||
+        DS.foregroundWorkCurrent?.(pending.ownership) === false ||
+        performance.now() - pending.started > 1000) {
+      cancelMiniMenu();
+      return;
+    }
+    // Re-resolve after the native hamburger action replaces mini controls.
+    const navs = document.querySelectorAll(nativeNavSelector);
+    const nav = navs.length === 1 ? navs[0] : null;
+    const buttons = nav?.querySelectorAll(`button[data-testid="${pending.id}"]`);
+    const button = buttons?.length === 1 ? buttons[0] : null;
+    const state = nativeFullMenuState(nav, button, pending.spec);
+    if (!state) return;
+    // No delay or second toggle when the retained menu is already open.
+    // Disconnect before invoking the only permitted submenu click.
+    cancelMiniMenu();
+    if (state === "closed") button.click();
+  }
+  document.addEventListener("click", event => {
+    // Our native control clicks are synthetic; never recursively redirect them.
+    if (!event.isTrusted) return;
+    cancelMiniMenu();
+    if (event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !miniMenuAllowed()) return;
+    const button = event.target?.closest?.(miniMenuSelector);
+    const nav = button?.closest(nativeNavSelector);
+    if (!nativeSidebarWidth(nav, 54) || !nativeMenuVisible(button) ||
+        document.querySelectorAll(nativeNavSelector).length !== 1) return;
+    const id = button.getAttribute("data-testid"), spec = miniMenuSpecs.get(id);
+    if (!spec || button.id === spec.fullId || button.querySelector("svg.lucide-chevron-up,svg.lucide-chevron-down")) return;
+    const toggles = nav.querySelectorAll('button[data-testid="NavigationHeader-MenuToggleButton"]');
+    const toggle = toggles.length === 1 ? toggles[0] : null;
+    // If the known desktop hamburger is unavailable, leave native behavior alone.
+    if (toggle?.id !== "navigation-button-menu-toggle-desktop" || !nativeMenuVisible(toggle) ||
+        !nav.parentElement || !event.cancelable) return;
+    const pending = { id, spec, href: location.href, epoch: Number(DS.state?.routeWorkEpoch || 0),
+      ownership: DS.foregroundWorkToken?.(), started: performance.now(),
+      abort: new AbortController(), timer: 0, observer: null };
+    pendingMiniMenu = pending;
+    const opts = { capture: true, signal: pending.abort.signal };
+    for (const type of ["pointerdown", "keydown", "wheel", "touchstart"])
+      document.addEventListener(type, cancelMiniMenu, opts);
+    document.addEventListener("visibilitychange", cancelMiniMenu, opts);
+    for (const type of ["popstate", "hashchange", "pagehide"])
+      window.addEventListener(type, cancelMiniMenu, opts);
+    window.addEventListener("blur", event => { if (event.target === window) cancelMiniMenu(); }, opts);
+    window.navigation?.addEventListener("navigate", cancelMiniMenu, opts);
+    // Only observe during this user action, including replacement of the nav.
+    // Mutation callbacks run before painting, so no fixed correction delay.
+    pending.observer = new MutationObserver(() => observeMiniMenu(pending));
+    pending.observer.observe(nav.parentElement, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ["style", "class", "aria-expanded", "aria-hidden", "disabled", "hidden"] });
+    pending.timer = setTimeout(() => cancelMiniMenu(), 1000);
+    // Prevent the unwanted native mini-menu toggle before React receives it.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    try {
+      toggle.click();
+      queueMicrotask(() => observeMiniMenu(pending));
+    } catch (_) {
+      cancelMiniMenu();
+    }
+  }, true);
+
   function nativeSidebarRow(anchor, nav) {
     if (!(anchor instanceof Element) || !nav?.contains(anchor)) return null;
     let node = anchor;
@@ -62,15 +181,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // CSS persists across SpicyChat's React link replacements and avoids a
   // hide/unhide flash when a footer or social item remounts.
+  const nativeSidebarLinkSpecs = [
+    ["hideSidebarHome", "Navigation-HomeLink"], ["hideSidebarChats", "Navigation-ChatsLink"],
+    ["hideSidebarPersonas", "Navigation-PersonasLink"], ["hideSidebarDiscover", "nav-discover"],
+    ["hideSidebarDiscoverLorebooks", "nav-lorebooks"], ["hideSidebarDiscoverRulebooks", "nav-rulebooks"],
+    ["hideSidebarFavorites", "Navigation-FavoritesLink"], ["hideSidebarRecommendations", "Navigation-RecommendationsLink"],
+    ["hideSidebarLeaderboard", "Navigation-LeaderboardLink"], ["hideSidebarBlockedCreators", "Navigation-BlockedCreatorsLink"],
+    ["hideSidebarSubscribe", "Navigation-SubscribeLink"], ["hideSidebarHelp", "Navigation-HelpLink"],
+    ["hideSidebarCreateChatbot", "Navigation-CreateChatbotLink"], ["hideSidebarCreateLorebook", "nav-create-lorebook"],
+    ["hideSidebarCreateRulebook", "nav-create-rulebook"], ["hideSidebarCreateGroup", "nav-create-group"],
+    ["hideSidebarCreateVoice", "Navigation-CreateVoiceLink"], ["hideSidebarMyChatbots", "Navigation-MyChatbotsLink"],
+    ["hideSidebarMyLorebooks", "Navigation-MyLorebooksLink"], ["hideSidebarMyRulebooks", "nav-my-rulebooks"],
+    ["hideSidebarMyGroups", "Navigation-MyGroupChatsLink"], ["hideSidebarMyVoices", "Navigation-MyVoicesLink"]
+  ];
+  const nativeSidebarLinkKeys = new Map(nativeSidebarLinkSpecs.map(([key,id]) => [id,key]));
+  let nativeLinkCssActive = false;
   let persistentFooterCss = '';
   function applyPersistentFooterCss(settings) {
     const styleId = 'ds-qol-sidebar-links-persistent';
     const enabled = settings.enabled !== false;
+    nativeLinkCssActive = enabled && !settings.redesignedSidebarEnabled && !!CSS.supports?.("selector(:has(*))");
     const selectors = [];
     const add = (wanted, selector) => { if (enabled && wanted) selectors.push(selector); };
     const nav = 'nav[data-testid="Navigation"]';
     const social = `${nav} [data-testid="NavigationSocialLinks"]`;
     const footer = `${nav} [data-testid="NavigationListFooter"]`;
+    // Keep the native redesign's own visibility/interaction ownership intact.
+    if (!settings.redesignedSidebarEnabled) {
+      add(settings.hideSidebarCreateMenu, `${nav} button[data-testid="Navigation-CreateMenuButton"]`);
+      add(settings.hideSidebarMyCreationsMenu, `${nav} button[data-testid="Navigation-MyCreationsMenuButton"]`);
+      if (nativeLinkCssActive) {
+        for (const [key, id] of nativeSidebarLinkSpecs) {
+          add(settings[key], `${nav} [data-testid="NavigationScrollArea"] a:has(> button[data-testid="${id}"])`);
+        }
+      }
+    }
     add(settings.hideSidebarSocialLinks || settings.hideSidebarSocialDiscord,
         `${social} a[aria-label="discord"]`);
     add(settings.hideSidebarSocialLinks || settings.hideSidebarSocialX,
@@ -85,7 +230,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ]) {
       add(settings.hideSidebarFooterLinks || settings[`hideSidebarFooter${key}`], `${footer} ${match}`);
     }
-    const css = selectors.length ? `${selectors.join(',\n')} {display:none!important}` : '';
+    // The native mini layout keeps its inline width across React renders.
+    // Match only that layout, not the full sidebar or other navigation.
+    const mini = `${nav}:is([style*="width: 54px"],[style*="width:54px"])`;
+    const compactLinks = `${mini} :is(#ds-qol-sidebar-stats > a,#ds-qol-sidebar-later,#ds-qol-sidebar-btn)`;
+    const compactCss = enabled ? `
+      ${nav} .ds-qol-sidebar-shortcut-icon { display:none; }
+      ${mini} :is(#ds-qol-sidebar-stats,[data-ds-qol-later-sidebar],.ds-qol-sidebar-row) { width:100%; min-width:0; max-width:100%; }
+      ${compactLinks} { box-sizing:border-box; width:40px!important; max-width:100%; min-width:0; height:40px; padding:0!important; gap:0!important; justify-content:center!important; overflow:hidden; }
+      ${compactLinks} :is(.ds-qol-sidebar-shortcut-label,.ds-qol-sidebar-button-text) { display:none!important; }
+      ${compactLinks} .ds-qol-sidebar-shortcut-icon { display:block; flex:none; width:20px; height:20px; }
+      ${mini} :is(button[data-testid="nav-lorebooks"],button[data-testid="nav-rulebooks"]) { box-sizing:border-box; width:40px!important; max-width:100%; min-width:0; padding:0!important; gap:0!important; justify-content:center!important; }
+      ${mini} :is(button[data-testid="nav-lorebooks"],button[data-testid="nav-rulebooks"]) > div.bg-blue-1 { display:none!important; }
+    ` : '';
+    const css = (selectors.length ? `${selectors.join(',\n')} {display:none!important}` : '') + compactCss;
     if (persistentFooterCss === css && (css === '' || document.getElementById(styleId))) return;
     persistentFooterCss = css;
     let style = document.getElementById(styleId);
@@ -94,8 +252,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (style.textContent !== css) style.textContent = css;
   }
 
+  DS.syncNativeSidebarVisibility = () => applyPersistentFooterCss(DS.state?.settings || {enabled:false});
+
+  function ensureSidebarShortcutIcon(link, label, paths) {
+    if (!link || link.querySelector(".ds-qol-sidebar-shortcut-icon")) return;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [key,value] of Object.entries({ width:"20", height:"20", viewBox:"0 0 24 24", fill:"none", stroke:"currentColor", "stroke-width":"2", "stroke-linecap":"round", "stroke-linejoin":"round", "aria-hidden":"true" })) svg.setAttribute(key,value);
+    svg.classList.add("ds-qol-sidebar-shortcut-icon");
+    for (const d of paths) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d",d); svg.append(path);
+    }
+    const text = document.createElement("span"); text.className="ds-qol-sidebar-shortcut-label"; text.textContent=label;
+    link.title = link.getAttribute("aria-label") || label;
+    link.replaceChildren(svg,text);
+  }
+
   // Native-styled shortcut below Favorites; the destination uses the existing
   // QoL Later tab, not another saved list or remote account endpoint.
+  // Your Stats is an explicit sidebar preference, independent of cleanup presets.
+  let statsSidebarEnabled=false;
+  function ensureStatsSidebarLink(settings){
+    const nav=getNav(), existing=document.getElementById('ds-qol-sidebar-stats');
+    if(!nav||settings.enabled===false||!statsSidebarEnabled){existing?.remove();return;}
+    const chats=[...nav.querySelectorAll('a[href]')].find(a=>{try{return /^\/(?:[a-z]{2}\/)?chats\/?$/i.test(new URL(a.href).pathname);}catch{return false;}});
+    const anchor=nativeSidebarRow(chats,nav);if(!anchor?.parentElement){existing?.remove();return;}
+    let row=existing;if(!row){row=document.createElement('div');row.id='ds-qol-sidebar-stats';row.dataset.dsOwned='1';const link=document.createElement('a');link.href=chrome.runtime.getURL('your-stats.html');link.target='_blank';link.rel='noopener';link.textContent='Your Stats';link.setAttribute('aria-label','Your Stats');link.style.cssText='display:flex;align-items:center;min-height:36px;padding:0 10px 0 45px;color:inherit;text-decoration:none;border-radius:6px;font-size:14px';row.append(link);}
+    ensureSidebarShortcutIcon(row.querySelector("a"), "Your Stats", ["M3 3v18h18", "M8 16v-3", "M13 16V8", "M18 16V5"]);
+    if(row.parentElement!==anchor.parentElement||anchor.nextElementSibling!==row)anchor.after(row);
+  }
+  try{chrome.storage.local.get('dsqYourStatsSidebar',r=>{statsSidebarEnabled=r?.dsqYourStatsSidebar===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.dsqYourStatsSidebar){statsSidebarEnabled=changes.dsqYourStatsSidebar.newValue===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();}});}catch{}
+
   function ensureLaterSidebarLink(settings) {
     const nav = getNav();
     const existing = nav?.querySelector('#ds-qol-sidebar-later');
@@ -129,6 +316,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       row.append(link);
     }
+    ensureSidebarShortcutIcon(link, "Later", ["M6 4h12v16l-6-4-6 4z"]);
     if (nativeRow.nextElementSibling !== row || nativeRow.parentElement !== row.parentElement) nativeRow.after(row);
     const wantedBackground = /^\/favorite-bots\/?$/i.test(location.pathname) && location.hash === '#later' ? 'rgba(127,127,127,.12)' : '';
     if (link.style.backgroundColor !== wantedBackground) link.style.backgroundColor = wantedBackground;
@@ -362,6 +550,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function hideSidebarElement(el, reason) {
     if (!el || isSignInElement(el) || isSaiToolkitElement(el)) return;
+    if (nativeLinkCssActive && el.matches?.('nav[data-testid="Navigation"] [data-testid="NavigationScrollArea"] a')) {
+      const id = el.querySelector(':scope > button[data-testid]')?.getAttribute('data-testid');
+      if (DS.state.settings[nativeSidebarLinkKeys.get(id)]) return;
+    }
     DS.hideElement(el, reason);
   }
 
@@ -796,6 +988,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     placeQolSidebarButton(settings);
     ensureLaterSidebarLink(settings);
     applyPersonasPlacement(settings);
+    ensureStatsSidebarLink(settings);
 
     if (!settings.enabled) return;
 
@@ -819,7 +1012,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       hideButtonByExactText("My Personas", "sidebar:personas-text");
     }
 
-    if (settings.hideSidebarCreateMenu) {
+    if (settings.hideSidebarCreateMenu && (settings.redesignedSidebarEnabled || !getNav()?.querySelector('button[data-testid="Navigation-CreateMenuButton"]'))) {
       hideButtonById("navigation-button-create", "sidebar:create-menu");
     }
 
@@ -842,7 +1035,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       hideButtonById("navigation-button-create-voice", "sidebar:create-voice");
     }
 
-    if (settings.hideSidebarMyCreationsMenu) {
+    if (settings.hideSidebarMyCreationsMenu && (settings.redesignedSidebarEnabled || !getNav()?.querySelector('button[data-testid="Navigation-MyCreationsMenuButton"]'))) {
       hideButtonById("navigation-button-creations", "sidebar:my-creations-menu");
     }
 

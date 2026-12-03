@@ -155,6 +155,16 @@ def main() -> int:
         for bundle in service.get("bundles", []):
             if bundle not in bundles: ERRORS.append(f"Background service {path} has unknown owner {bundle}")
 
+    for page, descriptor in assets.get("pages", {}).items():
+        check_file(page, "extension page")
+        if page not in dynamic or owners.get(page) != [descriptor.get("bundle")]:
+            ERRORS.append(f"{page}: missing or inconsistent reviewed page ownership")
+        bridge = descriptor["contentBridge"]
+        if bridge not in all_js or owners.get(bridge) != [descriptor.get("bundle")]:
+            ERRORS.append(f"{page}: native bridge is not retained with page")
+        for rel in descriptor.get("required", []):
+            check_file(rel, f"{page} dependency")
+
     options_html = (ROOT / "options.html").read_text(encoding="utf-8")
     options_scripts = re.findall(r"<script[^>]+src=[\"']([^\"']+)[\"']", options_html)
     options_css = re.findall(r"<link[^>]+href=[\"']([^\"']+\.css)[\"']", options_html)

@@ -121,7 +121,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
     "chatTopBarAddLaterButton", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
-    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton",
+    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
     "hideChatDropdownMemoryItem", "hideUnlockCustomVoices"
   ]);
@@ -205,7 +205,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       "enableChatMutedWords", "enableChatWordCensor"]) || DS.state?.chatTextReplacementsWasActive === true));
     add("chat-list", CHATS.test(path));
     add("language-filter", s.enableLanguageFilter === true &&
-      (listingOrProfile || lorebookEditor || page.isLorebookPage || page.isRulebookExplorePage));
+      (listingOrProfile || lorebookEditor || page.isLorebookPage || page.isRulebookExplorePage || page.routeType === "rulebook-public"));
     add("card-workflow", listingOrProfile || (chat && s.trackRecentlySeenBots === true));
     // v0.2.92: route+setting demand for independently registered visual helpers.
     add("chat-lorebook-manager", chat && s.enableChatLorebookManager === true);
@@ -218,7 +218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("premium-notifications", any(s, ["hideNotifications","hideFeatureReleasePopups","hideTabNotificationBadge","autoReadNotifications","hidePremium","hideFloatingPremiumPopups","hideTopBarNotifications"]));
     add("ad-banners", s.hideAdvertBanners === true || jobs.has("ad-banners"));
     add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes"]));
-    add("chat-tags", chat && any(s,["showChatTagLinks","showChatTagAddButtons"]));
+    add("chat-tags", chat && any(s,["wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
     add("native-rating-helpers", s.enableNativeRatingHelpers === true);
     add("formatting-toolbar", chat && s.showFormattingToolbar === true);
     add("alternate-dialogue", chat && s.styleAlternateDialogue === true);
@@ -245,14 +245,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       startupParams.get("ds-research-export") === "1");
     add("quick-panel",settings.showQuickPanel === true);
     add("sidebar-redesign",settings.redesignedSidebarEnabled === true);
-    add("creator-tools-integration",settings.creatorToolsIntegrationEnabled === true && (botEditor || lorebookEditor));
+    add("creator-tools-integration",settings.creatorToolsIntegrationEnabled === true && (botEditor || lorebookEditor || page.isRulebookEditor || (page.isGroupEditor && !/\/members(?:\/|$)/i.test(path))));
     add("sidebar",!!settings.redesignedSidebarEnabled || !!settings.showLaterFavoritesTab || !!settings.showQolSidebarButton ||
       !!settings.restorePersonasSidebarPosition || Object.keys(settings).some(k => k.startsWith("hideSidebar") && !!settings[k]));
     add("soundscapes",!!settings.enableSoundscapes);
     add("animation-control", any(settings, ["reduceAnimatedBotImages", "animatedImagesListings",
       "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"]));
     add("exact-message-counts", (LISTING.test(path) || path === "/" || myCreations || PROFILES.test(path)) &&
-      any(settings, ["showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
+      any(settings, ["showBotRatingScores", "showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
     add("previously-chatted-indicator", settings.enablePreviouslyChattedIndicator === true &&
       (chat || CHATS.test(path) || LISTING.test(path) || path === "/" || myCreations));
     add("native-memory-probe", chat && settings.nativeMemoryQualityProbe === true);
@@ -270,18 +270,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("my-creations-backup",myCreations && any(settings,["enableMyCreationsBulkBackup","enableAccountMigrationAssistant"]));
     add("chat-export",chat && any(settings,["showChatExportButton","showQuickPanel","enableCommandPalette","showChatTopBarTools"]));
     add("persona-full-backup",PERSONAS.test(path) && settings.personaFullBackupEnabled === true);
-    add("profile-export",PROFILES.test(path) && settings.enableProfileExport === true);
+    add("profile-export",(PROFILES.test(path) || /^\/(?:[a-z]{2}\/)?group\/[0-9a-f-]{36}\/?$/i.test(path)) && settings.enableProfileExport === true);
     add("creator-writing-assistant",(botEditor||lorebookEditor) && settings.enableCreatorWritingAssistant === true);
-    add("character-token-optimizer",botEditor && settings.enableCharacterTokenOptimizer === true);
+    add("character-token-optimizer",(botEditor || lorebookEditor || /^\/(?:[a-z]{2}\/)?personas?\/(?:create|edit)(?:\/|$)/i.test(path)) && settings.enableCharacterTokenOptimizer === true);
     add("chat-continuation",chat && settings.enableChatContinuationAssistant === true);
     add("chat-scene-notes",(chat||botEditor) && settings.enableChatSceneNotes === true);
     add("lorebook-consistency",chat && any(settings,["enableLorebookConsistency","enableCreatorTriggerPreview"]));
     add("smart-filter-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.enableSmartFilterPresets === true);
     add("wiki-lorebook-importer",lorebookEditor && settings.enableWikiLorebookImporter === true);
-    add("persona-organizer",settings.enablePersonaOrganizer === true);
+    add("persona-organizer",settings.enablePersonaOrganizer === true || (settings.personaFullBackupEnabled === true && (PERSONAS.test(path) || /^\/personas?\/(?:edit|create)(?:\/|$)/i.test(path))) || params.has("dsPersonaRefresh"));
     add("private-lorebook-bridge",(chat||lorebookEditor) && settings.enablePrivateLorebookBridge === true);
     add("archive-community-themes",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.archiveCommunityThemesEnabled === true);
-    add("archive-blocking-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.archiveBlockingPresetsEnabled === true);
+    add("archive-blocking-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing"||page.isRulebookExplorePage||page.isLorebookExplorePage) && settings.archiveBlockingPresetsEnabled === true);
     // Stage 17 continuation: feature-owned tools no longer parse on every
     // navigation. The critical/slow pass already gates their actual work.
     add("chat-organizer", CHATS.test(path) && settings.enableChatOrganizer === true);

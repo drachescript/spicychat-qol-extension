@@ -180,6 +180,15 @@
     .context-actions strong { display: block; margin-bottom: 6px; font-size: 12px; }
     .context-actions .context-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
     .context-actions button { width: auto; margin: 0; padding: 6px 8px; font-size: 11px; }
+    /* Gecko toolbar popups size to the document's intrinsic box. Keep
+       the width of the root and the padded body in agreement. No forced
+       viewport height: long content remains scrollable in the native popup. */
+    html.ds-firefox-popup { width: 304px; margin: 0; overflow-x: hidden; }
+    html.ds-firefox-popup body { box-sizing: border-box; width: 304px; max-width: 100%; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+    html.ds-firefox-popup button { box-sizing: border-box; min-width: 0; }
+    html.ds-firefox-popup .release-actions button,
+    html.ds-firefox-popup .report-collector-actions button { flex: 1 1 0; }
+    html.ds-firefox-popup .storage-details[hidden] { display: none; }
   </style>
 </head>
 

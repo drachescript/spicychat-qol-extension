@@ -131,7 +131,7 @@ async function optimizeLargeStoragePage(key, { afterId = "", limit = 30 } = {}) 
   if (!LARGE_STORAGE_KEYS.has(key)) throw new Error("Unknown QoL storage category.");
   if (!largeStorageCompressionAvailable()) throw new Error("Gzip compression is unavailable in this browser.");
   await ensureLargeStorageMigrated(key);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const safeLimit = Math.max(1, Math.min(LARGE_STORAGE_OPTIMIZE_BATCH_LIMIT, Number(limit) || 30));
   const startId = String(afterId || "");
   const source = db.transaction(key, "readonly").objectStore(key);
@@ -173,7 +173,7 @@ async function optimizeLargeStoragePage(key, { afterId = "", limit = 30 } = {}) 
 }
 
 function largeStorageRequestedKeys(keys) {
-  if (keys == null) return [...LARGE_STORAGE_KEYS];
+  if (keys == null) return [...LARGE_STORAGE_KEYS].filter(key=>key!=="rulebookStatus");
   const list = typeof keys === "string" ? [keys] : (Array.isArray(keys) ? keys : Object.keys(keys || {}));
   return [...new Set(list.filter(key => LARGE_STORAGE_KEYS.has(String(key || ""))))];
 }
@@ -188,7 +188,24 @@ function largeStorageLocalKeys(keys) {
   return keys;
 }
 
-function openLargeStorageDb() {
+let rulebookStatusDbPromise = null;
+function openRulebookStatusDb() {
+  if (rulebookStatusDbPromise) return rulebookStatusDbPromise;
+  rulebookStatusDbPromise = new Promise((resolve,reject)=>{
+    const request=indexedDB.open('dragon-spicychat-qol-rulebook-status-v1',1);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      if(!db.objectStoreNames.contains('rulebookStatus'))db.createObjectStore('rulebookStatus',{keyPath:'id'});
+      if(!db.objectStoreNames.contains(LARGE_STORAGE_META_STORE))db.createObjectStore(LARGE_STORAGE_META_STORE,{keyPath:'key'});
+    };
+    request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();rulebookStatusDbPromise=null;};resolve(db);};
+    request.onerror=()=>reject(request.error||Error('Rulebook history storage unavailable'));
+    request.onblocked=()=>reject(Error('Rulebook history storage blocked'));
+  }).catch(error=>{rulebookStatusDbPromise=null;throw error;});
+  return rulebookStatusDbPromise;
+}
+function openLargeStorageDb(key) {
+  if(key==='rulebookStatus')return openRulebookStatusDb();
   if (largeStorageDbPromise) return largeStorageDbPromise;
   largeStorageDbPromise = new Promise((resolve, reject) => {
     try {
@@ -196,6 +213,7 @@ function openLargeStorageDb() {
       request.onupgradeneeded = () => {
         const db = request.result;
         for (const key of LARGE_STORAGE_KEYS) {
+          if(key==='rulebookStatus')continue;
           if (!db.objectStoreNames.contains(key)) db.createObjectStore(key, { keyPath: "id" });
         }
         if (!db.objectStoreNames.contains(LARGE_STORAGE_META_STORE)) {
@@ -243,13 +261,13 @@ function normalizeLargeStorageRecords(value) {
 }
 
 async function largeStorageMeta(key) {
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(LARGE_STORAGE_META_STORE, "readonly");
   return (await idbRequest(tx.objectStore(LARGE_STORAGE_META_STORE).get(key))) || null;
 }
 
 async function writeLargeStorageMeta(key, extra = {}) {
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(LARGE_STORAGE_META_STORE, "readwrite");
   tx.objectStore(LARGE_STORAGE_META_STORE).put({ key, migrated: true, updatedAt: Date.now(), ...extra });
   await idbTransactionDone(tx);
@@ -259,7 +277,7 @@ async function writeLargeStorageMeta(key, extra = {}) {
 async function replaceLargeStorage(key, value, { markMigrated = true } = {}) {
   if (!LARGE_STORAGE_KEYS.has(key)) return false;
   const records = await packLargeStorageRecords(key, normalizeLargeStorageRecords(value));
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
   store.clear();
@@ -283,7 +301,7 @@ async function mergeLargeStorageEntries(key, entries) {
   const records = normalizeLargeStorageRecords({ meta: entries });
   if (!records.length) return true;
   const packedRecords = await packLargeStorageRecords(key, records);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
   for (const record of packedRecords) store.put(record);
@@ -297,7 +315,7 @@ async function readLargeStorage(key) {
   if (!LARGE_STORAGE_KEYS.has(key)) return { meta: {} };
   const startedAt = Date.now();
   await ensureLargeStorageMigrated(key);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(key, "readonly");
   const rows = await unpackLargeStorageRows(await idbRequest(tx.objectStore(key).getAll()));
   const meta = {};
@@ -315,7 +333,7 @@ async function readLargeStorageRecords(key, ids = [], { strict = false } = {}) {
   await ensureLargeStorageMigrated(key);
   const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
   if (!cleanIds.length) return {};
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(key, "readonly");
   const store = tx.objectStore(key);
   const rows = await Promise.all(cleanIds.map(id => { const read = idbRequest(store.get(id)); return strict ? read : read.catch(() => null); }));
@@ -338,7 +356,7 @@ async function removeLargeStorageRecords(key, ids = []) {
   const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
   if (!cleanIds.length) return { ok: true, key, removed: 0, count: Number((await largeStorageMeta(key).catch(() => null))?.count || 0) };
 
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
   let removed = 0;
@@ -359,7 +377,7 @@ async function readLargeStoragePage(key, { afterId = "", limit = 250 } = {}) {
   if (!LARGE_STORAGE_KEYS.has(key)) return { key, rows: [], nextAfterId: "", done: true };
   const startedAt = Date.now();
   await ensureLargeStorageMigrated(key);
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction(key, "readonly");
   const store = tx.objectStore(key);
   const safeLimit = Math.max(25, Math.min(500, Number(limit) || 250));
@@ -384,7 +402,7 @@ async function readLargeStoragePage(key, { afterId = "", limit = 250 } = {}) {
 
 async function clearLargeStorage(key) {
   if (!LARGE_STORAGE_KEYS.has(key)) return false;
-  const db = await openLargeStorageDb();
+  const db = await openLargeStorageDb(key);
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   tx.objectStore(key).clear();
   tx.objectStore(LARGE_STORAGE_META_STORE).put({ key, migrated: true, updatedAt: Date.now(), count: 0 });
@@ -397,6 +415,7 @@ async function ensureLargeStorageMigrated(key) {
   if (!LARGE_STORAGE_KEYS.has(key)) return true;
   if (largeStorageMigrationPromises.has(key)) return largeStorageMigrationPromises.get(key);
   const promise = (async () => {
+    if(key==='rulebookStatus'){await openLargeStorageDb(key);return true;}
     const existingMeta = await largeStorageMeta(key).catch(() => null);
     if (existingMeta?.migrated) return true;
 
@@ -409,7 +428,7 @@ async function ensureLargeStorageMigrated(key) {
     const records = normalizeLargeStorageRecords(legacy);
     await replaceLargeStorage(key, legacy);
 
-    const db = await openLargeStorageDb();
+    const db = await openLargeStorageDb(key);
     const tx = db.transaction(key, "readonly");
     const count = Number(await idbRequest(tx.objectStore(key).count())) || 0;
     if (count < records.length) throw new Error(`Large storage migration verification failed for ${key}.`);
@@ -436,7 +455,7 @@ async function getLargeStorageStats(keys = null) {
     // The new scoped overview is read-only even for a legacy/unmigrated store.
     if (keys != null && !(await largeStorageMeta(key))?.migrated) continue;
     await ensureLargeStorageMigrated(key);
-    const db = await openLargeStorageDb();
+    const db = await openLargeStorageDb(key);
     const tx = db.transaction(key, "readonly");
     stats[key] = Number(await idbRequest(tx.objectStore(key).count())) || 0;
   }
@@ -745,27 +764,28 @@ const DSQ_QUOTA_WINDOW = 86400000;
 const DSQ_QUOTA_RETENTION = 14 * DSQ_QUOTA_WINDOW;
 // The reference window is a display aid, never a server reset. State is
 // derived from timestamped observations and committed with the event ledger.
-const DSQ_QUOTA_CYCLE_SCHEMA = 2;
+const DSQ_QUOTA_CYCLE_SCHEMA = 4;
 const DSQ_QUOTA_SUSTAINED = 10; // Heuristic, not a confirmed full reset.
 const DSQ_QUOTA_CAPS = {free:2000,paid_minimal:2000,paid_basic:5000,paid_premium:5000};
-function dsqQuotaCycleEmpty(){return {version:DSQ_QUOTA_CYCLE_SCHEMA,lastAt:0,lastId:'',totalSuccess:0,usage:0,usageStart:null,usageStartKind:'tracking',lastSuccess:null,lastRestriction:null,episode:null,priorEpisode:null,tier:null};}
+function dsqQuotaCycleEmpty(){return {version:DSQ_QUOTA_CYCLE_SCHEMA,lastAt:0,lastId:'',totalSuccess:0,byKind:{normal:0,regeneration:0,continuation:0,unknown:0},usage:0,usageStart:null,usageStartKind:'tracking',lastSuccess:null,lastRestriction:null,episode:null,priorEpisode:null,tier:null};}
 function dsqQuotaApplyCycle(state,row){
   const at=row.at;
   state.lastAt=at;state.lastId=row.id;
+  if(row.outcome==='reset-estimate'){state.usage=0;state.usageStart=at;state.usageStartKind='manual';state.cycleReason='manual-estimate-reset';return state;}
   if(DSQ_QUOTA_CAPS[row.tier])state.tier=row.tier;
   const cap=DSQ_QUOTA_CAPS[state.tier]||null;
   if(row.outcome==='success'){
-    state.totalSuccess++;state.usage++;state.lastSuccess=at;
+    state.totalSuccess++;state.byKind[Object.hasOwn(state.byKind,row.kind)?row.kind:'unknown']++;state.usage++;state.lastSuccess=at;
     if(!state.usageStart)state.usageStart=at;
     const e=state.episode;
     if(e){
-      e.active=false;e.firstRecoveryAt??=at;e.lastRecoveryAt=at;e.successes++;
+      if(e.active)state.cycleReason='observed-recovery';e.active=false;e.firstRecoveryAt??=at;e.lastRecoveryAt=at;e.successes++;
       e.consecutive++;
       // A sustained run supports a *display* cycle boundary, not a verified
       // reset. Keep the earlier 1–2 successes, and retain the ledger.
       if(e.consecutive>=DSQ_QUOTA_SUSTAINED&&!e.sustainedAt){
         e.sustainedAt=at;
-        if(e.quotaEvidence){state.usage=e.successes;state.usageStart=e.firstRecoveryAt;state.usageStartKind='sustained-recovery';}
+        state.cycleReason='sustained-recovery';if(state.usageStartKind!=='manual'&&(e.quotaEvidence||state.usageStartKind==='tracking')){state.usage=e.successes;state.usageStart=e.firstRecoveryAt;state.usageStartKind='sustained-recovery';}
       }
     }
     return state;
@@ -777,20 +797,24 @@ function dsqQuotaApplyCycle(state,row){
   // No generic 429 is proof of quota exhaustion. Full observed usage plus
   // rejection is sufficient for a suspected quota, even without a banner.
   const reached=!!cap&&((state.usage>=cap&&state.usageStart&&at-state.usageStart<=DSQ_QUOTA_WINDOW)||
-    (prior?.successes>=cap&&prior.firstRecoveryAt&&at-prior.firstRecoveryAt<=DSQ_QUOTA_WINDOW));
-  // A full ceiling of newly observed successes supports a new reference
-  // cycle. A few successes, a clock expiry or an upgrade alone never do.
-  const newCycle=!!prior&&reached&&prior.successes>=cap&&prior.sustainedAt&&(!notice||!prior.active);
-  const newAmbiguous=!!prior&&prior.sustainedAt&&!prior.active&&(!prior.quotaEvidence||at-prior.start>=DSQ_QUOTA_WINDOW);
+    (prior?.successes>=cap&&prior.sustainedAt));
+  // A quota-sized observed recovery run is stronger evidence than an old
+  // elapsed reference window. Never require the whole run to fit in 24h.
+  const newCycle=!!prior&&!!cap&&!prior.active&&((prior.successes>=cap&&prior.sustainedAt)||(prior.sustainedAt&&state.usageStartKind==='sustained-recovery'&&state.usage>=cap&&state.usageStart));
+  // A later restriction after sustained recovery without a full allowance is
+  // ambiguous: retain historical episode, but do not reuse its expired clock.
+  const newAmbiguous=!!prior&&prior.sustainedAt&&!prior.active&&!newCycle;
   if(!prior||newCycle||newAmbiguous){
     if(prior)state.priorEpisode={...prior};
-    state.episode={start:at,firstRecoveryAt:null,lastRecoveryAt:null,sustainedAt:null,successes:0,consecutive:0,active:true,quotaEvidence:null,quotaNoticeAt:null,lastRejectionAt:null,lastRestrictionAt:at,newCycle:!!newCycle};
-  }
+    state.cycleReason=newCycle?'full-observed-allowance':newAmbiguous?'restriction-after-sustained-recovery':'initial-restriction';
+    state.episode={id:row.id,start:at,firstRecoveryAt:null,lastRecoveryAt:null,sustainedAt:null,successes:0,consecutive:0,active:true,quotaEvidence:null,quotaNoticeAt:null,lastRejectionAt:null,lastRestrictionAt:at,newCycle:!!newCycle,uncertainAnchor:!!newAmbiguous};
+  }else state.cycleReason=prior.active?'repeated-rejection':'partial-recovery-restricted';
   const e=state.episode;
   // A later banner may establish the nature of an earlier rejection, but
   // never interpret the native midnight text as a reset timestamp.
   if(explicit){e.quotaEvidence='native-notice';e.quotaNoticeAt??=at;}
-  else if(reached&&!e.quotaEvidence)e.quotaEvidence='observed-ceiling';
+  else if((newCycle||(!e.uncertainAnchor&&reached))&&!e.quotaEvidence)e.quotaEvidence='observed-ceiling';
+  if(explicit&&!e.anchorUnverified)e.uncertainAnchor=false;
   e.active=true;e.consecutive=0;e.lastRestrictionAt=at;
   if(!notice)e.lastRejectionAt=at;
   state.lastRestriction={at,code:row.code,status:row.status,headers:row.headers||{},source:row.source||'network',limit:row.limit||null};
@@ -809,9 +833,13 @@ async function dsqQuotaEnsureCycle(db,account,now){
     g.onsuccess=()=>{
       const meta=g.result||{account,trackingStart:now};
       if(meta.cycle?.version===DSQ_QUOTA_CYCLE_SCHEMA&&!meta.cycleDirty){result=meta;return;}
-      const state=dsqQuotaCycleEmpty(),r=tx.objectStore('events').index('accountAt').openCursor(dsqQuotaRange([account],0,Number.MAX_SAFE_INTEGER));
+      const state=dsqQuotaCycleEmpty();if(DSQ_QUOTA_CAPS[meta.tier])state.tier=meta.tier;const r=tx.objectStore('events').index('accountAt').openCursor(dsqQuotaRange([account],0,Number.MAX_SAFE_INTEGER));
       r.onsuccess=()=>{const c=r.result;if(c){dsqQuotaApplyCycle(state,c.value);c.continue();return;}
-        result={...meta,cycle:state,cycleDirty:false};a.put(result);};
+        // Sparse legacy evidence cannot establish whether an expired anchor belongs to the current cycle.
+        const sparseLegacy=meta.cycle?.version===2&&state.episode?.active&&state.episode.firstRecoveryAt&&state.episode.start+DSQ_QUOTA_WINDOW<=now&&state.totalSuccess<(DSQ_QUOTA_CAPS[state.tier]||2000);
+        const uncertainId=sparseLegacy?state.episode.id:meta.uncertainCycleId;
+        if(uncertainId&&state.episode?.id===uncertainId){state.episode.anchorUnverified=true;state.episode.uncertainAnchor=true;state.cycleReason='legacy-incomplete-cycle-evidence';}
+        result={...meta,uncertainCycleId:uncertainId||null,scopeLabel:meta.scopeLabel||crypto.randomUUID(),cycle:state,cycleDirty:false};a.put(result);};
     };
     tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(tx.error||Error('Generation cycle migration failed'));
   });
@@ -819,16 +847,16 @@ async function dsqQuotaEnsureCycle(db,account,now){
 function dsqQuotaOpen(){
   if(dsqQuotaDbPromise)return dsqQuotaDbPromise;
   dsqQuotaDbPromise=new Promise((resolve,reject)=>{
-    const r=indexedDB.open('dsq-generation-observations-v1',1);
-    r.onupgradeneeded=()=>{
-      const events=r.result.createObjectStore('events',{keyPath:['account','id']});
-      events.createIndex('accountAt',['account','at']);
-      events.createIndex('outcomeAt',['account','outcome','at']);
-      events.createIndex('restrictionAt',['account','restriction','at']);
-      r.result.createObjectStore('accounts',{keyPath:'account'});
+    const r=indexedDB.open('dsq-generation-observations-v1',2);
+    r.onupgradeneeded=e=>{
+      const events=e.oldVersion===0?r.result.createObjectStore('events',{keyPath:['account','id']}):r.transaction.objectStore('events');
+      if(e.oldVersion===0){events.createIndex('accountAt',['account','at']);events.createIndex('outcomeAt',['account','outcome','at']);events.createIndex('restrictionAt',['account','restriction','at']);r.result.createObjectStore('accounts',{keyPath:'account'});}
+      events.createIndex('accountRequest',['account','requestKey']);events.createIndex('accountResponse',['account','responseKey']);events.createIndex('accountSource',['account','source']);events.createIndex('accountRecoveryCandidate',['account','recoveryCandidate']);
     };
-    r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>{db.close();dsqQuotaDbPromise=null;};resolve(db);};
-    r.onerror=r.onblocked=()=>reject(Error('Generation observation storage unavailable'));
+    let rejected=false;
+    r.onsuccess=()=>{const db=r.result;if(rejected){db.close();return;}db.onversionchange=()=>{db.close();dsqQuotaDbPromise=null;};resolve(db);};
+    r.onerror=()=>{rejected=true;reject(r.error||Error('Generation observation storage unavailable'));};
+    r.onblocked=()=>{rejected=true;reject(Error('Generation observation storage upgrade blocked'));};
   }).catch(e=>{dsqQuotaDbPromise=null;throw e;});
   return dsqQuotaDbPromise;
 }
@@ -846,27 +874,207 @@ function dsqQuotaSanitize(raw,account,now=Date.now()){
   const restriction=raw.status===429||code==='SC-001-5201'?'yes':'no';
   const outcome=restriction==='yes'?'failed':raw.outcome;
   return {account,id:raw.id.toLowerCase(),at:raw.at,startedAt:raw.startedAt,status:raw.status,outcome,code,restriction,headers,
+    source:'network',requestedModel:dsqStatsModel(raw.requestedModel),actualModel:dsqStatsModel(raw.actualModel),responseWords:Number.isSafeInteger(raw.responseWords)&&raw.responseWords>=0&&raw.responseWords<=1000000?raw.responseWords:null,conversationKey:dsqRecoveryKey(raw.conversationKey),requestKey:dsqRecoveryKey(raw.requestKey),responseKey:dsqRecoveryKey(raw.responseKey),
     kind:['normal','regeneration','continuation','unknown'].includes(raw.kind)?raw.kind:'unknown',
-    reason:outcome==='unconfirmed'&&['stream-not-observed','body-not-observed','response-unavailable','unrecognized-response'].includes(raw.reason)?raw.reason:null,
-    tier:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)?raw.tier:null};
+    reason:outcome==='unconfirmed'&&['stream-not-observed','body-not-observed','response-unavailable','unrecognized-response','network-failure'].includes(raw.reason)?raw.reason:null,
+    tier:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)?raw.tier:null,
+    tierEvidence:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)&&raw.tierEvidence==='native-header-near-request'?'native-header-near-request':null};
 }
+function dsqQuotaErrorCategory(error){return ['AbortError','InvalidStateError','NotFoundError','TransactionInactiveError','QuotaExceededError','VersionError','DataError','ConstraintError','SecurityError','UnknownError'].includes(error?.name)?error.name:'other';}
+function dsqQuotaRecoveryTerminal(row){return !!row&&(row.outcome==='success'||row.restriction==='yes'||(row.status>=400&&row.status<500&&row.status!==408));}
 function dsqQuotaRange(prefix,from,to){return IDBKeyRange.bound([...prefix,from],[...prefix,to]);}
-async function dsqQuotaMessage(m,s){
-  const url=new URL(s.url||s.tab?.url||'');
-  if(s.id!==chrome.runtime.id||s.frameId!==0||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||
-    typeof m.accountKey!=='string'||!/^[0-9a-f]{64}$/.test(m.accountKey))throw Error('Verified account scope required');
-  const account=m.accountKey,now=Date.now(),db=await dsqQuotaOpen();
+// A single ordered worker lane coordinates alias binding with ledger writes.
+// IDB commits still provide durability and atomicity across worker restarts.
+let dsqQuotaLane=Promise.resolve();
+async function dsqQuotaTraceState(m,s,trigger){
+  const subscribed=typeof qolDiagnosticHasSubscribers==='function'&&qolDiagnosticHasSubscribers('normal');
+  if(!subscribed&&m.quotaDiagnostic!==true)return;
+  try{
+    const v=await dsqQuotaSummaryRead({...m,action:'summary'},s),e=v.episode;
+    if(subscribed)qolBackgroundTrace('quota-state','generation-quota',{scope:v.scopeLabel,tier:v.tier,tierEvidence:v.tierEvidence,ceiling:v.ceiling,retained:v.retained,retainedSuccess:v.retainedSuccess,observed24h:v.success,lifetime:v.lifetimeSuccess,estimatedUsage:v.observedUsage,coverage:v.coverage,coverageGaps:v.coverageGaps,scopeLinked:v.scopeLinked,restriction:e?.active?(e.quotaEvidence?'suspected-quota':'unknown-rate-limit'):'not-observed',cycleId:e?.id||null,initialRestriction:e?.start||null,latestRejection:e?.lastRejectionAt||null,deadline:e?.quotaEvidence&&!e.uncertainAnchor?e.start+DSQ_QUOTA_WINDOW:null,firstRecovery:e?.firstRecoveryAt||null,sustainedRecovery:e?.sustainedAt||null,recoverySuccesses:e?.successes||0,cycleReason:v.cycleReason,deduplicated:v.duplicates,removed:v.removed,trigger},{critical:!!e?.active||trigger!=='count-checkpoint'});
+    // Return only to the requesting page; never publish another tab's account state as its own.
+    if(m.quotaDiagnostic===true)return {...v,diagnosticTrigger:trigger};
+  }catch(error){try{qolBackgroundTrace('quota-storage-error','generation-quota',{operation:'snapshot',outcome:'failed',errorCategory:dsqQuotaErrorCategory(error)},{critical:true});}catch{}}
+}
+
+// Retry only a local read on a transient IDB failure. No generation, mutation
+// replay or network request is made; preserve the ordered account lane.
+async function dsqQuotaSummaryRead(m,s){
+  try{return await dsqQuotaMessageInner(m,s);}catch(error){
+    if(!['AbortError','InvalidStateError','TransactionInactiveError'].includes(error?.name))throw error;
+    if(error.name==='InvalidStateError'){
+      const old=dsqQuotaDbPromise;dsqQuotaDbPromise=null;
+      try{(await old)?.close();}catch{}
+    }
+    return dsqQuotaMessageInner(m,s);
+  }
+}
+function dsqQuotaMessage(m,s){const task=dsqQuotaLane.then(()=>m.action==='summary'?dsqQuotaSummaryRead(m,s):dsqQuotaMessageInner(m,s));dsqQuotaLane=task.catch(()=>{});return task;}
+async function dsqQuotaBind(db,alias,target,now){
+  if(alias===target)return;
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction(['events','accounts'],'readwrite'),a=tx.objectStore('accounts'),e=tx.objectStore('events');
+    let source,dest;const x=a.get(alias),y=a.get(target);
+    x.onsuccess=()=>{source=x.result||{};};
+    y.onsuccess=()=>{dest=y.result||{account:target,trackingStart:now};
+      if(source?.aliasTarget===target)return;
+      if(source?.aliasTarget||dest.aliasTarget){tx.abort();return;}
+      let moved=0,duplicates=0;
+      const r=e.index('accountAt').openCursor(dsqQuotaRange([alias],0,Number.MAX_SAFE_INTEGER));
+      r.onsuccess=()=>{const c=r.result;if(c){const row=c.value,g=e.get([target,row.id]);
+        const finish=existing=>{if(!existing){e.add({...row,account:target});moved++;}else{const merged=dsqQuotaMergeAliasEvidence(existing,row);if(merged)e.put({...merged,account:target,id:existing.id});duplicates++;}c.delete();c.continue();};
+        g.onsuccess=()=>{if(g.result){finish(g.result);return;}if(row.outcome==='success'&&row.responseKey&&row.conversationKey){const same=e.index('accountResponse').getAll([target,row.responseKey]);same.onsuccess=()=>finish(same.result.find(x=>x.outcome==='success'&&dsqQuotaSameResponse(x,row))||null);}else finish(null);};return;}
+        a.put({...dest,scopeLabel:dest.scopeLabel||source.scopeLabel||crypto.randomUUID(),trackingStart:Math.min(dest.trackingStart||now,source.trackingStart||now),lastSavedReplyAt:Math.max(dest.lastSavedReplyAt||0,source.lastSavedReplyAt||0)||null,tier:(source.tierAt||0)>(dest.tierAt||0)?source.tier:dest.tier||source.tier||null,tierAt:Math.max(dest.tierAt||0,source.tierAt||0),tierEvidence:(source.tierAt||0)>(dest.tierAt||0)?source.tierEvidence:dest.tierEvidence||source.tierEvidence||null,coverageGaps:(dest.coverageGaps||0)+(source.coverageGaps||0),duplicates:(dest.duplicates||0)+(source.duplicates||0)+duplicates,removed:(dest.removed||0)+(source.removed||0),pendingRecovery:dsqRecoveryPending([...(dest.pendingRecovery||[]),...(source.pendingRecovery||[])],now),cycleDirty:true});
+        a.put({account:alias,aliasTarget:target});
+      };
+    };
+    tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Account binding conflict or write failed'));
+  });
+}
+const DSQ_RECOVERY_WINDOW=15*60000;
+function dsqRecoveryKey(v){return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)?v:null;}
+function dsqRecoveryId(v){return typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v)?v.toLowerCase():null;}
+function dsqRecoveryPending(rows,now){const by=new Map();for(const r of rows||[])if(dsqRecoveryId(r.id)&&dsqRecoveryKey(r.conversationKey)&&Number.isSafeInteger(r.startedAt)&&r.startedAt>=now-DSQ_RECOVERY_WINDOW&&r.startedAt<=now+1000)by.set(r.id,r);return [...by.values()].sort((a,b)=>a.startedAt-b.startedAt).slice(-128);}
+// Preserve observation evidence independently of the ledger's countable outcome.
+// These projections deliberately contain no account, conversation, request or response IDs.
+function dsqQuotaNetworkEvidence(row){
+ if(row?.source!=='network')return null;
+ return {at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,reason:row.reason??null,code:row.code??null,tier:row.tier??null,tierEvidence:row.tierEvidence??null};
+}
+function dsqQuotaRecoveredRow(account,p,old,exact){
+ return {account,id:p.id,startedAt:p.startedAt,at:exact.at,status:0,outcome:'success',restriction:'no',kind:p.kind,source:'history-recovered',reason:null,conversationKey:p.conversationKey,requestKey:p.requestKey,responseKey:exact.responseKey,tier:p.tier||old?.tier||null,tierEvidence:p.tier?'native-header-near-request':old?.tierEvidence||(old?.tier?'legacy-unverified':null),historyEvidence:{at:exact.at,match:'exact-native-request'},networkEvidence:dsqQuotaNetworkEvidence(old),...(old?.previousNetworkEvidence?{previousNetworkEvidence:old.previousNetworkEvidence}:{})};
+}
+function dsqQuotaSameResponse(a,b){return !!(a?.conversationKey&&a.conversationKey===b?.conversationKey&&a.responseKey&&a.responseKey===b.responseKey);}
+function dsqQuotaLateNetwork(prior,row){
+ if(prior?.source!=='history-recovered'||row.source!=='network')return null;
+ // Same attempt identity or exact native response. Never merge by time alone.
+ if(!dsqQuotaSameResponse(prior,row)&&!(prior.id===row.id&&prior.startedAt===row.startedAt&&prior.conversationKey===row.conversationKey&&prior.requestKey===row.requestKey&&(!row.responseKey||row.responseKey===prior.responseKey)))return null;
+ const evidence=dsqQuotaNetworkEvidence(row);
+ if(prior.lateNetworkEvidence?.outcome==='success'||(prior.lateNetworkEvidence&&row.outcome!=='success'))return null;
+ return {...prior,historyEvidence:prior.historyEvidence||{at:prior.at,match:'legacy-recovery'},networkEvidence:prior.networkEvidence||prior.lateNetworkEvidence||null,lateNetworkEvidence:evidence};
+}
+function dsqQuotaMergeAliasEvidence(dest,source){
+ const same=dsqQuotaSameResponse(dest,source)||(dest.id===source.id&&dest.startedAt===source.startedAt&&dest.conversationKey===source.conversationKey&&dest.requestKey===source.requestKey&&(!dest.responseKey||!source.responseKey||dest.responseKey===source.responseKey));
+ if(!same)return null;
+ // Linking a verified account alias must not discard either evidence type.
+ if(dest.source==='history-recovered'&&source.source==='network')return dsqQuotaLateNetwork(dest,source);
+ if(source.source==='history-recovered'&&dest.source==='network')return dsqQuotaLateNetwork(source,dest)||source;
+ if(dest.outcome!=='success'&&!dsqQuotaRecoveryTerminal(dest)&&source.outcome==='success')return {...source,...(dest.source==='network'?{previousNetworkEvidence:dsqQuotaNetworkEvidence(dest)}:{})};
+ return null;
+}
+function dsqRecoveryMatch(pending,evidence,now){
+ const c=dsqRecoveryKey(evidence?.conversationKey);if(!c||!Array.isArray(evidence.rows)||evidence.rows.length>100||!Number.isSafeInteger(evidence.startedAt)||evidence.startedAt>now+1000)return [];
+ const rows=evidence.rows.filter(r=>dsqRecoveryKey(r.responseKey)&&Number.isSafeInteger(r.at)&&r.at<=evidence.startedAt&&r.at>=now-DSQ_RECOVERY_WINDOW);
+ const matches=[];
+ for(const p of pending.filter(p=>p.conversationKey===c&&p.startedAt<=evidence.startedAt)){
+   const candidates=rows.filter(r=>r.at>=p.startedAt&&r.at-p.startedAt<=DSQ_RECOVERY_WINDOW);
+   if(!candidates.length)continue;
+   const exact=p.requestKey?candidates.filter(r=>r.requestKey===p.requestKey):[];
+   const unique=exact.length===1&&pending.filter(q=>q.conversationKey===c&&q.requestKey===p.requestKey).length===1&&rows.filter(r=>r.responseKey===exact[0].responseKey).length===1;
+   matches.push({p,exact:unique?exact[0]:null});
+ }
+ return matches;
+}
+async function dsqQuotaRecovery(db,account,action,evidence,now){
+ let recovered=0,unverified=0,expired=0,pendingCount=0,duplicate=0,matched=0;
+ await new Promise((resolve,reject)=>{const tx=db.transaction(['events','accounts'],'readwrite'),a=tx.objectStore('accounts'),e=tx.objectStore('events'),g=a.get(account);
+ g.onsuccess=()=>{const meta=g.result||{account,trackingStart:now};let pending=dsqRecoveryPending(meta.pendingRecovery,now);expired=(meta.pendingRecovery||[]).filter(r=>Number.isSafeInteger(r.startedAt)&&r.startedAt<now-DSQ_RECOVERY_WINDOW).length;pendingCount=pending.length;
+ if(action==='pending'){
+   const id=dsqRecoveryId(evidence?.id),conversationKey=dsqRecoveryKey(evidence?.conversationKey),requestKey=dsqRecoveryKey(evidence?.requestKey),startedAt=evidence?.startedAt;
+   if(!id||!conversationKey||!Number.isSafeInteger(startedAt)||startedAt<now-DSQ_RECOVERY_WINDOW||startedAt>now+1000)return;
+   const lookup=e.get([account,id]);lookup.onsuccess=()=>{if(dsqQuotaRecoveryTerminal(lookup.result)){duplicate++;const filtered=pending.filter(p=>p.id!==id);pendingCount=filtered.length;if(filtered.length!==pending.length)a.put({...meta,pendingRecovery:filtered});return;}const previous=pending.find(p=>p.id===id);if(previous&&(previous.conversationKey!==conversationKey||previous.requestKey!==requestKey||previous.startedAt!==startedAt))return;pending=dsqRecoveryPending([...pending,previous||{id,conversationKey,requestKey,startedAt,kind:['normal','regeneration','continuation'].includes(evidence.kind)?evidence.kind:'unknown',tier: evidence.tierEvidence==='native-header-near-request'&&Object.hasOwn(DSQ_QUOTA_CAPS,evidence.tier)?evidence.tier:null}],now);pendingCount=pending.length;a.put({...meta,pendingRecovery:pending});};return;
+ }
+ const matches=dsqRecoveryMatch(pending,evidence,now);matched=matches.length;if(!matches.length){if((meta.pendingRecovery||[]).length!==pending.length)a.put({...meta,pendingRecovery:pending});return;}let i=0,dirty=false;
+ const next=()=>{if(i>=matches.length){pendingCount=pending.length;a.put({...meta,pendingRecovery:pending,cycleDirty:meta.cycleDirty||dirty});return;}
+  const {p,exact}=matches[i++],get=e.get([account,p.id]);get.onsuccess=()=>{const old=get.result;
+   if(dsqQuotaRecoveryTerminal(old)){pending=pending.filter(x=>x.id!==p.id);next();return;}
+   // Do not promote a request while it may still be completing. A normal network
+   // response can resolve it first; an interrupted request is eligible after 30s.
+   if(!old&&now-p.startedAt<30000){next();return;}
+   const mark=()=>{if(!p.unverified){p.unverified=true;unverified++;if(old)e.put({...old,recoveryCandidate:'history-unverified'});else e.put({account,id:p.id,startedAt:p.startedAt,at:now,status:0,outcome:'unconfirmed',restriction:'no',kind:p.kind,source:'history-unverified',reason:'response-unavailable',conversationKey:p.conversationKey,requestKey:p.requestKey,tier:p.tier||null,tierEvidence:p.tier?'native-header-near-request':null});dirty=true;}next();};
+   if(!exact){mark();return;}
+   const qr=e.index('accountRequest').getAll([account,p.requestKey]),rr=e.index('accountResponse').getAll([account,exact.responseKey]);
+   rr.onsuccess=()=>{const existing=rr.result.find(r=>r.id!==p.id&&r.outcome==='success'&&r.conversationKey===p.conversationKey&&r.requestKey===p.requestKey&&r.responseKey===exact.responseKey);
+    if(existing){pending=pending.filter(x=>x.id!==p.id);if(old?.recoveryCandidate)e.put({...old,recoveryCandidate:null});duplicate++;next();return;}
+    if([...qr.result,...rr.result].some(r=>r.id!==p.id&&r.outcome==='success')){mark();return;}
+    // Exact native request identity, matching conversation, unique response and original timestamp.
+    e.put(dsqQuotaRecoveredRow(account,p,old,exact));pending=pending.filter(x=>x.id!==p.id);dirty=true;recovered++;next();};
+  };};next();
+ };tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Recovery observation write failed'));});
+ try{qolBackgroundTrace("generation-recovery","generation-quota",{operation:action,recovered,unverified,expired,pending:pendingCount,duplicate,matched,originalTimestampPreserved:recovered>0});}catch{}
+ return {ok:true,recovered,unverified};
+}
+async function dsqQuotaMessageInner(m,s){
+  const dashboard=s.id===chrome.runtime.id&&s.url===chrome.runtime.getURL('your-stats.html')&&m.action==='summary'&&!s.tab?.url?.startsWith('https:');
+  if(dashboard){
+    const saved=(await chrome.storage.local.get('dsq-your-stats-saved-v1'))['dsq-your-stats-saved-v1'];
+    const entry=Array.isArray(saved)?saved.find(a=>a.key===m.statsKey):null;
+    if(!entry||!/^[a-f0-9]{64}$/.test(entry.quotaKey||''))throw Error('Reconnect once to link the local generation ledger to this saved account.');
+    m={...m,accountKey:entry.quotaKey};
+  }else{
+    const url=new URL(s.url||s.tab?.url||'');
+    if(s.id!==chrome.runtime.id||s.frameId!==0||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||typeof m.accountKey!=='string'||!/^[0-9a-f]{64}$/.test(m.accountKey))throw Error('Verified account scope required');
+  }
+  let account=m.accountKey;const now=Date.now(),db=await dsqQuotaOpen();
+  if(m.action==='bind'){
+    if(typeof m.canonicalKey!=='string'||!/^[0-9a-f]{64}$/.test(m.canonicalKey))throw Error('Invalid canonical scope');
+    await dsqQuotaBind(db,account,m.canonicalKey,now);return {ok:true,quotaState:await dsqQuotaTraceState(m,s,'scope-linked')};
+  }
+  const link=await idbRequest(db.transaction('accounts').objectStore('accounts').get(account));
+  if(link?.aliasTarget)account=link.aliasTarget;
+  if(m.action==='pending'||m.action==='recoverHistory')return dsqQuotaRecovery(db,account,m.action,m.evidence,now);
+  if(m.action==='scopeInfo'||m.action==='gap'){
+    let changedState=false;
+    const tier=Object.hasOwn(DSQ_QUOTA_CAPS,m.tier)?m.tier:null;
+    await new Promise((resolve,reject)=>{const tx=db.transaction('accounts','readwrite'),a=tx.objectStore('accounts'),g=a.get(account);g.onsuccess=()=>{const prior=g.result||{account,trackingStart:now};const n=m.action==='gap'?Math.min(256,Math.max(1,Number(m.count)||1)):0;const changed=tier&&tier!==prior.tier;if(n||changed||!prior.scopeLabel){changedState=true;a.put({...prior,scopeLabel:prior.scopeLabel||crypto.randomUUID(),coverageGaps:(prior.coverageGaps||0)+n,tier:tier||prior.tier||null,tierAt:changed?now:prior.tierAt||0,tierEvidence:tier?(m.tierEvidence==='native-header'?'native-header':'native-profile'):prior.tierEvidence||null});}};tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Coverage write failed'));});return {ok:true,quotaState:changedState?await dsqQuotaTraceState(m,s,m.action==='gap'?'coverage-gap':'tier-change'):undefined};
+  }
   if(m.action==='record'){
     const row=dsqQuotaSanitize(m.event,account,now);
-    let inserted=false;
+    let inserted=false,traceReason=null,resolvedPending=0,mergedEvidence=false;
     await new Promise((resolve,reject)=>{
       const tx=db.transaction(['events','accounts'],'readwrite'),events=tx.objectStore('events'),accounts=tx.objectStore('accounts');
       const r=events.get([account,row.id]);
-      r.onsuccess=()=>{if(r.result)return;events.add(row);inserted=true;const a=accounts.get(account);a.onsuccess=()=>{const prior=a.result||{account,trackingStart:row.startedAt};accounts.put(dsqQuotaCycleAppend({...prior,trackingStart:Math.min(prior.trackingStart||row.startedAt,row.startedAt)},row));};};
+      r.onsuccess=()=>{
+        const priorRow=r.result;
+        const reconcile=other=>{
+          const a=accounts.get(account);
+          a.onsuccess=()=>{
+            const prior=a.result||{account,trackingStart:row.startedAt}, pending=dsqRecoveryPending(prior.pendingRecovery,now);
+            const start=pending.find(p=>p.id===row.id&&p.startedAt===row.startedAt&&p.conversationKey===row.conversationKey&&p.requestKey===row.requestKey);
+            if(start?.tier){row.tier=start.tier;row.tierEvidence='native-header-near-request';}
+            // A matching successful response in another observation is one generation.
+            // Do not deduplicate merely by a request key (regeneration may reuse it).
+            const canonical=other||priorRow;
+            const late=dsqQuotaLateNetwork(canonical,row);
+            const compatiblePrior=priorRow&&priorRow.startedAt===row.startedAt&&priorRow.conversationKey===row.conversationKey&&priorRow.requestKey===row.requestKey&&(!priorRow.responseKey||!row.responseKey||priorRow.responseKey===row.responseKey);
+            const replace=!other&&compatiblePrior&&(priorRow.source==='history-unverified'||(priorRow.source==='network'&&!dsqQuotaRecoveryTerminal(priorRow)&&row.outcome==='success'));
+            const duplicate=!!other||!!priorRow&&!replace;
+            if(late){events.put(late);mergedEvidence=true;}
+            if(replace&&!row.tier&&priorRow.tier){row.tier=priorRow.tier;row.tierEvidence=priorRow.tierEvidence||'legacy-unverified';}
+            if(!duplicate){events.put(replace?{...row,...(row.outcome!=='success'?{recoveryCandidate:'history-unverified'}:{}),...(priorRow.source==='network'?{previousNetworkEvidence:dsqQuotaNetworkEvidence(priorRow)}:{})}:row);inserted=true;}
+            const terminal=dsqQuotaRecoveryTerminal(row)||!!other||dsqQuotaRecoveryTerminal(priorRow);
+            resolvedPending=terminal?pending.filter(p=>p.id===row.id).length:0;
+            const tierUpdate=!duplicate&&row.tier&&row.startedAt>=(prior.tierAt||0);
+            const base={...prior,pendingRecovery:pending.filter(p=>p.id!==row.id||!terminal),cycleDirty:prior.cycleDirty||replace,scopeLabel:prior.scopeLabel||crypto.randomUUID(),trackingStart:Math.min(prior.trackingStart||row.startedAt,row.startedAt),tier:tierUpdate?row.tier:prior.tier||null,tierAt:tierUpdate?row.startedAt:prior.tierAt||0,tierEvidence:tierUpdate?'native-header':prior.tierEvidence||null};
+            if(duplicate){accounts.put({...base,duplicates:(prior.duplicates||0)+1});traceReason=mergedEvidence?'evidence-merged':'deduplicated';return;}
+            const before=base.cycle?{active:base.cycle.episode?.active,sustained:base.cycle.episode?.sustainedAt,id:base.cycle.episode?.id,tier:base.cycle.tier}:null;
+            if(base.cycle&&base.tier)base.cycle.tier=base.tier;
+            const next=dsqQuotaCycleAppend(base,row);accounts.put(next);const after=next.cycle;
+            if(row.restriction==='yes'||!before||next.cycleDirty||before.active!==after?.episode?.active||before.sustained!==after?.episode?.sustainedAt||before.id!==after?.episode?.id||before.tier!==after?.tier)traceReason='state-change';else if(after?.totalSuccess%100===0)traceReason='count-checkpoint';
+          };
+        };
+        if(row.outcome==='success'&&row.responseKey&&row.conversationKey&&!dsqQuotaRecoveryTerminal(priorRow)){
+          const response=events.index('accountResponse').getAll([account,row.responseKey]);
+          response.onsuccess=()=>reconcile(response.result.find(x=>x.id!==row.id&&x.outcome==='success'&&dsqQuotaSameResponse(x,row))||null);
+        }else reconcile(null);
+      };
       tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Observation write failed'));
     });
-    if(inserted)try{qolBackgroundTrace('generation-observation','generation-quota',{at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,tier:row.tier,headers:row.headers,reason:row.reason});}catch{}
-    return {ok:true,inserted};
+    if(resolvedPending||mergedEvidence)try{qolBackgroundTrace('generation-recovery','generation-quota',{operation:mergedEvidence?'network-evidence-merged':'network-confirmation',resolvedPending,recovered:0,mergedEvidence});}catch{}
+    if(!inserted&&!mergedEvidence)try{qolBackgroundTrace('generation-duplicate','generation-quota',{duplicate:1});}catch{}
+    if(inserted||mergedEvidence)try{qolBackgroundTrace('generation-observation','generation-quota',{at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,tier:row.tier,tierEvidence:row.tierEvidence,headers:row.headers,reason:row.reason,mergedEvidence});}catch{}
+    const quotaState=traceReason?await dsqQuotaTraceState(m,s,traceReason):undefined;
+    return {ok:true,inserted,mergedEvidence,quotaState};
   }
   if(m.action==='historyTime'){
     // This is historical reply evidence, not a charged generation or recovery.
@@ -905,34 +1113,43 @@ async function dsqQuotaMessage(m,s){
       };
       tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Native restriction observation write failed'));
     });
-    return {ok:true,inserted};
+    return {ok:true,inserted,quotaState:inserted?await dsqQuotaTraceState(m,s,'native-limit-notice'):undefined};
+  }
+  if(m.action==='resetEstimate'){
+    await new Promise((resolve,reject)=>{const tx=db.transaction(['events','accounts'],'readwrite'),a=tx.objectStore('accounts'),e=tx.objectStore('events'),g=a.get(account);g.onsuccess=()=>{const prior=g.result||{account,trackingStart:now};const row={account,id:crypto.randomUUID(),at:now,startedAt:now,outcome:'reset-estimate',restriction:'no',tier:null};e.add(row);a.put(dsqQuotaCycleAppend(prior,row));};tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Estimate reset failed'));});return {ok:true,quotaState:await dsqQuotaTraceState(m,s,'manual-estimate-reset')};
   }
   if(m.action==='clear'){
     await new Promise((resolve,reject)=>{
       const tx=db.transaction(['events','accounts'],'readwrite');const index=tx.objectStore('events').index('accountAt');
-      const r=index.openCursor(dsqQuotaRange([account],0,Number.MAX_SAFE_INTEGER));r.onsuccess=()=>{const c=r.result;if(c){c.delete();c.continue();}};
-      tx.objectStore('accounts').delete(account);tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Observation clear failed'));
-    });return {ok:true};
+      const a=tx.objectStore('accounts'),g=a.get(account);let removed=0;
+      g.onsuccess=()=>{const r=index.openCursor(dsqQuotaRange([account],0,Number.MAX_SAFE_INTEGER));r.onsuccess=()=>{const c=r.result;if(c){c.delete();removed++;c.continue();return;}a.put({account,scopeLabel:g.result?.scopeLabel||crypto.randomUUID(),trackingStart:now,tier:g.result?.tier||null,tierEvidence:g.result?.tierEvidence||null,removed:(g.result?.removed||0)+removed,duplicates:g.result?.duplicates||0,cycle:dsqQuotaCycleEmpty(),coverageGaps:0});};};tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Observation clear failed'));
+    });return {ok:true,quotaState:await dsqQuotaTraceState(m,s,'manual-history-clear')};
   }
   if(m.action==='export'){
     const tx=db.transaction('events'),r=tx.objectStore('events').index('accountAt').getAll(dsqQuotaRange([account],0,now+60000));
-    const rows=await idbRequest(r);return {ok:true,events:rows.map(({account,...event})=>event)};
+    const rows=await idbRequest(r);return {ok:true,events:rows.map(({account,conversationKey,requestKey,responseKey,...event})=>event)};
   }
   if(m.action!=='summary')throw Error('Unknown research operation');
   // Indexed rolling counts remain separate from the durable cycle estimate.
   // No time-based deletion or resets. Older versions' pruned rows are not recoverable.
-  const tx=db.transaction(['events','accounts']),outcomes=tx.objectStore('events').index('outcomeAt');
-  const [success,failed,unconfirmed,meta]=await Promise.all([
+  // Most summaries already have a current cycle. Avoid an unnecessary
+  // read/write transaction on every polling tab. The serialized lane prevents
+  // a ledger mutation from interleaving between this check and the counts.
+  const meta=link?.aliasTarget?await idbRequest(db.transaction('accounts').objectStore('accounts').get(account)):link;
+  if(meta?.cycle?.version!==DSQ_QUOTA_CYCLE_SCHEMA||meta.cycleDirty)await dsqQuotaEnsureCycle(db,account,now);
+  const tx=db.transaction(['events','accounts']),events=tx.objectStore('events'),outcomes=events.index('outcomeAt');
+  const [success,failed,unconfirmed,current,retained,recoveredSuccess,unverifiedRows,unverifiedNetwork]=await Promise.all([
     ...['success','failed','unconfirmed'].map(kind=>idbRequest(outcomes.count(dsqQuotaRange([account,kind],now-DSQ_QUOTA_WINDOW,now+60000)))),
-    idbRequest(tx.objectStore('accounts').get(account))
+    idbRequest(tx.objectStore('accounts').get(account)),idbRequest(events.index('accountAt').count(dsqQuotaRange([account],0,Number.MAX_SAFE_INTEGER))),idbRequest(events.index('accountSource').count([account,'history-recovered'])),idbRequest(events.index('accountSource').count([account,'history-unverified'])),idbRequest(events.index('accountRecoveryCandidate').count([account,'history-unverified']))
   ]);
-  // If a late row arrived between transactions, rebuild before returning a
-  // cycle. The indexed counts still represent their own transaction snapshot.
-  const current=meta?.cycleDirty||meta?.cycle?.version!==DSQ_QUOTA_CYCLE_SCHEMA?await dsqQuotaEnsureCycle(db,account,now):meta;
   const cycle=current?.cycle||dsqQuotaCycleEmpty(),episode=cycle.episode;
-  return {ok:true,success,failed,unconfirmed,observedUsage:cycle.usage,totalSuccess:cycle.totalSuccess,usageStart:cycle.usageStart,usageStartKind:cycle.usageStartKind,
+  const tier=current?.tier||cycle.tier||null;
+  // The cycle replay counts retained successes only. Historical pruning and
+  // explicit clears make an all-time lifetime count unrecoverable. totalSuccess
+  // remains a compatibility alias; do not label it lifetime in diagnostics.
+  return {ok:true,success,failed,unconfirmed,retained,recoveredSuccess,recoveryUnverified:unverifiedRows+unverifiedNetwork,scopeLinked:!!link?.aliasTarget,scopeLabel:typeof current?.scopeLabel==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(current.scopeLabel)?current.scopeLabel:null,tier,tierEvidence:current?.tierEvidence||null,ceiling:DSQ_QUOTA_CAPS[tier]||null,coverageGaps:current?.coverageGaps||0,duplicates:current?.duplicates||0,removed:current?.removed||0,cycleReason:cycle.cycleReason||null,observedUsage:cycle.usage,retainedSuccess:cycle.totalSuccess,byKind:cycle.byKind,lifetimeSuccess:null,totalSuccess:cycle.totalSuccess,usageStart:cycle.usageStart,usageStartKind:cycle.usageStartKind,
     lastSuccess:cycle.lastSuccess,lastRestriction:cycle.lastRestriction,episode,priorEpisode:cycle.priorEpisode,
     episodeStart:episode?.start||null,episodeRequestAt:null,quotaNoticeAt:episode?.quotaNoticeAt||null,firstSuccessAfterRestriction:episode?.firstRecoveryAt||null,
     lastSavedReplyAt:current?.lastSavedReplyAt||null,trackingStart:current?.trackingStart||now,coverage:'partial',retentionDays:null};
 }
-dsqRegisterBackgroundMessageHandler('DS_GENERATION_QUOTA_RESEARCH','daily-message-limit',(m,s,respond)=>{dsqQuotaMessage(m,s).then(respond,e=>respond({ok:false,error:String(e?.message||e)}));return true;});
+dsqRegisterBackgroundMessageHandler('DS_GENERATION_QUOTA_RESEARCH','daily-message-limit',(m,s,respond)=>{dsqQuotaMessage(m,s).then(respond,e=>{try{qolBackgroundTrace('quota-storage-error','generation-quota',{operation:['record','summary','bind','scopeInfo','gap','clear','resetEstimate','export','historyTime','nativeNotice','pending','recoverHistory'].includes(m.action)?m.action:'invalid',outcome:'failed',errorCategory:dsqQuotaErrorCategory(e)},{critical:true});}catch{}respond({ok:false,error:String(e?.message||e)});});return true;});

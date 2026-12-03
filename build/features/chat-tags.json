@@ -5,7 +5,9 @@
   "dependencies": [],
   "settingsKeys": [
     "showChatTagLinks",
-    "showChatTagAddButtons"
+    "showChatTagAddButtons",
+    "wrapGroupChatPicker",
+    "showChatTags"
   ],
   "requiredHelpers": [],
   "settingsFiles": [

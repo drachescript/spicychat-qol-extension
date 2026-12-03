@@ -104,7 +104,12 @@ self.onmessage = async event => {
   if (!id) return;
   const metrics = makeMetrics();
   try {
-    if (type === 'pack-json') {
+    if (type === 'pace-delay') {
+      const ms=Number(payload?.ms);
+      if(!Number.isFinite(ms)||ms<0||ms>1000)throw Error('Invalid Research pacing delay');
+      await new Promise(resolve=>setTimeout(resolve,ms));
+      self.postMessage({id,ok:true,result:{paced:true}});
+    } else if (type === 'pack-json') {
       const entry = await packJson(payload.name, payload.object, metrics);
       self.postMessage({id, ok: true, result: {entry, metrics}}, [entry.nameBytes.buffer, entry.data.buffer]);
     } else if (type === 'pack-messages') {
@@ -113,7 +118,7 @@ self.onmessage = async event => {
         result.entries.flatMap(e => [e.nameBytes.buffer, e.data.buffer]));
     } else if (type === 'build-zip') {
       const files = payload.entries;
-      const manifest = {format: 'ds-chat-memory-character-research-v2', generatedAt: new Date().toISOString(),
+      const manifest = {format: 'ds-chat-memory-character-research-v2', ...payload.identity, generatedAt: new Date().toISOString(),
         part: payload.partNumber, selection: {botLimit: payload.report.botSelection},
         safetyLimits: {compressedBytesPerPart: MAX_ZIP_BYTES}, summary: payload.report,
         files: files.map(e => ({path: e.name, bytes: e.size, compressedBytes: e.data.length, crc32: e.crc}))};

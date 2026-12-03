@@ -315,8 +315,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const favorite = entryMembership(entry, indexes.favorite);
     const savedLater = entryMembership(entry, indexes.later);
 
-    const state = DS.cardLorebookState?.(entry.card) || (hasLorebook ? "has" : "unknown");
-    const strict = !!DS.state?.settings?.lorebookUnknownSafeFilter;
+    const ownPage = !!DS.isMyCreationsChatbotsPage?.();
+    const href = ownPage ? (entry.anchor?.href || entry.card?.querySelector?.("a[href*='/chat/'],a[href*='/chatbot/']")?.href || "") : "";
+    const state = DS.cardLorebookState?.(entry.card, ownPage ? (DS.botIdFromHref?.(href) || DS.chatIdFromHref?.(href)) : undefined) || (hasLorebook ? "has" : "unknown");
+    const strict = ownPage || !!DS.state?.settings?.lorebookUnknownSafeFilter;
     if (filters.lorebook === "has" && state !== "has") return false;
     if (filters.lorebook === "none" && (strict ? state !== "none" : hasLorebook)) return false;
     if (filters.lorebook === "unknown" && strict && state !== "unknown") return false;
@@ -394,8 +396,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const favorite = entryMembership(entry, indexes.favorite);
     const savedLater = entryMembership(entry, indexes.later);
 
-    const state = DS.cardLorebookState?.(card) || (hasLorebook ? "has" : "unknown");
-    const strict = !!DS.state?.settings?.lorebookUnknownSafeFilter;
+    const ownPage = !!DS.isMyCreationsChatbotsPage?.();
+    const href = ownPage ? (anchor?.href || card?.querySelector?.("a[href*='/chat/'],a[href*='/chatbot/']")?.href || "") : "";
+    const state = DS.cardLorebookState?.(card, ownPage ? (DS.botIdFromHref?.(href) || DS.chatIdFromHref?.(href)) : undefined) || (hasLorebook ? "has" : "unknown");
+    const strict = ownPage || !!DS.state?.settings?.lorebookUnknownSafeFilter;
     if (filters.lorebook === "has" && state !== "has") return "smart filter: requires Lorebook";
     if (filters.lorebook === "none" && (strict ? state !== "none" : hasLorebook)) return "smart filter: No Lorebook not confirmed";
     if (filters.lorebook === "unknown" && strict && state !== "unknown") return "smart filter: unknown status";
@@ -602,7 +606,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const unknownOption = toolbar.querySelector('#ds-smart-filter-lorebook option[value="unknown"]');
-    if (unknownOption) unknownOption.hidden = !DS.state?.settings?.lorebookUnknownSafeFilter;
+    if (unknownOption) unknownOption.hidden = !DS.isMyCreationsChatbotsPage?.() && !DS.state?.settings?.lorebookUnknownSafeFilter;
     toolbar.querySelector("#ds-smart-preset-select")?.addEventListener("change", event => {
       const id = clean(event.target.value);
       if (!id) {

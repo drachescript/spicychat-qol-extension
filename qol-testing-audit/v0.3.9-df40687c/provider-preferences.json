@@ -1,0 +1,29 @@
+{
+  "schema": "qol-provider-preferences/v1",
+  "preferences": [
+    {
+      "storageKey": "dsGithubBackupPrefsV1",
+      "field": "readableResearchCopy",
+      "default": false,
+      "feature": "bulk-chat-research",
+      "owner": "GitHub backup provider",
+      "selector": "#ghBackupReadableResearch",
+      "saveSelector": "#ghBackupSave",
+      "resumeSelector": "#ghBackupReadableResume",
+      "statusSelector": "#ghBackupReadableState",
+      "dependencies": [
+        "GitHub or Both provider",
+        "private writable selected repository",
+        "research category",
+        "unlocked backup key",
+        "explicit repository-bound confirmation"
+      ],
+      "sourcePaths": [
+        "shared/github-backup-service.js",
+        "settings/options-github-backup.js",
+        "options.html"
+      ],
+      "scope": "separate readable mirror only; existing backup encryption choices unchanged"
+    }
+  ]
+}

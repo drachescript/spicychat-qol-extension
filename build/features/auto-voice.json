@@ -3,7 +3,9 @@
   "primary": "content/auto-voice.js",
   "type": "content",
   "dependencies": [],
-  "settingsKeys": [],
+  "settingsKeys": [
+    "quickPanelShowAutoVoice"
+  ],
   "requiredHelpers": [],
   "settingsIsolated": false,
   "stylesIsolated": false,

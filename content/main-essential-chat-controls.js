@@ -10,6 +10,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let essentialChatControlsPending = false;
   const essentialChatDirtyRoots = new Set();
   function repairEssentialChatControls(source = "mount") {
+    if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.() || !DS.state?.settings?.enabled || !DS.isSingleChatPage?.()) return;
     const settings = DS.state.settings;
     try {
@@ -31,6 +32,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
   function scheduleEssentialChatControls(source = "mount", roots = []) {
+    if (!DS.canStartForegroundWork()) return;
     for (const root of roots) if (root?.isConnected) essentialChatDirtyRoots.add(root);
     // A large history insertion can mount hundreds of native messages before
     // the frame callback runs. Only the latest controls need urgent repair;

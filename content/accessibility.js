@@ -53,20 +53,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const chatRules = [];
+    // Prefer the native message-body marker. Only scale the innermost text
+    // hosts, never a bubble column, its layout wrappers, or both a parent
+    // and its child: percentage font sizes compound when applied twice.
+    // Keep the old overflow-wrap fallback for older native message layouts.
+    // Do not paint or reset native/custom bubble backgrounds here.
+    const row = 'div[id^="message-"]';
+    const body = '[data-testid="ChatBubble-Content"]';
+    const textHost = ':is([data-testid="ChatMessageContentV2"], div[class*="overflow-wrap"])';
+    const excluded = ':is(button, [role="button"], textarea, input, select, [contenteditable="true"], [data-ds-owned="1"], .ds-generation-metadata, .ds-message-quick-actions, .ds-translation-output)';
+    const safeHost = `:not(${excluded}, ${excluded} *, [data-chat-bubble-side], [data-testid="ChatBubble-Column"], [class*="!max-w-[650px]"])`;
+    const leaf = `${textHost}:not(:has(${textHost}))${safeHost}`;
+    const hosts = [
+      `${row} ${body} ${leaf}`,
+      `${row} ${body}:not(:has(${textHost}))${safeHost}`,
+      `${row}:not(:has(${body})) ${leaf}`
+    ];
+    const textDescendants = hosts.map(host => `${host} :is(p, span, li, blockquote):not(${excluded}, ${excluded} *)`);
     if (chatScale !== 100) {
       chatRules.push(`
-        div[id^="message-"] div[class*="overflow-wrap"] {
+        ${hosts.join(",\n")} {
           font-size: ${chatScale}% !important;
         }
-        div[id^="message-"] div[class*="overflow-wrap"] :is(p, span, li, blockquote) {
+        ${textDescendants.join(",\n")} {
           font-size: inherit;
         }
       `);
     }
     if (lineHeight) {
       chatRules.push(`
-        div[id^="message-"] div[class*="overflow-wrap"],
-        div[id^="message-"] div[class*="overflow-wrap"] :is(p, span, li, blockquote) {
+        ${[...hosts, ...textDescendants].join(",\n")} {
           line-height: ${lineHeight} !important;
         }
       `);

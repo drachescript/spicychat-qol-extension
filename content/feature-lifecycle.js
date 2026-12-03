@@ -45,6 +45,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "creation bulk input tools": () => DS.removeCreationBulkInputTools?.(),
     "creator writing assistant": () => DS.removeCreatorWritingAssistant?.(),
     "creator moderation warnings": () => DS.removeCreatorModerationWarnings?.(),
+    "SCT quick access": () => DS.removeSctQuickAccess?.(),
     "card workflow": () => DS.removeCardWorkflow?.(),
     "recommendation helpers": () => DS.removeRecommendationHelpers?.(),
     "chat bubbles": () => DS.removeChatBubbleCustomization?.(),
@@ -130,7 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "creation audit": ["enableCreationAudit"],
       "creator writing assistant": ["enableCreatorWritingAssistant"],
       "persona organizer": ["enablePersonaOrganizer"],
-      "public rulebook blocking": ["rulebookBlockingEnabled", "enableLanguageFilter", "languageFilterRulebooks"],
+      "public rulebook blocking": ["saveRulebooksEnabled", "rulebookTrackHistory", "rulebookBlockingEnabled", "enableLanguageFilter", "languageFilterRulebooks"],
       "rulebook listing tools": ["showRulebookFilters"],
       "lorebook listing tools": ["showLorebookFilters"],
       "lorebook search filter": ["showLorebookFilters"],
@@ -156,6 +157,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("soundscape cleanup", () => DS.removeSoundscapes?.());
     await runStep("chat background cleanup", () => DS.removeChatBackgrounds?.());
     await runStep("rulebook diagnostics cleanup", () => DS.removeRulebookDiagnostics?.());
+    await runStep("public rulebook cleanup", () => DS.removePublicRulebookQoL?.());
+    document.querySelectorAll('[data-ds-reason^="rulebook-linked-language:"]').forEach(el=>DS.unhideElement?.(el));
     await runStep("unhide disabled cleanup", () => DS.unhideAllDragonScriptElements?.());
     await runStep("card hide watchdog cleanup", () => DS.removeCardHideSafetyWatchdog?.());
     await runStep("top bar native restore", () => DS.applyTopBarCleanup?.());
@@ -216,6 +219,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("my creations backup cleanup", () => DS.removeMyCreationsBackupTools?.());
     await runStep("recommendation helper cleanup", () => DS.removeRecommendationHelpers?.());
     await runStep("bot organizer cleanup", () => DS.removeBotOrganizer?.());
+    await runStep("SCT quick access cleanup", () => DS.removeSctQuickAccess?.());
+    await runStep("private review cleanup", () => DS.closePrivateReview?.());
     await runStep("card workflow cleanup", () => DS.removeCardWorkflow?.());
     await runStep("formatting toolbar cleanup", () => DS.removeFormattingToolbar?.());
     await runStep("alternate dialogue cleanup", () => DS.removeAlternateDialogueStyling?.());

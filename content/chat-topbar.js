@@ -24,6 +24,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return document.querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
   }
 
+  function getChatProfileAnchor() {
+    return getBotProfileAnchor() || document.querySelector("a[aria-label='chatbot-profile'][href*='/group/']");
+  }
+
   function getCreatorAnchor() {
     return document.querySelector("a[aria-label='creator-profile'][href*='/creator/']");
   }
@@ -241,8 +245,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function requestCurrentTabClose() {
     try {
-      chrome.runtime.sendMessage({ type: "DS_CLOSE_CURRENT_TAB" }, () => {
-        void chrome.runtime.lastError;
+      chrome.runtime.sendMessage({ type: "DS_CLOSE_CURRENT_TAB" }, response => {
+        const error = chrome.runtime.lastError;
+        if (!error && response?.protected) DS.setQuickStatus?.("Saved for later. Protected conversation tab kept open.");
       });
     } catch {}
   }
@@ -343,7 +348,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function applyPerCharacterChatHistoryButtons() {
     const settings = DS.state.settings || {};
-    const profile = getBotProfileAnchor();
+    const profile = getChatProfileAnchor();
+    const isGroup = !!profile && /\/group\//.test(profile.pathname);
     const host = profile?.parentElement || (settings.chatAlwaysShowProfileLink ? getChatDropdownButton()?.parentElement : null);
 
     if (!host || (!profile && !settings.chatAlwaysShowProfileLink)) {
@@ -351,8 +357,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    const wantsHistory = !!settings.showPerCharacterChatHistory;
-    const wantsNewChat = !!settings.showQuickNewChatButton;
+    const wantsHistory = !isGroup && !!settings.showPerCharacterChatHistory;
+    const wantsNewChat = !isGroup && !!settings.showQuickNewChatButton;
     // On narrow screens the character name can be heavily truncated by native
     // and QoL controls. Keep an explicit Profile shortcut in the same stable
     // action row whenever Chat Top Bar tools are active so the profile remains
@@ -385,7 +391,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           event.stopPropagation();
           event.stopImmediatePropagation();
           const botId = getCurrentBotId();
-          const href = getBotProfileAnchor()?.href || (botId ? `${location.origin}/chatbot/${botId}` : "");
+          const href = getChatProfileAnchor()?.href || (botId ? `${location.origin}/chatbot/${botId}` : "");
           if (href) location.assign(href);
           else DS.setQuickStatus?.("No profile link is available for this bot.");
         }, true);
@@ -489,7 +495,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function applyChatExportButtons() {
     const settings = DS.state.settings || {};
-    const profile = getBotProfileAnchor();
+    const profile = getChatProfileAnchor();
     const host = profile?.parentElement;
 
     if (!profile || !host || !settings.showChatExportButton) {
@@ -699,10 +705,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // CSS-only presentation: leave the native button, text and React handlers
+  // intact so Persona detection and explicit QoL switching still work. The
+  // exact native test ID also covers pill replacements without new observers.
+  function applyNativePersonaPillVisibility(onChat, settings) {
+    const root = document.documentElement;
+    const enabled = !!onChat && settings.hideChatPlayingAsPersona === true;
+    const attr = "data-ds-hide-chat-persona-pill";
+    if (enabled) {
+      if (!document.getElementById("ds-native-chat-persona-pill-style")) {
+        const style = document.createElement("style");
+        style.id = "ds-native-chat-persona-pill-style";
+        style.textContent = `html[${attr}="1"] [data-testid="ChatHeroPersonaPill-Button"] { display: none !important; }`;
+        (document.head || root).appendChild(style);
+      }
+      if (root.getAttribute(attr) !== "1") root.setAttribute(attr, "1");
+    } else if (root.hasAttribute(attr)) {
+      root.removeAttribute(attr);
+    }
+  }
+
   DS.applyChatTopBarTools = function applyChatTopBarTools() {
     const settings = DS.state.settings || {};
     const onChat = !!settings.enabled && DS.isSingleChatPage?.();
     applyNativeChatHeaderVisibility(onChat, settings);
+    applyNativePersonaPillVisibility(onChat, settings);
     const hasTools = !!(
       settings.chatTopBarAddLaterButton ||
       settings.showPerCharacterChatHistory ||
@@ -715,18 +742,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.showChatTopBarTools
     );
 
+    const hadActions = DS.state.chatTopBarActionsWereActive;
+    DS.state.chatTopBarWasActive = !!(onChat && (hasTools || settings.hideChatPlayingAsPersona === true));
+    DS.state.chatTopBarActionsWereActive = !!(onChat && hasTools);
     if (!onChat || !hasTools) {
-      if (DS.state.chatTopBarWasActive) {
+      if (hadActions) {
         cleanupLaterButton();
         cleanupChatHistoryButtons();
         cleanupChatExportButtons();
         cleanupTopBarTools();
       }
-      DS.state.chatTopBarWasActive = false;
       return;
     }
-
-    DS.state.chatTopBarWasActive = true;
 
     // These bot actions are independent from the optional chat-header cleanup group.
     applyHeaderLaterButton();

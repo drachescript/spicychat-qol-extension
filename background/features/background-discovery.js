@@ -541,7 +541,7 @@ async function fetchExactMessageCounts(message) {
     q: "*",
     query_by: EXACT_MESSAGE_TYPESENSE_QUERY_BY,
     filter_by: `application_ids:spicychat && character_id:=${id}`,
-    include_fields: "character_id,num_messages,createdAt",
+    include_fields: "character_id,num_messages,createdAt,rating_score",
     per_page: 1
   }));
 
@@ -577,14 +577,14 @@ async function fetchExactMessageCounts(message) {
       const result = results[index];
       const hit = Array.isArray(result?.hits) ? result.hits[0] : null;
       const doc = hit?.document && typeof hit.document === "object" ? hit.document : null;
-      const id = normalizeExactMessageBotId(doc?.character_id || requestedId);
-      const count = Number(doc?.num_messages);
-      if (!id || !Number.isFinite(count) || count < 0) continue;
-      counts.push({
-        id,
-        count: Math.round(count),
-        createdAt: doc?.createdAt ?? null
-      });
+      const id = normalizeExactMessageBotId(doc?.character_id);
+      if (!id || id !== requestedId) continue;
+      const rawCount = doc?.num_messages;
+      const count = typeof rawCount === "string" && /^\d+(?:\.\d+)?$/.test(rawCount.trim()) ? Number(rawCount) : rawCount;
+      const score = doc?.rating_score;
+      const row = { id, createdAt: doc?.createdAt ?? null, ratingScore: typeof score === "number" && Number.isFinite(score) ? score : null };
+      if (typeof count === "number" && Number.isFinite(count) && count >= 0) row.count = Math.round(count);
+      counts.push(row);
       found.add(requestedId);
     }
 

@@ -69,7 +69,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function settingEnabled() {
     const settings = DS.state?.settings || {};
-    return settings.hideAdvertBanners !== false;
+    return settings.hideAdvertBanners === true;
   }
 
   function queryWithin(scope, selector) {
@@ -81,8 +81,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return out;
   }
 
+  const CHAT_SURFACES = "[data-testid='ChatMessageList'], [data-testid='ChatHeroPersonaPill'], [data-testid='ChatComposer'], [data-testid^='GroupChatCharacterSelector-']";
+  function protectedChatSurface(el) {
+    if (!el || !DS.isSingleChatPage?.()) return false;
+    return !!(el.closest?.(CHAT_SURFACES) || el.querySelector?.(CHAT_SURFACES) ||
+      el.closest?.("div[class*='max-w-[620px]']")?.querySelector?.("[data-testid='ChatHeroPersonaPill']"));
+  }
   function isProtectedArea(el) {
-    return !!DS.isNativePickerSurface?.(el) || !!el.closest(
+    return protectedChatSurface(el) || !!DS.isNativePickerSurface?.(el) || !!el.closest(
       [
         "#ds-qol-panel",
         "#ds-chat-export-modal",
@@ -374,7 +380,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function quickPromoRelevant(node) {
     const el = normalizeDirtyNode(node);
-    if (!el || DS.isNativePickerSurface?.(el) || el.closest?.("[id^='message-'], #ds-qol-panel, #ds-chat-export-modal, form, [contenteditable='true']")) return false;
+    if (!el || protectedChatSurface(el) || DS.isNativePickerSurface?.(el) || el.closest?.("[id^='message-'], #ds-qol-panel, #ds-chat-export-modal, form, [contenteditable='true']")) return false;
     for (const root of cachedBannerRoots) {
       if (root?.isConnected && (root === el || root.contains(el))) return true;
     }
@@ -627,7 +633,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // These routes contain real product/editor UI whose words overlap with
       // promotional banners. Only perform the one-time cleanup when the route
       // or setting actually changes; never scan them because a chat message did.
-      if (DS.getPageState?.()?.isBotEditor || DS.getPageState?.()?.isRulebookEditor || DS.isSubscribePage?.() || DS.isLorebookPage?.() || /^\/group\/create(?:\/|$)/i.test(String(location.pathname || "")) || !enabled) {
+      if (DS.getPageState?.()?.isBotEditor || DS.getPageState?.()?.isRulebookEditor || DS.isSubscribePage?.() || DS.isLorebookPage?.() || /^\/personas?\/(?:create|edit)(?:\/|$)/i.test(DS.normalizedRoutePath?.() || location.pathname) || /^\/group\/create(?:\/|$)/i.test(String(location.pathname || "")) || !enabled) {
         if (routeChanged || settingChanged || document.querySelector("[data-ds-reason^='ad-banner']")) unhideOldAdvertBanners();
         bannerRouteKey = currentRoute;
         bannerSettingState = enabled;
@@ -642,10 +648,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const scopes = dirtySearchScopes();
       const fullDiscovery = routeChanged || settingChanged || (!scopes.length && !connectedCached.length);
 
-      if (fullDiscovery) {
-        restoreProtectedAdvertHides();
-        migrateHiddenInnerBanners();
-      }
+      restoreProtectedAdvertHides();
+      if (fullDiscovery) migrateHiddenInnerBanners();
 
       const candidates = candidateElements(fullDiscovery ? bannerDiscoveryScopes() : scopes);
       nodesChecked = candidates.length;

@@ -192,13 +192,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.saveChatOrganization = async function saveChatOrganization(store = DS.state.chatOrganization) {
     const next = store && typeof store === "object" ? store : { meta: {} };
-    DS.state.chatOrganization = {
-      meta: next.meta && typeof next.meta === "object" ? next.meta : {}
-    };
-    await DS.storageSet({
-      [DS.CHAT_ORGANIZER_KEY]: DS.state.chatOrganization
-    });
+    const previous = DS.state.chatOrganization;
+    const ownership = DS.foregroundWorkToken?.();
+    const value = { meta: next.meta && typeof next.meta === "object" ? next.meta : {} };
+    const saved = await DS.storageSet({ [DS.CHAT_ORGANIZER_KEY]: value });
+    if (saved !== true || DS.foregroundWorkCurrent?.(ownership) === false) return false;
+    // A newer storage notification may already have replaced the local cache.
+    if (DS.state.chatOrganization === previous) DS.state.chatOrganization = value;
     if (DS.state?.settings?.showQuickPanel) DS.updateQuickPanel?.();
+    return true;
   };
 
   DS.saveRecentlySeenBots = async function saveRecentlySeenBots(store = DS.state.recentlySeenBots) {

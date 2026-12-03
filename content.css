@@ -1214,6 +1214,17 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
 }
 
 /* Interactive bot tags on chat pages */
+/* Native group speaker selection: opt-in wrapping, preserve native buttons and handlers. */
+html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] div:has(> [data-testid="GroupChatCharacterSelector-NextButton"]):has(> [data-testid="GroupChatCharacterSelector-MemberButton"]) {
+  flex-wrap: wrap !important;
+  overflow-x: visible !important;
+  max-width: 100%;
+}
+html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] :is([data-testid="GroupChatCharacterSelector-NextButton"],[data-testid="GroupChatCharacterSelector-MemberButton"]) { max-width:100%; min-width:0; }
+/* Recreated tags only; native tag and picker layouts remain untouched. */
+.ds-chat-restored-tags { display:flex; flex-wrap:wrap; justify-content:center; gap:4px; max-width:100%; margin-block:4px; }
+.ds-restored-chat-tag { color:inherit; font:inherit; font-size:0.85rem; background:rgba(128,128,128,.18); border:0; border-radius:999px; padding:0 10px; min-height:32px; max-width:100%; overflow-wrap:anywhere; }
+.ds-restored-chat-tag:not(.ds-chat-tag-link) { cursor:default; }
 .ds-chat-tag-link {
   cursor: pointer !important;
 }
@@ -1843,8 +1854,16 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
 
 /* Advisory creator moderation wording warnings */
 .ds-moderation-warning-wrap {
+  display: block;
+  position: static;
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 0 auto;
+  grid-column: 1 / -1;
   margin-top: 6px;
+  clear: both;
 }
 
 .ds-moderation-warning {
@@ -2344,3 +2363,65 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
 .ds-tag-filter-tools { box-sizing: border-box; width: 100%; min-width: 0; }
 .ds-loaded-tag-search { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 8px; margin: 3px 0; border: 1px solid #7778; border-radius: 6px; color: inherit; background: transparent; font: inherit; font-size: .9em; }
 .ds-excluded-tags-toggle:disabled { cursor: default; }
+
+/* Rulebooks use their own Later control so bot-list reconciliation never owns it. */
+[data-testid="RulebookListCard"] :has(> .ds-rulebook-save-button),
+article[data-rulebook-id]:has(> .ds-rulebook-save-button),
+article[data-rulebook-id] :has(> .ds-rulebook-save-button) {
+  position: relative;
+}
+.ds-rulebook-save-button {
+  position: absolute !important;
+  top: 6px !important;
+  left: 6px !important;
+  z-index: 12 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255,255,255,.55) !important;
+  border-radius: 999px !important;
+  background: rgba(22,24,28,.9) !important;
+  color: white !important;
+  font: 700 20px/1 Arial,sans-serif !important;
+  cursor: pointer !important;
+}
+.ds-rulebook-save-button:hover,
+.ds-rulebook-save-button[data-ds-saved="1"] { background: #2468ad !important; }
+.ds-rulebook-save-button:focus-visible { outline: 2px solid #8cc8ff !important; outline-offset: 2px; }
+.ds-rulebook-save-button:disabled { opacity: .55; cursor: wait !important; }
+
+.ds-rulebook-save-button.ds-rulebook-save-profile { position:relative !important; inset:auto !important; margin:0 4px !important; z-index:auto !important; flex:none !important; }
+[data-testid="RulebookListCard"] > .ds-rulebook-save-button {z-index:30 !important; top:12px !important; left:12px !important;}
+
+[data-testid="RulebookListCard"].ds-bulk-block-selected > .ds-rulebook-save-button {left:44px !important;}
+
+.ds-rulebook-save-button.ds-rulebook-save-profile {width:auto !important; min-width:72px !important; padding:0 10px !important; font:600 13px/1 system-ui,sans-serif !important;}
+
+/* Native reply version switch uses fixed-width grid edges. QoL's extra
+   controls need flexible space, especially 1000+/1000+ counts. */
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) {
+  display:flex !important; flex-wrap:wrap !important; justify-content:flex-end;
+  width:auto !important; min-width:0 !important; max-width:100% !important;
+  gap:3px !important; grid-template-columns:none !important;
+}
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) :is([data-testid="VersionSwitch-StartEdge"],[data-testid="VersionSwitch-EndEdge"]) {
+  display:flex !important; width:auto !important; min-width:0 !important;
+  flex:0 0 auto !important; gap:2px;
+}
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) [data-testid="VersionSwitch-VersionCount"] {
+  width:auto !important; min-width:max-content !important; flex:0 0 auto !important;
+  white-space:nowrap !important; overflow:visible !important; text-overflow:clip !important;
+}
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) button { flex-shrink:0 !important; }
+[data-testid="VersionSwitch"]:has(.ds-qol-swipe-jump) > [data-ds-swipe-target="number"] {
+  flex:0 0 auto; max-width:100%;
+}
+[data-testid="ReplyActionRow-Trailing"]:has(.ds-qol-swipe-jump) {min-width:0;max-width:100%;}
+
+.ds-bot-rating-score { font-size: 11px; line-height: 1.3; color: inherit; opacity: .85; overflow-wrap: anywhere; flex: 0 0 auto; }
+
+.ds-card-rating-body { height: auto !important; min-height: 180px !important; overflow: visible !important; }

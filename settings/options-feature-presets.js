@@ -20,6 +20,7 @@ const PAGE_INTROS = {
 };
 
 const FEATURE_CHANGE_MARKERS = {
+  hideChatPlayingAsPersona: { version: "0.3.11", label: "New" },
   settingsNavigationStyle: { version: "0.3.0", label: "Updated" },
   groupExcludedTags: { version: "0.3.0", label: "New" },
   disableDoubleTapMessageEdit: { version: "0.3.0", label: "New" },
@@ -108,6 +109,7 @@ const FEATURE_CHANGE_MARKERS = {
   hideSidebarAppDownloadGeneric: { version: "0.1.8.91", label: "Updated" },
   personaShowLocalMetaInPicker: { version: "0.1.8.79", label: "New" },
   showCardGreetingTokenInfo: { version: "0.1.8.97", label: "Updated" },
+  showBotRatingScores: { version: "0.3.12", label: "New" },
   showExactMessageCounts: { version: "0.1.9.112", label: "New" },
   showBotCreationDates: { version: "0.2.14", label: "New" },
   expandBotNamesOnHover: { version: "0.2.17", label: "New" },
@@ -281,6 +283,8 @@ const OPTIONAL_FEATURE_KEYS = [
   "autoTags",
   "showTagTemplateButton",
   "groupExcludedTags",
+  "wrapGroupChatPicker",
+  "showChatTags",
   "showChatTagLinks",
   "showChatTagAddButtons",
   "botEditorShowCharButton",
@@ -361,6 +365,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "showPerCharacterChatHistory",
   "showQuickNewChatButton",
   "hideChatTopBarRatingButton",
+  "hideChatPlayingAsPersona",
   "hideChatTopBarModelButton",
   "hideChatTopBarContextDot",
   "hideChatDropdownVoiceUpsell",
@@ -406,6 +411,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "expandLongCardDescriptions",
   "showCardGreetingTokenInfo",
   "showExactMessageCounts",
+  "showBotRatingScores",
   "showBotCreationDates",
   "hideGroupChats",
   "publicPersonalityOnly",
@@ -427,6 +433,10 @@ const OPTIONAL_FEATURE_KEYS = [
   "recommendationSessionHideButtons",
   "recommendationRandomButton",
   "showCopyBotInfoButtons",
+  "showQuickBotPreview",
+    "showSctOwnedActions",
+    "showSctReferenceActions",
+    "enablePrivateReviews",
   "trackRecentlySeenBots",
   "showRecentlySeenButton",
   "enableBotComparison",
@@ -589,13 +599,30 @@ const OPTIONAL_FEATURE_KEYS = [
   "hideSidebarAppDownloadGeneric",
   "hideSidebarWebVersion",
   "hideSidebarSignOut",
-  "debug"
+  "debug",
+  "deferQolWhileTyping",
+  "reduceQolAnimations",
+  "enableCharacterTokenOptimizer",
+  "showMyChatbotEditButtons",
+  "lorebookEntryQuickToggle",
+  "showLorebookConnections",
+  "personaFullBackupEnabled",
+  "creatorToolsIntegrationEnabled",
+  "creatorToolsDiagnostics",
+  "saveRulebooksEnabled",
+  "rulebookTrackHistory",
+  "redesignedSidebarEnabled"
 ];
 
 const BASELINE_SAFETY_ON_KEYS = [
-  // These do not add visible/content features. They only make the extension
-  // yield more aggressively on installed-app/desktop pressure.
-  "desktopAppPerformanceGuard"
+  // Fresh-install safety and low-overhead usability defaults.
+  "desktopAppPerformanceGuard",
+  "protectDraftDuringMessageRemoval",
+  "deferQolWhileTyping",
+  "enableLocalChangeHistory",
+  "showUpdateNotifications",
+  "reduceQolAnimations",
+  "pauseQolInHiddenTabs"
 ];
 
 const PRESET_VALUES = {
@@ -623,7 +650,10 @@ const PRESET_VALUES = {
     expandPersonaDescriptions: true,
     showLorebookEntryExpandButtons: true,
     popupShowOpenedCount: true,
-    popupShowBlockedCount: true
+    popupShowBlockedCount: true,
+    deferQolWhileTyping: true,
+    reduceQolAnimations: true,
+    pauseQolInHiddenTabs: true
   },
   creator: {
     botEditorShowCharButton: true,
@@ -631,7 +661,6 @@ const PRESET_VALUES = {
     botEditorShowContinueButton: true,
     botEditorShowNoControlButton: true,
     botEditorShowCustomSnippets: true,
-    botEditorAutoOpenAdvanced: true,
     botEditorSaveActions: true,
     botEditorSaveChatNewTab: true,
     enableBotEditorDraftHistory: true,
@@ -660,26 +689,36 @@ const PRESET_VALUES = {
     lorebookBulkToggleEnabled: true,
     lorebookBulkDeleteSelected: true,
     lorebookBulkFindKeyword: true,
-    lorebookAutoStartNew: true,
     lorebookBulkKeywordPaste: true,
     lorebookExpandEntryEditor: true,
-    lorebookExpandTags: false,
     botTagBulkPaste: true,
     showLorebookEntryExpandButtons: true,
-    autoAgreeCreationGuidelines: true,
     enableMyCreationsFilters: true,
     enableMyCreationsBulkBackup: true,
     showMyLorebookEditButtons: true,
     rememberMyCreationsView: true,
-    autoLoadMyCreations: true,
-    myCreationsAutoLoadPages: 1,
     enableCreationAudit: true,
-    showCardGreetingTokenInfo: true,
-    cardTokenShowGreeting: true,
-    cardTokenShowPersonality: true,
-    cardTokenShowScenario: true,
-    cardTokenShowExamples: true,
-    showLorebookFilters: true
+    showLorebookFilters: true,
+    enableCharacterTokenOptimizer: true,
+    botBackupToolsEnabled: true,
+    botArchiveOwnEditorBackups: true,
+    showMyChatbotEditButtons: true,
+    rememberBotImagePrompt: true,
+    lorebookBackupToolsEnabled: true,
+    lorebookBackupsEnabled: true,
+    lorebookMultiEntryWorkspace: true,
+    lorebookExpandTags: true,
+    lorebookEntryQuickToggle: true,
+    showLorebookConnections: true,
+    personaFullBackupEnabled: true,
+    expandPersonaDescriptions: true,
+    showPersonaLimitIndicator: true,
+    enablePersonaOrganizer: true,
+    enableCreatorTriggerPreview: true,
+    enableRulebookDiagnostics: true,
+    showChatExportButton: true,
+    protectDraftDuringMessageRemoval: true,
+    enableLocalChangeHistory: true
   }
 };
 

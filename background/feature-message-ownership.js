@@ -2,6 +2,7 @@
 // The canonical background message router retains protocol/response behavior.
 // Feature recipes may reject messages for services not installed in Custom.
 const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
+  "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH": "character-token-optimizer",
   "DS_AUTO_AFK_ACTIVITY": "performance-mode",
   "DS_AUTO_AFK_RUN_NOW": "performance-mode",
   "DS_BACKGROUND_JOB_ACQUIRE": "core",
@@ -30,6 +31,7 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_CLOSE_CURRENT_TAB": "core",
   "DS_CONTEXT_WINDOW_NOTIFICATION": "generation-metadata",
   "DS_GENERATION_QUOTA_RESEARCH": "daily-message-limit",
+  "DSQ_STATS_ACTION": "daily-message-limit",
   "DS_CONTEXT_KEEPER_MUTATE": "context-keeper",
   "DS_CREATOR_BOT_SCAN_NOW": "creator-workspace",
   "DS_CREATOR_BOT_WEBHOOK_TEST": "creator-workspace",
@@ -40,6 +42,7 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_DOWNLOAD_TEXT_FILE": "core",
   "DS_DUPLICATE_TABS_RUN_NOW": "core",
   "DS_EXACT_MESSAGE_COUNTS_FETCH": "exact-message-counts",
+  "DSQ_RATING_OBSERVATIONS": "exact-message-counts",
   "DS_FETCH_PERSONA_IMAGE_DATA_URL": "personas",
   "DS_GET_DIAGNOSTIC_CONTEXT": "core",
   "DS_SUPPORT_HISTORY_APPEND": "core",

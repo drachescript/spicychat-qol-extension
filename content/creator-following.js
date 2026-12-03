@@ -57,6 +57,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function toggle(anchor, button) {
     const handle = normalizeHandle(button?.dataset.dsCreatorHandle || handleFromHref(anchor?.href || ""));
     if (!handle) return;
+    const liveHandle = button?.dataset.dsCreatorPage === "1" ? currentCreatorHandle() : normalizeHandle(handleFromHref(anchor?.href || ""));
+    if (!button?.isConnected || !anchor?.isConnected || liveHandle !== handle) return;
 
     const store = getStore();
     const exists = store.handles.includes(handle);
@@ -83,16 +85,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.updateCreatorFollowButtons?.();
   }
 
-  function updateButton(button) {
+  function updateButton(button, handles) {
     const handle = normalizeHandle(button.dataset.dsCreatorHandle);
-    const following = DS.isFollowedCreator(handle);
+    const following = handles.has(handle);
     DS.setTextIfChanged?.(button, following ? "Following" : "Follow");
     DS.setClassState?.(button, "is-following", following);
     button.classList.remove("is-consent-pending");
     DS.setAttributeIfChanged?.(button, "aria-pressed", following ? "true" : "false");
-    button.title = following
+    const title = following
       ? `Unfollow @${handle}`
       : `Follow @${handle} locally with SpicyChat QoL and optionally watch for new public bots`;
+    if (button.title !== title) button.title = title;
   }
 
   DS.removeCreatorFollowButtons = function removeCreatorFollowButtons() {
@@ -106,11 +109,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    const handles = new Set(getStore().handles);
     for (const anchor of DS.qsa?.("a[href*='/creator/']") || []) {
       if (anchor.closest("#ds-qol-panel, .ds-creator-follow-row, .ds-creator-fav-row")) continue;
       const handle = normalizeHandle(handleFromHref(anchor.href || ""));
       if (!handle) continue;
-      const following = DS.isFollowedCreator(handle);
 
       let button = anchor.parentElement?.querySelector?.(`:scope > .ds-creator-follow-button[data-ds-creator-handle="${CSS.escape(handle)}"]`) || null;
       if (!button) {
@@ -127,7 +130,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (favoriteButton) favoriteButton.insertAdjacentElement("afterend", button);
         else anchor.insertAdjacentElement("afterend", button);
       }
-      updateButton(button);
+      updateButton(button, handles);
     }
 
     // Creator profile headings do not contain a /creator/ link of their own.
@@ -151,9 +154,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           });
           titleHost.appendChild(pageButton);
         }
-        pageButton.dataset.dsCreatorHandle = pageHandle;
-        pageButton.dataset.dsCreatorLabel = `@${pageHandle}`;
-        updateButton(pageButton);
+        if (pageButton.dataset.dsCreatorHandle !== pageHandle) pageButton.dataset.dsCreatorHandle = pageHandle;
+        if (pageButton.dataset.dsCreatorLabel !== `@${pageHandle}`) pageButton.dataset.dsCreatorLabel = `@${pageHandle}`;
+        updateButton(pageButton, handles);
       }
     }
   };

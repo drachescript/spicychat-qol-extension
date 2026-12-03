@@ -12,6 +12,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const selectedCompare = new Map();
   const positivelyRatedThisTab = new Set();
   let lastTrackedRoute = "";
+  const actionRenderState = new WeakMap();
+  const toolbarRenderState = new WeakMap();
+  const PREVIEW_MODAL_ID = "ds-quick-bot-preview";
+  const actionSettings = ["enablePrivateReviews", "showQuickBotPreview", "showCopyBotInfoButtons", "enableBotComparison", "showQuickNotInterestedButtons",
+    "showQuickLessLikeButtons", "showQuickMoreLikeButtons", "showQuickDislikeButtons", "showQuickUnblockButtons"];
+  function childrenIntact(host, previous) {
+    return !!previous && host.children.length === previous.length && previous.every((node, i) => host.children[i] === node);
+  }
+  function countWork(key) {
+    const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+    perf[key] = Number(perf[key] || 0) + 1;
+  }
 
   const clean = value => String(value || "").replace(/\s+/g, " ").trim();
   const displayText = value => {
@@ -90,7 +102,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!card) return "";
     const clone = card.cloneNode(true);
     clone.querySelectorAll(
-      `.${ACTIONS_CLASS}, .ds-bot-organizer-button, .ds-bot-local-meta, .ds-card-token-info, button, svg, img`
+      `.${ACTIONS_CLASS}, .ds-bot-organizer-button, .ds-bot-local-meta, .ds-card-token-info, .sc-ext-overlay, .ds-sct-quick-access, .ds-sct-resource-review, button, svg, img`
     ).forEach(el => el.remove());
     return clean(clone.textContent).slice(0, 900);
   }
@@ -286,7 +298,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           ? `Recommendations were already updated for ${snapshot.name || snapshot.id}.`
           : `Updated SpicyChat recommendations for ${snapshot.name || snapshot.id}.`);
       finishDiag(response.status === "already-handled" ? "already-handled" : "ok", 0);
-      if (card?.isConnected) {
+      const selector = "a[href*='/chat/'], a[href*='/chatbot/']";
+      const currentAnchor = card?.matches?.(selector) ? card : card?.querySelector?.(selector);
+      if (card?.isConnected && botIdFromHref(currentAnchor?.href || "") === snapshot.id) {
         card.style.display = "none";
         card.dataset.dsLessLiked = "1";
       }
@@ -357,6 +371,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       finishDiag("ok", 0);
       return true;
     }
+    if (response?.skipped === true && status === "rating-unavailable" && response?.requestSent === false) {
+      DS.setQuickStatus?.(`Rating unavailable for ${snapshot.name || snapshot.id}. No rating sent.`);
+      finishDiag(status, 0);
+      return false;
+    }
     DS.setQuickStatus?.(`Dislike not confirmed for ${snapshot.name || snapshot.id}: ${status}. Open its chat and rate manually if needed.`);
     finishDiag(status || "failed", 1);
     return false;
@@ -370,25 +389,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function ensureCardActions(card, anchor) {
     const settings = DS.state.settings || {};
-    const snapshot = snapshotFrom(card, anchor);
-    if (!snapshot) return;
-
     let host = card.querySelector(`.${ACTIONS_CLASS}`);
-    const needsAny = !!(
-      settings.showCopyBotInfoButtons ||
-      settings.enableBotComparison ||
-      settings.showQuickNotInterestedButtons ||
-      settings.showQuickLessLikeButtons ||
-      settings.showQuickMoreLikeButtons ||
-      settings.showQuickDislikeButtons ||
-      (settings.showQuickUnblockButtons && snapshot.blocked)
-    );
-
+    const id = botIdFromHref(anchor?.href || "");
+    const blocked = !!DS.state.blockedBotIdSet?.has(id);
+    const notInterested = !!DS.state.notInterestedBotIdSet?.has(id);
+    const reviewAllowed = DS.isPrivateReviewBotCard?.(card,anchor,id)===true;
+    const previewAllowed = !DS.isChatListPage?.() && (!DS.isMyCreationsPage?.() || !!card.querySelector('button[aria-label="Public" i]'));
+    const needsAny = id && (actionSettings.slice(0, -1).some(key => settings[key] && (key !== "showQuickBotPreview" || previewAllowed) && (key !== "enablePrivateReviews" || reviewAllowed)) ||
+      (settings.showQuickUnblockButtons && blocked && settings.hiddenCardMode === "dim"));
     if (!needsAny) {
       host?.remove();
       return;
     }
 
+    // Only identity and button state are needed for presentation. Full metadata,
+    // including the cloned native card summary, is collected on explicit use.
+    const base = DS.makeBotMeta?.({ id, card, anchor }) || {};
+    const name = clean(base.name || DS.getCardTitle?.(card) || id);
+    const key = JSON.stringify([id, name, anchor.href, ...actionSettings.map(k => !!settings[k]),
+      settings.hiddenCardMode, blocked, notInterested, previewAllowed, reviewAllowed, selectedCompare.has(id), positivelyRatedThisTab.has(id)]);
+    const route = location.href;
+    const previous = host && actionRenderState.get(host);
+    if (previous?.key === key && previous.anchor === anchor && previous.route === route && childrenIntact(host, previous.children)) {
+      countWork("cardWorkflowStableActionSkips");
+      return;
+    }
     if (!host) {
       if (getComputedStyle(card).position === "static") card.style.position = "relative";
       host = document.createElement("div");
@@ -396,18 +421,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       card.appendChild(host);
     }
     host.textContent = "";
-
+    const originalHref = anchor.href;
+    const makeCurrentAction = (label, title, setting, callback, extraClass = "") =>
+      makeActionButton(label, title, event => {
+        if (!DS.state.settings?.enabled || !DS.state.settings?.[setting] || location.href !== route ||
+            !event.currentTarget?.isConnected || !host.contains(event.currentTarget) ||
+            !host.isConnected || !card.contains(host) || !anchor.isConnected || !card.contains(anchor) ||
+            anchor.href !== originalHref || botIdFromHref(anchor.href) !== id) return;
+        const snapshot = snapshotFrom(card, anchor);
+        if (snapshot?.id === id) callback(snapshot, event);
+      }, extraClass);
+    if (settings.enablePrivateReviews && reviewAllowed) {
+      host.appendChild(makeCurrentAction("☆", `Private review: ${name}`, "enablePrivateReviews", snapshot => DS.openPrivateReview?.({kind:"chatbot", id:snapshot.id, name:snapshot.name, creator:snapshot.creator,tags:DS.getPrivateReviewPublicTags?.(card)||[],publicScore:DS.getBotRatingScore?.(id)}, () => card.isConnected && anchor.isConnected && card.contains(anchor) && anchor.href===originalHref && botIdFromHref(anchor.href)===id)));
+    }
+    if (settings.showQuickBotPreview && previewAllowed) {
+      host.appendChild(makeCurrentAction("◉", `Quick Preview: ${name}`, "showQuickBotPreview", snapshot => openQuickBotPreview(snapshot, card, anchor)));
+    }
     if (settings.showCopyBotInfoButtons) {
-      host.appendChild(makeActionButton("⧉", `Copy bot info: ${snapshot.name}`, () => copyBotInfo(snapshot)));
+      host.appendChild(makeCurrentAction("⧉", `Copy bot info: ${name}`, "showCopyBotInfoButtons", snapshot => copyBotInfo(snapshot)));
     }
 
     if (settings.enableBotComparison) {
-      const selected = selectedCompare.has(snapshot.id);
-      const button = makeActionButton("⇄", selected ? `Remove ${snapshot.name} from comparison` : `Compare ${snapshot.name}`, () => {
-        if (selectedCompare.has(snapshot.id)) selectedCompare.delete(snapshot.id);
+      const selected = selectedCompare.has(id);
+      const button = makeCurrentAction("⇄", selected ? `Remove ${name} from comparison` : `Compare ${name}`, "enableBotComparison", snapshot => {
+        if (selectedCompare.has(id)) selectedCompare.delete(id);
         else {
           if (selectedCompare.size >= 2) selectedCompare.delete(selectedCompare.keys().next().value);
-          selectedCompare.set(snapshot.id, snapshot);
+          selectedCompare.set(id, snapshot);
         }
         refreshAllCardActions();
         updateToolbar();
@@ -416,12 +456,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       host.appendChild(button);
     }
 
-    if (settings.showQuickNotInterestedButtons && !snapshot.notInterested) {
-      host.appendChild(makeActionButton("⊘", `Not Interested: ${snapshot.name}`, async () => {
+    if (settings.showQuickNotInterestedButtons && !notInterested) {
+      host.appendChild(makeCurrentAction("⊘", `Not Interested: ${name}`, "showQuickNotInterestedButtons", async snapshot => {
+        if (snapshot.notInterested) return;
         const before = JSON.parse(JSON.stringify(DS.state.notInterestedBots || { ids: [], meta: {} }));
         await DS.markBotNotInterestedFromCard?.(card, anchor);
         await DS.recordLocalChange?.(
-          `Marked Not Interested: ${snapshot.name || snapshot.id}`,
+          `Marked Not Interested: ${name || id}`,
           { [DS.NOT_INTERESTED_KEY]: before },
           { [DS.NOT_INTERESTED_KEY]: JSON.parse(JSON.stringify(DS.state.notInterestedBots || {})) }
         );
@@ -429,42 +470,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (settings.showQuickLessLikeButtons) {
-      host.appendChild(makeActionButton("↓", `Stop recommending me this: ${snapshot.name}`, () => {
+      host.appendChild(makeCurrentAction("↓", `Stop recommending me this: ${name}`, "showQuickLessLikeButtons", snapshot => {
         directLessLikeCard(card, snapshot).catch(() => DS.setQuickStatus?.("Could not update SpicyChat recommendations."));
       }));
     }
 
     if (settings.showQuickMoreLikeButtons) {
-      const button = makeActionButton(positivelyRatedThisTab.has(snapshot.id) ? "✓" : "↑", `More Like This: ${snapshot.name} (positive recommendation preference; no public rating)`, () => {
+      const button = makeCurrentAction(positivelyRatedThisTab.has(id) ? "✓" : "↑", `More Like This: ${name} (positive recommendation preference; no public rating)`, "showQuickMoreLikeButtons", snapshot => {
         directMoreLikeCard(button, snapshot).catch(() => DS.setQuickStatus?.("Could not verify More Like This."));
       });
       host.appendChild(button);
     }
 
     if (settings.showQuickDislikeButtons) {
-      host.appendChild(makeActionButton("👎", `Dislike: ${snapshot.name}`, () => {
+      host.appendChild(makeCurrentAction("👎", `Dislike: ${name}`, "showQuickDislikeButtons", snapshot => {
         quickDislikeCard(snapshot).catch(() => DS.setQuickStatus?.("Could not run Dislike."));
       }));
     }
 
-    if (settings.showQuickUnblockButtons && snapshot.blocked && DS.state.settings?.hiddenCardMode === "dim") {
-      host.appendChild(makeActionButton("↩", `Unblock ${snapshot.name}`, () => quickUnblock(snapshot)));
+    if (settings.showQuickUnblockButtons && blocked && DS.state.settings?.hiddenCardMode === "dim") {
+      host.appendChild(makeCurrentAction("↩", `Unblock ${name}`, "showQuickUnblockButtons", snapshot => {
+        if (DS.state.settings?.hiddenCardMode === "dim") quickUnblock(snapshot);
+      }));
     }
+    actionRenderState.set(host, { key, route, anchor, children: [...host.children] });
+    countWork("cardWorkflowActionRenders");
   }
 
-  function refreshAllCardActions() {
-    for (const { card, anchor } of DS.collectCards?.() || []) ensureCardActions(card, anchor);
+  function refreshAllCardActions(cards = DS.collectCards?.() || []) {
+    for (const { card, anchor } of cards) ensureCardActions(card, anchor);
   }
 
-  function applyDensity() {
+  function applyDensity(cards = DS.collectCards?.() || []) {
     const mode = ["normal", "compact", "dense"].includes(DS.state.settings?.cardDensityMode)
       ? DS.state.settings.cardDensityMode
       : "normal";
-    document.documentElement.dataset.dsCardDensity = mode;
-    for (const { card } of DS.collectCards?.() || []) {
-      card.classList.add("ds-card-density-target");
+    if (document.documentElement.dataset.dsCardDensity !== mode) document.documentElement.dataset.dsCardDensity = mode;
+    for (const { card } of cards) {
+      if (!card.classList.contains("ds-card-density-target")) card.classList.add("ds-card-density-target");
+      if (mode === "normal") continue;
       const image = card.querySelector("img");
-      if (image) image.classList.add("ds-card-density-image");
+      if (image && !image.classList.contains("ds-card-density-image")) image.classList.add("ds-card-density-image");
     }
   }
 
@@ -512,6 +558,129 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { overlay, dialog };
   }
 
+  // One explicit preview, with no persistent content cache or prefetch.
+  // Re-check card identity and the originating route before any action.
+  let previewSession = null;
+  function closeQuickBotPreview() {
+    previewSession?.close?.();
+    closeModal(PREVIEW_MODAL_ID);
+  }
+  async function openQuickBotPreview(snapshot, card, anchor) {
+    closeQuickBotPreview();
+    const route = location.href, id = snapshot.id, originalHref = anchor.href;
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) || DS.isChatListPage?.() ||
+      (DS.isMyCreationsPage?.() && !card.querySelector('button[aria-label="Public" i]'))) return;
+    const owner = DS.foregroundWorkToken?.();
+    const session = { close: null };
+    const { overlay, dialog } = modalShell(PREVIEW_MODAL_ID, snapshot.name || "Quick Bot Preview", "Public details · No conversation started");
+    previewSession = session;
+    overlay.dataset.dsOwned = "1";
+    const current = () => previewSession === session && overlay.isConnected && location.href === route &&
+      DS.state.settings?.enabled && DS.state.settings?.showQuickBotPreview && !window.__DSQ_TAB_GATE__?.paused &&
+      DS.foregroundWorkCurrent?.(owner) !== false && DS.canStartForegroundWork?.() !== false &&
+      card.isConnected && anchor.isConnected && card.contains(anchor) && anchor.href === originalHref && botIdFromHref(anchor.href) === id &&
+      (!DS.isMyCreationsPage?.() || !!card.querySelector('button[aria-label="Public" i]'));
+    const close = () => {
+      document.removeEventListener("keydown", escape);
+      if (previewSession === session) previewSession = null;
+      overlay.remove();
+    };
+    const escape = event => { if (event.key === "Escape") { event.preventDefault(); close(); } };
+    session.close = close; session.current = current;
+    overlay.querySelectorAll(".ds-card-workflow-modal-backdrop,.ds-card-workflow-modal-head > button").forEach(button => button.addEventListener("click", close, {once:true}));
+    document.addEventListener("keydown", escape);
+    const content = document.createElement("div");
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "ds-card-workflow-modal-actions";
+    const profile = document.createElement("a");
+    profile.textContent = "Open profile";
+    profile.href = `${location.origin}/chatbot/${id}`;
+    const chat = document.createElement("a");
+    chat.textContent = "Open chat";
+    chat.href = `${location.origin}/chat/${id}`;
+    const guardLink = event => { if (!current()) { event.preventDefault(); close(); } };
+    profile.addEventListener("click", guardLink); chat.addEventListener("click", guardLink);
+    actions.append(profile, chat);
+    let publicLines = [];
+    const addAction = (label, fn) => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+      b.addEventListener("click", async () => {
+        if (!current() || b.disabled) return;
+        b.disabled = true;
+        try { await fn(); } catch { if (current()) status.textContent = "Action could not be completed."; }
+        finally { if (b.isConnected) b.disabled = false; }
+      });
+      actions.append(b); return b;
+    };
+    if (DS.state.settings.enablePrivateReviews && DS.isPrivateReviewBotCard?.(card,anchor,id)) addAction("Private review", () => DS.openPrivateReview?.({kind:"chatbot",id,name:snapshot.name,creator:snapshot.creator,tags:DS.getPrivateReviewPublicTags?.(card)||[],publicScore:DS.getBotRatingScore?.(id)}, current));
+    addAction("Copy public details", async () => { status.textContent = await copyText(publicLines.join("\n\n")) ? "Copied public details." : "Could not copy details."; });
+    // Reuse existing visible, enabled controls. Never fabricate a favorite or
+    // trigger a native vote, generation, or hidden control from this dialog.
+    const organizer = card.querySelector(".ds-bot-organizer-button");
+    if (DS.state.settings.enableBotOrganizer && organizer) addAction("Personal notes & folders", () => { if (current() && DS.state.settings.enableBotOrganizer && organizer.isConnected && card.contains(organizer)) { close(); organizer.click(); } });
+    // Only an unambiguous, native Favorite control (never a Like/rating button).
+    const nativeFavorites = [...card.querySelectorAll('button:is([aria-label="Add to favorites" i],[aria-label="Remove from favorites" i],[aria-label="Favorite" i],[aria-label="Unfavorite" i])')]
+      .filter(b => !b.closest('.sc-ext-overlay,[data-ds-owned="1"]') && !b.className.includes('ds-') && b.getClientRects().length && !b.disabled);
+    if (nativeFavorites.length === 1) {
+      const favorite = nativeFavorites[0], label = favorite.getAttribute("aria-label");
+      addAction(label, () => { if (current() && favorite.isConnected && card.contains(favorite) && !favorite.disabled && favorite.getAttribute("aria-label") === label) { close(); favorite.click(); } });
+    }
+    const later = card.querySelector(".ds-later-bot-button");
+    if (later && DS.state.settings.showLaterBotButtons) addAction(snapshot.later ? "Remove from Later" : "Save for Later", () => { if (current() && DS.state.settings.showLaterBotButtons && later.isConnected && card.contains(later) && !later.disabled) { close(); later.click(); } });
+    if (DS.state.settings.showQuickNotInterestedButtons && !snapshot.notInterested && DS.markBotNotInterestedFromCard) addAction("Not Interested", async () => { if (!DS.state.settings.showQuickNotInterestedButtons) return; await DS.markBotNotInterestedFromCard(card, anchor); close(); });
+    // Blocking may trigger the user's existing quick-dislike configuration;
+    // use the already-present block button, not a new silent mutation path.
+    const block = card.querySelector(".ds-card-block-button");
+    if (!snapshot.blocked && block) addAction("Block…", () => { if (current() && block.isConnected && card.contains(block) && !block.disabled && window.confirm("Use your existing QoL block action for this bot? Your configured block settings apply.")) { close(); block.click(); } });
+    const section = (title, value, isPrivate = false) => {
+      if (value === null || value === undefined || value === "") return;
+      const row = document.createElement("section"); row.className = "ds-preview-section";
+      if (isPrivate) row.classList.add("ds-preview-private");
+      const h = document.createElement("h3"); h.textContent = title;
+      const p = document.createElement("p"); p.className = "ds-preview-content"; p.textContent = String(value);
+      row.append(h,p); content.append(row);
+      if (!isPrivate) publicLines.push(`${title}: ${value}`);
+    };
+    function render(data) {
+      content.replaceChildren(); publicLines = [];
+      section("Name", data?.name || snapshot.name);
+      section("Title / description", data?.title || data?.description || "");
+      section("Creator", data?.creator || snapshot.creator);
+      section("Public tags", data?.tags);
+      section("Token information (as shown on card)", snapshot.tokenInfo);
+      const count = DS.getExactBotMessageCount?.(id), score = DS.getBotRatingScore?.(id), date = DS.getBotCreatedAt?.(id);
+      section("Exact message count", Number.isFinite(count) ? count.toLocaleString() : "Unavailable");
+      section("Public rating score", Number.isFinite(score) ? score : "Unavailable");
+      section("Creation date", Number.isFinite(date) && date > 0 ? fmtDate(date) : "Unavailable");
+      section("Greeting", data?.greeting || (data ? "Not available" : "Not loaded"));
+      (data?.alternatives || []).forEach((value,i) => section(`Alternative greeting ${i+1}`, value));
+      if (data?.definitionAllowed) {
+        section("Public personality", data.personality); section("Public scenario", data.scenario); section("Public example dialogue", data.examples);
+      }
+      section("Public Lorebook", data?.lorebook); section("Public Rulebook", data?.rulebook);
+      if (DS.state.settings.enableBotOrganizer) {
+        section("Private QoL note", DS.state.botOrganization?.meta?.[id]?.note, true);
+        section("Personal tags", snapshot.tags?.join(", "), true);
+      }
+      section("Local interaction", snapshot.opened ? "Opened previously (not proof of a sent message)" : "No opened record", true);
+    }
+    dialog.append(actions, status, content);
+    render(null); status.textContent = "Loading available public details…";
+    dialog.querySelector(".ds-card-workflow-modal-head > button")?.focus();
+    try {
+      const result = await DS.fetchQuickBotPreview?.(id,card,anchor);
+      if (!current()) { close(); return; }
+      if (result) { render(result); status.textContent = result.definitionAllowed ? "Available public details loaded." : "Public details loaded. Hidden definitions are not shown."; }
+      else status.textContent = "Additional public details unavailable. Showing existing card information.";
+    } catch {
+      if (!current()) { close(); return; }
+      status.textContent = "Additional public details unavailable. Showing existing card information.";
+    }
+  }
+
+  DS.closeQuickBotPreview = closeQuickBotPreview;
   function fmtDate(ts) {
     if (!ts) return "Unknown";
     try { return new Date(ts).toLocaleString(); } catch { return "Unknown"; }
@@ -689,37 +858,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     dialog.appendChild(actions);
   }
 
-  function toolbarHost() {
-    const first = (DS.collectCards?.() || [])[0];
+  function toolbarHost(cards) {
+    const first = cards[0];
     if (!first) return null;
     const target = DS.getBestHideTarget?.(first.card) || first.card;
     const grid = target?.parentElement;
     return grid?.parentElement ? { parent: grid.parentElement, before: grid } : null;
   }
 
-  function updateToolbar() {
+  function updateToolbar(cards = DS.collectCards?.() || []) {
     const settings = DS.state.settings || {};
     const shouldShow = !!(settings.showRecentlySeenButton || settings.enableBotComparison);
-    if (!shouldShow || !DS.collectCards?.().length) {
+    if (!shouldShow || !cards.length) {
       document.getElementById(TOOLBAR_ID)?.remove();
       return;
     }
 
     let bar = document.getElementById(TOOLBAR_ID);
     if (!bar) {
-      const host = toolbarHost();
+      const host = toolbarHost(cards);
       if (!host) return;
       bar = document.createElement("div");
       bar.id = TOOLBAR_ID;
       bar.className = "ds-card-workflow-toolbar";
       host.parent.insertBefore(bar, host.before);
     }
+    const recentCount = settings.showRecentlySeenButton ? recentStore().entries.length : 0;
+    const key = JSON.stringify([!!settings.showRecentlySeenButton, recentCount, !!settings.enableBotComparison, selectedCompare.size]);
+    const previous = toolbarRenderState.get(bar);
+    if (previous?.key === key && childrenIntact(bar, previous.children)) return;
     bar.textContent = "";
 
     if (settings.showRecentlySeenButton) {
       const recent = document.createElement("button");
       recent.type = "button";
-      recent.textContent = `🕘 Recently seen (${recentStore().entries.length})`;
+      recent.textContent = `🕘 Recently seen (${recentCount})`;
       recent.addEventListener("click", openRecentlySeenModal);
       bar.appendChild(recent);
     }
@@ -744,6 +917,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         bar.appendChild(clear);
       }
     }
+    toolbarRenderState.set(bar, { key, children: [...bar.children] });
   }
 
   async function trackCurrentRouteOnce() {
@@ -767,6 +941,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function isExplicitCardControl(target, card) {
     if (!(target instanceof Element) || !card) return true;
+    if (DS.state.settings?.scCreatorsCompatibility !== false && target.closest(".sc-ext-overlay,.sc-ext-modal-backdrop,.sc-ext-list-picker,.sc-lb-plus-btn")) return true;
     if (target.closest("button, input, select, textarea, [role='button'], [contenteditable='true'], .ds-card-workflow-actions, .ds-bot-organizer-button, .ds-bot-local-meta")) return true;
 
     const link = target.closest("a[href]");
@@ -802,6 +977,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   document.addEventListener("click", event => {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !settings.trackRecentlySeenBots) return;
+    if (event.target?.closest?.(".ds-card-workflow-actions,#ds-quick-bot-preview,.sc-ext-overlay,.sc-ext-modal-backdrop,.sc-ext-list-picker,.sc-lb-plus-btn")) return;
     const anchor = event.target?.closest?.("a[href*='/chat/'], a[href*='/chatbot/']");
     if (!anchor) return;
     const id = botIdFromHref(anchor.href || "");
@@ -825,11 +1001,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    if (document.documentElement.getAttribute("data-ds-sc-creators-compat") !== (settings.scCreatorsCompatibility !== false ? "1" : "0")) document.documentElement.setAttribute("data-ds-sc-creators-compat", settings.scCreatorsCompatibility !== false ? "1" : "0");
+    if (!settings.showQuickBotPreview || (previewSession && !previewSession.current?.())) closeQuickBotPreview();
     await trackCurrentRouteOnce();
 
     const density = ["normal", "compact", "dense"].includes(settings.cardDensityMode) ? settings.cardDensityMode : "normal";
     const listingFeatures = !!(
       density !== "normal" ||
+      settings.enablePrivateReviews ||
+      settings.showQuickBotPreview ||
       settings.showCopyBotInfoButtons ||
       settings.showRecentlySeenButton ||
       settings.enableBotComparison ||
@@ -840,7 +1020,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.showQuickUnblockButtons
     );
 
-    const listing = !DS.isSingleChatPage?.() && !DS.isBotProfilePage?.() && !!DS.collectCards?.().length;
+    const cards = listingFeatures && !DS.isSingleChatPage?.() && !DS.isBotProfilePage?.() ? (DS.collectCards?.() || []) : [];
+    const listing = cards.length > 0;
     if (!listing || !listingFeatures) {
       if (DS.state.cardWorkflowWasActive) DS.removeCardWorkflow?.();
       DS.state.cardWorkflowWasActive = false;
@@ -848,17 +1029,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     DS.state.cardWorkflowWasActive = true;
-    applyDensity();
-    refreshAllCardActions();
-    updateToolbar();
+    applyDensity(cards);
+    refreshAllCardActions(cards);
+    updateToolbar(cards);
   };
 
   DS.removeCardWorkflow = function removeCardWorkflow() {
     document.getElementById(TOOLBAR_ID)?.remove();
     closeModal(RECENT_MODAL_ID);
     closeModal(COMPARE_MODAL_ID);
+    closeQuickBotPreview();
+    document.documentElement.removeAttribute("data-ds-sc-creators-compat");
     document.documentElement.removeAttribute("data-ds-card-density");
-    for (const { card } of DS.collectCards?.() || []) clearCardActions(card);
+    for (const card of document.querySelectorAll(".ds-card-density-target")) clearCardActions(card);
+    for (const host of document.querySelectorAll(`.${ACTIONS_CLASS}`)) host.remove();
     DS.state.cardWorkflowWasActive = false;
   };
 

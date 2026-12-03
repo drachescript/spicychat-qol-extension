@@ -6,6 +6,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   if (!DS) return;
   DS.createMainRouteChange = ({ runtimeCounters, clearSlowThrottle, clearEssentialChatDirtyRoots, clearMessageEnhancerQuiet, resetMessageEditGuards, clearBlockedRefreshBatch, invalidateLoadedChatMessageCount, loadedChatMessageCount, startChatStartupQuietWindow, startCreatorProfileStartupQuietWindow, scheduleNonChatPresentationRecovery, scheduleSavedOpenedLane, pauseReruns }) => {
   function checkRouteChange() {
+    if (!DS.canStartForegroundWork()) return false;
     if (location.href === DS.state.lastUrl) return false;
     const routeCheckStartedAt = performance.now();
 
@@ -15,11 +16,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelObsoleteAnimationWork?.();
     DS.cancelObsoleteBulkSelection?.();
     DS.cancelObsoleteFavoriteSelection?.();
+    DS.closeQuickBotPreview?.();
+    DS.removeSctQuickAccess?.();
+    DS.closePrivateReview?.();
     DS.cancelObsoleteOrganizerSelection?.();
     DS.syncListingLongTaskDiagnosticRoute?.();
     DS.cancelMyCreationsAutoLoad?.();
     clearSlowThrottle();
     DS.invalidatePageStateCache?.();
+    if (!DS.isChatListPage?.()) DS.resetFilteredChatFill?.();
+    DS.handleAutoVoiceRouteChange?.();
     DS.removeExcludedTagGrouping?.();
     DS.handleLorebookWorkflowRouteChange?.();
     DS.state.openedImportRevision = -1;
@@ -35,6 +41,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clearBlockedRefreshBatch();
     invalidateLoadedChatMessageCount();
     DS.bumpDomRevision?.();
+    DS.syncForegroundChecks?.();
 
     if (DS.isSingleChatPage?.()) {
       startChatStartupQuietWindow("route-change");

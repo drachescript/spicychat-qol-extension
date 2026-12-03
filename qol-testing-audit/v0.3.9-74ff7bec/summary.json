@@ -1,0 +1,20 @@
+{
+  "version": "0.3.9",
+  "registryEntries": 164,
+  "uniqueInventoryEntries": 250,
+  "runtimeBuildIds": 139,
+  "repositoryRecipeIds": 139,
+  "onDemandIds": 78,
+  "settings": 816,
+  "settingsWithoutDeclaredOwner": 208,
+  "settingsDefaultMismatches": 0,
+  "sourceFiles": 463,
+  "jsModules": 415,
+  "htmlFiles": 3,
+  "modulesWithoutFeatureMapping": 132,
+  "featuresMissingBehavior": 59,
+  "featuresMissingRoute": 27,
+  "planned": 5,
+  "experimental": 8,
+  "routeProbeErrors": []
+}

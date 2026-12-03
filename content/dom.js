@@ -53,10 +53,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return raw.replace(/^\/[a-z]{2}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?(?=\/|$)/i, "") || "/";
   }
   DS.normalizedRoutePath = normalizedRoutePath;
+  DS.isTaskForce141Rule = rule => /^(?:tf141|taskforce141)$/.test(String(rule || "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, ""));
+  DS.matchesTaskForce141Alias = (value, rule) => {
+    if (!DS.isTaskForce141Rule(rule)) return false;
+    return /(?:^|[^\p{L}\p{N}])(?:t[\s_\p{Pd}]*f|task[\s_\p{Pd}]*force)[\s_\p{Pd}]*141(?![\p{L}\p{N}])/iu.test(String(value || "").normalize("NFKC"));
+  };
 
   // Native selection surfaces are not discovery cards or advertisements.
   // Only use this at existing decoration/hide boundaries; no new observer.
-  const NATIVE_PICKER = "form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i]";
+  const NATIVE_PICKER = "[data-testid^='GroupChatCharacterSelector-'], form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i], [data-testid='PersonaForm-LorebookSection-Picker'], [data-testid^='PersonaForm-LorebookSection-Picker-'], [data-testid='ChoosePersona'], [data-testid='ChoosePersona_index'], [data-testid='ChoosePersona-PersonaOptions']";
   // The chatbot editor's attachment chooser can be an ordinary portal div,
   // not a role=dialog or form. Recognize the actual chooser, not its launch
   // button or the editor's entire form. This is deliberately editor-only:
@@ -71,7 +76,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let attachmentCountSamples = 0;
   function attachmentEditorRoute() {
     const path = normalizedRoutePath();
-    return /^\/chatbot\/(?:create(?:\/|$)|edit(?:\/|$)|[^/]+\/edit(?:\/|$))/i.test(path) || /^\/(?:create|create\/chatbot)$/i.test(path);
+    return /^\/chatbot\/(?:create(?:\/|$)|edit(?:\/|$)|[^/]+\/edit(?:\/|$))/i.test(path) || /^\/(?:create|create\/chatbot)$/i.test(path) || /^\/group\/(?:create|edit)(?:\/|$)/i.test(path) || /^\/personas?\/(?:create|edit)(?:\/|$)/i.test(path);
   }
   function visibleAttachmentRoot(node) {
     if (!node?.isConnected || node.closest?.("[hidden],[aria-hidden='true'],.hidden") || node.closest?.(ATTACH_OWNED)) return false;
@@ -104,7 +109,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function explicitAttachmentModal(node) {
     const key = String(node?.getAttribute?.("data-testid") || "");
-    return /(?:lorebook|rulebook)/i.test(key) && /(?:picker|attach|select)/i.test(key) && /(?:modal|dialog)$/i.test(key);
+    return key === "PersonaForm-LorebookSection-Picker" || /(?:lorebook|rulebook)/i.test(key) && /(?:picker|attach|select)/i.test(key) && /(?:modal|dialog)$/i.test(key);
   }
   function hasChooserControls(node) {
     return node.matches?.("dialog,[role='dialog'],[aria-modal='true']") || Array.from(node.querySelectorAll?.("button,[role='button']") || []).some(button => {
@@ -166,7 +171,46 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       break;
     }
   }
+  // Native character-card PNG import populates controlled fields asynchronously.
+  // Never intercept the file or change its values. Let the native form settle
+  // before QoL resumes decoration or local auto-capture. No persistent state.
+  let nativePngImport=null, nativePngTimer=null, nativePngImportedFormRoute="";
+  function pngEditorRoute() { return /^\/(?:chatbot\/(?:create|edit)(?:\/|$)|chatbot\/[^/]+\/edit(?:\/|$)|create(?:\/chatbot)?$)/i.test(normalizedRoutePath()); }
+  function finishPngImport() {
+    const previous=nativePngImport; nativePngImport=null;
+    clearTimeout(nativePngTimer); nativePngTimer=null;
+    if(previous && previous.route===location.href && DS.state?.settings?.enabled) {
+      DS.diagPerformance?.('native-png-import-quiet-end',{protected:true});
+      DS.invalidatePageStateCache?.();
+      DS.scheduleRun?.({priority:'both',dirty:'all',source:'native-png-import-settled'});
+    }
+  }
+  DS.nativePngImportQuiet = () => {
+    if(!nativePngImport)return false;
+    if(!DS.state?.settings?.enabled || nativePngImport.route!==location.href || Date.now()>=nativePngImport.until){finishPngImport();return false;}
+    return true;
+  };
+  function schedulePngResume() {
+    clearTimeout(nativePngTimer);
+    nativePngTimer=setTimeout(()=>{if(!DS.nativePngImportQuiet())return;schedulePngResume();},Math.max(1,nativePngImport.until-Date.now()));
+  }
+  function observeNativePngFile(event) {
+    const field=event.target;
+    if(!DS.state?.settings?.enabled || !pngEditorRoute() || !field?.matches?.('input[type="file"]') || field.closest?.('[data-ds-owned], [id^="ds-"], [class^="ds-"]'))return;
+    if(!Array.from(field.files||[]).some(f=>f.type==='image/png'||/\.png$/i.test(f.name||'')))return;
+    const now=Date.now();nativePngImportedFormRoute=location.href;nativePngImport={route:location.href,until:now+3000,cap:now+15000};
+    DS.diagPerformance?.('native-png-import-quiet-start',{protected:true});schedulePngResume();
+  }
+  document.addEventListener('change',observeNativePngFile,true);
+  document.addEventListener('input',observeNativePngFile,true);
+  // Default visibility applies to newly initialized editors, not imported cards.
+  DS.nativePngImportedEditor=()=>{if(nativePngImportedFormRoute!==location.href)nativePngImportedFormRoute='';return !!nativePngImportedFormRoute;};
+  document.addEventListener('input',event=>{
+    if(!DS.nativePngImportQuiet() || !event.target?.matches?.('textarea,input[type="text"],input:not([type]),[contenteditable="true"]') || event.target.closest?.('[data-ds-owned], [id^="ds-"]'))return;
+    nativePngImport.until=Math.min(nativePngImport.cap,Math.max(nativePngImport.until,Date.now()+1200));schedulePngResume();
+  },true);
   DS.syncNativeEditorAttachmentPicker = function syncNativeEditorAttachmentPicker(observeNativeCount = false) {
+    if(DS.nativePngImportQuiet())return true;
     if (!DS.state?.settings?.enabled) { lastProtectedAttachment = null; return false; }
     const picker = DS.getNativeEditorAttachmentPicker();
     const previous = lastProtectedAttachment;
@@ -195,6 +239,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.invalidatePageStateCache = function invalidatePageStateCache() {
+    DS.nativePngImportedEditor?.();
     pageStateCacheHref = "";
     pageStateCache = null;
     stablePageElements.clear();
@@ -209,7 +254,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const storyModeMatch = path.match(/^\/story\/([^/?#]+)(?:\/([^/?#]+))?/i);
     const lorebookExplore = path === "/lorebooks/explore" || path.startsWith("/lorebooks/explore/");
     const rulebookExplore = path === "/rulebooks/explore" || path.startsWith("/rulebooks/explore/");
-    const rulebookEditor = path === "/rulebooks/editor" || path.startsWith("/rulebooks/editor/");
+    const rulebookEditor = path === "/rulebooks/editor" || path.startsWith("/rulebooks/editor/") || path === "/rulebooks/create";
+    const groupEditor = /^\/group\/(?:create|edit)(?:\/|$)/i.test(path);
+    const myCreationsGroups = path === "/my-creations/groups" || path.startsWith("/my-creations/groups/");
     const rulebookMatch = path.match(/^\/rulebook\/([^/?#]+)/i);
     const botEditor = /^\/chatbot\/(?:create(?:\/|$)|edit(?:\/|$)|[^/]+\/edit(?:\/|$))/i.test(path);
     const botProfileMatch = !botEditor ? path.match(/^\/chatbot\/([^/?#]+)/i) : null;
@@ -237,6 +284,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     else if (botEditor) routeType = "bot-editor";
     else if (lorebookEditor) routeType = "lorebook-editor";
     else if (rulebookEditor) routeType = "rulebook-editor";
+    else if (groupEditor) routeType = "group-editor";
+    else if (myCreationsGroups) routeType = "group-listing";
     else if (lorebookExplore) routeType = "lorebook-explore";
     else if (rulebookExplore) routeType = "rulebook-explore";
     else if (lorebookMatch) routeType = "lorebook-public";
@@ -271,6 +320,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       isLorebookExplorePage: lorebookExplore,
       lorebookId: lorebookMatch?.[1] && !["create", "edit"].includes(String(lorebookMatch[1]).toLowerCase()) ? lorebookMatch[1] : "",
       isRulebookEditor: rulebookEditor,
+      isGroupEditor: groupEditor,
+      isMyCreationsGroupsPage: myCreationsGroups,
       isRulebookPage: rulebookPage,
       isRulebookExplorePage: rulebookExplore,
       rulebookId: rulebookMatch?.[1] || "",
@@ -321,6 +372,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.isLorebookExplorePage = () => !!DS.getPageState().isLorebookExplorePage;
   DS.isRulebookPage = () => !!DS.getPageState().isRulebookPage;
   DS.isRulebookExplorePage = () => !!DS.getPageState().isRulebookExplorePage;
+  DS.isGroupEditor = () => !!DS.getPageState().isGroupEditor;
   DS.isRulebookEditor = () => !!DS.getPageState().isRulebookEditor;
 
   DS.chatIdFromHref = function chatIdFromHref(href) {
@@ -514,6 +566,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.hideElement = function hideElement(el, reason = "") {
     if (!el) return;
     if (DS.isNativeEditorAttachmentTarget?.(el)) return;
+    if (el instanceof Element && DS.isSingleChatPage?.()) {
+      const selector = "[data-testid^='GroupChatCharacterSelector-']";
+      if (el.matches?.(selector) || el.querySelector?.(selector) || el.closest?.(selector)) return;
+      if (String(reason).startsWith("ad-banner") && (el.closest?.("[data-testid='ChatMessageList'],[data-testid='ChatHeroPersonaPill'],[data-testid='ChatComposer']") || el.querySelector?.("[data-testid='ChatMessageList'],[data-testid='ChatHeroPersonaPill'],[data-testid='ChatComposer']"))) return;
+    }
 
     // Optional interface cleanup must never hide native chat history or one
     // of its ancestors. A broad promotional/sidebar selector can otherwise
@@ -682,6 +739,199 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // remove any stale markers when QoL is disabled so a past bad match can
     // never keep SpicyChat's outer app grid in a squeezed/reordered state.
     DS.qsa('.ds-grid-dense').forEach(el => el.classList.remove('ds-grid-dense'));
+  };
+
+  // Website-only SCT navigation. No project lookup, account token, fetch or
+  // managed credential is needed. Fail closed when native identity is unclear.
+  const sctLinks = new Set();
+  const sctUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const sctCardSelector = '[data-testid="CharacterCard"],[data-testid="ChatbotCard"],[data-testid="GroupCard"],[data-testid="GroupchatCard"],[data-testid="GroupChatCard"]';
+  const sctOwnedRoutes = {'/my-creations/chatbots':'chatbot','/my-creations/lorebooks':'lorebook','/my-creations/rulebooks':'rulebook','/my-creations/groups':'group'};
+  const sctPath = () => DS.normalizedRoutePath?.() || location.pathname.replace(/\/+$/, '') || '/';
+  function sctLinkPath(anchor) {
+    if (!anchor || anchor.closest('[data-ds-owned="1"],.sc-ext-overlay,.sc-ext-modal-backdrop')) return '';
+    try { const url = new URL(anchor.getAttribute('href') || '', location.origin); return url.origin === location.origin ? url.pathname.replace(/\/+$/, '') : ''; } catch { return ''; }
+  }
+  function sctResolve(card, path=sctPath()) {
+    if (!card?.isConnected || DS.isNativePickerSurface?.(card) || DS.containsNativePickerSurface?.(card)) return null;
+    const owned = sctOwnedRoutes[path];
+    if (owned === 'rulebook') {
+      if (!card.matches('[data-testid="RulebookDraftsList"] article[data-rulebook-id]') || !card.querySelector('[data-testid$="-OpenButton"]')) return null;
+      const id = card.getAttribute('data-rulebook-id');
+      return sctUuid.test(id || '') ? {kind:owned,id:id.toLowerCase(),mode:'native'} : null;
+    }
+    if (owned) {
+      if (!card.matches(sctCardSelector)) return null;
+      const ids = new Set(), visibleIds = new Set();
+      for (const a of card.querySelectorAll('a[href]')) {
+        const p=sctLinkPath(a), match=p.match(new RegExp('^/'+owned+'/(?:edit/([0-9a-f-]+)|([0-9a-f-]+)/edit)$','i'));
+        const id=match?.[1] || match?.[2]; if (sctUuid.test(id || '')) ids.add(id.toLowerCase());
+        if(a.matches('[data-testid="CharacterCardMedia-ImageLink"],[data-testid="CharacterCardHeader-TitleLink"],[data-testid="GroupCard-TitleLink"],[data-testid="GroupchatCard-TitleLink"],[data-testid="GroupChatCard-TitleLink"]')){const m=p.match(/^\/(chat|chatbot|lorebook|group)\/([0-9a-f-]+)$/i);if(m&&sctUuid.test(m[2]))visibleIds.add(m[2].toLowerCase());}
+      }
+      // The existing My Creations shortcuts use native menu-bearing cards and
+      // their native resource links (not conversation-list links). Reuse that
+      // evidence even if the separate QoL pencil button is disabled.
+      if(ids.size===1 && [...visibleIds].every(id=>ids.has(id)))return {kind:owned,id:[...ids][0],mode:'native'};
+      if(ids.size===0&&visibleIds.size===1&&['chatbot','lorebook'].includes(owned)&&card.querySelector('button[data-testid="CharacterCardHeader-MenuTrigger"]:has(svg.lucide-ellipsis-vertical)')){
+        const id=[...visibleIds][0],expected=owned==='chatbot'?new Set(['/chat/'+id,'/chatbot/'+id]):new Set(['/lorebook/'+id]);
+        if([...card.querySelectorAll('a[data-testid="CharacterCardMedia-ImageLink"],a[data-testid="CharacterCardHeader-TitleLink"]')].some(a=>expected.has(sctLinkPath(a).toLowerCase())))return {kind:owned,id,mode:'native'};
+      }return null;
+    }
+    if (path==='/rulebooks/explore') {
+      if (!card.matches('[data-testid="RulebookListCard"][data-rulebook-id]') || !card.querySelector('[data-testid="RulebookListCard-OpenButton"]')) return null;
+      const id=card.getAttribute('data-rulebook-id'); return sctUuid.test(id || '') ? {kind:'rulebook',id:id.toLowerCase(),mode:'reference'} : null;
+    }
+    const lorebook=path==='/lorebooks/explore';
+    if (!lorebook && !(path==='/' || path==='/discover' || /^\/creator\/[^/]+$/i.test(path))) return null;
+    if (!card.matches(sctCardSelector) || card.querySelector('button[aria-label="Private" i],button[aria-label="Hidden" i],button[aria-label="Unlisted" i]')) return null;
+    const ids=new Map();
+    for (const a of card.querySelectorAll('a[href]')) {
+      const p=sctLinkPath(a);
+      if (/^\/(?:chatbot|lorebook|group)\/edit\//i.test(p) || /^\/(?:chatbot|lorebook|group)\/[^/]+\/edit$/i.test(p)) return null;
+      // Only native media/title links from an explicitly public listing.
+      if (!a.matches('[data-testid="CharacterCardMedia-ImageLink"],[data-testid="CharacterCardHeader-TitleLink"],[data-testid="GroupCard-TitleLink"],[data-testid="GroupchatCard-TitleLink"],[data-testid="GroupChatCard-TitleLink"]')) continue;
+      const m=p.match(/^\/(chat|chatbot|lorebook|group)\/([0-9a-f-]+)$/i);
+      if (!m || !sctUuid.test(m[2])) continue;
+      const kind=m[1].toLowerCase()==='chat'?'chatbot':m[1].toLowerCase();
+      if(kind==='chatbot'&&(card.matches('[data-testid="GroupCard"],[data-testid="GroupchatCard"],[data-testid="GroupChatCard"]')||DS.isGroupChatCard?.(card)))continue;
+      if (lorebook ? kind!=='lorebook' : !['chatbot','group'].includes(kind)) continue;
+      ids.set(kind+':'+m[2].toLowerCase(),{kind,id:m[2].toLowerCase(),mode:'reference'});
+    }
+    return ids.size===1 ? [...ids.values()][0] : null;
+  }
+  function sctEnabled(mode) {
+    const s=DS.state?.settings || {};
+    return s.enabled===true && !DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.() && DS.canStartForegroundWork?.()!==false &&
+      s[mode==='native'?'showSctOwnedActions':'showSctReferenceActions']===true;
+  }
+  DS.getPrivateReviewPublicTags = card => [...new Set([...(card?.querySelectorAll('[data-testid="CharacterCardTagRow"] button[aria-label], [data-testid="CharacterCardTagRow"] [data-tag-name]')||[])].map(n=>(n.getAttribute('data-tag-name')||n.getAttribute('aria-label')||'').trim()).filter(Boolean))].slice(0,12);
+  DS.isPrivateReviewBotCard = (card,anchor,id) => {if(!card?.matches('[data-testid="CharacterCard"],[data-testid="ChatbotCard"]')||!sctUuid.test(id||'')||DS.isChatListPage?.()||DS.isGroupChatCard?.(card)||DS.isNativePickerSurface?.(card)||DS.containsNativePickerSurface?.(card))return false;const p=sctLinkPath(anchor);return p.toLowerCase()==='/chatbot/'+id.toLowerCase()||p.toLowerCase()==='/chat/'+id.toLowerCase()&&anchor.matches('[data-testid="CharacterCardMedia-ImageLink"],[data-testid="CharacterCardHeader-TitleLink"]');};
+  DS.sctQuickAccessUrl = function sctQuickAccessUrl(record) {
+    if (!record || !['chatbot','lorebook','rulebook','group'].includes(record.kind) || !['native','reference'].includes(record.mode) || !sctUuid.test(record.id||'')) return '';
+    return 'https://spicychat-creatortools.drache.uk/library#'+record.mode+'='+record.kind+':'+record.id.toLowerCase();
+  };
+  DS.removeSctQuickAccess = () => { for(const link of sctLinks)link.remove(); sctLinks.clear(); };
+  DS.applySctQuickAccess = function applySctQuickAccess() {
+    const path=sctPath(), mode=sctOwnedRoutes[path]?'native':'reference';
+    if(!sctEnabled(mode)&&!(reviewEnabled()&&(path==='/lorebooks/explore'||path==='/rulebooks/explore'||['lorebook','rulebook'].includes(sctOwnedRoutes[path])))){DS.removeSctQuickAccess();return;}
+    const allowed=mode==='native'||path==='/rulebooks/explore'||path==='/lorebooks/explore'||path==='/'||path==='/discover'||/^\/creator\/[^/]+$/i.test(path);
+    if(!allowed||(!sctEnabled(mode)&&!reviewEnabled())){DS.removeSctQuickAccess();return;}
+    const rulebook=path==='/rulebooks/explore'||sctOwnedRoutes[path]==='rulebook';
+    const cards=rulebook?document.querySelectorAll(mode==='native'?'[data-testid="RulebookDraftsList"] article[data-rulebook-id]':'[data-testid="RulebookListCard"][data-rulebook-id]'):
+      (mode==='reference'&&!path.includes('lorebook')) && typeof DS.collectCards==='function'
+        ? [...new Set([...(DS.collectCards()||[]).map(x=>x.card).filter(Boolean),...document.querySelectorAll('[data-testid="GroupCard"],[data-testid="GroupchatCard"],[data-testid="GroupChatCard"]')])]
+        : document.querySelectorAll(sctCardSelector);
+    const live=new Set();
+    for(const card of cards){
+      const record=sctResolve(card,path),href=DS.sctQuickAccessUrl(record);
+      if(!href || card.closest('[data-ds-owned="1"],.sc-ext-overlay'))continue;
+      if(reviewEnabled()&&['lorebook','rulebook'].includes(record.kind)){
+        let review=card.querySelector(':scope > .ds-sct-resource-review');
+        if(!review){review=document.createElement('button');review.type='button';review.className='ds-sct-resource-review';review.dataset.dsOwned='1';review.textContent='Private review';review.style.cssText='position:relative;z-index:3;align-self:flex-start;margin:4px;padding:5px 8px;border:1px solid #64748b;border-radius:6px;color:inherit;font-size:12px';
+          review.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();const now=sctResolve(card);if(!reviewEnabled()||!now||DS.sctQuickAccessUrl(now)!==review.dataset.identity||review.dataset.route!==location.href)return;const identity=review.dataset.identity, route=review.dataset.route;const meta=now.kind==='rulebook'?DS.getPublicRulebookCardMeta?.(card):null;DS.openPrivateReview?.({kind:now.kind,id:now.id,name:meta?.name||card.querySelector('[data-testid="CharacterCardHeader-TitleLink"]')?.textContent||now.id,creator:meta?.creators?.[0]||''},()=>card.isConnected&&DS.sctQuickAccessUrl(sctResolve(card))===identity&&location.href===route);});card.append(review);}
+        if(review.dataset.identity!==href)review.dataset.identity=href;if(review.dataset.route!==location.href)review.dataset.route=location.href;live.add(review);sctLinks.add(review);
+      }
+      if(!sctEnabled(record.mode))continue;
+      let link=card.querySelector(':scope > .ds-sct-quick-access');
+      if(!link){
+        link=document.createElement('a');link.className='ds-sct-quick-access';link.dataset.dsOwned='1';link.target='_blank';link.rel='noopener noreferrer';
+        link.style.cssText='position:relative;z-index:3;display:block;align-self:flex-start;max-width:100%;box-sizing:border-box;padding:5px 8px;margin:4px;color:inherit;border:1px solid #64748b;border-radius:6px;font-size:12px;text-decoration:none;overflow-wrap:anywhere';
+        const guard=event=>{event.stopPropagation();const now=sctResolve(card);if(!sctEnabled(now?.mode)||DS.sctQuickAccessUrl(now)!==link.href||link.dataset.route!==location.href){event.preventDefault();link.remove();sctLinks.delete(link);}};
+        link.addEventListener('click',guard);link.addEventListener('auxclick',guard);
+        card.append(link);
+      }
+      const label=record.mode==='native'?'Open / manage in SCT':'Save as Reference';
+      if(link.href!==href)link.href=href;if(link.textContent!==label)link.textContent=label;
+      if(link.dataset.route!==location.href)link.dataset.route=location.href;live.add(link);sctLinks.add(link);
+    }
+    for(const link of sctLinks)if(!live.has(link)){link.remove();sctLinks.delete(link);}
+  };
+
+  // Private QoL reviews. Explicit account verification uses the existing native
+  // Stats reader. Never put reviews into public metadata, telemetry or SCT.
+  const reviewUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const reviewDimensions = [['greeting','Greeting quality'],['consistency','Character consistency'],['writing','Writing quality'],['rp','RP potential'],['lorebook','Lorebook quality'],['originality','Originality'],['enjoyment','Overall enjoyment']];
+  const privateReviewPrefix='dsqPrivateReviewsV1:';
+  const reviewEnabled=()=>DS.state?.settings?.enabled===true&&DS.state?.settings?.enablePrivateReviews===true&&!DS.isQolPausedForTab?.()&&!DS.isQolWorkerTab?.()&&DS.canStartForegroundWork?.()!==false;
+  const short=(v,n)=>typeof v==='string'?v.slice(0,n):'';
+  const stars=v=>Number.isInteger(v)&&v>=1&&v<=5?v:null;
+  let activeReview=null;
+  DS.closePrivateReview=()=>{activeReview?.close?.();activeReview=null;};
+  async function privateReviewAccount(){
+    if(!reviewEnabled()||typeof DS.readPrivateReviewAccount!=='function')throw Error('Verified SpicyChat account unavailable.');
+    const id=await DS.readPrivateReviewAccount();
+    if(!reviewEnabled()||typeof id!=='string'||!id.length||id.length>160||/[\s\x00-\x1f\x7f]/.test(id))throw Error('Verify the SpicyChat account first.');
+    const canonical=reviewUuid.test(id)?id.toLowerCase():id;
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+canonical));
+    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  function reviewStore(raw){
+    if(raw===undefined)return {version:1,records:{}};
+    if(!raw||raw.version!==1||!raw.records||typeof raw.records!=='object'||Array.isArray(raw.records)||Object.keys(raw.records).length>5000)throw Error('Private review storage is invalid; nothing overwritten.');
+    return raw;
+  }
+  function cleanReview(input,prior,record,now=Date.now()){
+    const rating=stars(input.rating);if(rating===null&&record.kind==='chatbot')throw Error('Choose an overall rating of 1–5 stars.');
+    const dimensions={};for(const [key] of reviewDimensions){const v=stars(input.dimensions?.[key]);if(v!==null)dimensions[key]=v;}
+    now=Math.max(now,(prior?.updatedAt||0)+1);
+    const oldHistory=Array.isArray(prior?.history)?prior.history.filter(r=>stars(r?.rating)!==null&&Number.isFinite(r.at)).slice(-39):[];
+    if(rating!==null&&(!prior||prior.rating!==rating))oldHistory.push({rating,at:now});
+    return {kind:record.kind,id:record.id,name:short(record.name,200),creator:short(record.creator,160),tags:Array.isArray(record.tags)?record.tags.filter(x=>typeof x==='string').slice(0,12).map(x=>x.slice(0,100)):[],rating,dimensions,...(typeof record.publicScore==='number'&&Number.isFinite(record.publicScore)?{publicScore:record.publicScore}:typeof prior?.publicScore==='number'&&Number.isFinite(prior.publicScore)?{publicScore:prior.publicScore}:{}),review:short(input.review,8000),model:short(input.model,160),profile:short(input.profile,160),createdAt:Number.isFinite(prior?.createdAt)?prior.createdAt:now,updatedAt:now,history:oldHistory,
+      feedback:['positive','negative','neutral'].includes(input.feedback)?input.feedback:'',savedForLater:record.kind!=='chatbot'&&input.savedForLater===true,folder:short(input.folder,120),personalTags:short(input.personalTags,600).split(',').map(x=>x.trim()).filter(Boolean).slice(0,24),note:short(input.note,2000)};
+  }
+  DS.openPrivateReview=async function openPrivateReview(record,guard=()=>true){
+    DS.closePrivateReview();
+    if(!reviewEnabled()||!['chatbot','lorebook','rulebook'].includes(record?.kind)||!reviewUuid.test(record?.id||'')||!guard())return;
+    record={...record,id:record.id.toLowerCase()};
+    const route=location.href,owner=DS.foregroundWorkToken?.(),dialog=document.createElement('dialog');
+    dialog.id='ds-private-review';dialog.dataset.dsOwned='1';dialog.style.cssText='width:min(600px,92vw);max-height:86vh;overflow:auto;padding:16px;border:1px solid #64748b;border-radius:10px;background:Canvas;color:CanvasText;box-sizing:border-box';
+    const node=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
+    const status=node('p','Verifying account…');status.setAttribute('role','status');
+    const session={close:()=>{dialog.remove();document.removeEventListener('visibilitychange',hidden);if(activeReview===session)activeReview=null;}};
+    const current=()=>activeReview===session&&dialog.isConnected&&location.href===route&&reviewEnabled()&&DS.foregroundWorkCurrent?.(owner)!==false&&guard();
+    const hidden=()=>{if(document.hidden)session.close();};
+    activeReview=session;document.addEventListener('visibilitychange',hidden);
+    dialog.addEventListener('cancel',e=>{e.preventDefault();session.close();});
+    const close=node('button','Close');close.type='button';close.onclick=session.close;
+    dialog.append(node('h2','Private QoL review'),node('p',short(record.name,200)||'Selected resource'),node('p','Only your local QoL data. This is not a native vote or public score.'),status,close);document.body.append(dialog);
+    try{dialog.showModal();}catch{session.close();return;}
+    try{
+      const account=await privateReviewAccount();if(!current()){session.close();return;}
+      const key=privateReviewPrefix+account, rid=record.kind+':'+record.id;
+      const stored=reviewStore((await DS.storageGet([key]))[key]);if(!current()){session.close();return;}
+      const prior=stored.records[rid],version=prior?.updatedAt??null;
+      const form=node('form');form.style.cssText='display:grid;gap:8px;margin-top:12px';
+      function field(label,el){const wrap=node('label');wrap.style.cssText='display:grid;gap:4px';wrap.append(node('span',label),el);el.style.cssText='max-width:100%;padding:6px;border:1px solid #64748b;border-radius:5px;background:Canvas;color:CanvasText';form.append(wrap);return el;}
+      function rate(label,value){const sel=node('select');sel.append(new Option('Not rated',''));for(let i=1;i<=5;i++)sel.append(new Option('★'.repeat(i)+' ('+i+'/5)',String(i)));sel.value=String(stars(value)??'');return field(label,sel);}
+      function input(label,value,max,area=false){const el=node(area?'textarea':'input');el.maxLength=max;el.value=value||'';if(area)el.rows=4;return field(label,el);}
+      const overall=rate('Overall personal rating',prior?.rating);overall.required=record.kind==='chatbot';
+      const dimensions={};if(record.kind==='chatbot')for(const [k,label] of reviewDimensions)dimensions[k]=rate(label,prior?.dimensions?.[k]);
+      const review=input('Written review',prior?.review,8000,true),model=record.kind==='chatbot'?input('AI model (if known)',prior?.model,160):null,profile=record.kind==='chatbot'?input('Generation profile (if known)',prior?.profile,160):null;
+      const feedback=node('select');for(const [v,t] of [['','No explicit preference'],['positive','More like this'],['negative','Less like this'],['neutral','Neutral']])feedback.append(new Option(t,v));feedback.value=prior?.feedback||'';field('Preference feedback (does not block or vote)',feedback);
+      const later=node('input');later.type='checkbox';later.checked=prior?.savedForLater===true;if(record.kind!=='chatbot')field('Save for Later (private)',later);
+      const folder=record.kind!=='chatbot'?input('Personal folder',prior?.folder,120):null,personalTags=record.kind!=='chatbot'?input('Personal tags (comma separated)',prior?.personalTags?.join(', '),600):null,note=record.kind!=='chatbot'?input('Private note',prior?.note,2000,true):null;
+      if(prior)form.append(node('small','Created '+new Date(prior.createdAt).toLocaleString()+' · Updated '+new Date(prior.updatedAt).toLocaleString()));
+      const save=node('button','Save private review');save.type='submit';const del=node('button','Delete review');del.type='button';del.hidden=!prior;form.append(save,del);dialog.append(form);status.textContent='Verified account · Local only';
+      let busy=false;
+      async function write(remove){
+        if(busy||!current())return;if(remove&&!confirm('Delete this private review? Native ratings stay unchanged.'))return;
+        if(!navigator.locks?.request){status.textContent='Safe cross-tab storage locking unavailable.';return;}
+        busy=true;save.disabled=del.disabled=true;
+        try{await navigator.locks.request('dsq-private-reviews:'+account,async()=>{
+          if(!current()||await privateReviewAccount()!==account||!current())throw Error('Account or page changed. Nothing saved.');
+          const latest=reviewStore((await DS.storageGet([key]))[key]);if(!current())throw Error('Page changed.');
+          const previous=latest.records[rid];if((previous?.updatedAt??null)!==version)throw Error('Review changed in another tab. Reopen to edit the latest version.');
+          if(remove)delete latest.records[rid];else{
+            if(!previous&&Object.keys(latest.records).length>=5000)throw Error('Private review limit reached.');
+            latest.records[rid]=cleanReview({rating:Number(overall.value),dimensions:Object.fromEntries(Object.entries(dimensions).map(([k,v])=>[k,Number(v.value)])),review:review.value,model:model?.value,profile:profile?.value,feedback:feedback.value,savedForLater:later.checked,folder:folder?.value,personalTags:personalTags?.value,note:note?.value},previous,record);
+          }
+          if(!current()||await DS.storageSet({[key]:latest},{immediate:true})!==true)throw Error('Could not confirm review storage.');
+        });if(current()){DS.setQuickStatus?.(remove?'Private review deleted.':'Private review saved.');session.close();}}
+        catch(e){if(current())status.textContent=String(e.message||e).slice(0,240);}
+        finally{busy=false;save.disabled=del.disabled=false;}
+      }
+      form.addEventListener('submit',e=>{e.preventDefault();void write(false);});del.onclick=()=>write(true);
+    }catch(e){if(current())status.textContent=String(e.message||e).slice(0,240);else session.close();}
   };
 
 })();

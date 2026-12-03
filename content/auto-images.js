@@ -68,6 +68,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function closeImagePanel() { document.getElementById(IMAGE_PANEL_ID)?.remove(); }
   function runNativeImage({ manual = false } = {}) {
+    if (!DS.canStartForegroundWork()) return false;
     const button = nativeImageButton();
     if (!imageChatAvailable() || !button?.isConnected || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
     if (!manual && (!imageState.enabled || !imageState.ready || (typeof document.hasFocus === "function" && !document.hasFocus()))) return false;
@@ -91,11 +92,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
   function scheduleNativeImage() {
+    if (!DS.canStartForegroundWork()) return;
+    const ownership = DS.foregroundWorkToken();
     if (imageState.pending || !imageState.enabled) return;
     const route = imageState.route;
     imageState.pending = setTimeout(() => {
       imageState.pending = null;
-      if (route !== imageState.route || !imageState.enabled || document.hidden) return;
+      if (!DS.foregroundWorkCurrent(ownership) || route !== imageState.route || !imageState.enabled || document.hidden) return;
       runNativeImage();
     }, 850);
   }

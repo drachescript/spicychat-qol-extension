@@ -130,12 +130,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!lazy) {
         for (const root of loaded) if (needsWork(root)) chosen.add(root);
       } else {
-        for (const root of loaded) {
-          if (needsWork(root) && DS.isMessageRootNearViewport?.(root, margin)) chosen.add(root);
+        const tail = [];
+        const tailStart = Math.max(0, loaded.length - newest);
+        for (let i = 0; i < loaded.length; i++) {
+          const root = loaded[i];
+          if (chosen.has(root) || !needsWork(root)) continue;
+          if (DS.isMessageRootNearViewport?.(root, margin)) chosen.add(root);
+          else if (newest && i >= tailStart) tail.push(root);
         }
-        if (newest) {
-          for (const root of loaded.slice(-newest)) if (needsWork(root)) chosen.add(root);
-        }
+        for (const root of tail) chosen.add(root);
       }
     }
 

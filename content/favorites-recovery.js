@@ -131,6 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     finally{backupBusy=false;}
   }
   async function capturePassive(){
+    if (!DS.canStartForegroundWork()) return;
     if(!isPage()||DS.state?.settings?.enabled===false||DS.state?.settings?.passiveFavoritesIdBackup!==true)return;
     // The ordinary read path only uses SpicyChat's recently observed response.
     // No anonymous requests, no searches and no writes to SpicyChat.
@@ -144,6 +145,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='spicychat-favorite-ids-'+new Date(saved.latest.observedAt).toISOString().slice(0,10)+'.json';
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
     update(`Exported ${saved.latest.count} saved favorite IDs (plus up to two previous snapshots). This backup does not alter SpicyChat.`);
+  }
+
+  // Export the account-verified idle snapshot without overwriting the older,
+  // unscoped Favorites cache. A live identity check is required on every use.
+  async function exportIdleIdBackup(){
+    if(busy||!enabled())return;
+    update('Verifying the current account for its idle Favorites backup…');
+    try{
+      window.DSCardTokenBridgeLoader?.ensure?.();
+      const identity=await new Promise((resolve,reject)=>{
+        const requestId=crypto.randomUUID(),event='ds-qol-your-stats-response-v1';
+        const finish=(v,e)=>{clearTimeout(timer);window.removeEventListener(event,on);e?reject(Error(e)):resolve(v);};
+        const on=e=>{if(e.detail?.requestId===requestId)finish(e.detail);};
+        const timer=setTimeout(()=>finish(null,'Native account verification timed out.'),28000);
+        window.addEventListener(event,on);window.dispatchEvent(new CustomEvent('ds-qol-your-stats-request-v1',{detail:{requestId,action:'account'}}));
+      });
+      if(!identity?.ok||typeof identity.id!=='string'||!identity.id||identity.id.length>160||/[\s\x00-\x1f\x7f]/.test(identity.id))throw Error('No verified native account.');
+      const id=UUID.test(identity.id)?identity.id.toLowerCase():identity.id;
+      const key=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+id))),b=>b.toString(16).padStart(2,'0')).join('');
+      const storageKey='dsqIdleFavoritesV1:'+key,snapshot=(await chrome.storage.local.get(storageKey))[storageKey];
+      if(snapshot?.version!==1||!Array.isArray(snapshot.ids)||!Number.isSafeInteger(snapshot.checkedAt)||snapshot.ids.length!==uniq(snapshot.ids).length)throw Error('No verified idle Favorites backup for this account yet. Enable idle scanning in Your Stats.');
+      const pack=s=>({encoding:'uuid16/base64',...packIds(s.ids),observedAt:s.checkedAt,source:'idle-verified'});
+      const data={format:'spicychat-qol-favorite-ids',version:1,source:'verified idle account favorites',accountKey:key,latest:pack(snapshot),previous:(snapshot.previous||[]).filter(s=>Array.isArray(s.ids)&&s.ids.length===uniq(s.ids).length&&Number.isSafeInteger(s.checkedAt)).slice(0,2).map(pack)};
+      const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='spicychat-idle-favorite-ids-'+new Date(snapshot.checkedAt).toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      update(`Exported ${snapshot.ids.length} account-verified idle favorite IDs. No native Favorites were changed.`);
+    }catch(e){update('Idle Favorites backup unavailable: '+String(e.message||e));}
   }
 
   function auth(action,id=''){
@@ -334,6 +361,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }finally{busy=false;render();}
   }
   async function refreshCoverage(forceAll=false,fromNativeReload=false){
+    if (!DS.canStartForegroundWork()) return;
     if(busy||!enabled())return;
     if(!fromNativeReload && !confirm('Read current account favorite IDs and check missing bots in small read-only searches? No Favorites will change.'))return;
     nativeRefreshNeeded=false;
@@ -462,6 +490,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Explicitly enrich a small on-screen batch via the existing public profile
   // reader; keep auth, request throttling and error handling in that shared helper.
   async function loadVisibleTitles(automatic=false,retryFailed=false){
+    if (!DS.canStartForegroundWork()) return;
     if(busy||!coverage||!enabled()||!active)return;
     if(automatic && (!autoTitles||document.visibilityState==='hidden'||autoTitleRequests>=TITLE_AUTO_LIMIT||viewMode!=='separate'))return;
     const reader=DS.fetchPublicCharacterFieldsDetailed;
@@ -689,7 +718,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const extra=make('div');extra.className='ds-full-tools';
     const missingCount=coverage?.ids?.filter(id=>coverage.meta?.[id]?.recovered===true&&coverage.meta?.[id]?.found===false).length||0;
     if(missingCount){const recheck=button(`Recheck unresolved (${missingCount})`,()=>void recheckUnresolved());recheck.disabled=busy;extra.append(recheck);}
-    extra.append(button('Export saved Favorites IDs',()=>void exportIdBackup()));
+    extra.append(button('Export saved Favorites IDs',()=>void exportIdBackup()),button('Export account-verified idle Favorites backup',()=>void exportIdleIdBackup()));
     more.append(extra);
     if(nativeRefreshNeeded&&!busy){extra.append(button('Reload once & scan',()=>{
       if(!confirm('Reload this Favorites page once to capture SpicyChat’s own authenticated account settings response, then resume the read-only recovery scan?'))return;

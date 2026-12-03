@@ -427,6 +427,7 @@ function readSettingsFromPage() {
     expandLongCardDescriptions: checked("expandLongCardDescriptions"),
     showCardGreetingTokenInfo: checked("showCardGreetingTokenInfo"),
     showExactMessageCounts: checked("showExactMessageCounts"),
+    showBotRatingScores: checked("showBotRatingScores"),
     showBotCreationDates: checked("showBotCreationDates"),
     showNewBotBadge: checked("showNewBotBadge"),
     expandBotNamesOnHover: checked("expandBotNamesOnHover"),
@@ -470,6 +471,8 @@ function readSettingsFromPage() {
     blockedTags: linesToArray(value("blockedTags")),
     blockedWords: linesToArray(value("blockedWords")),
     blockedCreators: linesToArray(value("blockedCreators")),
+    saveRulebooksEnabled: checked("saveRulebooksEnabled", false),
+    rulebookTrackHistory: checked("rulebookTrackHistory", false),
     lorebookBlockingEnabled: checked("lorebookBlockingEnabled", false),
     applyBotBlockingToLorebooks: checked("applyBotBlockingToLorebooks", false),
     showLorebookBlockButtons: checked("showLorebookBlockButtons", false),
@@ -936,6 +939,7 @@ function readSingleSettingFromPage(settingKey) {
     case "hideHomeForYouCards": return (checked("hideHomeForYouCards"));
     case "expandLongCardDescriptions": return (checked("expandLongCardDescriptions"));
     case "showCardGreetingTokenInfo": return (checked("showCardGreetingTokenInfo"));
+    case "showBotRatingScores": return checked("showBotRatingScores");
     case "showExactMessageCounts": return (checked("showExactMessageCounts"));
     case "showBotCreationDates": return (checked("showBotCreationDates"));
     case "expandBotNamesOnHover": return (checked("expandBotNamesOnHover"));
@@ -976,6 +980,8 @@ function readSingleSettingFromPage(settingKey) {
     case "blockedTags": return (linesToArray(value("blockedTags")));
     case "blockedWords": return (linesToArray(value("blockedWords")));
     case "blockedCreators": return (linesToArray(value("blockedCreators")));
+    case "saveRulebooksEnabled": return checked("saveRulebooksEnabled", false);
+    case "rulebookTrackHistory": return checked("rulebookTrackHistory", false);
     case "lorebookBlockingEnabled": return (checked("lorebookBlockingEnabled", false));
     case "applyBotBlockingToLorebooks": return (checked("applyBotBlockingToLorebooks", false));
     case "showLorebookBlockButtons": return (checked("showLorebookBlockButtons", false));

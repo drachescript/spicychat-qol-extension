@@ -56,8 +56,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return Math.min(MAX_IDLE_MINUTES, Math.max(MIN_IDLE_MINUTES, Number.isFinite(value) ? value : DEFAULT_IDLE_MINUTES));
   }
 
+  function bookKind() {
+    const path=String(location.pathname||'').replace(/\/+$/,'');
+    return path==='/lorebooks/explore'?'lorebook':path==='/rulebooks/explore'?'rulebook':'';
+  }
+  function selectionLabel(){return bookKind()==='lorebook'?'Lorebooks':bookKind()==='rulebook'?'Rulebooks':'bots';}
+  function bookMeta(card){
+    if(!card || DS.isNativePickerSurface?.(card))return null;
+    if(bookKind()==='rulebook')return DS.getPublicRulebookCardMeta?.(card)||null;
+    if(bookKind()==='lorebook'){const a=card.querySelector('a[href*="/lorebook/"]');return a?DS.getPublicLorebookCardMeta?.(card,a)||null:null;}
+    return null;
+  }
   function supportedListingRoute() {
     const path = String(location.pathname || "").replace(/\/+$/, "") || "/";
+    const kind=bookKind();
+    if(kind) return settings().enabled===true && settings()[kind+'BlockingEnabled']===true && (kind==='rulebook'?typeof DS.getPublicRulebookCardMeta==='function':typeof DS.getPublicLorebookCardMeta==='function');
     return path === "/" || path === "/recommended-bots" || /^\/creator\/[^/]+$/i.test(path);
   }
 
@@ -150,7 +163,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function ensureListingHeaderActionHost() {
     const root = listingRoot();
     const row = findListingTopRow(root);
-    if (!(row instanceof HTMLElement)) return null;
+    if (!(row instanceof HTMLElement) && !bookKind()) return null;
+    if(!root)return null;
 
     let host = document.getElementById(HEADER_HOST_ID);
     if (!(host instanceof HTMLElement)) {
@@ -160,6 +174,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       host.dataset.dsOwned = "1";
     }
 
+    if(!(row instanceof HTMLElement)){
+      const toolbar=root.querySelector('[data-testid="SearchClientCharacterListingToolbar"]');
+      if(toolbar){if(host.parentElement!==toolbar)toolbar.append(host);}else if(host.parentElement!==root)root.prepend(host);
+      return host;
+    }
     const nsfw = findNsfwLabel(root);
     const nativeRight = nsfw ? directChildUnder(nsfw, row) : null;
     if (nativeRight && nativeRight !== host) {
@@ -176,6 +195,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function cardBotId(card) {
     if (!(card instanceof Element)) return "";
+    if(bookKind()){const id=String(bookMeta(card)?.id||'').toLowerCase();return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)?id:'';}
     const direct = botIdFromHref(card.getAttribute?.("href"));
     if (direct) return direct;
     for (const anchor of card.querySelectorAll?.("a[href*='/chat/'],a[href*='/chatbot/']") || []) {
@@ -195,6 +215,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // actual native card root; only use the fallback for older listing layouts.
   function wholeCardForNode(node, botId) {
     if (!(node instanceof Element) || !botId) return null;
+    if(bookKind()){const card=node.closest(bookKind()==='rulebook'?'[data-testid="RulebookListCard"][data-rulebook-id]':CARD_ROOT_SELECTOR);return card&&listingRoot()?.contains(card)&&cardBotId(card)===botId?card:null;}
     const nativeCard = node.closest(CARD_ROOT_SELECTOR);
     if (nativeCard) return cardBotId(nativeCard) === botId ? nativeCard : null;
 
@@ -242,6 +263,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function cardFromTarget(target) {
     if (!(target instanceof Element)) return null;
+    if(bookKind()){const card=target.closest(bookKind()==='rulebook'?'[data-testid="RulebookListCard"][data-rulebook-id]':CARD_ROOT_SELECTOR);return card&&listingRoot()?.contains(card)&&cardBotId(card)?card:null;}
     const nativeCard = target.closest(CARD_ROOT_SELECTOR);
     if (nativeCard && cardBotId(nativeCard)) return nativeCard;
     const block = target.closest(".ds-card-block-button");
@@ -262,6 +284,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const list = listingRoot();
     if (!list) return [];
 
+    if(bookKind())return Array.from(list.querySelectorAll(bookKind()==='rulebook'?'[data-testid="RulebookListCard"][data-rulebook-id]':CARD_ROOT_SELECTOR)).filter(c=>cardBotId(c)&&!c.closest('[data-ds-hidden="1"]')&&c.getBoundingClientRect().width>40&&c.getBoundingClientRect().height>40);
     // Native card roots prevent the individual image/header/body segments from
     // competing for selection, even if they contain their own bot links.
     for (const card of list.querySelectorAll(CARD_ROOT_SELECTOR)) {
@@ -344,6 +367,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const id = String(botId || "").trim().toLowerCase();
     if (!id) return null;
     const previous = state.selectedMeta.get(id) || {};
+    if(bookKind())return {botId:id,botName:bookMeta(card)?.name||previous.botName||id,kind:bookKind()};
     const image = card?.querySelector?.("img[alt]")?.getAttribute?.("src") || previous.image || "";
     const creatorNode = card?.querySelector?.("a[aria-label='creator'],a[href*='/creator/']");
     const creator = String(creatorNode?.textContent || creatorNode?.getAttribute?.("title") || previous.creator || "").replace(/^@/, "").trim();
@@ -395,6 +419,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function decorateSelectionSubtree(root) {
     if (!state.selectionMode || !supportedListingRoute() || !(root instanceof Element) || DS.isQolOwnedNode?.(root)) return;
     const cards = new Set();
+    if(bookKind()){const direct=cardFromTarget(root);if(direct)cards.add(direct);root.querySelectorAll?.(bookKind()==='rulebook'?'[data-testid="RulebookListCard"]':CARD_ROOT_SELECTOR).forEach(c=>{if(cardBotId(c)&&listingRoot()?.contains(c))cards.add(c);});for(const c of cards)syncSelectionVisual(c);return;}
     const direct = cardFromTarget(root);
     if (direct) cards.add(direct);
     root.querySelectorAll?.(".ds-card-block-button").forEach(button => {
@@ -583,12 +608,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     perf.quickDislikeIdleQueueSize = state.quickDislikeQueue.length;
 
     const response = await invokeQuickDislike({ ...item.message, queueAttempt: attempt });
-    const terminal = !!response?.ok;
+    const skipped = response?.skipped === true && response?.status === "rating-unavailable" && response?.requestSent === false;
+    const terminal = !!response?.ok || skipped;
     let retrying = false;
 
     if (terminal) {
       state.quickDislikeByBotId.delete(item.botId);
-      perf.quickDislikeIdleCompleted = Number(perf.quickDislikeIdleCompleted || 0) + 1;
+      if(skipped) perf.quickDislikeIdleSkipped = Number(perf.quickDislikeIdleSkipped || 0) + 1;
+      else perf.quickDislikeIdleCompleted = Number(perf.quickDislikeIdleCompleted || 0) + 1;
     } else if (attempt < 3 && quickDislikeEnabled()) {
       item.attempts = attempt;
       item.queuedAt = Date.now();
@@ -604,7 +631,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.diagOperationEnd?.(token, {
       scanned: 1,
       changed: response?.status === "disliked" ? 1 : 0,
-      skipped: response?.ok && response?.status !== "disliked" ? 1 : 0,
+      skipped: skipped || (response?.ok && response?.status !== "disliked") ? 1 : 0,
       status: response?.status || "no-response",
       retrying,
       attempt
@@ -782,7 +809,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     ensureStyle();
 
-    const useLegacySidebar = !!settings().bulkCardBlockingSidebarLauncher;
+    const useLegacySidebar = !bookKind() && !!settings().bulkCardBlockingSidebarLauncher;
     const existingButton = document.getElementById(id);
     const existingWrapper = document.getElementById(wrapperId);
 
@@ -803,11 +830,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let button = document.getElementById(id);
       if (!(button instanceof HTMLButtonElement) || button.parentElement !== host) {
         button?.remove();
-        button = makeLauncher(id, "Select bots");
+        button = makeLauncher(id, `Select ${selectionLabel()}`);
       }
       button.classList.add("ds-listing-header-action");
       if (button.parentElement !== host) host.appendChild(button);
-      DS.setTextIfChanged?.(button, state.selectionMode ? `Selecting (${state.selectedIds.size})` : "Select bots");
+      DS.setTextIfChanged?.(button, state.selectionMode ? `Selecting (${state.selectedIds.size})` : `Select ${selectionLabel()}`);
       DS.setAttributeIfChanged?.(button, "aria-pressed", state.selectionMode ? "true" : "false");
       return;
     }
@@ -833,13 +860,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       wrapper = document.createElement("div");
       wrapper.id = wrapperId;
       wrapper.dataset.dsOwned = "1";
-      button = makeLauncher(id, "Select bots");
+      button = makeLauncher(id, `Select ${selectionLabel()}`);
       wrapper.appendChild(button);
     }
     button.classList.remove("ds-listing-header-action");
 
     if (groupSize.nextElementSibling !== wrapper) groupSize.after(wrapper);
-    DS.setTextIfChanged?.(button, state.selectionMode ? `Selecting (${state.selectedIds.size})` : "Select bots");
+    DS.setTextIfChanged?.(button, state.selectionMode ? `Selecting (${state.selectedIds.size})` : `Select ${selectionLabel()}`);
     DS.setAttributeIfChanged?.(button, "aria-pressed", state.selectionMode ? "true" : "false");
     cleanupListingHeaderActionHost();
   }
@@ -858,13 +885,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const row = document.createElement("div");
       row.className = "ds-qol-row";
       row.id = "ds-qol-select-bots-row";
-      button = makeLauncher(id, "Select bots");
+      button = makeLauncher(id, `Select ${selectionLabel()}`);
       row.appendChild(button);
       const normalRow = body.querySelector("#ds-qol-normal-row");
       if (normalRow) normalRow.before(row);
       else body.prepend(row);
     }
-    DS.setTextIfChanged?.(button, state.selectionMode ? `Selecting (${state.selectedIds.size})` : "Select bots");
+    DS.setTextIfChanged?.(button, state.selectionMode ? `Selecting (${state.selectedIds.size})` : `Select ${selectionLabel()}`);
     DS.setAttributeIfChanged?.(button, "aria-pressed", state.selectionMode ? "true" : "false");
   }
 
@@ -1235,6 +1262,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function blockSelectedBots() {
     if (state.bulkBlocking || !state.selectedIds.size) return;
+    if(bookKind())return blockSelectedBooks();
     const wanted = new Set(state.selectedIds);
     const currentCards = new Map(selectableCards().map(card => [cardBotId(card), card]));
     const records = [...wanted].map(id => {
@@ -1299,6 +1327,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     createToolbar();
   }
 
+  async function blockSelectedBooks(){
+    const kind=bookKind(),key=kind+'BlockedIds',route=routeKey(),ids=[...state.selectedIds];
+    if(!kind||!supportedListingRoute()||!settings().enableBulkCardBlocking||typeof DS.saveSettingsPatch!=='function')return;
+    state.bulkBlocking=true;updateToolbar();
+    try{
+      const work=async()=>{
+        const latest=await DS.storageGet?.('settings');
+        if(!latest?.settings||typeof latest.settings!=='object')throw Error('Could not read settings');
+        const prior=latest.settings[key]??settings()[key]??[];
+        if(!Array.isArray(prior))throw Error('Could not read existing block list');
+        const next=[...new Set([...prior,...ids])];
+        if(await DS.saveSettingsPatch({[key]:next},{immediate:true})!==true)throw Error('Block save failed');
+        const verified=(await DS.storageGet('settings'))?.settings?.[key];
+        if(!Array.isArray(verified)||ids.some(id=>!verified.includes(id)))throw Error('Block verification failed');
+      };
+      if(navigator.locks?.request)await navigator.locks.request('dsq-book-bulk-'+kind,work);else await work();
+      if(route===routeKey()){setSelectionMode(false);if(kind==='rulebook')DS.applyPublicRulebookQoL?.();else await DS.applyPublicLorebookQoL?.();}
+      DS.setQuickStatus?.('Blocked '+ids.length+' selected '+kind+(ids.length===1?'':'s'),true);
+    }catch(e){try{const actual=(await DS.storageGet('settings'))?.settings?.[key];if(Array.isArray(actual))DS.state.settings[key]=actual;}catch{}DS.setQuickStatus?.('Could not verify selected '+kind+' blocks. Selection retained.',true);}
+    finally{state.bulkBlocking=false;updateToolbar();}
+  }
   function resolveBulkSelectionCard(target) {
     if (!(target instanceof Element)) return null;
     const list = listingRoot();
@@ -1307,6 +1356,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const id = card && cardBotId(card);
     if (!id) return null;
     const control = target.closest("button,input,textarea,select,[role='button'],a[href]");
+    if(bookKind()){
+      if(target.closest('[data-testid*="Menu"], [data-testid*="Heart"], [data-testid*="OverlayActions"]'))return null;
+      if(!control||control===card)return {id,card};
+      if(bookKind()==='rulebook'&&control.matches('[data-testid="RulebookListCard-OpenButton"]'))return {id,card};
+      if(bookKind()==='lorebook'&&control.matches('a[href*="/lorebook/"]'))return {id,card};
+      return null;
+    }
     if (control && control !== card) {
       const link = control.closest("a[href]");
       if (!link || !botIdFromHref(link.getAttribute("href") || link.href) || control.closest('[data-testid*="OverlayActions"], [aria-label="character-info"], [data-testid*="InfoLink"]')) return null;

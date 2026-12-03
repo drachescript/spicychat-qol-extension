@@ -8,6 +8,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const onceTimerImages = new Set();
   const pendingImages = new WeakSet();
   const videoState = new Map();
+  const hoveredMedia = new Set();
   let animationVisibilityGuardInstalled = false;
   let animationVisibilityGuardRaf = 0;
   let mediaScanTimer = 0, mediaScanRoute = "", mediaScanRevision = -1, mediaScanSettings = "", mediaScanQueue = [];
@@ -27,31 +28,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function freezeHoveredMediaIfNeeded() {
     if (document.visibilityState === "visible" && document.hasFocus?.() !== false) {
-      for (const [img, state] of frozen) {
-        if (!state?.hovering || elementOnscreen(img)) continue;
-        state.hovering = false;
+      for (const el of hoveredMedia) {
+        const state = frozen.get(el) || videoState.get(el);
+        if (!state?.hovering) { hoveredMedia.delete(el); continue; }
+        if (elementOnscreen(el)) continue;
         state.leave?.();
-      }
-      for (const [video, state] of videoState) {
-        if (!state?.hovering || elementOnscreen(video)) continue;
-        state.hovering = false;
-        try { video.pause?.(); } catch {}
       }
       return;
     }
-    for (const [img, state] of frozen) {
-      if (!state?.hovering) continue;
-      state.hovering = false;
-      state.leave?.();
+    for (const el of hoveredMedia) {
+      const state = frozen.get(el);
+      if (state?.hovering) state.leave?.();
     }
     for (const [video, state] of videoState) {
       state.hovering = false;
+      hoveredMedia.delete(video);
       try { video.pause?.(); } catch {}
     }
   }
 
   function scheduleAnimationVisibilityGuard() {
-    cancelAnimationFrame(animationVisibilityGuardRaf);
+    if (document.visibilityState !== "visible" || document.hasFocus?.() === false) {
+      cancelAnimationFrame(animationVisibilityGuardRaf);
+      animationVisibilityGuardRaf = 0;
+      if (hoveredMedia.size || videoState.size) freezeHoveredMediaIfNeeded();
+      return;
+    }
+    if (!hoveredMedia.size || animationVisibilityGuardRaf) return;
     animationVisibilityGuardRaf = requestAnimationFrame(() => {
       animationVisibilityGuardRaf = 0;
       freezeHoveredMediaIfNeeded();
@@ -84,15 +87,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return /cdn\.nd-api\.com\/avatars\/.*\.webp(?:$|[?#])/i.test(src);
   }
 
-  function isChatMessageAvatar(el) {
-    return !!el?.closest?.("div[id^='message-']") &&
-      !!el?.closest?.("button[data-testid='Avatar-Button']");
-  }
-
   function isMessageMedia(el) {
     const root = el.closest?.("div[id^='message-']");
     if (!root || el.closest?.("button")) return false;
-    const rect = el.getBoundingClientRect?.();
+    const frame = frozen.get(el)?.canvas;
+    const rect = (frame && el.style.display === "none" ? frame : el).getBoundingClientRect?.();
     return !!rect && (rect.width > 110 || rect.height > 110);
   }
 
@@ -161,10 +160,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
-  function freezeImage(img, mode) {
+  function freezeImage(img, mode, validated = false) {
     if (frozen.has(img) || !img.isConnected) return;
     const settings = DS.state?.settings || {};
-    if (!settings.enabled || !settings.reduceAnimatedBotImages || !eligible(img, settings)) return;
+    if (!settings.enabled || !settings.reduceAnimatedBotImages || (!validated && !eligible(img, settings))) return;
 
     if (!img.complete || !img.naturalWidth) {
       if (!pendingImages.has(img)) {
@@ -186,8 +185,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const rect = img.getBoundingClientRect?.();
     if (rect?.width) canvas.style.width = `${rect.width}px`;
     if (rect?.height) canvas.style.height = `${rect.height}px`;
-    canvas.style.borderRadius = getComputedStyle(img).borderRadius;
-    canvas.style.objectFit = getComputedStyle(img).objectFit || "cover";
+    const computed = getComputedStyle(img);
+    canvas.style.borderRadius = computed.borderRadius;
+    canvas.style.objectFit = computed.objectFit || "cover";
 
     const originalDisplay = img.style.display;
     img.after(canvas);
@@ -208,11 +208,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           state.hovering = false;
           return;
         }
+        hoveredMedia.add(img);
         canvas.style.display = "none";
         img.style.display = originalDisplay || "";
       };
       state.leave = () => {
         state.hovering = false;
+        hoveredMedia.delete(img);
         drawFrame(img, canvas);
         img.style.display = "none";
         canvas.style.display = "";
@@ -235,6 +237,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       img.style.display = state.originalDisplay || "";
       delete img.dataset.dsAnimationFrozen;
     } catch {}
+    hoveredMedia.delete(img);
     frozen.delete(img);
   }
 
@@ -248,6 +251,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       video.muted = state.muted;
       delete video.dataset.dsAnimationHandled;
     } catch {}
+    hoveredMedia.delete(video);
     videoState.delete(video);
   }
 
@@ -266,7 +270,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       onceTimerImages.add(img);
       return;
     }
-    freezeImage(img, mode);
+    freezeImage(img, mode, true);
   }
 
   function handleVideo(video, mode) {
@@ -295,10 +299,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           state.hovering = false;
           return;
         }
+        hoveredMedia.add(video);
         video.play?.().catch?.(() => {});
       };
       state.leave = () => {
         state.hovering = false;
+        hoveredMedia.delete(video);
         video.pause?.();
       };
       video.addEventListener("mouseenter", state.enter);
@@ -317,6 +323,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
   function cleanup() {
     cancelMediaScan();
+    cancelAnimationFrame(animationVisibilityGuardRaf);
+    animationVisibilityGuardRaf = 0;
     for (const img of [...frozen.keys()]) unfreezeImage(img);
     for (const img of [...onceTimerImages]) {
       const timer = onceTimers.get(img);
@@ -325,12 +333,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       onceTimerImages.delete(img);
     }
     for (const video of [...videoState.keys()]) restoreVideo(video);
+    hoveredMedia.clear();
+    if (animationVisibilityGuardInstalled) {
+      document.removeEventListener("visibilitychange", scheduleAnimationVisibilityGuard, true);
+      window.removeEventListener("blur", scheduleAnimationVisibilityGuard, true);
+      window.removeEventListener("scroll", scheduleAnimationVisibilityGuard, true);
+      animationVisibilityGuardInstalled = false;
+    }
     DS.state.animationControlWasActive = false;
   }
 
   DS.applyAnimationControls = function applyAnimationControls() {
     const settings = DS.state?.settings || {};
-    if (!settings.enabled || !settings.reduceAnimatedBotImages) {
+    const scopeEnabled = DS.isSingleChatPage?.() ? settings.animatedImagesChats || settings.animatedImagesChatMedia :
+      DS.isBotProfilePage?.() ? settings.animatedImagesProfiles : settings.animatedImagesListings;
+    if (!settings.enabled || !settings.reduceAnimatedBotImages || !scopeEnabled) {
       if (DS.state.animationControlWasActive) cleanup();
       return;
     }
@@ -345,18 +362,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // images permanently frozen or auto-play them in the background.
     const mode = "hover";
 
+    const desktop = !DS.isNativeAndroidStorage?.();
+    const reconciled = desktop ? new Set() : null;
     for (const [img, state] of frozen) {
-      if (!document.contains(img) || !eligible(img, settings)) {
+      if (!img.isConnected || !eligible(img, settings)) {
         unfreezeImage(img);
         continue;
       }
-      // Message avatars can be reused or re-rendered without replacing the img.
+      // Native avatars and media can be reused or re-rendered without replacing the img.
       // Reconcile them here instead of adding another observer or timer.
-      if (!isChatMessageAvatar(img)) continue;
-      if (state.host !== img.parentElement || state.source !== imageSource(img)) {
+      if (state.host !== img.parentElement || state.source !== imageSource(img) || state.mode !== mode) {
         unfreezeImage(img);
         continue;
       }
+      reconciled?.add(img);
       if (state.canvas.parentElement !== state.host || state.canvas.previousSibling !== img) {
         img.after(state.canvas);
       }
@@ -369,17 +388,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (state.canvas.style.display === "none") state.canvas.style.display = "";
       }
     }
-    for (const video of [...videoState.keys()]) {
-      if (!document.contains(video) || !eligible(video, settings)) restoreVideo(video);
+    for (const [video, state] of videoState) {
+      if (!video.isConnected || !eligible(video, settings) || state.mode !== mode) restoreVideo(video);
+      else reconciled?.add(video);
     }
 
     const process = el => {
-      if (!el.isConnected || !eligible(el, DS.state.settings || {})) return;
+      const current = DS.state.settings || {};
+      if (!current.enabled || !current.reduceAnimatedBotImages || !el.isConnected || !eligible(el, current)) return;
       if (el.tagName === "VIDEO") handleVideo(el, mode);
       else handleImage(el, mode);
     };
-    if (!DS.isNativeAndroidStorage?.()) {
-      document.querySelectorAll("img[src], video").forEach(process);
+    if (desktop) {
+      document.querySelectorAll("img[src], video").forEach(el => { if (!reconciled.has(el)) process(el); });
       return;
     }
     const route = location.href, revision = Number(DS.state.domRevision || 0);

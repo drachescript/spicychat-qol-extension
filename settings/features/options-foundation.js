@@ -219,7 +219,29 @@ function localStorageKeysForRequest(keys) {
   return keys;
 }
 
+let androidLocalReadBatch = null;
 function chromeLocalGet(keys) {
+  if (!nativeAndroidOptionsStorage() || !Array.isArray(keys) || !keys.length || keys.some(key => typeof key !== "string")) return chromeLocalGetDirect(keys);
+  return new Promise((resolve, reject) => {
+    if (!androidLocalReadBatch) {
+      const batch = androidLocalReadBatch = [];
+      queueMicrotask(async () => {
+        androidLocalReadBatch = null;
+        try {
+          const union = [...new Set(batch.flatMap(row => row.keys))];
+          const data = await chromeLocalGetDirect(union);
+          for (const row of batch) {
+            const selected = Object.fromEntries(row.keys.filter(key => Object.prototype.hasOwnProperty.call(data, key)).map(key => [key, data[key]]));
+            row.resolve(batch.length === 1 ? selected : structuredClone(selected));
+          }
+          if (batch.length > 1) optionsPhaseSample("storage:android-coalesced-read", 0);
+        } catch (error) { for (const row of batch) row.reject(error); }
+      });
+    }
+    androidLocalReadBatch.push({ keys: [...keys], resolve, reject });
+  });
+}
+function chromeLocalGetDirect(keys) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (data, error) => {
@@ -411,7 +433,8 @@ async function storageGetChecked(keys) {
       granularSettingsIndexCache = new Set(index);
       granularSettingsMigrationSeen = data[GRANULAR_SETTINGS_MIGRATION_KEY] === true;
       const granularKeys = index.map(granularSettingStorageKey);
-      const missingGranularKeys = requested === null ? [] : granularKeys.filter(key => !firstKeys.includes(key));
+      const prefetched = requested === null ? null : new Set(firstKeys);
+      const missingGranularKeys = prefetched === null ? [] : granularKeys.filter(key => !prefetched.has(key));
       let granular = data;
       if (missingGranularKeys.length) {
         const missingStarted = clock();
@@ -640,9 +663,13 @@ function runtimeMessage(message) {
       });
       // Android's shim and Firefox may resolve a Promise instead of invoking
       // the Chrome-style callback. Never double-complete mixed transports.
-      if (pending && typeof pending.then === "function") {
-        pending.then(done, error => done(errorReply(error?.message || error)));
-      }
+      // Firefox may expose a cross-compartment return value even when the
+      // callback was accepted. A denied property read is not a failed request.
+      try {
+        if (pending && typeof pending.then === "function") {
+          pending.then(done, error => done(errorReply(error?.message || error)));
+        }
+      } catch { /* Keep waiting for the registered callback. */ }
     } catch (error) { done(errorReply(error?.message || error)); }
   });
 }
@@ -2293,7 +2320,7 @@ function setActiveTab(tabName) {
   } else {
     window.dsqHydrateFeaturePanelsForTab?.(tabName).catch(error => console.warn("[QoL Settings] Feature panel unavailable:", error));
   }
-  if (tabName === "bot-tools") loadCreatorBackupManager().catch(() => {});
+  if (tabName === "bot-tools" && optionsDataLoaded) loadCreatorBackupManager().catch(() => {});
   if (tabName === "control" && optionsDataLoaded) setupControlCenterView().catch(() => {});
   if (tabName === "account" && optionsDataLoaded) refreshAccountSyncUi().catch(() => {});
   if (tabName === "data" && optionsDataLoaded) {
@@ -2593,6 +2620,26 @@ function setupSettingsSearch() {
     showQuickNotInterestedButtons: {
       name: "Quick Not Interested button",
       description: "Adds a Not Interested button to cards. This updates QoL's local filters, not a public SpicyChat rating."
+    },
+    showSctOwnedActions: {
+      name: "Open / manage owned creations in SCT",
+      description: "Opens Creator Tools to resolve project associations. No account credentials or definitions are sent."
+    },
+    showSctReferenceActions: {
+      name: "Save public resources as SCT references",
+      description: "Opens the SCT reference form. Saving requires confirmation in Creator Tools."
+    },
+    enablePrivateReviews: {
+      name: "Private personal ratings and reviews",
+      description: "Keep separate, account-scoped local reviews. No native votes or automatic review upload."
+    },
+    showQuickBotPreview: {
+      name: "Quick Bot Preview",
+      description: "Inspect available public bot details without starting a chat. Loads details only when opened."
+    },
+    scCreatorsCompatibility: {
+      name: "SC Creators compatibility",
+      description: "Keep QoL card controls separate from SC Creators overlays. No data sharing."
     },
     showCopyBotInfoButtons: {
       name: "Copy Bot Info button",
@@ -3059,13 +3106,24 @@ async function applyPreset(name) {
 }
 
 async function applyOptInBaseline({ showStatus = false } = {}) {
-  OPTIONAL_FEATURE_KEYS.forEach(key => setPageSetting(key, false));
-  BASELINE_SAFETY_ON_KEYS.forEach(key => setPageSetting(key, true));
-  setPageSetting("enabled", true);
-  await save();
+  // Explicit reset/first run, not a migration of existing preferences.
+  if (!settingsAutosaveReady) throw new Error("Settings are still loading.");
+  const environment = PLATFORM_API?.detectEnvironment?.();
+  const baseline = new Set(BASELINE_SAFETY_ON_KEYS);
+  for (const key of new Set([...OPTIONAL_FEATURE_KEYS, ...baseline, "enabled"])) {
+    if (typeof DEFAULT_SETTINGS[key] !== "boolean" || isSettingOwnedByExcludedFeature(key)) continue;
+    const next = key === "enabled" || baseline.has(key);
+    if (PLATFORM_API?.settingCompatibility?.(key, environment)?.supported === false) continue;
+    setPageSetting(key, next);
+    queueSettingsAutosaveValue(key, next, { delay: 0 });
+  }
+  if (!await flushSettingsAutosave({ force: true })) throw new Error("Could not verify default settings save.");
+  updateSettingDependencies();
+  applySettingsEnabledOnlyFilter();
+  DS_FEATURE_INDEX_REFRESH?.();
   if (showStatus) {
     const status = $("presetStatus");
-    if (status) status.textContent = "Optional features turned off. Your saved lists and presets were kept.";
+    if (status) status.textContent = "Extra features turned off. Default protections, saved lists and presets were kept.";
   }
 }
 

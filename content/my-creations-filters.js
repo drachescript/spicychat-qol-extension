@@ -12,6 +12,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const DEFAULT_FILTERS = Object.freeze({
     visibility: "all",
     messages: "all",
+    rating: "all",
     lorebook: "all",
     definition: "all",
     tokens: "all",
@@ -111,9 +112,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         nativeIndex,
         meta: {
           visibility: visibility(card),
+          rating: DS.getBotRatingScore?.(id) ?? null,
           messages: DS.getExactBotMessageCount?.(id) ?? numberNearIcon(card, "lucide-message-square-text"),
           tokens: numberNearIcon(card, "lucide-blocks"),
-          lorebook: !!DS.cardHasLorebook?.(card),
+          lorebookState: DS.cardLorebookState?.(card, id) || "unknown",
           definition: definitionVisibility(card),
           lastUsedAt: Number(recent.get(id)) || 0,
           name: clean(DS.getCardTitle?.(card) || card.querySelector?.("h2, h3, p")?.textContent || ""),
@@ -195,8 +197,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function compareNullableNumber(a, b, direction = "desc") {
-    const aa = Number.isFinite(Number(a)) ? Number(a) : null;
-    const bb = Number.isFinite(Number(b)) ? Number(b) : null;
+    const aa = a != null && Number.isFinite(Number(a)) ? Number(a) : null;
+    const bb = b != null && Number.isFinite(Number(b)) ? Number(b) : null;
     if (aa === null && bb === null) return 0;
     if (aa === null) return 1;
     if (bb === null) return -1;
@@ -214,6 +216,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (diff) return diff;
       } else if (mode === "messages-asc") {
         const diff = compareNullableNumber(a.meta.messages, b.meta.messages, "asc");
+        if (diff) return diff;
+      } else if (mode === "rating-desc" || mode === "rating-asc") {
+        const diff = compareNullableNumber(a.meta.rating, b.meta.rating, mode === "rating-desc" ? "desc" : "asc");
         if (diff) return diff;
       } else if (mode === "tokens-desc") {
         const diff = compareNullableNumber(a.meta.tokens, b.meta.tokens, "desc");
@@ -242,9 +247,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const original = target.dataset.dsMyCreationsOriginalOrder;
         if (target.style.order !== original) target.style.order = original;
         delete target.dataset.dsMyCreationsOriginalOrder;
-      } else if (target.style.order) {
-        target.style.removeProperty("order");
-      }
+      } // No ownership marker: native or another feature owns the order.
     }
   }
 
@@ -269,8 +272,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       seen.add(card);
       return {
         id: botIdFromPair(item),
-        card,
-        target: DS.getBestHideTarget?.(card) || card
+        card
       };
     }).filter(Boolean);
   }
@@ -278,8 +280,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function matches(meta, filters = state()) {
     if (filters.visibility !== "all" && meta.visibility !== filters.visibility) return false;
     if (!messageMatches(meta.messages, filters.messages)) return false;
-    if (filters.lorebook === "has" && !meta.lorebook) return false;
-    if (filters.lorebook === "missing" && meta.lorebook) return false;
+    if (filters.rating === "known" && meta.rating == null) return false;
+    if (filters.rating === "unknown" && meta.rating != null) return false;
+    if (filters.rating === "zero" && meta.rating !== 0) return false;
+    if (filters.rating === "at-least-0.5" && (meta.rating == null || meta.rating < .5)) return false;
+    if (filters.rating === "at-least-0.9" && (meta.rating == null || meta.rating < .9)) return false;
+    if (filters.rating === "below-0.5" && (meta.rating == null || meta.rating >= .5)) return false;
+    if (filters.lorebook === "has" && meta.lorebookState !== "has") return false;
+    if (filters.lorebook === "missing" && meta.lorebookState !== "none") return false;
+    if (filters.lorebook === "unknown" && meta.lorebookState !== "unknown") return false;
     if (filters.definition !== "all" && meta.definition !== filters.definition) return false;
     if (!tokenMatches(meta.tokens, filters.tokens)) return false;
     if (!recentMatches(meta.lastUsedAt, filters.recent)) return false;
@@ -319,13 +328,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function ensureUi(total, matched, hasRecentActivity, hasAttention) {
     const host = findToolbarHost();
     if (!host) return null;
-    host.classList.add("ds-my-creations-filter-host");
+    if(!host.classList.contains("ds-my-creations-filter-host"))host.classList.add("ds-my-creations-filter-host");
 
     let root = document.getElementById(ROOT_ID);
     if (!root) {
       root = document.createElement("div");
       root.id = ROOT_ID;
       root.className = "ds-my-creations-filter-root";
+      root.dataset.dsOwned = "1";
 
       const button = document.createElement("button");
       button.type = "button";
@@ -375,8 +385,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         selectRow("Message count", "messages", [
           ["all", "All"], ["0", "0"], ["1-9", "1–9"], ["10-49", "10–49"], ["50-99", "50–99"], ["100-499", "100–499"], ["500-999", "500–999"], ["1000+", "1,000+"], ["unknown", "Unknown"]
         ]),
+        selectRow("Rating score (enable rating display to collect)", "rating", [["all", "All"], ["known", "Score available"], ["unknown", "Score unavailable"], ["zero", "Score is zero"], ["at-least-0.5", "Raw score ≥ 0.5"], ["at-least-0.9", "Raw score ≥ 0.9"], ["below-0.5", "Raw score below 0.5"]]),
         selectRow("Lorebook", "lorebook", [
-          ["all", "All"], ["has", "Has Lorebook"], ["missing", "No Lorebook"]
+          ["all", "All"], ["has", "Has Lorebook"], ["missing", "No Lorebook (confirmed)"], ["unknown", "Unknown"]
         ]),
         selectRow("Definition", "definition", [
           ["all", "All"], ["visible", "Definition visible"], ["hidden", "Definition hidden"], ["unknown", "Unknown"]
@@ -391,7 +402,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           ["all", "All"], ["attention", "Needs attention"], ["audit", "Creation Audit issues"], ["needs-work", "Needs work"], ["testing", "Testing"], ["finished", "Finished"], ["no-status", "No local status"]
         ]),
         selectRow("Order", "sort", [
-          ["native", "SpicyChat default"], ["recent", "Recently used"], ["messages-desc", "Most messages"], ["messages-asc", "Fewest messages"], ["tokens-desc", "Highest tokens"], ["tokens-asc", "Lowest tokens"], ["name", "Name A–Z"]
+          ["native", "SpicyChat default"], ["recent", "Recently used"], ["messages-desc", "Most messages"], ["messages-asc", "Fewest messages"], ["rating-desc", "Highest rating score"], ["rating-asc", "Lowest rating score"], ["tokens-desc", "Highest tokens"], ["tokens-asc", "Lowest tokens"], ["name", "Name A–Z"]
         ])
       );
 
@@ -472,7 +483,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const filters = state();
     root.querySelectorAll("select[data-ds-filter-key]").forEach(select => {
       const key = select.dataset.dsFilterKey;
-      select.value = filters[key] || DEFAULT_FILTERS[key];
+      const next=filters[key] || DEFAULT_FILTERS[key];
+      if(select.value!==next)select.value=next;
     });
 
     const recentButton = root.querySelector("[data-ds-recent-sort]");
@@ -480,20 +492,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const hasRecent = !!hasRecentActivity;
       recentButton.classList.toggle("is-active", filters.sort === "recent");
       recentButton.classList.toggle("is-empty", !hasRecent);
-      recentButton.textContent = filters.sort === "recent" ? "Recent ✓" : "Recent";
-      recentButton.title = hasRecent
+      const text=filters.sort === "recent" ? "Recent ✓" : "Recent";
+      if(recentButton.textContent!==text)recentButton.textContent=text;
+      const title = hasRecent
         ? "Sort loaded My Chatbots by the most recently used local bot history"
         : "No local recent-use history is available yet. QoL uses Recently Seen and Opened-chat history when available.";
+      if(recentButton.title!==title)recentButton.title=title;
     }
 
     const attentionButton = root.querySelector("[data-ds-attention-filter]");
     if (attentionButton) {
       attentionButton.classList.toggle("is-active", filters.workflow === "attention");
       attentionButton.classList.toggle("is-empty", !hasAttention);
-      attentionButton.textContent = filters.workflow === "attention" ? "Needs attention ✓" : "Needs attention";
-      attentionButton.title = hasAttention
+      const text=filters.workflow === "attention" ? "Needs attention ✓" : "Needs attention";
+      if(attentionButton.textContent!==text)attentionButton.textContent=text;
+      const title = hasAttention
         ? "Show loaded bots marked Needs work locally or currently flagged by Creation Audit"
         : "No currently loaded bots are marked Needs work or flagged by Creation Audit.";
+      if(attentionButton.title!==title)attentionButton.title=title;
     }
 
     const activeCount = Object.keys(DEFAULT_FILTERS).filter(key => filters[key] !== DEFAULT_FILTERS[key]).length;
@@ -507,13 +523,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanup() {
-    const list = entries();
-    restore(list);
-    restoreOrder(list);
+    // Restore only QoL-owned changes, without rescanning native card metadata.
+    for(const target of document.querySelectorAll(`.${HIDDEN_CLASS}`))target.classList.remove(HIDDEN_CLASS);
+    restoreOrder([...document.querySelectorAll("[data-ds-my-creations-original-order]")].map(target=>({target})));
     document.getElementById(ROOT_ID)?.remove();
     DS.state.myCreationsFiltersWasActive = false;
   }
 
+  let rememberedHydration=null;
   DS.applyMyCreationsFilters = async function applyMyCreationsFilters() {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !settings.enableMyCreationsFilters || !DS.isMyCreationsChatbotsPage?.()) {
@@ -523,9 +540,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.state.myCreationsFiltersWasActive = true;
     if (settings.rememberMyCreationsView && !DS.state.myCreationsFiltersRememberedHydrated) {
-      const remembered = await DS.getRememberedMyCreationsFilters?.();
-      DS.state.myCreationsFilters = { ...DEFAULT_FILTERS, ...(remembered || {}) };
-      DS.state.myCreationsFiltersRememberedHydrated = true;
+      const previous=DS.state.myCreationsFilters;
+      const previousSignature=JSON.stringify(previous??null);
+      if(!rememberedHydration){
+        const pending=Promise.resolve().then(()=>DS.getRememberedMyCreationsFilters?.());
+        rememberedHydration=pending;
+        void pending.finally(()=>{if(rememberedHydration===pending)rememberedHydration=null;}).catch(()=>{});
+      }
+      const remembered=await rememberedHydration;
+      const current=DS.state?.settings||{};
+      if(!current.enabled||!current.enableMyCreationsFilters||!current.rememberMyCreationsView||!DS.isMyCreationsChatbotsPage?.())return;
+      if(!DS.state.myCreationsFiltersRememberedHydrated){
+        // Do not overwrite a user interaction that happened during the read.
+        if(DS.state.myCreationsFilters===previous&&JSON.stringify(previous??null)===previousSignature)DS.state.myCreationsFilters={...DEFAULT_FILTERS,...(remembered||{})};
+        DS.state.myCreationsFiltersRememberedHydrated=true;
+      }else return; // The first continuation already applied the restored filters.
     } else if (!settings.rememberMyCreationsView) {
       DS.state.myCreationsFiltersRememberedHydrated = false;
     }

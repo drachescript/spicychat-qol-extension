@@ -1,0 +1,28 @@
+import sys, pathlib, json
+from playwright.sync_api import sync_playwright
+root=pathlib.Path(sys.argv[1]); count=0
+
+def check(x,label):
+ global count
+ assert x,label
+ count+=1
+
+def script(n): return (root/'content'/n).read_text()
+with sync_playwright() as pw:
+ browser=pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox'])
+ for ff in (False,True):
+  ctx=browser.new_context(user_agent='Mozilla/5.0 Firefox/145.0' if ff else 'Mozilla/5.0 Chrome/145.0')
+  page=ctx.new_page(); page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body='<html><head></head><body><div id="root"></div></body></html>') if route.request.is_navigation_request() else route.abort())
+  page.goto('https://spicychat.ai/chats?ds-research-export=1')
+  page.evaluate('''()=>{window.calls=[];window.events=[];window.DragonScriptQoL={state:{settings:{enabled:true}}};window.fetch=async(url,init)=>{const p=new URL(url).pathname;calls.push({p,method:init?.method||'GET'});let data=p.endsWith('/conversations')?[]:p.includes('/messages')?{messages:[],num_messages:0}:p.endsWith('/memories')?[]:p.includes('lorebook')?{id:'11111111-1111-4111-8111-111111111111',entries:[]}: {id:'11111111-1111-4111-8111-111111111111',name:'Fixture'};return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})};localStorage.setItem('auth_token','eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.synthetic_signature_12345678901234567890');window.chrome={runtime:{sendMessage:(m,cb)=>cb?.({})}};}''')
+  page.add_script_tag(content=script('card-token-main.js'))
+  page.add_script_tag(content=script('card-token-info.js'))
+  check(page.locator('html').get_attribute('data-ds-card-token-json-reads')=='1','transport advertised')
+  result=page.evaluate('''async()=>{const D=DragonScriptQoL,id='11111111-1111-4111-8111-111111111111',cid='22222222-2222-4222-8222-222222222222';const names=['ds-qol-conversation-list-request-v1','ds-qol-conversation-list-response-v1','ds-qol-chat-history-request-v1','ds-qol-chat-history-response-v1','ds-qol-card-token-request-v2','ds-qol-card-token-response-v2','ds-qol-lorebook-request-v1','ds-qol-lorebook-response-v1','ds-qol-research-memory-request-v1','ds-qol-research-memory-response-v1'];for(const name of names)window.addEventListener(name,e=>events.push([name,typeof e.detail]));await fetch('https://prod.nd-api.com/v2/conversations',{headers:{Authorization:'Bearer '+localStorage.getItem('auth_token')}});const list=await D.fetchConversationListPage({limit:100});const per=await D.fetchConversationListPage({botId:id,limit:100});const hist=await D.fetchChatHistoryPage(id,cid,{limit:100});const char=await D.fetchResearchCharacterMetadata(id);const lore=await D.fetchLorebookArchiveData(id);const mem=await D.researchReadConversationMemories(cid,'synthetic-run-123456');return {list,per,hist,char,lore,mem,events,calls}}''')
+  check(result['list']['ok'],'global list');check(result['per']['ok'],'per bot list');check(result['hist']['ok'],'history');check(result['char']['ok'],'character');check(result['mem']['ok'],'memory');check(len(result['events'])>=12,'all readers emitted request + response');check(all(t==('string' if ff else 'object') for n,t in result['events']),'correct browser-specific transport');check(all(c['method']=='GET' for c in result['calls']),'read only');check(len(result['calls'])==7,'no duplicate requests');ctx.close()
+ page=browser.new_page();page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body='<html><body><form><input type="file" id="native" accept="image/png"><textarea name="personality"></textarea><input name="name"><div id="ds-owned"><input type="file" id="other"></div></form></body></html>') if route.request.is_navigation_request() else route.abort());page.goto('https://spicychat.ai/chatbot/create')
+ page.evaluate('''()=>{window.resumes=0;window.DragonScriptQoL={state:{settings:{enabled:true}},scheduleRun(){resumes++}};document.querySelector('#native').addEventListener('change',e=>{document.querySelector('textarea').value='native personality';document.querySelector('[name=name]').value='native name';window.eventCancelled=e.defaultPrevented;});}''');page.add_script_tag(content=script('dom.js'))
+ page.locator('#other').set_input_files({'name':'sample.png','mimeType':'image/png','buffer':b'fixture'});check(not page.evaluate('DragonScriptQoL.nativePngImportQuiet()'),'QoL input ignored')
+ page.locator('#native').set_input_files({'name':'sample.json','mimeType':'application/json','buffer':b'{}'});check(not page.evaluate('DragonScriptQoL.nativePngImportQuiet()'),'non-PNG ignored')
+ page.locator('#native').set_input_files({'name':'sample.png','mimeType':'image/png','buffer':b'fixture'});check(page.evaluate('DragonScriptQoL.nativePngImportQuiet()'),'native PNG protected');check(page.evaluate('DragonScriptQoL.syncNativeEditorAttachmentPicker()'),'scheduler held');check(page.locator('textarea').input_value()=='native personality','native fields retained');check(page.locator('[name=name]').input_value()=='native name','native name retained');check(not page.evaluate('eventCancelled'),'native event unblocked');page.wait_for_timeout(3200);check(not page.evaluate('DragonScriptQoL.nativePngImportQuiet()'),'resumed');check(page.evaluate('resumes')==1,'one resume');check(page.evaluate('DragonScriptQoL.nativePngImportedEditor()'),'preserve imported default');page.evaluate("history.pushState({},'', '/chatbot/edit/11111111-1111-4111-8111-111111111111')");check(not page.evaluate('DragonScriptQoL.nativePngImportedEditor()'),'route isolation');browser.close()
+print(f'{count} Chromium fixture assertions passed; simulated Firefox UA, no live API or Firefox engine.')

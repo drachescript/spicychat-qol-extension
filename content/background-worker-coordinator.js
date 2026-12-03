@@ -11,10 +11,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
   if (!DS || window.__DS_QOL14_HOTFIX__) return;
+  if (DS.androidLifecycle?.managed) return;
   window.__DS_QOL14_HOTFIX__ = true;
 
   const html = document.documentElement;
   const params = new URLSearchParams(location.search || "");
+  if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) && params.get("dsQolBotBackupWorker") === "1") {
+    DS.state.qolBackgroundWorker = "bot-backup";
+    DS.state.quickDislikeWorker = true; // existing scheduler suppression flag only
+    html.setAttribute("data-ds-qol-background-worker", "bot-backup");
+    DS.resolveBackgroundWorkerIdentity = async () => ({ worker: "bot-backup", sessionId: "" });
+    return; // keep the native editor DOM mounted; no API worker heartbeat or hooks
+  }
   const recommendationWorker = params.get("dsQolRecommendationWorker") === "1" || params.get("dsQuickLessLike") === "1";
   const botStatusWorker = params.get("dsQolBotStatusWorker") === "1";
   let workerKind = recommendationWorker ? "less-like" : (botStatusWorker ? "bot-status" : "");

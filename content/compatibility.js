@@ -198,6 +198,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     detectionDeadlineTimer = setTimeout(()=>{detectionAttemptFinished=true;stopSaiToolkitDetection();},8000);
   };
   DS.SAI_TOOLKIT_PRESENCE_KEY = PRESENCE_KEY;
+  // SC Creators has no capability-publisher contract in the supplied version.
+  // Observe public DOM markers only; never inspect its credentials or storage.
+  DS.getScCreatorsCompatibilitySnapshot = function() {
+    const chatbot = !!document.querySelector("#sc-ext-styles,.sc-ext-overlay");
+    const lorebook = !!document.querySelector("#sc-lb-styles,.sc-lb-plus-btn");
+    return {detected: chatbot || lorebook, chatbot, lorebook,
+      compatibility: DS.state.settings?.scCreatorsCompatibility !== false,
+      capabilityInterface: "dom-markers-only"};
+  };
 
   // SpicyChat beta/experimental capability detection. This is passive: it only
   // learns from controls/routes SpicyChat already rendered for the signed-in

@@ -15,7 +15,8 @@
     "chatJumpToStartShortcut",
     "chatOpenWindowShortcut",
     "chatGenerationSettingsShortcut",
-    "keepChatHeaderVisibleWhileTyping"
+    "keepChatHeaderVisibleWhileTyping",
+    "hideChatPlayingAsPersona"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

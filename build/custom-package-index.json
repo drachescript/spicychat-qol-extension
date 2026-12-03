@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.2",
+  "sourceVersion": "0.3.12",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -262,7 +262,9 @@
       "styles": [],
       "background": [],
       "helpers": [],
-      "settingsKeys": [],
+      "settingsKeys": [
+        "quickPanelShowAutoVoice"
+      ],
       "fullyIndependent": false
     },
     {
@@ -504,7 +506,12 @@
         "showQuickNotInterestedButtons",
         "showQuickUnblockButtons",
         "showRecentlySeenButton",
-        "trackRecentlySeenBots"
+        "trackRecentlySeenBots",
+        "showQuickBotPreview",
+        "showSctOwnedActions",
+        "showSctReferenceActions",
+        "enablePrivateReviews",
+        "scCreatorsCompatibility"
       ],
       "fullyIndependent": false
     },
@@ -1029,7 +1036,9 @@
       "helpers": [],
       "settingsKeys": [
         "showChatTagLinks",
-        "showChatTagAddButtons"
+        "showChatTagAddButtons",
+        "wrapGroupChatPicker",
+        "showChatTags"
       ],
       "fullyIndependent": false
     },
@@ -1058,7 +1067,8 @@
         "chatJumpToStartShortcut",
         "chatOpenWindowShortcut",
         "chatGenerationSettingsShortcut",
-        "keepChatHeaderVisibleWhileTyping"
+        "keepChatHeaderVisibleWhileTyping",
+        "hideChatPlayingAsPersona"
       ],
       "fullyIndependent": false
     },
@@ -1315,7 +1325,8 @@
       "background": [],
       "helpers": [],
       "settingsKeys": [
-        "dailyMessageLimitTrackerEnabled"
+        "dailyMessageLimitTrackerEnabled",
+        "dailyMessageLimitShowDetailed"
       ],
       "fullyIndependent": false
     },
@@ -2500,7 +2511,9 @@
         "rulebookBlockingEnabled",
         "applyBotBlockingToRulebooks",
         "showRulebookBlockButtons",
-        "rulebookBlockedIds"
+        "rulebookBlockedIds",
+        "saveRulebooksEnabled",
+        "rulebookTrackHistory"
       ],
       "fullyIndependent": false
     },

@@ -14,6 +14,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let filterStatus = "all";
   let filterQuery = "";
   let activePopoverId = "";
+  const buttonEntries = new WeakMap();
+  function currentButtonEntry(button) {
+    const binding = buttonEntries.get(button);
+    const entry = binding?.entry;
+    if (binding?.route !== location.href || !DS.state.settings?.enabled || !DS.state.settings?.enableBotOrganizer || !button.isConnected) return null;
+    if (button.id === "ds-bot-organizer-context-button") {
+      if (!DS.isSingleChatPage?.() && !DS.isBotProfilePage?.()) return null;
+      const current = currentPageEntry();
+      return current?.id === entry?.id ? current : null;
+    }
+    if (!entry?.card?.contains(button) || !entry.anchor?.isConnected || !entry.card.contains(entry.anchor)) return null;
+    return DS.botIdFromHref?.(entry.anchor.href || "") === entry.id ? entry : null;
+  }
 
   const STATUS_LABELS = {
     "needs-work": "Needs work",
@@ -306,8 +319,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return entries;
   }
 
-  function dataFor(id) {
-    return store().meta[id] || { id, collections: [], tags: [], note: "", status: "" };
+  function dataFor(id, organizer = store()) {
+    return organizer.meta[id] || { id, collections: [], tags: [], note: "", status: "" };
   }
 
   function hasLocalData(data) {
@@ -389,7 +402,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      openPopover(entry, button);
+      const current = currentButtonEntry(button);
+      if (current) openPopover(current, button);
     });
     return button;
   }
@@ -399,21 +413,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     let button = entry.card.querySelector(".ds-bot-organizer-button");
     if (!button) button = makeOrganizeButton(entry);
+    buttonEntries.set(button, { entry, route: location.href });
+    if (button.dataset.dsBotId !== entry.id) button.dataset.dsBotId = entry.id;
 
     const label = `Organize ${entry.name || "bot"} / folders`;
     if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
 
     const imageHost = findImageHost(entry.card);
     if (imageHost) {
-      button.classList.remove("ds-bot-organizer-button-floating");
-      button.classList.add("ds-bot-organizer-button-image");
+      if (button.classList.contains("ds-bot-organizer-button-floating")) button.classList.remove("ds-bot-organizer-button-floating");
+      if (!button.classList.contains("ds-bot-organizer-button-image")) button.classList.add("ds-bot-organizer-button-image");
       if (button.parentElement !== imageHost) imageHost.appendChild(button);
       return;
     }
 
-    button.classList.remove("ds-bot-organizer-button-image");
-    if (getComputedStyle(entry.card).position === "static") entry.card.style.position = "relative";
-    button.classList.add("ds-bot-organizer-button-floating");
+    if (button.classList.contains("ds-bot-organizer-button-image")) button.classList.remove("ds-bot-organizer-button-image");
+    if (!button.classList.contains("ds-bot-organizer-button-floating") || button.parentElement !== entry.card) {
+      if (getComputedStyle(entry.card).position === "static") entry.card.style.position = "relative";
+      button.classList.add("ds-bot-organizer-button-floating");
+    }
     if (button.parentElement !== entry.card) entry.card.appendChild(button);
   }
 
@@ -424,10 +442,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return chip;
   }
 
-  function ensureLocalMeta(entry) {
+  function ensureLocalMeta(entry, organizer = store()) {
     const settings = DS.state.settings || {};
     let host = entry.card.querySelector(".ds-bot-local-meta");
-    const data = dataFor(entry.id);
+    const data = dataFor(entry.id, organizer);
     const body = findCardBody(entry.card);
 
     if (!settings.botOrganizerShowCardMeta || !hasLocalData(data)) {
@@ -503,19 +521,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        toggleBulkEntry(entry);
+        const current = currentButtonEntry(button);
+        if (bulkMode && current) toggleBulkEntry(current);
       });
       card.appendChild(button);
     }
 
-    card.dataset.dsBulkBotId = entry.id;
+    buttonEntries.set(button, { entry, route: location.href });
+    if (button.dataset.dsBotId !== entry.id) button.dataset.dsBotId = entry.id;
+    const label = `Select ${entry.name || "bot"}`;
+    if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+    if (card.dataset.dsBulkBotId !== entry.id) card.dataset.dsBulkBotId = entry.id;
     const isMobileBulk = mobileBulkMode();
     card.classList.toggle("ds-bot-org-mobile-bulk", isMobileBulk);
     const wantedPosition = clean(DS.state?.settings?.botOrganizerMobileBulkSelectorPosition || "bottom-right");
-    button.dataset.dsPosition = ["top-left", "top-right", "bottom-left", "bottom-right"].includes(wantedPosition) ? wantedPosition : "bottom-right";
+    const position = ["top-left", "top-right", "bottom-left", "bottom-right"].includes(wantedPosition) ? wantedPosition : "bottom-right";
+    if (button.dataset.dsPosition !== position) button.dataset.dsPosition = position;
     const selected = selectedIds.has(entry.id);
-    button.textContent = selected ? "✓" : "";
-    button.dataset.dsSelected = selected ? "1" : "0";
+    const labelText = selected ? "✓" : "";
+    if (button.textContent !== labelText) button.textContent = labelText;
+    const selectedValue = selected ? "1" : "0";
+    if (button.dataset.dsSelected !== selectedValue) button.dataset.dsSelected = selectedValue;
     card.classList.toggle("ds-bot-org-selected", selected);
   }
 
@@ -619,6 +645,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       body.appendChild(labeledControl("Creator status", statusSelect));
     }
 
+    if (DS.state.settings?.enablePrivateReviews) {
+      const reviewButton=document.createElement("button");reviewButton.type="button";reviewButton.textContent="Private review";
+      const route=location.href;
+      reviewButton.addEventListener("click",()=>{
+        if(location.href!==route||!panel.isConnected||activePopoverId!==entry.id)return;
+        if(entry.card&&!DS.isPrivateReviewBotCard?.(entry.card,entry.anchor,entry.id))return;
+        if(DS.isSingleChatPage?.()){
+          const profile=document.querySelector('a[aria-label="chatbot-profile"][href*="/chatbot/"]');
+          if(!profile||DS.botIdFromHref?.(profile.href)!==entry.id)return;
+        }
+        DS.openPrivateReview?.({kind:"chatbot",id:entry.id,name:entry.name,creator:entry.creator,tags:entry.card?DS.getPrivateReviewPublicTags?.(entry.card)||[]:[],publicScore:DS.getBotRatingScore?.(entry.id)},()=>location.href===route&&panel.isConnected&&activePopoverId===entry.id&&(!entry.card||DS.isPrivateReviewBotCard?.(entry.card,entry.anchor,entry.id)));
+      });body.append(reviewButton);
+    }
     const footer = document.createElement("div");
     footer.className = "ds-bot-org-popover-actions";
     const clear = document.createElement("button");
@@ -689,8 +728,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
-  function isFilteredOut(entry) {
-    const data = dataFor(entry.id);
+  function isFilteredOut(entry, organizer = store()) {
+    const data = dataFor(entry.id, organizer);
     const onFolderPage = !!pageFolderScope();
     if (onFolderPage && DS.state.settings?.botOrganizerExplorerFolders && explorerView === "root") {
       if (visibleMemberCollections(data).length) return true;
@@ -715,13 +754,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   }
 
-  function applyFilters(entries) {
+  function applyFilters(entries, organizer = store()) {
     for (const entry of entries) {
       // The SpicyChat grid item wraps the card. Hiding only the inner card
       // leaves an empty grid cell and makes a one-bot folder look stranded.
       const target = DS.getBestHideTarget?.(entry.card) || entry.card;
       if (target !== entry.card) entry.card.classList.remove("ds-bot-org-filter-hidden");
-      target.classList.toggle("ds-bot-org-filter-hidden", isFilteredOut(entry));
+      target.classList.toggle("ds-bot-org-filter-hidden", isFilteredOut(entry, organizer));
     }
   }
 
@@ -929,7 +968,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     mode.focus();
   }
 
-  function renderFolderExplorer(entries) {
+  function renderFolderExplorer(entries, organizer = store()) {
     const settings = DS.state.settings || {};
     const enabled = !!(settings.enabled && settings.enableBotOrganizer && settings.botOrganizerExplorerFolders && explorerPage());
     let panel = document.getElementById("ds-bot-organizer-explorer");
@@ -947,10 +986,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     grid.classList.add("ds-bot-organizer-explorer-grid");
     const collections = visibleCollections();
     if (explorerView === "folder" && filterCollection !== "__unfoldered__" && !collections.includes(filterCollection)) explorerView = "root";
-    const organizer = store();
     const storeMeta = organizer.meta || {};
     const covers = organizer.folderCovers || {};
-    const counts = new Map(collections.map(name => [name, entries.filter(item => (storeMeta[item.id]?.collections || []).includes(name)).length]));
+    const counts = new Map(collections.map(name => [name, 0]));
+    for (const item of entries) {
+      for (const name of storeMeta[item.id]?.collections || []) {
+        if (counts.has(name)) counts.set(name, counts.get(name) + 1);
+      }
+    }
     const coverState = collections.map(name => {
       const cover = covers[name];
       const people = cover?.mode === "auto" ? folderMembers(name, entries, storeMeta).slice(0, 2).map(item => [item.id, item.image]) : [];
@@ -973,8 +1016,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       b.addEventListener("click", () => {
         explorerView = view; filterCollection = collection;
         document.getElementById("ds-bot-organizer-toolbar")?.removeAttribute("data-ds-toolbar-signature");
-        applyFilters(collectEntries());
-        renderFolderExplorer(collectEntries());
+        const entries = collectEntries();
+        const organizer = store();
+        applyFilters(entries, organizer);
+        renderFolderExplorer(entries, organizer);
         DS.scheduleRun?.({ priority: "slow", source: "bot-folder-explorer-navigation" });
       });
       return b;
@@ -1002,7 +1047,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         btn.append(folder, text, count); btn.title = `Open ${name}`;
         btn.addEventListener("click", () => {
           explorerView = "folder"; filterCollection = name;
-          applyFilters(collectEntries()); renderFolderExplorer(collectEntries());
+          const entries = collectEntries();
+          const organizer = store();
+          applyFilters(entries, organizer); renderFolderExplorer(entries, organizer);
           DS.scheduleRun?.({ priority: "slow", source: "bot-folder-explorer-open" });
         });
         const configure = document.createElement("button"); configure.type = "button";
@@ -1064,7 +1111,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const beforeStore = JSON.parse(JSON.stringify(store()));
     const next = store();
     for (const entry of selectedEntries()) {
-      const current = dataFor(entry.id);
+      const current = dataFor(entry.id, next);
       next.meta[entry.id] = {
         ...current,
         ...entry,
@@ -1087,7 +1134,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const beforeStore = JSON.parse(JSON.stringify(store()));
     const next = store();
     for (const entry of selectedEntries()) {
-      const current = dataFor(entry.id);
+      const current = dataFor(entry.id, next);
       next.meta[entry.id] = {
         ...current,
         id: entry.id,
@@ -1115,7 +1162,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const next = store();
     for (const entry of selectedEntries()) {
-      const current = dataFor(entry.id);
+      const current = dataFor(entry.id, next);
       next.meta[entry.id] = {
         ...current,
         id: entry.id,
@@ -1235,8 +1282,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     collectionSelect.addEventListener("change", () => {
       filterCollection = collectionSelect.value;
       explorerView = filterCollection === "all" ? "all" : "folder";
-      renderFolderExplorer(collectEntries());
-      applyFilters(collectEntries());
+      const entries = collectEntries();
+      const organizer = store();
+      renderFolderExplorer(entries, organizer);
+      applyFilters(entries, organizer);
       DS.scheduleRun?.({ priority: "slow", source: "bot-folder-filter-change" });
     });
 
@@ -1319,11 +1368,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return toolbar;
   }
 
-  function refreshSelectionUi() {
-    const entries = collectEntries();
+  function refreshSelectionUi(entries = collectEntries()) {
     for (const entry of entries) ensureBulkSelector(entry);
     const count = document.querySelector("#ds-bot-organizer-toolbar [data-ds-selected-count='1']");
-    if (count) count.textContent = `${selectedIds.size} selected`;
+    const text = `${selectedIds.size} selected`;
+    if (count && count.textContent !== text) count.textContent = text;
   }
 
   function isStoryModeRoute() {
@@ -1363,11 +1412,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
   }
 
+  function removeContextOrganizerButton(button = document.getElementById("ds-bot-organizer-context-button")) {
+    if (!button) return;
+    const actions = button.parentElement;
+    const host = actions?.parentElement;
+    button.remove();
+    if (actions?.classList.contains("ds-chat-title-buttons") && !actions.children.length) {
+      actions.remove();
+      if (!host?.querySelector(":scope > .ds-chat-title-buttons")) host?.classList.remove("ds-chat-title-actions-host");
+    }
+  }
+
   function ensureContextOrganizerButton() {
     const settings = DS.state.settings || {};
     let button = document.getElementById("ds-bot-organizer-context-button");
     if (!settings.enabled || !settings.enableBotOrganizer || (!DS.isSingleChatPage?.() && !DS.isBotProfilePage?.())) {
-      button?.remove();
+      removeContextOrganizerButton(button);
       return;
     }
     const entry = currentPageEntry();
@@ -1378,18 +1438,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       button.id = "ds-bot-organizer-context-button";
       button.classList.add("ds-bot-organizer-context-button");
     }
-    button.dataset.dsBotId = entry.id;
-    button.setAttribute("aria-label", `Private note / tags for ${entry.name || "bot"}`);
-    button.title = "Private note / personal tags / folders";
+    buttonEntries.set(button, { entry, route: location.href });
+    if (button.dataset.dsBotId !== entry.id) button.dataset.dsBotId = entry.id;
+    const label = `Private note / tags for ${entry.name || "bot"}`;
+    if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+    if (button.title !== "Private note / personal tags / folders") button.title = "Private note / personal tags / folders";
     // Prefer the smallest stable title/action host. React often replaces the
     // larger chat/profile header wrapper; attaching two levels above the h1 made
     // this button disappear and reappear during those remounts.
     const profile = document.querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
+    if (DS.isSingleChatPage?.()) {
+      // Never attach directly to the title wrapper while the shared action
+      // row is absent. All chat header helpers use this same row and grid.
+      const host = profile?.parentElement;
+      if (!host || !profile.isConnected) return;
+      let actions = host.querySelector(":scope > .ds-chat-title-buttons");
+      if (!actions) {
+        actions = document.createElement("span");
+        actions.className = "ds-chat-title-buttons";
+        profile.insertAdjacentElement("afterend", actions);
+      }
+      host.classList.add("ds-chat-title-actions-host");
+      if (button.parentElement !== actions) actions.appendChild(button);
+      return;
+    }
     const title = profile?.querySelector?.("h1") || document.querySelector("h1");
-    const chatActions = profile?.parentElement?.querySelector?.(":scope > .ds-chat-title-buttons");
-    const host = chatActions || profile?.parentElement || title?.parentElement;
-    if (!host) return;
-    if (button.parentElement !== host) host.appendChild(button);
+    const host = profile?.parentElement || title?.parentElement;
+    if (host && button.parentElement !== host) host.appendChild(button);
   }
 
   // On coarse/mobile pointers, bulk mode becomes a deliberate selection mode.
@@ -1400,8 +1475,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!(target instanceof Element) || target.closest(".ds-bot-bulk-select, #ds-bot-organizer-toolbar, .ds-bot-organizer-popover, [data-ds-owned='1']")) return null;
     const card = target.closest('[data-testid="CharacterCard"],[data-testid="ChatbotCard"],[data-testid="BotCard"],[data-ds-bulk-bot-id]');
     const anchor = card?.matches?.('a[href]') ? card : card?.querySelector('a[href*="/chat/"],a[href*="/chatbot/"]');
-    const id = clean(card?.dataset?.dsBulkBotId || DS.botIdFromHref?.(anchor?.href || "") || "");
-    if (!card || !id) return null;
+    const id = clean(DS.botIdFromHref?.(anchor?.href || "") || "");
+    if (!card || !id || (card.dataset.dsBulkBotId && card.dataset.dsBulkBotId !== id)) return null;
     if (DS.state?.settings?.botOrganizerMobileBulkAllowProfile !== false) {
       const profile = DS.findCardProfileButton?.(card);
       if (profile?.contains(target) || target.closest('[aria-label="character-info"],[data-testid*="InfoLink"]')) return null;
@@ -1424,7 +1499,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.getElementById("ds-bot-organizer-explorer")?.remove();
     document.getElementById("ds-bot-explorer-cover-editor")?.remove();
     document.querySelectorAll(".ds-bot-organizer-explorer-grid").forEach(grid => grid.classList.remove("ds-bot-organizer-explorer-grid"));
-    document.getElementById("ds-bot-organizer-context-button")?.remove();
+    removeContextOrganizerButton();
     for (const card of DS.qsa?.(".ds-bot-org-filter-hidden, .ds-bot-org-selected, [data-ds-bot-organizer-card]") || []) {
       card.classList.remove("ds-bot-org-filter-hidden", "ds-bot-org-selected", "ds-bot-org-mobile-bulk");
       delete card.dataset.dsBotOrganizerCard;
@@ -1443,21 +1518,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // generic card-link fallbacks. Removal also clears a toolbar left behind
     // when navigation switches from a real listing to Story Mode.
     if (isStoryModeRoute()) {
-      if (DS.state.botOrganizerWasActive || mobileBulkListenerAttached ||
+      if (DS.state.botOrganizerWasActive || mobileBulkGuardCleanup ||
           document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, [data-ds-bot-organizer-card]")) {
         DS.removeBotOrganizer?.();
       }
       return;
     }
     const contextPage = !!(DS.isSingleChatPage?.() || DS.isBotProfilePage?.());
-    const hasCards = !!DS.qs?.("a[href*='/chat/'], a[href*='/chatbot/']");
+    const hasCards = !contextPage && !stableOrganizerListingRoute() && !!DS.qs?.("a[href*='/chat/'], a[href*='/chatbot/']");
     // Keep the organizer alive across temporary React listing remounts. During
     // those remounts every card can disappear for a moment; the old DOM-based
     // route test treated that as leaving the listing and closed the open folder
     // menu/removed the launcher before recreating it a moment later.
     const listing = !contextPage && (stableOrganizerListingRoute() || hasCards);
     if (!settings.enabled || !settings.enableBotOrganizer || (!listing && !contextPage)) {
-      if (DS.state.botOrganizerWasActive || mobileBulkListenerAttached || document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, .ds-bot-org-filter-hidden, [data-ds-bot-organizer-card]")) DS.removeBotOrganizer?.();
+      if (DS.state.botOrganizerWasActive || mobileBulkGuardCleanup || document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, .ds-bot-org-filter-hidden, [data-ds-bot-organizer-card]")) DS.removeBotOrganizer?.();
       return;
     }
 
@@ -1470,25 +1545,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    document.getElementById("ds-bot-organizer-context-button")?.remove();
+    removeContextOrganizerButton();
     const entries = collectEntries();
+    const organizer = store();
     ensureToolbar();
-    renderFolderExplorer(entries);
+    renderFolderExplorer(entries, organizer);
     // An empty card array can be a transient React remount. Do not clear the
     // active fixed popover or reset its state; just wait for the cards to return.
     if (!entries.length) return;
-    applyFilters(entries);
+    applyFilters(entries, organizer);
 
     for (const entry of entries) {
-      entry.card.dataset.dsBotOrganizerCard = "1";
+      if (entry.card.dataset.dsBotOrganizerCard !== "1") entry.card.dataset.dsBotOrganizerCard = "1";
       ensureOrganizeButton(entry);
-      ensureLocalMeta(entry);
-      ensureBulkSelector(entry);
+      ensureLocalMeta(entry, organizer);
     }
 
     const loaded = new Set(entries.map(entry => entry.id));
     selectedIds = new Set([...selectedIds].filter(id => loaded.has(id)));
-    refreshSelectionUi();
+    refreshSelectionUi(entries);
   };
 })();
 

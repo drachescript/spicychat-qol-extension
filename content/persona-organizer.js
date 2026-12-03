@@ -334,20 +334,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.capturePersonaAvatarDataUrl = captureAvatarDataUrl;
 
-  function renderedPersonaSnapshot() {
-    const match = String(location.pathname || "").match(/^\/personas\/edit\/([^/?#]+)/i);
-    if (!match) return null;
-    const form = document.querySelector("form");
+  function personaAttachment(form, kind) {
+    const lower = kind.toLowerCase();
+    const source = "native-persona-editor";
+    const observedAt = new Date().toISOString();
+    const observation = (status, extra = {}) => ({ status, source, observedAt, ...extra });
+    const section = form?.querySelector(`[data-testid="PersonaForm-${kind}Section"]`);
+    if (!section) return observation("unavailable");
+    const closed = section.querySelector(`[data-testid="PersonaForm-${kind}Section-Section"]`) || section;
+    const pending = closed.getAttribute?.("aria-busy") === "true" || !!closed.querySelector('[aria-busy="true"], [role="progressbar"], [data-testid="PageSpinner"], [data-testid*="Section-Loading"], [data-testid*="Section-Skeleton"]');
+    if (pending) return observation("unknown", { reason: "editor-attachment-loading" });
+    const inPicker = el => !!el.closest(`[data-testid*="PersonaForm-${kind}Section-Picker"], [role="dialog"]`);
+    const card = [...closed.querySelectorAll(`[data-testid="PersonaForm-${kind}Section-Card"], [data-testid="${lower}-card"], [data-${lower}-id]`)].find(el => !inPicker(el));
+    const buttons = [...closed.querySelectorAll("button")].filter(el => !inPicker(el));
+    const attached = buttons.some(b => b.getAttribute("data-testid") === `PersonaForm-${kind}Section-Detach` || !!b.querySelector(`[data-translate-key="${kind === "Rulebook" ? "rulebookEditor:attach.button.replace" : "chatbot:form.section.lorebook.button.replace"}"]`) || new RegExp(`^(remove|replace|detach) ${kind}$`, "i").test(cleanText(b.getAttribute("aria-label") || b.textContent)));
+    const empty = buttons.some(b => new RegExp(`^attach ${kind}$`, "i").test(cleanText(b.textContent)) || !!b.querySelector(`[data-translate-key="${kind === "Rulebook" ? "rulebookEditor:attach.button.attach" : "chatbot:form.section.lorebook.button.attach"}"]`));
+    if (!card && !attached) return observation(empty ? "none" : "unknown");
+    if (empty && (card || attached)) return observation("unknown", { reason: "conflicting-editor-controls" });
+    const name = String(card?.querySelector("p.font-bold, p")?.textContent || card?.querySelector("img[alt]")?.getAttribute("alt") || card?.querySelector("[aria-label]:not(svg)")?.getAttribute("aria-label") || "").trim();
+    const candidate = card?.getAttribute(`data-${lower}-id`) || card?.querySelector(`[data-${lower}-id]`)?.getAttribute(`data-${lower}-id`) || card?.querySelector(`a[href*='/${lower}/'],a[href*='/${lower}s/']`)?.getAttribute("href")?.match(/\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1] || "";
+    const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidate) ? candidate : null;
+    return observation("attached", { name, id });
+  }
+  function readPersonaForm(doc, id, captureMethod) {
+    const form = doc.querySelector('[data-testid="PersonaForm-Form"]');
     const nameField = form?.querySelector("input[name='name']");
-    const highlightsField = form?.querySelector("textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
-    if (!form || !nameField) return null;
-    const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src], img[src]");
+    const highlightsField = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
+    if (!form || !nameField || !highlightsField || !String(nameField.value || "").trim()) return null;
+    const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src]");
     return {
-      id: cleanText(match[1]),
-      name: cleanText(nameField.value || ""),
-      highlights: String(highlightsField?.value || "").trim(),
-      avatar: String(preview?.currentSrc || preview?.src || "").trim()
+      id, name: String(nameField.value), highlights: String(highlightsField.value ?? ""),
+      lorebookAttachment: personaAttachment(form, "Lorebook"), rulebookAttachment: personaAttachment(form, "Rulebook"),
+      avatar: String(preview?.currentSrc || preview?.getAttribute("src") || "").trim(),
+      observedAt: new Date().toISOString(), captureMethod,
+      nativeLimits: { name: nameField.maxLength > 0 ? nameField.maxLength : null, highlights: highlightsField.maxLength > 0 ? highlightsField.maxLength : null }
     };
+  }
+  function renderedPersonaSnapshot() {
+    const match = String(location.pathname || "").match(/^\/personas\/edit\/([0-9a-f-]{36})\/?$/i);
+    return match ? readPersonaForm(document, match[1], "rendered-editor") : null;
   }
 
   chrome.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
@@ -364,7 +389,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   });
 
-  async function enrichPersonaFromEditPage(persona) {
+  async function enrichPersonaFromEditPage(persona, forBackup = false) {
     const source = { ...(persona || {}) };
     const id = String(source.id || "").trim();
     if (!id) return source;
@@ -377,17 +402,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       if (response.ok) {
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-        const form = doc.querySelector("form");
-        const nameField = form?.querySelector("input[name='name']");
-        if (form && nameField) {
-          const highlightsField = form.querySelector("textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
-          const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src], img[src]");
-          snapshot = {
-            id,
-            name: cleanText(nameField.value || ""),
-            highlights: String(highlightsField?.value || "").trim(),
-            avatar: String(preview?.getAttribute("src") || "").trim()
-          };
+        // Only a current, matching editor response may establish association state.
+        const finalUrl = new URL(response.url || `/personas/edit/${encodeURIComponent(id)}`, location.origin);
+        if (finalUrl.origin === location.origin && finalUrl.pathname.replace(/\/$/, "") === `/personas/edit/${id}`) {
+          snapshot = readPersonaForm(doc, id, "editor-html");
         }
       }
     } catch {}
@@ -395,31 +413,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // SpicyChat's Persona editor is client-rendered on some builds, so raw
     // fetches can contain only the app shell. Fall back to one inactive
     // rendered helper tab and read the actual form values from there.
-    if (!snapshot?.name || (!snapshot.highlights && !snapshot.avatar)) {
-      const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id });
-      if (response?.ok && response.persona) snapshot = response.persona;
+    // A static HTML response cannot demonstrate that client-side attachment
+    // hydration is finished. Prefer the bounded rendered reader for backups.
+    const listEvidence = {};
+    for (const kind of ["lorebook", "rulebook"]) {
+      const list = source[`${kind}ListObservation`];
+      if (list?.status === "attached") listEvidence[kind] = { status: "attached", name: String(list.name || "").slice(0, 500) };
+    }
+    if (forBackup || !snapshot?.name || snapshot.highlights == null) {
+      const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id, listEvidence });
+      if (response?.ok && response.persona?.id === id) snapshot = response.persona;
+      else if (forBackup && snapshot) {
+        for (const kind of ["lorebook", "rulebook"]) {
+          const key = `${kind}Attachment`;
+          snapshot[key] = { ...(snapshot[key] || {status: "unavailable"}), readiness: "static-unverified" };
+        }
+      }
     }
 
-    if (!snapshot) return source;
-    let avatar = String(snapshot.avatar || source.avatar || "").trim();
+    if (!snapshot?.name || snapshot.highlights == null) return { ...source, source: "current-persona-editor-unavailable" };
+    let avatar = String(snapshot.avatar || "").trim();
     if (avatar && !avatar.startsWith("data:")) {
       try { avatar = new URL(avatar, location.origin).href; } catch {}
     }
     const previousAvatar = String(source.avatar || "").trim();
-    const avatarChanged = !!(avatar && previousAvatar && avatar !== previousAvatar);
+    const avatarChanged = avatar !== previousAvatar;
     // Never pair a newly detected live avatar URL with stale local bytes from
     // the previous picture. Re-capture when the Persona image changed.
     let avatarDataUrl = avatarChanged ? "" : String(source.avatarDataUrl || "");
     if ((!avatarDataUrl || !avatarDataUrl.startsWith("data:image/")) && avatar) avatarDataUrl = await captureAvatarDataUrl(avatar);
-    const text = String(snapshot.highlights || personaDescription(source) || "").trim();
+    const text = String(snapshot.highlights ?? personaDescription(source) ?? "");
 
     return {
       ...source,
-      name: cleanText(snapshot.name || source.name),
+      name: snapshot.name,
       description: text,
       highlights: text,
-      avatar: avatar || source.avatar || "",
+      avatar,
       avatarDataUrl: avatarDataUrl || "",
+      lorebookAttachment: snapshot.lorebookAttachment || { status: "unavailable" },
+      rulebookAttachment: snapshot.rulebookAttachment || { status: "unavailable" },
+      observedAt: snapshot.observedAt, captureMethod: snapshot.captureMethod, nativeLimits: snapshot.nativeLimits,
       source: "/personas/edit",
       localCopyVersion: Math.max(5, Number(source.localCopyVersion) || 0),
       capturedFields: {
@@ -435,7 +469,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Used only by a user-initiated full backup; never exported from old cached
   // local copies in place of the current editor.
   DS.readCurrentPersonaForBackup = async function readCurrentPersonaForBackup(persona) {
-    const refreshed = await enrichPersonaFromEditPage(persona || {});
+    const refreshed = await enrichPersonaFromEditPage({ ...(persona || {}), avatarDataUrl: "" }, true);
     if (refreshed?.source !== "/personas/edit" || !refreshed.name || !refreshed.id) {
       throw new Error("Current Persona editor could not be read");
     }
@@ -462,16 +496,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const enriched = await enrichPersonaFromEditPage(persona);
       const beforeText = personaDescription(persona);
       const beforeAvatar = String(persona?.avatarDataUrl || "");
-      const afterText = personaDescription(enriched);
+      const afterText = enriched.source === "/personas/edit" ? String(enriched.highlights ?? "") : beforeText;
       const afterAvatar = String(enriched?.avatarDataUrl || "");
       if ((!beforeText && afterText) || (!beforeAvatar && afterAvatar)) improved += 1;
       updated = updated.map(item => String(item?.id || "") === String(persona.id || "")
         ? {
             ...item,
             ...enriched,
-            description: afterText || beforeText,
-            highlights: afterText || beforeText,
-            avatarDataUrl: afterAvatar || beforeAvatar,
+            description: afterText,
+            highlights: afterText,
+            avatarDataUrl: enriched.source === "/personas/edit" ? afterAvatar : beforeAvatar,
             pinnedLocalCopy: item.pinnedLocalCopy !== false,
             localSavedAt: Number(item.localSavedAt) || Date.now(),
             localCopyVersion: Math.max(5, Number(item.localCopyVersion) || 0),
@@ -488,7 +522,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let source = sourcePersonaForEntry(entry);
     source = await enrichPersonaFromEditPage(source);
     const existing = (DS.state.savedPersonas || []).find(persona => String(persona?.id || "") === entry.id) || {};
-    let avatarDataUrl = String(existing.avatarDataUrl || source.avatarDataUrl || "");
+    let avatarDataUrl = String(source.source === "/personas/edit" ? source.avatarDataUrl || "" : source.avatarDataUrl || existing.avatarDataUrl || "");
     if (!avatarDataUrl && source.avatar) avatarDataUrl = await captureAvatarDataUrl(source.avatar);
 
     const next = DS.cleanPersonas?.([
@@ -496,8 +530,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       {
         ...existing,
         ...source,
-        description: personaDescription(source),
-        highlights: personaDescription(source),
+        description: String(source.highlights ?? source.description ?? personaDescription(source)),
+        highlights: String(source.highlights ?? source.description ?? personaDescription(source)),
         avatarDataUrl,
         pinnedLocalCopy: true,
         localSavedAt: Date.now(),
@@ -544,9 +578,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       sourceId: source.id,
       sourceName: source.name,
       name: copyName(source.name),
-      highlights: source.description,
+      highlights: String(source.highlights ?? source.description ?? ""),
       avatar: source.avatar,
       avatarDataUrl,
+      lorebookAttachment: source.lorebookAttachment,
+      rulebookAttachment: source.rulebookAttachment,
       mode: "duplicate",
       createdAt: Date.now()
     };
@@ -562,9 +598,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       sourceId: String(persona.id || "local"),
       sourceName: cleanText(persona.name || "Persona"),
       name: cleanText(persona.name || "Persona").slice(0, 20),
-      highlights: personaDescription(persona).slice(0, 1000),
+      highlights: String(persona.highlights ?? persona.description ?? personaDescription(persona)),
       avatar: String(persona.avatar || ""),
       avatarDataUrl: String(persona.avatarDataUrl || ""),
+      lorebookAttachment: persona.lorebookAttachment,
+      rulebookAttachment: persona.rulebookAttachment,
       mode: "restore",
       createdAt: Date.now()
     };
@@ -680,30 +718,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try { sessionDraft = JSON.parse(sessionStorage.getItem(DUPLICATE_SESSION_KEY) || "null"); } catch {}
       const draft = result?.[DUPLICATE_DRAFT_KEY] || sessionDraft;
       if (!draft || Date.now() - Number(draft.createdAt || 0) > DUPLICATE_MAX_AGE) {
-        setDuplicateNotice(document.querySelector("form"), "QoL duplicate data expired. Open the source persona and choose Duplicate again.", "warning");
+        setDuplicateNotice(document.querySelector('[data-testid="PersonaForm-Form"]') || document.querySelector("form"), "QoL duplicate data expired. Open the source persona and choose Duplicate again.", "warning");
         await storageRemove([DUPLICATE_DRAFT_KEY]);
         try { sessionStorage.removeItem(DUPLICATE_SESSION_KEY); } catch {}
         return;
       }
 
-      const form = document.querySelector("form");
+      const form = document.querySelector('[data-testid="PersonaForm-Form"]') || document.querySelector("form");
       const name = form?.querySelector("input[name='name']");
-      const highlights = form?.querySelector("textarea[name='highlights']");
+      const highlights = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'],textarea[name='highlights']");
       if (!form || !name || !highlights) return;
       if (form.dataset.dsPersonaDuplicateApplied === "1") return;
 
+      const draftText = String(draft.highlights ?? "");
+      const nativeLimit = highlights.maxLength > 0 ? highlights.maxLength : 2000;
+      if (draftText.length > nativeLimit) {
+        setDuplicateNotice(form, `Saved Highlights exceed the current editor limit (${nativeLimit}). The original copy is preserved; no text was truncated or filled.`, "warning");
+        return;
+      }
       form.dataset.dsPersonaDuplicateApplied = "1";
       setNativeValue(name, String(draft.name || "").slice(0, 20));
-      setNativeValue(highlights, String(draft.highlights || "").slice(0, 1000));
+      setNativeValue(highlights, draftText);
       const actionWord = draft.mode === "restore" ? "Restoring" : "Duplicating";
       setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"} — review the copy before pressing Create Persona.`, "info");
 
       const avatarResult = await tryCopyAvatar(form, draft);
+      const attachmentReminder = ["lorebook", "rulebook"].map(kind => draft[`${kind}Attachment`]?.status === "attached" ? ` Reattach ${kind} manually: ${draft[`${kind}Attachment`].name || "saved attachment"}.` : "").join("");
       if (avatarResult.ok) {
-        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled and the avatar file was attached; review everything before creating it.`, "success");
+        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled and the avatar file was attached; review everything before creating it.${attachmentReminder}`, "success");
       } else {
         const avatarDetail = draft.avatarDataUrl ? "A local avatar copy exists, but SpicyChat did not accept it automatically." : (draft.avatar ? "Only the old avatar URL was available and it could not be restored." : "No saved avatar was available.");
-        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled. ${avatarDetail} Upload the picture manually if needed.`, "warning");
+        setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled. ${avatarDetail} Upload the picture manually if needed.${attachmentReminder}`, "warning");
       }
 
       await storageRemove([DUPLICATE_DRAFT_KEY]);
@@ -982,8 +1027,8 @@ ${description}`);
     const enriched = await enrichPersonaFromEditPage(persona);
     const beforeText = personaDescription(persona);
     const beforeAvatar = String(persona?.avatarDataUrl || "");
-    const afterText = personaDescription(enriched) || beforeText;
-    const afterAvatar = String(enriched?.avatarDataUrl || beforeAvatar || "");
+    const afterText = enriched.source === "/personas/edit" ? String(enriched.highlights ?? "") : beforeText;
+    const afterAvatar = enriched.source === "/personas/edit" ? String(enriched.avatarDataUrl || "") : beforeAvatar;
     const changed = JSON.stringify([persona?.name || "", beforeText, persona?.avatar || "", beforeAvatar]) !==
       JSON.stringify([enriched?.name || persona?.name || "", afterText, enriched?.avatar || persona?.avatar || "", afterAvatar]);
     const next = (DS.state.savedPersonas || []).map(item => String(item?.id || "") === id ? {
@@ -1512,7 +1557,9 @@ ${description}`);
   }
 
   function pickerLabels() {
-    return [...document.querySelectorAll("label")]
+    const root = DS.findNativePersonaPicker?.();
+    if (!root) return [];
+    return [...root.querySelectorAll("label")]
       .map(label => ({ label, input: label.querySelector("input[type='radio'][value]") }))
       .filter(item => item.input && cleanText(item.input.value))
       .filter(item => typeof DS.extractPersonaFromModalLabel !== "function" || !!DS.extractPersonaFromModalLabel(item.label));
@@ -1520,21 +1567,9 @@ ${description}`);
 
   function cleanupPickerOrganization() {
     document.querySelectorAll(".ds-persona-picker-meta, .ds-persona-picker-org-toolbar").forEach(el => el.remove());
-    const byParent = new Map();
-    document.querySelectorAll("[data-ds-persona-picker-original-index]").forEach(label => {
-      label.classList.remove("ds-persona-picker-group-hidden");
-      const parent = label.parentElement;
-      if (parent) {
-        if (!byParent.has(parent)) byParent.set(parent, []);
-        byParent.get(parent).push(label);
-      }
-    });
-    for (const [parent, labels] of byParent) {
-      labels
-        .sort((a, b) => Number(a.dataset.dsPersonaPickerOriginalIndex || 0) - Number(b.dataset.dsPersonaPickerOriginalIndex || 0))
-        .forEach(label => parent.appendChild(label));
-    }
-    document.querySelectorAll("[data-ds-persona-picker-original-index]").forEach(label => {
+    document.querySelectorAll('[data-ds-persona-picker-original-index]').forEach(label => {
+      label.classList.remove('ds-persona-picker-group-hidden');
+      label.style.removeProperty('--ds-persona-picker-order');
       delete label.dataset.dsPersonaPickerOriginalIndex;
     });
   }
@@ -1542,8 +1577,8 @@ ${description}`);
   function pickerFolderOptions(items, settings) {
     const configured = parseFolders(settings);
     const seen = new Set(configured);
-    for (const item of items) {
-      const folder = cleanText(org.meta[item.id]?.folder || "");
+    for (const id of new Set([...items.map(item => item.id), ...Object.keys(org.meta)])) {
+      const folder = cleanText(org.meta[id]?.folder || "");
       if (folder && !seen.has(folder)) {
         configured.push(folder);
         seen.add(folder);
@@ -1554,7 +1589,10 @@ ${description}`);
 
   function ensurePickerToolbar(parent, items, settings) {
     if (!parent) return null;
-    let toolbar = [...parent.children].find(child => child.classList?.contains("ds-persona-picker-org-toolbar"));
+    const nativeGrid = parent.matches('[data-testid="ChoosePersona-PersonaOptions"]');
+    let toolbar = nativeGrid && parent.previousElementSibling?.classList.contains('ds-persona-picker-org-toolbar')
+      ? parent.previousElementSibling
+      : [...parent.children].find(child => child.classList?.contains("ds-persona-picker-org-toolbar"));
     if (!toolbar) {
       toolbar = document.createElement("div");
       toolbar.className = "ds-persona-picker-org-toolbar";
@@ -1583,7 +1621,8 @@ ${description}`);
       sortLabel.appendChild(sort);
 
       toolbar.append(showLabel, sortLabel);
-      parent.insertBefore(toolbar, parent.firstChild);
+      if (nativeGrid) parent.before(toolbar);
+      else parent.insertBefore(toolbar, parent.firstChild);
     }
 
     const folders = pickerFolderOptions(items, settings);
@@ -1618,7 +1657,10 @@ ${description}`);
   }
 
   function applyPickerFilterAndSort(parent, items, folders) {
-    const filterMode = DS.state.personaPickerFilter || "all";
+    let filterMode = DS.state.personaPickerFilter || "all";
+    if (filterMode.startsWith('folder:') && !folders.includes(filterMode.slice(7))) {
+      filterMode = DS.state.personaPickerFilter = 'all';
+    }
     const sortMode = DS.state.personaPickerSort || (org.customOrder ? "custom" : "native");
     const configuredFolders = new Set((folders || []).map(cleanText));
 
@@ -1638,15 +1680,15 @@ ${description}`);
       return Number(a.label.dataset.dsPersonaPickerOriginalIndex || 0) - Number(b.label.dataset.dsPersonaPickerOriginalIndex || 0);
     });
 
-    // Re-appending every persona label on every QoL pass creates a React/
-    // MutationObserver feedback loop in the chat-start persona picker. Only
-    // touch the DOM when the requested order is actually different.
-    const labelSet = new Set(sorted.map(item => item.label));
-    const current = [...parent.children].filter(child => labelSet.has(child));
-    const needsReorder =
-      current.length !== sorted.length ||
-      sorted.some((item, index) => current[index] !== item.label);
-    if (needsReorder) sorted.forEach(item => parent.appendChild(item.label));
+    // Visual order only: preserve React's ownership of its radio children.
+    // Native tab/radio navigation stays in the site's DOM order.
+    sorted.forEach((item, index) => {
+      const value = sortMode === 'native' ? '' : String(index);
+      if (item.label.style.getPropertyValue('--ds-persona-picker-order') !== value) {
+        if (value) item.label.style.setProperty('--ds-persona-picker-order', value);
+        else item.label.style.removeProperty('--ds-persona-picker-order');
+      }
+    });
 
     for (const item of sorted) {
       const data = org.meta[item.id] || {};
@@ -1672,20 +1714,27 @@ ${description}`);
     const data = org.meta[id] || {};
     const folder = cleanText(data.folder || "");
     const note = cleanText(data.note || "");
-    if (!folder && !note) {
+    const favorite = !!data.favorite;
+    if (!folder && !note && !favorite) {
       existing?.remove();
       return;
     }
 
-    const signature = `${folder}\n${note}`;
+    const signature = `${folder}\n${note}\n${favorite}`;
     if (existing?.dataset.dsPersonaPickerMetaSignature === signature) return;
     existing?.remove();
 
-    const description = label.querySelector("span.line-clamp-3, span[class*='line-clamp-3']");
+    const description = label.querySelector("[data-testid='PersonaCard-Highlights'], span.line-clamp-3, span[class*='line-clamp-3']");
     const content = description?.parentElement || label.querySelector("div.flex.flex-col") || label;
     const meta = document.createElement("div");
     meta.className = "ds-persona-picker-meta";
     meta.dataset.dsPersonaPickerMetaSignature = signature;
+    if (favorite) {
+      const star = document.createElement("span");
+      star.className = "ds-persona-picker-folder";
+      star.textContent = "★ Favorite";
+      meta.appendChild(star);
+    }
     if (folder) {
       const folderChip = document.createElement("span");
       folderChip.className = "ds-persona-picker-folder";
@@ -1711,8 +1760,10 @@ ${description}`);
     }
 
     await ensureLoaded();
+    if (!DS.state?.settings?.enabled || !DS.state?.settings?.enablePersonaOrganizer) { cleanupPickerOrganization(); return; }
     const rawItems = pickerLabels();
     if (!rawItems.length) return;
+    DS.state.personaOrganizerWasActive = true;
 
     DS.state.personaPickerFilter ||= "all";
     DS.state.personaPickerSort ||= org.customOrder ? "custom" : "native";
@@ -1723,7 +1774,7 @@ ${description}`);
       const persona = typeof DS.extractPersonaFromModalLabel === "function" ? DS.extractPersonaFromModalLabel(item.label) : null;
       if (!byParent.has(item.label.parentElement)) byParent.set(item.label.parentElement, []);
       const group = byParent.get(item.label.parentElement);
-      if (!item.label.dataset.dsPersonaPickerOriginalIndex) {
+      if (item.label.parentElement.matches('[data-testid="ChoosePersona-PersonaOptions"]') || !item.label.dataset.dsPersonaPickerOriginalIndex) {
         item.label.dataset.dsPersonaPickerOriginalIndex = String(group.length);
       }
       group.push({ ...item, id, persona });
@@ -1832,6 +1883,7 @@ ${description}`);
     ensurePersonaMenuItems(folders);
   };
 
+  DS.removePersonaPickerOrganization = cleanupPickerOrganization;
   DS.removePersonaOrganizer = cleanup;
 
   try {

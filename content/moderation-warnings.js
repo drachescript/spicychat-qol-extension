@@ -207,14 +207,55 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return matches;
   }
 
-  function warningHostFor(field) {
-    const direct = field.parentElement;
-    if (!direct) return null;
-    if (direct.classList.contains("ds-moderation-warning-wrap")) return direct;
+  // A native editor may use a fixed-height/relative shell for its textarea,
+  // spellcheck overlay and controls. The warning belongs in the surrounding
+  // form flow, not inside that shell. Keep ownership per field, not per parent.
+  const warningHosts = new Map();
+  const editableSelector = "textarea, input[type='text'], [contenteditable='true']";
 
-    const wrap = document.createElement("div");
-    wrap.className = "ds-moderation-warning-wrap";
-    field.insertAdjacentElement("afterend", wrap);
+  function warningAnchorFor(field) {
+    let anchor = field;
+    for (let depth = 0; depth < 6; depth++) {
+      const parent = anchor.parentElement;
+      if (!parent || parent.matches("body, html, form, fieldset, [role='dialog']")) break;
+      const fields = [...parent.querySelectorAll(editableSelector)].filter(other =>
+        other === field || (!field.contains(other) && !shouldIgnoreField(other)));
+      if (fields.some(other => other !== field)) break;
+      const style = getComputedStyle(parent);
+      const anchorStyle = getComputedStyle(anchor);
+      const constrained = parent.matches("label") ||
+        /^(absolute|fixed)$/.test(anchorStyle.position) ||
+        style.position !== "static" ||
+        /^(hidden|clip|scroll|auto)$/.test(style.overflowY) ||
+        style.display.includes("grid") ||
+        (style.display.includes("flex") && !style.flexDirection.startsWith("column"));
+      // Always escape a dedicated immediate editor wrapper, even if its
+      // computed style looks normal (e.g. native fixed-height block wrappers).
+      if (!constrained && depth !== 0) break;
+      anchor = parent;
+    }
+    return anchor;
+  }
+
+  function removeFieldWarning(field) {
+    warningHosts.get(field)?.remove();
+    warningHosts.delete(field);
+    field.removeAttribute("data-ds-moderation-warned");
+  }
+
+  function warningHostFor(field) {
+    const anchor = warningAnchorFor(field);
+    if (!anchor.parentElement) return null;
+    let wrap = warningHosts.get(field);
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.className = "ds-moderation-warning-wrap";
+      warningHosts.set(field, wrap);
+    }
+    if (wrap.parentElement !== anchor.parentElement ||
+        anchor.nextElementSibling !== wrap) {
+      anchor.insertAdjacentElement("afterend", wrap);
+    }
     return wrap;
   }
 
@@ -246,18 +287,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function renderWarning(field) {
     if (!field?.isConnected) return;
-    const existing = field.parentElement?.querySelector?.(":scope > .ds-moderation-warning-wrap");
     const matches = scanText(fieldText(field));
 
     if (!matches.length) {
-      existing?.remove();
-      field.removeAttribute("data-ds-moderation-warned");
+      removeFieldWarning(field);
       return;
     }
 
-    const host = existing || warningHostFor(field);
+    const host = warningHostFor(field);
     if (!host) return;
 
+    const signature = JSON.stringify([settingsMode(), matches]);
+    if (host.dataset.dsWarningSignature === signature && host.firstElementChild) return;
+    host.dataset.dsWarningSignature = signature;
     const uniqueCount = new Set(matches.map(match => match.word.toLowerCase())).size;
     const warning = document.createElement("div");
     warning.className = "ds-moderation-warning";
@@ -334,6 +376,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function cleanup() {
     DS.state.creatorModerationWarningsWasActive = false;
+    warningHosts.clear();
     document.querySelectorAll(".ds-moderation-warning-wrap").forEach(el => el.remove());
     document.querySelectorAll("[data-ds-moderation-warned]").forEach(el => el.removeAttribute("data-ds-moderation-warned"));
     document.querySelectorAll(".ds-moderation-list-warning").forEach(el => el.remove());
@@ -348,6 +391,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.applyCreatorModerationWarnings = function applyCreatorModerationWarnings() {
+    if (DS.nativePngImportQuiet?.()) return;
     if (!featureEnabledForPage()) {
       cleanup();
       return;
@@ -363,7 +407,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     lastAppliedSignature = signature;
 
     DS.state.creatorModerationWarningsWasActive = true;
-    for (const field of editableFields()) renderWarning(field);
+    const fields = editableFields();
+    const activeFields = new Set(fields);
+    for (const field of warningHosts.keys()) {
+      if (!activeFields.has(field)) removeFieldWarning(field);
+    }
+    for (const field of fields) renderWarning(field);
     renderLorebookListWarnings();
   };
 
@@ -386,7 +435,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const observer = new MutationObserver(mutations => {
     if (!featureEnabledForPage()) return;
-    const relevant = mutations.some(mutation => [...mutation.addedNodes].some(node => {
+    const relevant = mutations.some(mutation => [...mutation.addedNodes, ...mutation.removedNodes].some(node => {
       if (!(node instanceof Element)) return false;
       return node.matches?.("textarea, input[type='text'], [contenteditable='true']") ||
         !!node.querySelector?.("textarea, input[type='text'], [contenteditable='true']");

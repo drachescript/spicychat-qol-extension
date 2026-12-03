@@ -9,9 +9,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const ACTIVE_KEY = "dsQolDraftBeforeRemoveMessages:active";
   const INSTALL_KEY = "dsQolDeleteDraftGuardInstalled";
   let restoreTimer = null;
+  const pendingClears = new Map();
 
   function draftGuardEnabled() {
-    return !!DS.state?.settings?.protectDraftDuringMessageRemoval;
+    return !!DS.state?.settings?.enabled && !!DS.state?.settings?.protectDraftDuringMessageRemoval && !!DS.isSingleChatPage?.();
   }
 
   function normalize(value) {
@@ -174,23 +175,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       savedAt: Date.now()
     }));
     safeSetItem(ACTIVE_KEY, key);
+    ensureRestoreTimer();
 
     return true;
   }
 
-  function clearSavedDraft() {
-    safeRemoveItem(chatKey());
+  function clearSavedDraft(key = chatKey()) {
+    safeRemoveItem(key);
 
     const active = safeGetItem(ACTIVE_KEY);
-    if (active === chatKey()) safeRemoveItem(ACTIVE_KEY);
+    if (active === key) safeRemoveItem(ACTIVE_KEY);
   }
 
-  function restoreDraftIfNeeded() {
+  function scheduleClearSavedDraft() {
+    const key = chatKey();
+    const raw = safeGetItem(key);
+    if (!raw) return;
+    const previous = pendingClears.get(key);
+    if (previous?.raw === raw) return;
+    if (previous) clearTimeout(previous.timer);
+    const timer = setTimeout(() => {
+      pendingClears.delete(key);
+      // Never clear another conversation or a newer saved draft.
+      if (safeGetItem(key) === raw) clearSavedDraft(key);
+    }, 1500);
+    pendingClears.set(key, { raw, timer });
+  }
+
+  function restoreDraftIfNeeded(payload = readSavedDraft()) {
     if (!draftGuardEnabled()) return false;
 
     // Nearly every pass has no saved draft. Check storage first so routine
     // chat mutations do not pay for a removal-mode DOM scan.
-    const payload = readSavedDraft();
     if (!payload?.value) return false;
     if (isRemovalMode()) return false;
 
@@ -253,7 +269,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     // The deletion draft is only for the temporary wipe caused by removal mode.
     // Once the user sends normally, the recovery copy should not linger.
-    setTimeout(clearSavedDraft, 1500);
+    scheduleClearSavedDraft();
   }
 
   function installListeners() {
@@ -274,11 +290,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, true);
 
     document.addEventListener("keydown", event => {
+      if (!draftGuardEnabled()) return;
       const target = event.target?.closest?.("textarea");
       if (!target || isEditTextarea(target)) return;
 
       if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
-        setTimeout(clearSavedDraft, 1500);
+        scheduleClearSavedDraft();
       }
     }, true);
 
@@ -287,32 +304,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function stopRestoreTimer() {
     clearInterval(restoreTimer);
     restoreTimer = null;
-    DS.state.messageRemovalGuardActive = false;
   }
 
   function ensureRestoreTimer() {
     if (restoreTimer) return;
 
     restoreTimer = setInterval(() => {
-      if (!draftGuardEnabled() || !DS.isSingleChatPage?.()) {
+      if (!draftGuardEnabled()) {
         stopRestoreTimer();
+        DS.state.messageRemovalGuardActive = false;
         return;
       }
-
-      restoreDraftIfNeeded();
+      const payload = readSavedDraft();
+      if (!payload?.value) { stopRestoreTimer(); return; }
+      restoreDraftIfNeeded(payload);
+      if (!readSavedDraft()?.value) stopRestoreTimer();
     }, 700);
   }
 
   DS.applyMessageRemovalGuard = function applyMessageRemovalGuard() {
     if (!draftGuardEnabled() || !DS.isSingleChatPage?.()) {
       stopRestoreTimer();
+      DS.state.messageRemovalGuardActive = false;
       return;
     }
 
     installListeners();
-    ensureRestoreTimer();
     DS.state.messageRemovalGuardActive = true;
-    restoreDraftIfNeeded();
+    const payload = readSavedDraft();
+    if (payload?.value) {
+      restoreDraftIfNeeded(payload);
+      if (readSavedDraft()?.value) ensureRestoreTimer();
+      else stopRestoreTimer();
+    } else stopRestoreTimer();
   };
 })();
 

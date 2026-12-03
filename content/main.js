@@ -17,6 +17,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // startup diagnostics. Without this binding, the first startup status
     // update throws ReferenceError and prevents QoL from booting on every page.
     const DS = window.DragonScriptQoL;
+    // The static bot-backup module registers its read-only capture listener
+    // independently. Avoid loading full history/list stores or building lanes.
+    if (DS?.state?.qolBackgroundWorker === "bot-backup") {
+      mainBootstrapStarted = true;
+      DS.markRuntimeStartup?.("worker");
+      return;
+    }
     const missing = mainFactories.filter(([name]) => typeof DS?.[name] !== "function");
     if (missing.length) {
       if (!mainBootstrapRetries) DS?.markRuntimeStartup?.("waiting-for-modules", {
@@ -400,6 +407,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function runStep(name, fn) {
+    if (!DS.canStartForegroundWork()) return null;
     if (DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.()) return null;
     if (typeof fn !== "function") return null;
     // A chooser may mount while a previous async step is yielding.
@@ -543,6 +551,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function runSavedOpenedLane(source = "saved-opened") {
+    if (!DS.canStartForegroundWork()) return;
     if (location.pathname === "/chats" && new URLSearchParams(location.search).get("ds-research-export") === "1") return;
     if (savedOpenedLaneRunning) {
       savedOpenedLanePending = true;
@@ -584,6 +593,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function scheduleSavedOpenedLane(source = "saved-opened", delay = 100) {
+    if (!DS.canStartForegroundWork()) return;
     if (location.pathname === "/chats" && new URLSearchParams(location.search).get("ds-research-export") === "1") return;
     const settings = DS.state?.settings || {};
     if (!settings.enabled) return;
@@ -644,6 +654,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function scheduleSlowRun(delay) {
+    if (!DS.canStartForegroundWork()) return;
     const now = Date.now();
     const settings = DS.state?.settings || {};
     const profile = runtimeProfile();
@@ -711,7 +722,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.scheduleRun = function scheduleRun(options = {}) {
-    if (DS.isQolPausedForTab?.()) return;
+    if (!DS.canStartForegroundWork() || DS.isQolPausedForTab?.()) return;
     if (typeof options === "string") options = { source: options };
 
     if (DS.state.quickDislikeWorker) return;
@@ -864,10 +875,71 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     mutationsAddBotCards
   });
 
+  const androidDirtyKeys = new Set();
+  let androidRefreshTimer = null, androidRefreshing = false, androidRefreshAgain = false;
+  const androidSharedKeys = () => new Set([DS.OPENED_KEY,DS.OPENED_META_KEY,DS.BLOCKED_BOTS_KEY,DS.PERSONAS_KEY,DS.NOT_INTERESTED_KEY,DS.FAVORITE_CREATORS_KEY,DS.FOLLOWED_CREATORS_KEY,DS.FAVORITE_BOTS_KEY,DS.LATER_BOTS_KEY,DS.BOT_ORGANIZER_KEY,DS.OOC_TEMPLATES_KEY,DS.LEGACY_PERSONAS_KEY,DS.CHAT_ORGANIZER_KEY,DS.RECENTLY_SEEN_BOTS_KEY,DS.CHARACTER_QOL_PROFILES_KEY]);
+  function queueAndroidRestore() {
+    if (!DS.androidLifecycle?.managed || !DS.canStartForegroundWork()) return;
+    if (androidRefreshing) { androidRefreshAgain = true; return; }
+    if (androidRefreshTimer) return;
+    androidRefreshTimer = setTimeout(async () => {
+      androidRefreshTimer = null;
+      if (!DS.canStartForegroundWork()) return;
+      androidRefreshing = true;
+      const token = DS.foregroundWorkToken(), keys = [...new Set([...androidDirtyKeys,...(DS.androidDirtyStorageKeys || [])].filter(key=>androidSharedKeys().has(key)))];
+      DS.androidDirtyStorageKeys?.clear();
+      androidDirtyKeys.clear();
+      try {
+        await DS.refreshAndroidSharedState(keys);
+        if (!DS.foregroundWorkCurrent(token)) throw Error('foreground-tab-required');
+        DS.state.openedImportRevision = -1;
+        DS.state.listingDirtyNeedsFullPass = true;
+        DS.state.cardHidingHasFullPass = false;
+        slowStepThrottle.clear();
+        await DS.featureLifecycle?.reconcileSettings?.(Object.keys(DS.state.settings || {}),DS.state.settings);
+        if (!DS.foregroundWorkCurrent(token)) return;
+        DS.setForegroundChecksSuspended?.(false);
+        DS.bumpDomRevision?.();
+        checkRouteChange();
+        scheduleSavedOpenedLane("android-foreground-restored", 40);
+        DS.scheduleRun({immediate:true,source:'android-foreground-restored',dirty:['all']});
+        DS.applyAutoVoice?.();
+        DS.updateDailyMessageLimitStatus?.();
+      } catch { for (const key of keys) androidDirtyKeys.add(key); }
+      finally { androidRefreshing = false; if (androidRefreshAgain) {androidRefreshAgain=false;queueAndroidRestore();} }
+    }, 160);
+  }
+  DS.androidLifecycle?.subscribe((next,previous,reason) => {
+    if (!DS.canStartForegroundWork()) {
+      DS.setForegroundChecksSuspended?.(true);
+      clearTimeout(laneState.slowTimer);laneState.slowTimer=null;laneState.slowScheduledAt=0;
+      cancelIdleHandle();
+      clearTimeout(androidRefreshTimer);androidRefreshTimer=null;
+      DS.applyAutoVoice?.();
+      return;
+    }
+    if (!previous || !previous.foreground || !previous.appVisible || previous.handoff || reason==='account-change') {
+      if (mainStartPromise && DS.state.persistedSettingsReady) queueAndroidRestore();
+      else if (!mainStartPromise) void DS.startMainRuntime?.().catch(()=>{});
+    }
+  });
   try {
     if (DS.isExtensionContextValid?.()) {
       chrome.storage.onChanged.addListener(async changes => {
+        if (DS.androidLifecycle?.managed && !DS.canStartForegroundWork()) {
+          const known = androidSharedKeys();
+          for (const key of Object.keys(changes || {})) if (known.has(key)) androidDirtyKeys.add(key);
+          return;
+        }
         const settingsChanged = !!(DS.hasSettingStorageChanges?.(changes));
+        // A foreground notification can arrive while an older restoration read
+        // is pending. Re-read changed keys after it settles, rather than allow
+        // that older reply to be the final cached value.
+        if (DS.androidLifecycle?.managed && androidRefreshing) {
+          const known = androidSharedKeys();
+          for (const key of Object.keys(changes || {})) if (known.has(key)) androidDirtyKeys.add(key);
+          if (settingsChanged || androidDirtyKeys.size) androidRefreshAgain = true;
+        }
         if (
           settingsChanged ||
           changes[DS.OPENED_KEY] ||
@@ -880,10 +952,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           changes[DS.FAVORITE_BOTS_KEY] ||
           changes[DS.LATER_BOTS_KEY] ||
           changes[DS.BOT_ORGANIZER_KEY] ||
-          changes[DS.OOC_TEMPLATES_KEY]
+          changes[DS.OOC_TEMPLATES_KEY] ||
+          changes[DS.LEGACY_PERSONAS_KEY] ||
+          changes[DS.CHAT_ORGANIZER_KEY] ||
+          changes[DS.RECENTLY_SEEN_BOTS_KEY] ||
+          changes[DS.CHARACTER_QOL_PROFILES_KEY]
         ) {
           if (settingsChanged) slowStepThrottle.clear();
           if (typeof DS.applyStorageChanges === "function") {
+            if (DS.androidLifecycle?.managed && (changes[DS.PERSONAS_KEY] || changes[DS.LEGACY_PERSONAS_KEY])) {
+              androidDirtyKeys.add(DS.PERSONAS_KEY); androidDirtyKeys.add(DS.LEGACY_PERSONAS_KEY);
+              queueAndroidRestore();
+              changes = {...changes}; delete changes[DS.PERSONAS_KEY]; delete changes[DS.LEGACY_PERSONAS_KEY];
+            }
             DS.applyStorageChanges(changes);
           } else {
             await DS.loadState();
@@ -980,7 +1061,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.markRuntimeStartup?.("disabled");
       return;
     }
-    await DS.loadState();
+    if (DS.androidLifecycle?.managed) {
+      for (let retry=0;;) {
+        await DS.androidLifecycle.waitForeground();
+        const token=DS.foregroundWorkToken();
+        try { await DS.loadState(); break; }
+        catch (error) {
+          if (!DS.androidLifecycle.isRestriction(error)) throw error;
+          if (!DS.foregroundWorkCurrent(token)) {retry=0;continue;}
+          if (++retry>=3) throw error;
+          await new Promise(r=>setTimeout(r,250*retry));
+        }
+      }
+    } else await DS.loadState();
     DS.markRuntimeStartup?.("state-loaded");
     try { await DS.resolveBackgroundWorkerIdentity?.(); } catch {}
     DS.runtimeLog?.("info", "main", "State loaded", {
@@ -1016,6 +1109,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    DS.setForegroundChecksSuspended?.(false);
+    DS.startForegroundChecks?.();
     DS.installOpenedClickTracker?.();
     installChatMenuGuards();
     installRefreshTrackers();
@@ -1052,6 +1147,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       throw error;
     }
     })();
+    if (DS.androidLifecycle?.managed) mainStartPromise.catch(error=>{if(DS.androidLifecycle.isRestriction(error))mainStartPromise=null;});
     return mainStartPromise;
   };
   DS.installMainDiagnostics?.({ runtimeProfile, loadedChatMessageCount, desktopAppPerformanceGuardActive });

@@ -2,7 +2,7 @@
 // No profile data, chat text, network requests, polling or extra startup reads.
 const SETTINGS_PREFERENCE_HISTORY_KEY = "dsSettingsPreferenceHistoryV1";
 const SETTINGS_ADDITIONAL_PRESETS = Object.freeze({
-  performance: ["desktopAppPerformanceGuard", "autoPerformanceLargeChats", "protectDraftDuringMessageRemoval"],
+  performance: ["desktopAppPerformanceGuard", "autoPerformanceLargeChats", "protectDraftDuringMessageRemoval", "deferQolWhileTyping", "reduceQolAnimations", "pauseQolInHiddenTabs"],
   mobile: ["androidTopBarMenu", "keepChatHeaderVisibleWhileTyping", "showScrollToTopButton", "showScrollToBottomButton", "protectDraftDuringMessageRemoval"],
   archive: ["trackOpenedChats", "trackFavoriteBots", "showLaterBotButtons", "botBackupToolsEnabled", "botArchiveOnProfileVisit", "lorebookBackupToolsEnabled", "showChatExportButton"],
   research: ["showChatExportButton", "showBulkChatResearchExport", "chatExportIncludeBotInfo", "chatExportIncludeGenerationDetails"],
@@ -17,12 +17,16 @@ function settingsPreferenceLabel(key) {
   return String(key || "Setting").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
 }
 function settingsPreferencePresetPlan(name) {
-  const preset = name === "both" ? { ...PRESET_VALUES.recommended, ...PRESET_VALUES.creator } : PRESET_VALUES[name];
+  const environment = PLATFORM_API?.detectEnvironment?.();
+  // The managed installation requires the browser background runtime; do not
+  // present a partially enabled managed preset as usable on the Android wrapper.
+  if (name === "managed-sct" && (environment?.mobile || environment?.desktop === false || environment?.capabilities?.backgroundWorkers === false || isSettingOwnedByExcludedFeature("creatorToolsIntegrationEnabled"))) return null;
+  const preset = name === "managed-sct" ? { creatorToolsIntegrationEnabled: true, enableCharacterTokenOptimizer: true, botBackupToolsEnabled: true, lorebookBackupToolsEnabled: true, lorebookProtectEntryDrafts: true, protectDraftDuringMessageRemoval: true, enableLocalChangeHistory: true } : name === "both" ? { ...PRESET_VALUES.recommended, ...PRESET_VALUES.creator } : PRESET_VALUES[name];
   const extra = SETTINGS_ADDITIONAL_PRESETS[name];
   if (!preset && !extra) return null;
   const keys = preset ? Object.keys(preset).filter(k => preset[k] === true) : extra;
-  return [...new Set(["enabled", ...BASELINE_SAFETY_ON_KEYS, ...keys])].filter(key =>
-    typeof DEFAULT_SETTINGS[key] === "boolean" && !isSettingOwnedByExcludedFeature(key) && loadedSettingsSnapshot[key] !== true);
+  return [...new Set(["enabled", ...keys])].filter(key =>
+    typeof DEFAULT_SETTINGS[key] === "boolean" && !isSettingOwnedByExcludedFeature(key) && (PLATFORM_API?.settingCompatibility?.(key, environment)?.supported !== false) && loadedSettingsSnapshot[key] !== true);
 }
 let settingsPresetReviewName = "";
 let settingsPresetReviewedKeys = "";
@@ -30,13 +34,20 @@ function previewSettingsPreferencePreset(name) {
   const review = $("settingsPresetReview"), list = $("settingsPresetReviewList"), status = $("presetStatus");
   if (!settingsAutosaveReady) { if (status) status.textContent = "Settings are still loading."; return; }
   const plan = settingsPreferencePresetPlan(name);
-  if (!plan || !review || !list) return;
+  if (!plan || !review || !list) {
+    if (status) status.textContent = "This setup is unavailable in the current build or on this device.";
+    if (review) review.hidden = true;
+    settingsPresetReviewName = "";
+    settingsPresetReviewedKeys = "";
+    return;
+  }
   settingsPresetReviewName = name;
   settingsPresetReviewedKeys = plan.join("\n");
   review.hidden = false;
   review.open = true;
-  $("settingsPresetReviewSummary").textContent = `${name[0].toUpperCase()}${name.slice(1)}: ${plan.length} settings to enable. No existing features will be disabled. ${name === "privacy" ? "These are local interface controls, not a privacy guarantee or a change to SpicyChat data handling." : name === "archive" ? "Local backup tools only; no public Archive submission is enabled." : ""}`;
-  list.replaceChildren(...plan.map(key => makeElement("li", { text: settingsPreferenceLabel(key) })));
+  $("settingsPresetReviewSummary").textContent = `${name === "managed-sct" ? "Creator Tools — Managed Installation" : name[0].toUpperCase()+name.slice(1)}: ${plan.length} settings to enable. No existing features will be disabled. ${name === "managed-sct" ? "Lightweight creation and compatibility settings only. Authorize the SCT connection, heartbeat, diagnostic sharing, synthetic worker and Inspector separately. Existing enabled settings and hidden-tab preferences are preserved; review expensive features manually." : name === "creator" ? "Editor and local backup tools; no automatic listing loading, guideline acceptance or external connection." : name === "privacy" ? "These are local interface controls, not a privacy guarantee or a change to SpicyChat data handling." : name === "archive" ? "Local backup tools only; no public Archive submission is enabled." : ""}`;
+  const costs = { performanceDiagnostics: "local timing collection; extra diagnostic overhead", botArchiveOwnEditorBackups: "local editor revision storage", lorebookBackupsEnabled: "local backup storage", personaFullBackupEnabled: "retrieves Persona data only when backup is requested", showLorebookConnections: "may retrieve public relationship metadata", enableCreatorTriggerPreview: "local preview and applicable native metadata", enableRulebookDiagnostics: "local chat diagnostics", creatorToolsIntegrationEnabled: "local integration; connection requires authorization", creatorToolsDiagnostics: "local operation metadata; forwarding separately authorized", importOpenedFromChatsPage: "may retrieve chat-list data", trackOpenedChats: "local browsing records", trackFavoriteBots: "local saved records" };
+  list.replaceChildren(...plan.map(key => makeElement("li", { text: settingsPreferenceLabel(key) + (costs[key] ? ` — ${costs[key]}` : "") })));
   $("settingsPresetConfirm").disabled = !plan.length;
 }
 function settingsDiscoveryIncludes(item, view, basic) {

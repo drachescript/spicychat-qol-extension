@@ -1438,6 +1438,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.importLorebookEntryBatch = async function importLorebookEntryBatch(rawEntries, options = {}) {
+    const summaryStarted = Date.now();
     const route = routeInfo();
     if (!route?.id) throw new Error("Open the Lorebook Entries tab before importing a Lorebook backup.");
     if (busy) throw new Error("Another Lorebook import is already running.");
@@ -1472,6 +1473,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let existingListMs = 0;
     let nativeWriteMs = 0;
     let traceOutcome = "error";
+    let summaryValidation=0, summaryConflicts=0, summaryUnclassified=false;
     DS.activeLorebookEntryImport = operation;
     busy = true;
     try {
@@ -1503,7 +1505,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const additions=duplicatePolicy==='add' ? items.length-startIndex : new Set(items.slice(startIndex).map(item=>item.name.toLowerCase()).filter(name=>!knownNames.has(name))).size;
         const limit=nativeEntryCounter()?.limit;
         if (total===null || !limit) throw Error('Could not verify the native Lorebook entry limit. Nothing else submitted.');
-        if (total+additions>limit) throw Error(`Import would exceed the ${limit.toLocaleString()} entry Lorebook limit. Nothing else submitted.`);
+        if (total+additions>limit) throw Object.assign(Error(`Import would exceed the ${limit.toLocaleString()} entry Lorebook limit. Nothing else submitted.`),{dsqValidationFailure:true});
         await options.durable.baseline(total);
       }
       for (let index = startIndex; index < items.length; index += 1) {
@@ -1529,7 +1531,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             // If a matching card disappeared after a React refresh, never
             // mistake it for a new entry under Merge/Replace/Duplicate.
             if (duplicatePolicy !== "add" && knownNames.has(key) && !findExistingRowByName(item.name)) {
-              if (!options.durable || !await ensureAllExistingEntriesLoaded(operation,options.onProgress,canContinue) || !findExistingRowByName(item.name)) throw new Error(`Matching entry “${item.name}” is no longer loaded. Refresh and review before continuing.`);
+              if (!options.durable || !await ensureAllExistingEntriesLoaded(operation,options.onProgress,canContinue) || !findExistingRowByName(item.name)) throw Object.assign(new Error(`Matching entry “${item.name}” is no longer loaded. Refresh and review before continuing.`),{dsqMergeConflict:true});
             }
             const writeStartedAt = Date.now();
             try {
@@ -1569,6 +1571,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             break;
           }
           counts.failed += 1;
+          if(error?.dsqValidationFailure===true)summaryValidation++;else if(error?.dsqMergeConflict===true)summaryConflicts++;else summaryUnclassified=true;
           if (typeof options.onError === "function") {
             try { options.onError(error, item, index); } catch {}
           }
@@ -1593,6 +1596,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       traceOutcome = counts.paused ? "paused" : counts.cancelled ? "cancelled" : counts.failed ? "partial" : "complete";
     } finally {
+      // Durable imports emit their checkpoint-level summary in lorebook-backup.
+      // This standalone path only observes the native UI batch, not full-book verification.
+      if (!options.durable) try { DS.traceEvent?.('lorebook-import','import-summary',{
+        verified:null, created:counts.created+counts.duplicated, skipped:counts.skipped, updated:counts.replaced+counts.merged,
+        validationFailures:summaryUnclassified||traceOutcome==='error'?null:summaryValidation,
+        mergeConflicts:summaryUnclassified||traceOutcome==='error'?null:summaryConflicts,
+        nativeFailures:summaryUnclassified||traceOutcome==='error'?null:0,
+        durationMs:Math.max(0,Date.now()-summaryStarted),outcome:traceOutcome,countScope:'native-ui-batch'
+      },{critical:true}); } catch {}
       if (traceToken) DS.diagOperationEnd?.(traceToken, {
         outcome: traceOutcome,
         counts: { scanned: counts.completed + counts.failed, changed: counts.created + counts.replaced + counts.merged + counts.duplicated, skipped: counts.skipped, errors: counts.failed },

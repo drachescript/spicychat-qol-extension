@@ -15,7 +15,12 @@
     "showQuickNotInterestedButtons",
     "showQuickUnblockButtons",
     "showRecentlySeenButton",
-    "trackRecentlySeenBots"
+    "trackRecentlySeenBots",
+    "showQuickBotPreview",
+    "showSctOwnedActions",
+    "showSctReferenceActions",
+    "enablePrivateReviews",
+    "scCreatorsCompatibility"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

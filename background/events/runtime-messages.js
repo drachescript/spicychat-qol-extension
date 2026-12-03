@@ -2,6 +2,41 @@
 // Report-link collector: separate from Archive uploads and native reporting.
 // Serializing mutations in this background context prevents concurrent cards,
 // tabs and the popup from overwriting one another's saved lists.
+const DSQ_RATING_HISTORY_KEY = "dsqPublicBotRatingHistoryV1";
+let dsqRatingWrites = Promise.resolve();
+function dsqRatingStorageUpdate(message, sender) {
+  // Only the extension's content scripts on the native site may provide public
+  // observations. The dashboard can explicitly clear its browser-local history.
+  let site = false, dashboard = false;
+  try { const url = new URL(sender?.url || sender?.tab?.url || ""); site = url.protocol === "https:" && url.hostname === "spicychat.ai"; } catch {}
+  try { dashboard = sender?.url === chrome.runtime.getURL("your-stats.html"); } catch {}
+  if (!(message.clear === true ? dashboard : site)) return Promise.resolve({ ok: false });
+  const job = dsqRatingWrites.catch(() => {}).then(async () => {
+    if (message.clear === true) { await dsReportStorageCall("remove", DSQ_RATING_HISTORY_KEY); return { ok: true }; }
+    const rows = Array.isArray(message.rows) ? message.rows.slice(0, 200) : [];
+    const stored = await dsReportStorageCall("get", ["settings", DSQ_RATING_HISTORY_KEY]);
+    if (stored.settings?.enabled === false || stored.settings?.showBotRatingScores !== true) return { ok: false };
+    const history = new Map(Object.entries(stored[DSQ_RATING_HISTORY_KEY] || {}).filter(([id, samples]) => DS_REPORT_UUID.test(id) && Array.isArray(samples)));
+    const now = Date.now(), day = Math.floor(now / 86400000);
+    let changed = false;
+    for (const row of rows) {
+      const id = String(row?.id || "").toLowerCase(), score = row?.score;
+      if (!DS_REPORT_UUID.test(id) || typeof score !== "number" || !Number.isFinite(score)) continue;
+      const samples = (history.get(id) || []).filter(v => Number.isFinite(v?.at) && Number.isFinite(v?.score)).slice(-8);
+      const last = samples[samples.length - 1];
+      if (last?.score === score && Math.floor(last.at / 86400000) === day) continue;
+      samples.push({ at: now, score });
+      history.delete(id); history.set(id, samples.slice(-8)); changed = true;
+    }
+    if (changed) {
+      while (history.size > 2000) history.delete(history.keys().next().value);
+      await dsReportStorageCall("set", { [DSQ_RATING_HISTORY_KEY]: Object.fromEntries(history) });
+    }
+    return { ok: true };
+  });
+  dsqRatingWrites = job;
+  return job;
+}
 const DS_REPORT_LINKS_KEY = "dsReportBotLinksV1";
 const DS_REPORT_UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 let dsReportLinksWrites = Promise.resolve();
@@ -69,7 +104,7 @@ function dsReportLinkMessage(message, sender, sendResponse) {
       // Clearing is an explicit popup action, never a content-page action.
       const senderUrl = String(sender?.url || "");
       const popupUrl = String(chrome.runtime?.getURL?.("popup.html") || "");
-      if (!popupUrl || senderUrl !== popupUrl) return { ok: false, error: "Open the QoL popup to clear links" };
+      if (!popupUrl || ![popupUrl, chrome.runtime.getURL("options.html")].includes(senderUrl.split(/[?#]/)[0]) || sender.id !== chrome.runtime.id) return { ok: false, error: "Open QoL Settings or the popup to clear links" };
       await dsReportStorageCall("set", { [DS_REPORT_LINKS_KEY]: [] });
       return { ok: true, count: 0 };
     }
@@ -84,13 +119,39 @@ function dsReportLinkMessage(message, sender, sendResponse) {
 }
 
 // Feature/event-owned registration; invoked in original order by background-events.js.
+// Public data only: fixed endpoint, no editor content, credentials or redirects.
+let dsqOptimizationGuidePending = null;
+async function dsqFetchOptimizationGuide() {
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(),12000);
+  const max=1024*1024;
+  try {
+    const res=await fetch("https://spicychatarchive.drache.uk/data/character-optimization-guide.json",{method:"GET",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-cache",headers:{Accept:"application/json"},signal:controller.signal});
+    if(!res.ok)throw Error(`Archive HTTP ${res.status}`);
+    if(Number(res.headers.get("content-length"))>max)throw Error("Guide exceeds 1 MiB");
+    if(!res.body?.getReader)throw Error("Bounded response streaming unavailable");
+    const reader=res.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});let bytes=0,raw="";
+    try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>max){await reader.cancel();throw Error("Guide exceeds 1 MiB");}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}
+    finally{reader.releaseLock();}
+    return {ok:true,raw};
+  }finally{clearTimeout(timeout);}
+}
+function dsqOptimizationGuideMessage(message,sender,respond){
+  let allowed=false;
+  try{const u=new URL(sender?.url||sender?.tab?.url||"");allowed=u.protocol==="https:"&&/^(?:www\.)?spicychat\.ai$/i.test(u.hostname)&&/^\/(?:[a-z]{2}\/)?(?:chatbot\/(?:create|edit|[^/]+\/edit)|personas?\/(?:create|edit)|lorebooks?\/(?:create|edit|[^/]+\/edit))(?:\/|$)/i.test(u.pathname);}catch{}
+  if(!allowed||!dsqBackgroundHasFeature("character-token-optimizer")||Object.keys(message||{}).some(k=>k!=="type")){respond({ok:false,error:"Guide request is not from a supported editor"});return false;}
+  if(!dsqOptimizationGuidePending)dsqOptimizationGuidePending=dsqFetchOptimizationGuide().finally(()=>{dsqOptimizationGuidePending=null;});
+  dsqOptimizationGuidePending.then(respond,e=>respond({ok:false,error:String(e?.message||e).slice(0,160)}));return true;
+}
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_EXPECTED_ACCOUNT","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);
   if (["DS_SCT_INSPECTOR_CONFIG","DS_SCT_INSPECTOR_STATUS","DS_SCT_INSPECTOR_EVENT","DS_SCT_INSPECTOR_TEST"].includes(message?.type)) return dsqSctMessage(message,sender,sendResponse);
   if (!dsqBackgroundMessageAllowed(message?.type)) {
     sendResponse({ ok: false, error: "This feature is not installed in this build." });
     return false;
   }
+  if (message?.type === "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH") return dsqOptimizationGuideMessage(message,sender,sendResponse);
   if (["DS_REPORT_LINK_ADD", "DS_REPORT_LINK_GET", "DS_REPORT_LINK_CLEAR"].includes(message?.type)) {
     return dsReportLinkMessage(message, sender, sendResponse);
   }
@@ -239,12 +300,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "DS_BOT_EXPORT_HELPER") {
+    const sourceTabId=sender.tab?.id;
+    const runId=String(message?.runId||"");
+    if(!Number.isInteger(sourceTabId)||!BOT_EXPORT_ID_RE.test(runId)){
+      sendResponse({ok:false,error:"Invalid backup run."});return false;
+    }
+    if(message.action==="cancel"){
+      sendResponse(cancelFreshBotEditor(sourceTabId,runId));return false;
+    }
+    if(!botExportSourcePath(sender.url||sender.tab?.url)){
+      sendResponse({ok:false,error:"Open My Creations to back up owned bots."});return false;
+    }
     const id = String(message?.id || "").trim().toLowerCase();
     if (!/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)) {
       sendResponse({ ok: false, error: "Invalid chatbot ID." });
       return false;
     }
-    queueFreshBotEditor({ id }).then(sendResponse).catch(error => {
+    queueFreshBotEditor({ id, runId },sourceTabId).then(sendResponse).catch(error => {
       sendResponse({ ok: false, error: error?.message || String(error) });
     });
     return true;
@@ -304,6 +376,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     fetchCharacterIndexMetadata(message)
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, status: "worker-error", error: error?.message || String(error), metadata: [], missing: [] }));
+    return true;
+  }
+
+  if (message?.type === "DSQ_RATING_OBSERVATIONS") {
+    dsqRatingStorageUpdate(message, sender).then(sendResponse).catch(() => sendResponse({ ok: false }));
     return true;
   }
 
@@ -380,7 +457,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "DS_LARGE_STORAGE_GET_RECORDS") {
     const key = String(message?.key || "");
-    readLargeStorageRecords(key, message?.ids || [])
+    readLargeStorageRecords(key, message?.ids || [], { strict: key === "rulebookStatus" })
       .then(records => sendResponse({ ok: true, key, records }))
       .catch(error => sendResponse({ ok: false, key, records: {}, error: String(error?.message || error || "") }));
     return true;
@@ -652,14 +729,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "DS_PERSONA_RENDERED_SNAPSHOT") {
-    runPersonaRenderedSnapshotWorker(message)
+    Promise.resolve().then(() => runPersonaRenderedSnapshotWorker(message, sender))
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, status: "worker-error", error: error?.message || String(error) }));
     return true;
   }
 
   if (message?.type === "DS_FETCH_PERSONA_IMAGE_DATA_URL") {
-    fetchPersonaImageDataUrl(message.url)
+    Promise.resolve().then(() => fetchPersonaImageDataUrl(message.url, sender))
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, error: error?.message || String(error) }));
     return true;
@@ -782,6 +859,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "DSQ_STATS_ACTION") { dsqStatsActionMessage(message,sender).then(sendResponse,e=>sendResponse({ok:false,error:String(e?.message||e)}));return true; }
+  if (message?.type === "DSQ_STATS_DIAGNOSTIC") {
+    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("your-stats.html")) { sendResponse({ok:false}); return false; }
+    const kinds = ['account','dashboard','import-progress','import-finished','scan-finished','scan-progress','storage'];
+    if (!kinds.includes(message.kind)) { sendResponse({ok:false}); return false; }
+    const allowed = ['ok','changedAccount','durationMs','conversations','records','processed','stored','duplicate','older','conflict','complete','partial','failed','fileIndex','fileCount','bots','visited','skipped','cancelled','checkpoint','requests'];
+    const meta = {};
+    for (const k of allowed) { const v=message.meta?.[k]; if (typeof v === 'boolean' || (Number.isFinite(v) && v>=0 && v<=1e12)) meta[k]=v; }
+    try { qolBackgroundTrace('your-stats-'+message.kind,'your-stats',meta); } catch {}
+    chrome.storage.local.set({['dsqStatsDiagnosticV1:'+message.kind]:{at:Date.now(),...meta}}).then(()=>sendResponse({ok:true}),()=>sendResponse({ok:false}));
+    return true;
+  }
+
   if (message?.type === "DS_GET_DIAGNOSTIC_CONTEXT") {
     getReachableDiagnosticContext().then(sendResponse).catch(() => sendResponse({ ok: false, runtimeAvailable: false, url: "", title: "", pageDiagnostics: null }));
     return true;
@@ -798,12 +888,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         chrome.tabs.sendMessage(tab.id, { type: pageType }, response => {
           if (chrome.runtime.lastError) {
             if (message.type === "DS_RECOVER_OPTIONS_SOURCE_PAGE") {
-              chrome.tabs.reload(tab.id, {}, () => {
-                const reloadError = chrome.runtime.lastError?.message || "";
-                sendResponse(reloadError
-                  ? { ok: false, error: reloadError }
-                  : { ok: true, reloaded: true, status: "source-tab-reloaded" });
-              });
+              sendResponse({ ok: false, error: "Runtime unavailable. Open a fresh SpicyChat tab or refresh the affected tab manually after saving drafts and finishing operations." });
               return;
             }
             sendResponse({ ok: false, error: chrome.runtime.lastError.message || "Could not reach the SpicyChat tab." });
@@ -865,9 +950,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
 
-    chrome.tabs.remove(tabId, () => {
-      sendResponse({ ok: !chrome.runtime.lastError });
-    });
+    tabsRemove(tabId).then(sendResponse).catch(() => sendResponse({ ok: false, error: "Could not close tab" }));
 
     return true;
   }

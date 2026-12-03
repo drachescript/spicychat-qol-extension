@@ -42,15 +42,66 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!(el.compareDocumentPosition(firstMessage) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
 
+  let tagRequest = null;
+  function heroAnchor() {
+    const pill = document.querySelector('[data-testid="ChatHeroPersonaPill"]');
+    const hero = pill?.parentElement;
+    if (!hero?.closest('[data-testid="ChatPage"]')) return null;
+    const intro = hero.firstElementChild;
+    if (!intro || intro === pill || !intro.querySelector('[data-testid="Avatar"]')) return null;
+    return intro;
+  }
+  function removeRestoredTags() {
+    document.querySelectorAll('.ds-chat-restored-tags').forEach(el => el.remove());
+  }
+  function restoreTags(s) {
+    const id = String(DS.getPageState?.()?.chatId || '').toLowerCase();
+    const route = String(location.pathname);
+    if (!s.showChatTags || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) {
+      tagRequest = null; removeRestoredTags(); return;
+    }
+    const anchor = heroAnchor();
+    if (!anchor) { removeRestoredTags(); return; }
+    const row = anchor.querySelector('.ds-chat-restored-tags');
+    if (row && row.dataset.dsTagBot !== id) row.remove();
+    if (!tagRequest || tagRequest.route !== route || tagRequest.id !== id) tagRequest = {route,id,started:false,tags:null};
+    const request = tagRequest;
+    if (request.tags) {
+      if (!request.tags.length || anchor.querySelector('.ds-chat-restored-tags')) return;
+      const box = document.createElement('div');
+      box.className = 'ds-chat-restored-tags flex flex-wrap justify-center';
+      box.dataset.dsTagBot = id;
+      DS.markQolOwned?.(box, 'chat-tags');
+      for (const tag of request.tags) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ds-restored-chat-tag rounded-full h-[32px]';
+        button.textContent = tag;
+        box.append(button);
+      }
+      anchor.append(box);
+      return;
+    }
+    if (request.started || typeof DS.fetchPublicCharacterFieldsDetailed !== 'function' || DS.canStartForegroundWork?.() === false) return;
+    request.started = true;
+    Promise.resolve().then(() => DS.fetchPublicCharacterFieldsDetailed(id)).then(result => {
+      if (tagRequest !== request || location.pathname !== route || !settings().enabled || !settings().showChatTags) return;
+      if (!result?.ok || String(result.fields?.characterId || '').toLowerCase() !== id) return;
+      const raw = result.fields.tags;
+      request.tags = uniqueTags(Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).filter(tag => tag.length <= 45).slice(0, 30);
+      if (DS.canStartForegroundWork?.() !== false) DS.applyChatTagTools?.();
+    }).catch(() => {});
+  }
   function findTagContainer() {
-    const candidates = (DS.qsa?.("div.flex-wrap.justify-center, div[class*='flex-wrap'][class*='justify-center']") || [])
+    const anchor = heroAnchor();
+    const candidates = [...(anchor || document).querySelectorAll("div.flex-wrap.justify-center, div[class*='flex-wrap'][class*='justify-center']")]
       .filter(el => !el.closest?.("nav, header, footer, #ds-qol-panel, #ds-chat-export-modal"))
       .filter(isBeforeFirstMessage)
       .map(el => ({ el, buttons: directTagButtons(el) }))
       .filter(item => item.buttons.length > 0)
       .sort((a, b) => b.buttons.length - a.buttons.length);
 
-    return candidates[0] || null;
+    return candidates.find(item => !item.el.classList.contains("ds-chat-restored-tags")) || candidates[0] || null;
   }
 
   function buildHomeTagUrl(clickedTag) {
@@ -131,16 +182,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ensureEvents();
 
     const s = settings();
-    const active = !!s.enabled && DS.isSingleChatPage?.() && (s.showChatTagLinks || s.showChatTagAddButtons);
+    document.documentElement.toggleAttribute('data-ds-wrap-group-picker', !!s.enabled && !!DS.isSingleChatPage?.() && !!s.wrapGroupChatPicker);
+    const active = !!s.enabled && DS.isSingleChatPage?.() && (s.showChatTags || s.showChatTagLinks || s.showChatTagAddButtons);
 
     if (!active) {
       const before = (DS.qsa?.(".ds-chat-tag-add") || []).length + (DS.qsa?.(".ds-chat-tag-link") || []).length;
       cleanup();
+      removeRestoredTags();
+      tagRequest = null;
       DS.diagOperationEnd?.(token, { scanned: before, changed: before, skipped: 0 });
       return;
     }
 
-    const found = findTagContainer();
+    if (!s.showChatTags) { removeRestoredTags(); tagRequest = null; }
+    const currentId = String(DS.getPageState?.()?.chatId || '').toLowerCase();
+    for (const row of document.querySelectorAll('.ds-chat-restored-tags')) if (row.dataset.dsTagBot !== currentId) row.remove();
+    let found = findTagContainer();
+    if (found && !found.el.classList.contains('ds-chat-restored-tags')) removeRestoredTags();
+    else if (s.showChatTags) { restoreTags(s); found = findTagContainer(); }
     if (!found) {
       DS.diagOperationEnd?.(token, { scanned: 0, changed: 0, skipped: 0 });
       return;

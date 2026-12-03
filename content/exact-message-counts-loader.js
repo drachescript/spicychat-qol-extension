@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  // The dedicated owner-editor backup reads native hydrated controls only.
+  // Do not start unrelated bridges or settings listeners on every editor load.
+  if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&
+      new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return;
+
+
   const bootstrapParams = new URLSearchParams(location.search || "");
   const botStatusBootstrap = bootstrapParams.get("dsQolBotStatusWorker") === "1";
   if (botStatusBootstrap) {
@@ -87,7 +93,7 @@ if (!(() => { try {
   }
 
   function applySettings(settings) {
-    setEnabled(!!(settings?.enabled && (settings?.showExactMessageCounts || settings?.showBotCreationDates || settings?.showNewBotBadge)));
+    setEnabled(!!(settings?.enabled && (settings?.showBotRatingScores || settings?.showExactMessageCounts || settings?.showBotCreationDates || settings?.showNewBotBadge)));
   }
 
   // A disabled feature must not install a MAIN-world network bridge.
@@ -96,7 +102,7 @@ if (!(() => { try {
   // request before the first count can be shown.
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"];
+  const watchedSettingNames = ["enabled", "showBotRatingScores", "showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }

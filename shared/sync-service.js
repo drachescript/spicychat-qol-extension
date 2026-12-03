@@ -1101,9 +1101,16 @@
     const { state, auth } = await getStateAndAuth();
     if (!state.accountId || !auth.token) return { ok: false, error: "not_linked", message: "This device is not linked." };
     try {
-      return await api("/v1/devices", { token: auth.token });
+      const result = await api("/v1/devices", { token: auth.token });
+      const current = await getStateAndAuth();
+      if (current.state.accountId !== state.accountId || current.state.deviceId !== state.deviceId || current.auth.token !== auth.token) {
+        return { ok: false, error: "session_changed", message: "The linked account changed. Refresh the device list." };
+      }
+      if (!Array.isArray(result.devices)) return { ok: false, error: "invalid_device_list", message: "The sync service did not return a device list." };
+      return result;
     } catch (error) {
-      return recordFailure(error, "Could not load devices");
+      // A read-only list failure must not overwrite a concurrent sync receipt/status.
+      return { ok: false, error: error?.code || "sync_error", httpStatus: Number(error?.status || 0), message: safeErrorMessage(error) };
     }
   }
 
@@ -1396,7 +1403,7 @@
         case "DS_QOL_SYNC_UPLOAD": return queued(() => manualUpload());
         case "DS_QOL_SYNC_DOWNLOAD": return queued(() => manualDownload());
         case "DS_QOL_SYNC_SET_DEVICE_PREFS": return queued(() => setDevicePrefs(message.prefs || {}));
-        case "DS_QOL_SYNC_LIST_DEVICES": return queued(() => listDevices());
+        case "DS_QOL_SYNC_LIST_DEVICES": return listDevices();
         case "DS_QOL_SYNC_REVOKE_DEVICE": return queued(() => revokeDevice(message.deviceId));
         case "DS_QOL_SYNC_SET_PAUSED": return queued(() => setPaused(!!message.paused));
         case "DS_QOL_SYNC_DISCONNECT_LOCAL": return queued(() => disconnectLocal());

@@ -349,7 +349,7 @@ let qolDiagnosticBackgroundNetworkSeq = 0;
 const LARGE_STORAGE_DB_NAME = "dragon-spicychat-qol-large-v1";
 const LARGE_STORAGE_DB_VERSION = 2;
 const LARGE_STORAGE_META_STORE = "__meta";
-const LARGE_STORAGE_KEYS = new Set(["botAvailability", "botArchive", "lorebookStatus"]);
+const LARGE_STORAGE_KEYS = new Set(["botAvailability", "botArchive", "lorebookStatus", "rulebookStatus"]);
 // Cold, per-record compression. Ordinary callers always receive the original
 // JSON shape; only the background's IndexedDB representation changes.
 const LARGE_STORAGE_CODEC = "gzip-json-v1";
@@ -360,6 +360,7 @@ const LARGE_STORAGE_OPTIMIZE_BATCH_LIMIT = 50;
 const LARGE_STORAGE_SUMMARY_FIELDS = {
   botAvailability: ["id", "name", "image", "creator", "profileUrl", "chatUrl", "status", "reason", "checkedAt", "updateStatus", "unavailableConfirmedAt", "recoveredAt"],
   botArchive: ["id", "name", "creator", "image", "profileUrl", "lastSavedAt", "ownBot", "source", "coverage"],
+  rulebookStatus: ["id", "name", "creator", "profileUrl", "lastSeen", "availabilityStatus"],
   lorebookStatus: ["id", "name", "creator", "image", "profileUrl", "visibility", "status", "entryCount", "checkedAt", "updatedAt"]
 };
 

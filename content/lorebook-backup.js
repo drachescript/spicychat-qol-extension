@@ -1030,10 +1030,53 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
-  function parseLorebookImportPayload(raw, { allowDuplicateNames = false } = {}) {
+  function importSummary(meta) {
+    try { DS.traceEvent?.('lorebook-import','import-summary',meta,{critical:true}); } catch {}
+  }
+  function importValidationSummary(started, mergeConflict = false) {
+    importSummary({verified:null,created:0,skipped:0,updated:0,
+      validationFailures:mergeConflict?0:1,mergeConflicts:mergeConflict?1:0,nativeFailures:0,
+      durationMs:Math.max(0,Date.now()-started),outcome:'validation-failed'});
+  }
+  function parseLorebookImportPayload(raw, options = {}) {
+    const started=Date.now();
+    try { return parseLorebookImportPayloadCore(raw,options); }
+    catch(error) { try { importValidationSummary(started,error?.dsqMergeConflict===true); } catch {} throw error; }
+  }
+  function parseLorebookImportPayloadCore(raw, { allowDuplicateNames = false } = {}) {
     const payload = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
     if (!payload) throw new Error("That file is not a JSON Lorebook backup.");
     const book = payload.lorebook && typeof payload.lorebook === "object" ? payload.lorebook : payload;
+    const plainJson = book === payload && !Object.hasOwn(payload, "format") && Array.isArray(payload.entries);
+    // Generic/native-style documents carry no verified backup provenance.
+    // Validate before the legacy normalizer can silently drop excess keywords.
+    if (plainJson) {
+      if (typeof payload.name !== "string" || !payload.name.trim() ||
+          (Object.hasOwn(payload, "description") && typeof payload.description !== "string")) {
+        throw new Error("A plain Lorebook JSON needs a name and a text description if supplied.");
+      }
+      for (const [index, entry] of payload.entries.entries()) {
+        if (!entry || typeof entry.name !== "string" || !entry.name.trim() ||
+            typeof entry.content !== "string" || !entry.content.trim() ||
+            !Array.isArray(entry.keywords) || entry.keywords.some(k => typeof k !== "string" || !k.trim())) {
+          throw new Error(`Entry ${index + 1} must have a name, content and an array of text keywords. Nothing imported.`);
+        }
+        if (entry.name.trim().length > 50 || entry.content.length > 2000 || entry.keywords.length > 12 ||
+            entry.keywords.some(k => k.trim().length > 80)) {
+          throw new Error(`Entry ${index + 1} exceeds the native Lorebook entry limits. Nothing imported.`);
+        }
+      }
+      if (Array.isArray(payload.tags) && (payload.tags.length > 12 || payload.tags.some(t => typeof t !== "string" || !t.trim()))) {
+        throw new Error("Plain Lorebook JSON tags must contain at most 12 nonempty text values. Nothing imported.");
+      }
+    }
+    // Existing v2 files may have either collection or both. Compare semantic
+    // values, not key insertion order; never silently prefer conflicting data.
+    const stable = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(stable) : Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])]))) : v;
+    if (book !== payload && payload.entries != null && book.entries != null &&
+        payload.entries !== book.entries && JSON.stringify(stable(payload.entries)) !== JSON.stringify(stable(book.entries))) {
+      throw Object.assign(new Error("Conflicting Lorebook entry collections. Resolve the differences before importing. Nothing imported."),{dsqMergeConflict:true});
+    }
     const inputEntries = payload.entries ?? book.entries ?? [];
     if (!Array.isArray(inputEntries) && (!inputEntries || typeof inputEntries !== "object")) {
       throw new Error("The Lorebook entries have an unsupported format.");
@@ -1065,7 +1108,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       visibility: clean(book.visibility, 40),
       tags: unique(Array.isArray(book.tags) ? book.tags : String(book.tags || "").split(/[,;\n]/g), 12),
       image, imageData, entries,
-      completeness: payload.completeness && typeof payload.completeness === "object" ? {
+      ...(plainJson ? { sourceFormat: "plain-lorebook-json" } : {}),
+      completeness: !plainJson && payload.completeness && typeof payload.completeness === "object" ? {
         details: payload.completeness.details === true,
         entries: payload.completeness.entries === true,
         liveVerified: payload.completeness.liveVerified === true
@@ -1516,6 +1560,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     } catch { return null; }
   }
 
+  function assertMergeContext(record, page) {
+    const current = mergeRecord(), route = routeInfo();
+    if (!current || current.startedAt !== record.startedAt || current.targetId !== record.targetId ||
+        JSON.stringify(current.payload) !== JSON.stringify(record.payload) || route?.id !== record.targetId || route?.page !== page) {
+      throw new Error("JSON merge or destination changed. Review the current merge again. Nothing further imported.");
+    }
+  }
+
   function clearMerge() {
     try { sessionStorage.removeItem(MERGE_KEY); } catch {}
     document.getElementById(MERGE_PANEL_ID)?.remove();
@@ -1536,14 +1588,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function startExistingLorebookMerge(file) {
+    if (importRunning) throw new Error("An entry import is already running. Finish or pause it first.");
     const info = routeInfo();
     if (!info?.id || !UUID_RE.test(info.id)) throw new Error("Open an owned private Lorebook editor first.");
     const payload = parseLorebookImportPayload(await readJsonFile(file));
     await verifyPrivateImportTarget(info.id);
+    if (routeInfo()?.id !== info.id || routeInfo()?.page !== info.page) throw new Error("Lorebook editor changed. Nothing imported.");
     if (!confirm(`Merge “${payload.name}” into your current PRIVATE Lorebook?\n\nQoL will not overwrite existing entries automatically. Name/description, tags, and cover remain separate choices, with a review before saving.`)) return false;
     try { sessionStorage.setItem(MERGE_KEY, JSON.stringify({version:1,targetId:info.id,startedAt:Date.now(),payload})); }
     catch { throw new Error("This JSON is too large for temporary session storage. No changes made."); }
-    if (info.page === "entries") location.href = `/lorebook/edit/${encodeURIComponent(info.id)}`;
+    document.getElementById(MERGE_PANEL_ID)?.remove();
+    if (info.page === "entries" && payload.sourceFormat === "plain-lorebook-json") {
+      offerMergeEntries(info);
+      setStatus("JSON entries ready for review. Existing details and cover stay unchanged unless you choose Review details.");
+    } else if (info.page === "entries") location.href = `/lorebook/edit/${encodeURIComponent(info.id)}`;
     else renderExistingLorebookMerge(info);
     return true;
   }
@@ -1569,7 +1627,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const btn = document.createElement("button"); btn.type = "button"; btn.textContent = label;
       btn.addEventListener("click", async () => {
         btn.disabled = true;
-        try { await verifyPrivateImportTarget(info.id); await fn(); }
+        try { assertMergeContext(rec, "details"); await verifyPrivateImportTarget(info.id); assertMergeContext(rec, "details"); await fn(); }
         catch (error) { status.textContent = error?.message || String(error); }
         finally { btn.disabled = false; }
       }); controls.append(btn); return btn;
@@ -1612,7 +1670,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function offerMergeEntries(info) {
     const record = mergeRecord();
-    if (!record || info?.page !== "entries" || info.id !== record.targetId || document.getElementById(MERGE_PANEL_ID)) return;
+    const host = document.getElementById(PANEL_ID);
+    if (!host?.isConnected || !record || info?.page !== "entries" || info.id !== record.targetId || document.getElementById(MERGE_PANEL_ID)) return;
     const box = document.createElement("section");box.id=MERGE_PANEL_ID;
     box.style.cssText = "padding:9px;border:1px solid #8192ac;border-radius:8px;margin:9px 0;font:13px/1.5 system-ui";
     const status = document.createElement("span");
@@ -1630,7 +1689,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!confirm(`Import ${record.payload.entries.length} entries using “${choice.selectedOptions[0].textContent}”?\n\n${policy === 'skip' ? 'Existing entries are left unchanged.' : 'Matching entries may be changed. QoL must prepare a verified fresh JSON backup before continuing.'}`))return;
       proceed.disabled=true;
       try {
+        assertMergeContext(record, "entries");
         await verifyPrivateImportTarget(info.id);
+        assertMergeContext(record, "entries");
         if (policy !== "skip") {
           if (!(await ensureLiveLorebookReader())) throw new Error("Live Lorebook backup reader is unavailable. Nothing changed.");
           status.textContent = "Checking current entries before allowing changes to matching names…";
@@ -1648,6 +1709,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             return;
           }
         }
+        assertMergeContext(record, "entries");
         const ok=await runLorebookImport(record.payload,info,{confirmed:true,duplicatePolicy:policy});
         if (ok) clearMerge();
         else {status.textContent="Some entries failed. This merge remains queued; retry only after checking the destination.";proceed.disabled=false;}
@@ -1656,9 +1718,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Discard merge";cancel.addEventListener("click",clearMerge);
     const actions = document.createElement("div");
     actions.className = "ds-lorebook-merge-actions";
-    actions.append(choice, proceed, cancel);
+    const details = document.createElement("button"); details.type = "button"; details.textContent = "Review details";
+    details.addEventListener("click", () => { if (!proceed.disabled && routeInfo()?.id === record.targetId) location.href = `/lorebook/edit/${encodeURIComponent(record.targetId)}`; });
+    actions.append(choice, proceed, details, cancel);
     box.append(status, actions);
-    document.getElementById(PANEL_ID)?.insertAdjacentElement("afterend",box);
+    host.insertAdjacentElement("afterend",box);
+  }
+
+  function cloneNeedsCoverReview(data, prefs = settings()) {
+    return prefs.lorebookJsonPreferSelectedCover === true ||
+      ((!data?.image && !data?.imageData || prefs.lorebookJsonCopyCover === false) &&
+        (data?.sourceFormat === "plain-lorebook-json" || prefs.lorebookJsonAllowPlaceholderCover !== true));
   }
 
   function renderCloneImportButton() {
@@ -1672,7 +1742,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     panel.id = CLONE_PANEL_ID;
     panel.style.cssText = "padding:10px;margin:10px 0;border:1px solid #8192ac;border-radius:8px;font:13px/1.5 system-ui";
     const description = document.createElement("span");
-    description.textContent = "Start a new private Lorebook from a QoL JSON backup: ";
+    description.textContent = "Start a new private Lorebook from a Lorebook JSON file or QoL backup: ";
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".json,application/json";
@@ -1722,11 +1792,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       (settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create it after your import approval; QoL will continue importing entries on the new page." : "Manual mode: review and save the native form yourself.") +
       (data.completeness?.entries !== true ? " This file is not verified to contain every original entry." : "");
     const tags = document.createElement("p");
-    tags.textContent = data.tags.length ? `JSON tags: ${data.tags.join(", ")}. ${settings().lorebookJsonPrivateAutoCreate !== false ? "Included automatically in full private-copy mode." : "Select manually in SpicyChat."}` : "No tags in this backup.";
+    tags.textContent = data.tags.length ? `JSON tags: ${data.tags.join(", ")}. ${settings().lorebookJsonPrivateAutoCreate !== false ? "Included automatically in full private-copy mode." : "Select manually in SpicyChat."}` : "No tags supplied in this JSON.";
     const status = document.createElement("p");
     status.setAttribute('role','status');
     status.textContent = data.imageData ? "An embedded cover is available to upload through SpicyChat." :
-      (data.image ? "QoL can try downloading the cover from an approved SpicyChat image host. Otherwise choose a local file." : "Optional: choose a cover picture below.");
+      (data.image ? "QoL can try downloading the cover from an approved SpicyChat image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
     const controls = document.createElement("div");
     controls.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
     const imageInput = document.createElement("input");
@@ -1802,16 +1872,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     cancel.addEventListener("click", () => { clearClone(); });
     controls.append(cancel);
     const after = document.createElement("p");
-    const autoCreateNeedsReview = settings().lorebookJsonPreferSelectedCover === true;
+    const autoCreateNeedsReview = cloneNeedsCoverReview(data);
     after.textContent = settings().lorebookJsonPrivateAutoCreate !== false
       ? (autoCreateNeedsReview
-          ? "QoL is waiting for you to choose a picture (or leave the original cover). When ready, press Create private copy."
+          ? "Review the picture before creating. Choose a local picture, keep the supplied cover if available, or use the temporary placeholder if enabled. When ready, press Create private copy within the existing five-minute approval window."
           : "QoL creates one private copy, transfers the approved details and entries, and opens its Entries tab. If creation cannot be verified, check My Lorebooks before retrying.")
       : "Manual mode: review the tags, cover and visibility, create the Lorebook using SpicyChat, then continue with the queued entry import.";
     panel.append(heading,info,tags,status,controls,after);
     if (tagCopyFallback) panel.insertBefore(tagCopyFallback, controls);
     if (settings().lorebookJsonPrivateAutoCreate !== false &&
-        settings().lorebookJsonPreferSelectedCover !== true) {
+        !autoCreateNeedsReview) {
       complete.textContent = 'Creating complete private copy…';
       complete.disabled = true;
       queueMicrotask(async () => {
@@ -1827,7 +1897,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function startPrivateCloneFromJson(file) {
     const payload = parseLorebookImportPayload(await readJsonFile(file));
-    if (!confirm(`Create a NEW private Lorebook from “${payload.name}” with ${payload.entries.length} entries?\n\n${settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create the private copy with its original tags and cover using SpicyChat's authenticated API, then import its entries after verifying the destination." : "QoL will fill the native form for your review; you choose the final Save/Create action."} Your existing Lorebooks won't be changed.${payload.completeness?.entries !== true ? "\n\nThis backup has not been verified as complete; some entries might be missing." : ""}`)) return false;
+    if (!confirm(`Create a NEW private Lorebook from “${payload.name}” with ${payload.entries.length} entries?\n\n${settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create the private copy with the supplied tags and an approved cover using SpicyChat's authenticated API, then import its entries after verifying the destination." : "QoL will fill the native form for your review; you choose the final Save/Create action."} Your existing Lorebooks won't be changed.${payload.completeness?.entries !== true ? "\n\nThis JSON is not a verified complete backup. Only the supplied entries will be imported." : ""}`)) return false;
     if (settings().lorebookJsonPrivateAutoCreate !== false && payload.entries.some(entry =>
       entry.name.length > 50 || entry.content.length > 2000 || entry.keywords.length > 12 ||
       entry.keywords.some(k => k.length > 80))) {
@@ -2005,6 +2075,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function readJsonFile(file) {
+    const started=Date.now();
     return new Promise((resolve, reject) => {
       if (!file) return reject(new Error("No Lorebook file was selected."));
       if (file.size > 8 * 1024 * 1024) return reject(new Error("Lorebook JSON exceeds 8 MB. Please split the entries or export a smaller copy."));
@@ -2015,7 +2086,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         catch { reject(new Error("That file is not valid JSON.")); }
       };
       reader.readAsText(file);
-    });
+    }).catch(error=>{importValidationSummary(started);throw error;});
   }
 
   // Unlike window.confirm, this confirmation makes the duplicate policy visible.
@@ -2310,11 +2381,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }catch(e){if(force)setStatus('Could not check saved imports: '+String(e?.message||e));}
     finally{importViewChecking=false;}
   }
+  function emitPersistentImportSummary(job,{summaryOwnJob,summaryStarted,validationFailures,mergeConflicts,nativeFailures,failureEvidenceUnknown,lastFailure,stopRequested}) {
+      const results = summaryOwnJob && Array.isArray(job?.results) ? job.results : null;
+      importSummary({verified:summaryOwnJob&&job?.phase==='completed'&&Number.isSafeInteger(job.verifiedCount)?job.verifiedCount:null,
+        created:results?results.filter(r=>r.action==='created').length:summaryOwnJob?null:0,
+        skipped:results?results.filter(r=>r.action==='skipped').length:summaryOwnJob?null:0,
+        updated:results?results.filter(r=>['merged','replaced'].includes(r.action)).length:summaryOwnJob?null:0,
+        validationFailures:failureEvidenceUnknown&&!validationFailures?null:validationFailures,
+        mergeConflicts:failureEvidenceUnknown&&!mergeConflicts?null:mergeConflicts,
+        nativeFailures:failureEvidenceUnknown&&!nativeFailures?null:nativeFailures,
+        durationMs:Math.max(0,Date.now()-summaryStarted),outcome:summaryOwnJob&&job?.phase==='completed'?'completed':stopRequested|| (lastFailure?'interrupted':summaryOwnJob?'paused':'not-started'),
+        countScope:'checkpoint-total', failureCountsPartial:failureEvidenceUnknown
+      });
+  }
+
   async function runLorebookImport(payload, info, { confirmed = false, duplicatePolicy = "skip", resumeJobId = '' } = {}) {
     if(importRunning)return false;
     if(info?.page!=='entries')throw Error('Open the Lorebook Entries tab before importing.');
     if(DS.state?.lorebookNativeCaptureActive||manualFullSaveRunning||DS.activeLorebookEntryImport||DS.isLorebookLiveCaptureActive?.(info.id))throw Error('Finish the other Lorebook operation first.');
     importRunning=true;
+    const summaryStarted=Date.now();
+    let validationFailures=0, mergeConflicts=0, nativeFailures=0, failureEvidenceUnknown=false, summaryOwnJob=false;
     const runId=crypto.randomUUID(), controller=new AbortController();
     let rejectStall;const stall=new Promise((_,reject)=>{rejectStall=reject;});stall.catch(()=>{});
     const guarded=p=>Promise.race([p,stall]);
@@ -2346,16 +2433,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const auth=await importAccount(info);accountId=auth.accountId;
       const existing=await msg('get');
       if(existing.job&&!importTerminal(existing.job)&&!resumeJobId){render('An unfinished import already exists. Use Resume import.',true);setStatus('A saved import exists. Resume it instead of starting the file again.');return false;}
-      if(resumeJobId){if(existing.locked||existing.job?.jobId!==resumeJobId)throw Error('Import is running elsewhere or has changed. Check status again.');const r=await msg('resume');ownJob=true;payload=r.payload;duplicatePolicy=job.policy;}
+      if(resumeJobId){if(existing.locked||existing.job?.jobId!==resumeJobId)throw Error('Import is running elsewhere or has changed. Check status again.');const r=await msg('resume');ownJob=true;summaryOwnJob=true;payload=r.payload;duplicatePolicy=job.policy;}
       else {
         if(!payload?.entries?.length)return true;
         if(!confirmed){const selected=await chooseLorebookEntryImportPolicy(payload);if(!selected)return false;duplicatePolicy=selected;}
         if(!confirmed&&['merge','replace'].includes(duplicatePolicy)&&!await verifyBeforeImportingOverExisting(info))return false;
-        if(payload.entries.length>5000)throw Error('This import exceeds 5,000 entries. Nothing imported.');
+        if(payload.entries.length>5000){validationFailures++;throw Error('This import exceeds 5,000 entries. Nothing imported.');}
         // No silent truncation: retain the exact approved source ordering and data.
-        if(payload.entries.some(e=>e.name.length>50||e.content.length>2000||e.keywords.some(k=>k.length>80)))throw Error('An entry exceeds SpicyChat’s name, content or keyword limits. Correct the JSON before importing.');
-        if(['merge','replace'].includes(duplicatePolicy)&&new Set(payload.entries.map(e=>e.name.toLowerCase())).size!==payload.entries.length)throw Error('Merge/Replace requires unique source names. Select Add every entry or Skip existing instead.');
-        await msg('start',{payload,policy:duplicatePolicy});ownJob=true;
+        if(payload.entries.some(e=>e.name.length>50||e.content.length>2000||e.keywords.some(k=>k.length>80))){validationFailures++;throw Error('An entry exceeds SpicyChat’s name, content or keyword limits. Correct the JSON before importing.');}
+        if(['merge','replace'].includes(duplicatePolicy)&&new Set(payload.entries.map(e=>e.name.toLowerCase())).size!==payload.entries.length){mergeConflicts++;throw Error('Merge/Replace requires unique source names. Select Add every entry or Skip existing instead.');}
+        await msg('start',{payload,policy:duplicatePolicy});ownJob=true;summaryOwnJob=true;
       }
       DS.state.lorebookImportActive=true;DS.refreshLorebookSaveReview?.();
       if(saveTimer){clearTimeout(saveTimer);saveTimer=null;}if(initialTimer){clearTimeout(initialTimer);initialTimer=null;}
@@ -2412,7 +2499,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const accounted=job.initialCount+job.results.filter(r=>r.action==='created'||r.verifiedExisting===true).length;
         const extra=baseline.entries.length-accounted;
         if(extra!==0){
-          if(job.policy!=='skip')throw Error('Live entry count differs from the saved import checkpoint. Review existing entries before resuming; no further writes sent.');
+          if(job.policy!=='skip'){mergeConflicts++;throw Error('Live entry count differs from the saved import checkpoint. Review existing entries before resuming; no further writes sent.');}
           const next=payload.entries[job.nextIndex];
           const priorIds=new Set(job.results.map(r=>r.id||r.verifiedExistingId).filter(Boolean));
           const matches=next ? baseline.entries.filter(e=>e.name===next.name&&!priorIds.has(e.id)) : [];
@@ -2434,7 +2521,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           duplicatePolicy,startIndex:initialCursor,signal:controller.signal,
           verifiedExisting: completeIds && ['add','skip'].includes(duplicatePolicy) ? {count:baseline.entries.length,names:baseline.entries.map(e=>e.name)} : null,
           onProgress(p){if(p.loadingExisting)progress('checking-existing',`Checking existing entries ${p.current}/${p.totalExisting}…`);else if(!p.stopped)progress('running');},
-          onError(e){lastFailure=String(e?.message||e);tracePhase('native-step-interrupted',{previousPhase:phase});},
+          onError(e){lastFailure=String(e?.message||e);if(e?.dsqMergeConflict===true)mergeConflicts++;else if(e?.dsqValidationFailure===true)validationFailures++;else if(e?.dsqNativeFailure!==true)failureEvidenceUnknown=true;tracePhase('native-step-interrupted',{previousPhase:phase});},
           durable:{
             phase(p,index){progress(p,'',index);},
             async baseline(count){await msg('baseline',{count});progress('running');},
@@ -2460,7 +2547,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               if(stopped)throw Error('Import owner stopped.');
               if(action==='skipped'){await msg('commit',{index,result:'skipped'});}
               else {progress('awaiting-response');const receipt=await receiptPromise;const pending=job.pending;if(!receipt||!pending)throw Error('No durable server receipt for the last native save.');
-                if([400,401,403,404,422].includes(receipt.status)){await msg('rejected',{attemptId:pending.attemptId,status:receipt.status});ownJob=false;throw Error('Server rejected entry (HTTP '+receipt.status+').');}
+                if([400,401,403,404,422].includes(receipt.status)){nativeFailures++;await msg('rejected',{attemptId:pending.attemptId,status:receipt.status});ownJob=false;throw Object.assign(Error('Server rejected entry (HTTP '+receipt.status+').'),{dsqNativeFailure:true});}
                 if(!(receipt.status>=200&&receipt.status<300&&UUID_RE.test(receipt.entryId)))throw Error('Server response is uncertain (HTTP '+receipt.status+'). No retry sent.');
                 progress('verifying-creation');progress('saving-checkpoint');await msg('commit',{index,result:action,attemptId:pending.attemptId,entryId:receipt.entryId.toLowerCase()});
               }
@@ -2506,6 +2593,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return true;
     }catch(e){
       lastFailure=String(e?.message||e);
+      if(e?.dsqValidationFailure===true)validationFailures++;else if(e?.dsqMergeConflict===true)mergeConflicts++;
+      else if(!validationFailures&&!mergeConflicts&&!nativeFailures&&!stopRequested)failureEvidenceUnknown=true;
       tracePhase('interrupted',{previousPhase:phase});
       if(receiptPromise&&!controller.signal.aborted)await receiptPromise;
       if(ownJob)try{await msg('stop',{phase:stopRequested||'interrupted',reason:lastFailure||'Import interrupted; resume from saved checkpoint'});ownJob=false;}catch{}
@@ -2514,6 +2603,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       stopped=true;document.removeEventListener('visibilitychange',visibility);clearInterval(watchdog);clearInterval(heartbeat);receiptCleanup?.();controller.abort();document.documentElement.removeAttribute('data-ds-lorebook-import-attempt');
       DS.state.lorebookImportActive=false;importRunning=false;importStopRequest=null;DS.refreshLorebookSaveReview?.();
       if(job)importJobView(info,job,job.phase==='completed'?(job.verificationMode==='ids'?'Completed — server IDs and contents verified':'Completed — native contents and count verified'):lastFailure||job.interruption||job.phase);
+      emitPersistentImportSummary(job,{summaryOwnJob,summaryStarted,validationFailures,mergeConflicts,nativeFailures,failureEvidenceUnknown,lastFailure,stopRequested});
       DS.diagOperationEnd?.(trace,{outcome:job?.phase||'not-started',counts:{scanned:job?.nextIndex||0},meta:{resumes:job?.resumes||0,retries:job?.retries||0,remaining:job?job.total-job.nextIndex:0,pending:!!job?.pending,formRecoveries}});
       // Do not resume background backup snapshots until import processing has
       // stopped. Existing backup history is never cleared or replaced here.
@@ -2754,7 +2844,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         format: "spicychat-qol-lorebook-backup", version: 2,
         exportedAt: new Date().toISOString(), source: full.source || "current-live",
         completeness: { ...full.completeness, liveVerified: true, imageEmbedded: !!imageData },
-        lorebook: item, entries: full.entries,
+        lorebook: item,
         ...(imageData ? { imageData } : {})
       }, `${safeFilename(item.name)}-lorebook-backup.json`);
       if (!download?.ok) throw new Error(download?.error || "Couldn't hand the Lorebook JSON to browser downloads.");
@@ -2981,7 +3071,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!snapshot)throw Error("No fully verified saved API capture yet. Run a live backup first.");
         const at=new Date(snapshot.savedAt).toLocaleString();
         if(!confirm(`Download ${snapshot.entries.length} entries captured at ${at}? Changes since that time are not included.`))return;
-        const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries},entries:snapshot.entries},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
+        const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries}},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
         if(!result?.ok)throw Error(result?.error||"Download failed.");setStatus(`Saved capture download started: ${snapshot.entries.length} entries (verified ${at}).`);
       }catch(e){setStatus(`Saved capture: ${e?.message||e}`);}finally{downloadCapture.disabled=clearCapture.disabled=false;}
     };
@@ -3074,6 +3164,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     removeListeners();
     document.getElementById(PANEL_ID)?.remove();
     document.getElementById("ds-lorebook-import-job")?.remove();
+    document.getElementById(MERGE_PANEL_ID)?.remove();
     importViewRoute="";
     document.getElementById(STYLE_ID)?.remove();
     activeId = "";
@@ -3110,6 +3201,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const activeRoute = `${info.id}:${info.page}`;
     if (activeId !== activeRoute) {
+      document.getElementById(MERGE_PANEL_ID)?.remove();
       importViewRoute = "";
       document.getElementById("ds-lorebook-import-job")?.remove();
       activeId = activeRoute;

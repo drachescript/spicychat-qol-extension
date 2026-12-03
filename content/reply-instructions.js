@@ -226,6 +226,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function maybePrepareAutomaticSend(event) {
+    if (!DS.canStartForegroundWork()) return false;
     if (syntheticSendPending) return false;
     const s = settings();
     if (!s.enabled || !DS.isSingleChatPage?.()) return false;
@@ -322,13 +323,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // A preflight modifies the draft, then briefly defers the native click so
     // React sees the new text. Navigation or a second edit in that gap must
     // NEVER turn a prepared send into a send in a different conversation.
+    const preparedOwnership = DS.foregroundWorkToken();
     const preparedRoute = location.pathname;
     const preparedComposer = textarea;
     const preparedText = current;
     syntheticSendPending = true;
     window.setTimeout(() => {
       try {
-        if (DS.isQolPausedForTab?.() || !settings().enabled ||
+        if (!DS.foregroundWorkCurrent(preparedOwnership) || DS.isQolPausedForTab?.() || !settings().enabled ||
             !DS.isSingleChatPage?.() || location.pathname !== preparedRoute ||
             !preparedComposer.isConnected || preparedComposer.disabled ||
             findComposer() !== preparedComposer || preparedComposer.value !== preparedText) {

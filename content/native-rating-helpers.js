@@ -62,19 +62,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function statusFor(kind, already = false) {
     const name = kind === "down" ? "dislike" : kind === "double" ? "double-like" : "like";
-    return already ? `Native ${name} is already selected.` : `Native ${name} submitted.`;
+    return already ? `Native ${name} is already selected.` : `Native ${name} selected and verified in SpicyChat.`;
   }
 
   async function rate(kind) {
     if (ratingInFlight) return;
     ratingInFlight = true;
     try {
+      const route=location.pathname;
+      const sameChat=()=>location.pathname===route && DS.isSingleChatPage?.();
       const native = document.querySelector("button[aria-label='ThumbsUp-button']");
       if (!native) return DS.setQuickStatus?.("SpicyChat rating button not found.");
 
       try { native.click(); } catch { DS.realClick?.(native); }
       const dialog = await wait(modal, 5000);
-      if (!dialog) return DS.setQuickStatus?.("SpicyChat rating dialog did not open.");
+      if (!dialog || !sameChat()) return DS.setQuickStatus?.("SpicyChat rating dialog did not open on the same chat.");
 
       const target = targetButton(dialog, kind);
       if (!target) {
@@ -100,7 +102,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         return DS.setQuickStatus?.("SpicyChat did not enable Done for that rating.");
       }
 
+      if(!sameChat() || !done.isConnected)return DS.setQuickStatus?.("Chat changed before submission; no rating sent.");
       try { done.click(); } catch { DS.realClick?.(done); }
+      const unverified=()=>DS.setQuickStatus?.("Rating may have been submitted, but native selection could not be verified. Check the native dialog before retrying.");
+      const closed=await wait(()=>sameChat() && !modal(),4000);
+      if(!closed || !sameChat())return unverified();
+      const reopen=document.querySelector("button[aria-label='ThumbsUp-button']");
+      if(!visible(reopen)||reopen.disabled||reopen.getAttribute("aria-disabled")==="true")return unverified();
+      try{reopen.click();}catch{DS.realClick?.(reopen);}
+      const confirmed=await wait(()=>{
+        if(!sameChat())return null;
+        const panel=modal();
+        return panel && alreadySelected(targetButton(panel,kind),kind)?panel:null;
+      },4000);
+      if(!confirmed)return unverified();
+      closeDialog(confirmed);
       DS.setQuickStatus?.(statusFor(kind));
     } finally {
       ratingInFlight = false;

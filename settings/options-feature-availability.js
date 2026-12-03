@@ -7,7 +7,7 @@
     interface: ['enableCommandPalette', 'showQuickPanel', 'showFloatingMiniPanel', 'hidePremium', 'hideAdvertBanners', 'enableSounds', 'showScrollToTopButton'],
     chat: ['showChatExportButton', 'chatExportIncludeBotInfo', 'chatExportIncludeRulebook', 'chatExportIncludeRulebookState', 'chatExportIncludeGenerationDetails', 'showOocTools', 'showChatTopBar', 'showMessageTimestamps', 'enableGenerationProfiles', 'enableGlobalMemory', 'enableReplyInstructions', 'showMessageBookmarks'],
     chatList: ['showChatListTools', 'enableChatOrganizer', 'enableChatPins', 'enableChatSmartFolders', 'enableChatIndex', 'chatIndexEnabled', 'chatIndexStandaloneLauncher'],
-    listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery'],
+    listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showBotRatingScores', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery'],
     creator: ['enableCreationAudit', 'enableMyCreationsFilters', 'enableMyCreationsBulkBackup', 'enableAccountMigrationAssistant', 'enableBotEditorDraftHistory'],
     lorebook: ['showLorebookFilters', 'enableWikiLorebookImporter', 'enableLorebookEntryManager', 'lorebookEntryManager', 'lorebookTrackHistory'],
     personas: ['enablePersonaOrganizer', 'enablePersonaFullBackup']
@@ -45,6 +45,8 @@
         'bot-status-center': 'bot-status',
         'rulebook-listing': 'rulebook-filter',
         'public-rulebook-blocking': 'rulebook-public-qol',
+        'saved-rulebooks': 'rulebook-public-qol',
+        'rulebook-status-history': 'rulebook-public-qol',
         'rulebook-chat-export': 'chat-export',
         'lorebook-listing': 'lorebook-filter',
         'lorebook-status-history': 'lorebook-public-qol',
@@ -87,6 +89,7 @@
       quickPanelShowCustomPictures: "chat-backgrounds",
       quickPanelShowCreatorPreview: "lorebook-consistency",
       quickPanelShowImageGenerator: "auto-images",
+      quickPanelShowAutoVoice: "auto-voice",
       showAutoImageInlineButton: "auto-images",
       quickPanelShowRulebookDiagnostics: "rulebook-diagnostics",
       quickPanelShowContextKeeper: "context-keeper",
@@ -118,7 +121,8 @@
       if (!input) continue;
       const row = input.closest('label.row, .setting-row');
       if (!row) continue;
-      const unavailable = ![...owners].some(bundle => bundle.startsWith('feature:') ? isFeatureAvailable(bundle.slice(8)) : selected.has(bundle));
+      const unavailable = ![...owners].some(bundle => bundle.startsWith('feature:') ? isFeatureAvailable(bundle.slice(8)) : selected.has(bundle)) ||
+        (key === "quickPanelShowAutoVoice" && (selectedFeatures ? !selectedFeatures.has("quick-panel") : !selected.has("interface")));
       row.classList.toggle('ds-lite-omitted-setting', unavailable);
       if (unavailable) omitted++;
       // Do not disable or uncheck: normal Settings saves must preserve values.
@@ -129,6 +133,7 @@
     const hasRulebookBlocker = selectedFeatures
       ? isFeatureAvailable('rulebook-public-qol') : selected.has('listings');
     rulebookPanel?.classList.toggle('ds-lite-omitted-setting', !hasRulebookBlocker);
+    document.getElementById('savedRulebooksCard')?.classList.toggle('ds-lite-omitted-setting', !hasRulebookBlocker);
     // An entirely absent feature must not leave a dead top-level category.
     const pictureSection = document.querySelector('.tab-page[data-page="custom-pictures"]');
     const pictureTab = document.querySelector('.tab-button[data-tab="custom-pictures"]');

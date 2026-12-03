@@ -207,6 +207,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }, true);
     const observer = new MutationObserver(mutations => {
+      if (!DS.canStartForegroundWork()) return;
       if (DS.isQolPausedForTab?.()) return;
       const callbackStartedAt = performance.now();
       try {
@@ -224,6 +225,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (DS.state?.settings?.enabled && DS.syncNativeEditorAttachmentPicker?.(true)) return;
 
       if (DS.isSingleChatPage?.()) {
+        DS.handleMessageToolbarMutations?.(mutations);
         const roots = new Set();
         let composerMounted = false;
         for (const mutation of mutations) {
@@ -247,6 +249,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
           if (roots.size >= 16) break;
         }
+        if (composerMounted) DS.requestAsteriskShortcutRepair?.();
         if (roots.size || composerMounted) scheduleEssentialChatControls("native-toolbar-mount", roots);
       }
 
@@ -286,6 +289,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (persistentChatShortcutRemoved) {
         // Repair after native rendering settles; never synchronously re-enter
         // a full chat pass for a QoL-owned button removal.
+        DS.requestAsteriskShortcutRepair?.();
         queueChatControlRepair("composer-shortcut");
       }
 
@@ -341,9 +345,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const nonMessageMutations = isChatPage ? mutations.filter(mutation => !mutationIsMessageScoped(mutation)) : mutations;
       // Rulebook Explore and language-only filtering share the same card
       // invalidation path. Only native card changes need a card reconcile.
-      const rulebookExplore = !isChatPage && /^\/rulebooks\/explore(?:\/|$)/i.test(location.pathname);
+      const rulebookExplore = !isChatPage && /^\/rulebooks\/explore(?:\/|$)/i.test(DS.normalizedRoutePath?.() || location.pathname);
       const rulebookRelevant = rulebookExplore &&
-        (DS.state?.settings?.rulebookBlockingEnabled === true ||
+        (DS.state?.settings?.rulebookBlockingEnabled === true || DS.state?.settings?.saveRulebooksEnabled === true || DS.state?.settings?.rulebookTrackHistory === true ||
          (DS.state?.settings?.enableLanguageFilter === true && DS.state?.settings?.languageFilterRulebooks === true)) &&
         !!DS.rulebookExploreMutationsRelevant?.(nonMessageMutations);
       // Model/banner invalidation is intentionally evaluated only against
@@ -475,6 +479,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.bumpDomRevision?.({ preserveListingCardCache: cardListing && affectsCards });
       }
 
+      if (cardListing && affectsCards) DS.requestForegroundCheck?.("bot-discovery", 5000);
+
       // Most message streaming/edit mutations only need the direct chat lane.
       // Do not wake sidebar/cards/cosmetic work for every token/textarea change.
       if (chatLocal) {
@@ -569,14 +575,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // handles real DOM navigation, and main.js checks the route on visibility.
     window.addEventListener("popstate", checkRouteChange, { passive: true });
     window.addEventListener("hashchange", checkRouteChange, { passive: true });
-    setInterval(() => {
-      if (document.hidden || DS.isQolPausedForTab?.()) {
-        const perf = DS.state?.runtimePerformance;
-        if (perf) perf.hiddenRoutePollSkips = Number(perf.hiddenRoutePollSkips || 0) + 1;
+    let routeFallbackTimer = 0;
+    let routePageHidden = false;
+    function syncRouteFallback() {
+      const wanted = !routePageHidden && !document.hidden && DS.canStartForegroundWork();
+      if (!wanted) {
+        if (routeFallbackTimer) clearInterval(routeFallbackTimer);
+        routeFallbackTimer = 0;
         return;
       }
-      checkRouteChange();
-    }, 6000);
+      if (routeFallbackTimer) return;
+      routeFallbackTimer = setInterval(() => {
+        if (!routePageHidden && !document.hidden && !DS.isQolPausedForTab?.() && DS.canStartForegroundWork()) checkRouteChange();
+      }, 6000);
+    }
+    document.addEventListener("visibilitychange", syncRouteFallback);
+    window.addEventListener("pagehide", () => { routePageHidden = true; syncRouteFallback(); });
+    window.addEventListener("pageshow", () => { routePageHidden = false; syncRouteFallback(); });
+    DS.androidLifecycle?.subscribe(syncRouteFallback);
+    syncRouteFallback();
   };
   };
 })();

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Ensure automatic module repair never guesses unreviewed feature ownership."""
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -391,6 +392,85 @@ class ReviewedGatedBackgroundTests(unittest.TestCase):
         (sync.ROOT / self.rel).unlink()
         with self.assertRaisesRegex(ValueError, "Missing reviewed background asset"):
             self.repair()
+
+
+class ReviewedDualContextHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(setattr, sync, 'ROOT', sync.ROOT)
+        sync.ROOT = Path(self.temp.name)
+        self.rel = 'shared/protected-conversations.js'
+        helper = sync.ROOT / self.rel
+        helper.parent.mkdir()
+        helper.write_text('/* reviewed */', encoding='utf-8')
+        self.html = sync.ROOT / 'options.html'
+        self.html.write_text(f'<script src="{self.rel}"></script><script src="options.js"></script>', encoding='utf-8')
+        self.entry = f'importScripts("{self.rel}", "background.js");'
+        self.modules = {'runtimeAssets': {'background': {'required': [], 'helperModules': []},
+                                          'options': {'required': ['options.js']}}}
+
+    def test_register_both_contexts_idempotently(self):
+        self.assertEqual(sync.sync_reviewed_dual_context_helpers(self.entry, self.modules), [self.rel])
+        self.assertEqual(sync.sync_shared_options_assets(self.modules), [self.rel])
+        self.assertEqual(self.modules['runtimeAssets']['options']['required'], [self.rel, 'options.js'])
+        self.assertEqual(sync.sync_reviewed_dual_context_helpers(self.entry, self.modules), [])
+        self.assertEqual(sync.sync_shared_options_assets(self.modules), [])
+
+    def test_reject_late_or_conditional_import(self):
+        for entry in (f'importScripts("background.js", "{self.rel}");',
+                      f'if (enabled) importScripts("{self.rel}", "background.js");'):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, 'load changed'):
+                sync.sync_reviewed_dual_context_helpers(entry, self.modules)
+
+    def test_reject_missing_or_lazy_settings_load(self):
+        for html in ('<script src="options.js"></script>',
+                     f'<script type="application/x-ds-lazy" src="{self.rel}"></script>'):
+            self.html.write_text(html, encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'load changed'):
+                sync.sync_reviewed_dual_context_helpers(self.entry, self.modules)
+
+    def test_reject_missing_helper_file(self):
+        (sync.ROOT / self.rel).unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing reviewed dual-context helper'):
+            sync.sync_reviewed_dual_context_helpers(self.entry, self.modules)
+
+    def test_no_unreviewed_shared_helper_registration(self):
+        self.html.write_text('<script src="shared/unknown.js"></script>', encoding='utf-8')
+        self.assertEqual(sync.sync_reviewed_dual_context_helpers('importScripts("background.js");', self.modules), [])
+        self.assertEqual(sync.sync_shared_options_assets(self.modules), [])
+
+
+class ReviewedSharedBackgroundGroupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(setattr, sync, 'ROOT', sync.ROOT)
+        sync.ROOT = Path(self.temp.name)
+        self.group = sync.REVIEWED_SHARED_BACKGROUND_GROUPS[0]
+        for rel in self.group:
+            path = sync.ROOT / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('/* reviewed */', encoding='utf-8')
+        self.entry = 'importScripts("background.js");\nimportScripts(' + ', '.join(json.dumps(rel) for rel in self.group) + ');'
+        self.modules = {'runtimeAssets': {'background': {'required': [], 'helperModules': []}}}
+
+    def test_shared_group_registered_and_idempotent(self):
+        self.assertEqual(sync.sync_reviewed_shared_background_groups(self.entry, self.modules), list(self.group))
+        self.assertEqual(sync.sync_reviewed_shared_background_groups(self.entry, self.modules), [])
+
+    def test_gated_group_rejected(self):
+        entry = self.entry.replace('\nimportScripts', '\nif (enabled) importScripts')
+        with self.assertRaisesRegex(ValueError, 'group changed'):
+            sync.sync_reviewed_shared_background_groups(entry, self.modules)
+
+    def test_missing_group_file_rejected(self):
+        (sync.ROOT / self.group[0]).unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing reviewed shared background asset'):
+            sync.sync_reviewed_shared_background_groups(self.entry, self.modules)
+
+    def test_unrelated_import_not_registered(self):
+        self.assertEqual(sync.sync_reviewed_shared_background_groups('importScripts("background.js");', self.modules), [])
 
 
 class ReviewedRuntimeOwnershipTests(unittest.TestCase):

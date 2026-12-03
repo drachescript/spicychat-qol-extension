@@ -22,7 +22,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     pt: "Portuguese",
     nl: "Dutch",
     pl: "Polish",
-    tr: "Turkish"
+    tr: "Turkish",
+    ms: "Malay / Indonesian",
+    vi: "Vietnamese"
   };
 
   const LANGUAGE_CACHE_KEY = "detectedBotLanguagesV1";
@@ -37,12 +39,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const LATIN_WORDS = {
     en: ["the","and","you","your","with","for","from","this","that","are","was","have","has","they","their","about","into","would","could","should","when","where"],
     de: ["der","die","das","und","ist","nicht","mit","für","ich","du","sie","wir","ein","eine","auf","aus","dem","den","aber","auch","oder","wenn"],
-    es: ["el","la","los","las","que","de","del","con","para","por","una","uno","eres","está","esta","como","pero","cuando","donde","tiene","sus","muy","más","mas","sin","sobre","entre","ella","él","hombre","mujer","chica","chico","cuerpo","suave","pesado","pesada","obsceno","obscena","pervertido","pervertida","extremadamente","caótico","caótica","caotico","caotica","quiere","quiero","quieres","puede","puedo","puedes","tengo","tienes","dormir","contigo","conmigo","temo","miedo","oscuridad","porque","porqué","siempre","nunca","solo","sola","corrupción","corrupcion","femenina","femenino","novio","novia","ciudad","chico","chica","hacia","desde","vida","amor"],
+    es: ["el","la","los","las","que","de","del","con","para","por","una","uno","eres","está","esta","como","pero","cuando","donde","tiene","sus","muy","más","mas","sin","sobre","entre","ella","él","hombre","mujer","chica","chico","cuerpo","suave","pesado","pesada","obsceno","obscena","pervertido","pervertida","extremadamente","caótico","caótica","caotico","caotica","quiere","quiero","quieres","puede","puedo","puedes","tengo","tienes","dormir","contigo","conmigo","temo","miedo","oscuridad","porque","porqué","siempre","nunca","solo","sola","corrupción","corrupcion","femenina","femenino","novio","novia","ciudad","chico","chica","hacia","desde","vida","amor","este","esta","libro","tradición","tradicion","explicación","explicacion","fusiona","embriagador","embriagadora","acaba","salvar","están","estan","tejado","techo","culona","dicho","dicha","encuentra","sucede","historia","personaje"],
     fr: ["le","la","les","des","une","un","avec","pour","dans","est","vous","tu","elle","il","mais","comme","quand","où","sur","pas","son"],
     it: ["il","lo","la","gli","le","una","uno","con","per","che","sei","è","sono","ma","come","quando","dove","non","suo","sua","nel"],
-    pt: ["o","a","os","as","uma","um","com","para","que","você","voce","vc","está","esta","não","nao","mas","como","quando","onde","seu","sua","versão","versao","português","portugues","feito","feita","fazem","fazer","bebida","competição","competicao","agora","quer","mãe","mae","voces","vocês","minha","meu","pra","tá","ta"],
+    pt: ["o","a","os","as","uma","um","com","para","que","você","voce","vc","está","esta","não","nao","mas","como","quando","onde","seu","sua","versão","versao","português","portugues","feito","feita","fazem","fazer","bebida","competição","competicao","agora","quer","mãe","mae","voces","vocês","minha","meu","pra","tá","ta","coisas","estranhas","estranhos","acontece","acontecem","aconteceu","história","historia","personagem","também","tambem","vocês","enquanto","mesmo","mesma"],
     nl: ["de","het","een","en","met","voor","van","dat","dit","niet","jij","je","zij","hij","maar","als","waar","heeft","zijn","haar"],
     pl: ["jest","nie","dla","oraz","ale","jak","kiedy","gdzie","jego","jej","się","sie","ten","ta","to","który","ktory","przez","zawsze","może","moze"],
+    ms: ["yang","dan","dengan","untuk","dalam","adalah","ini","itu","tidak","bukan","akan","boleh","bisa","sudah","telah","saya","anda","kamu","mereka","dia","seorang","sebuah","kisah","gadis","lelaki","perempuan","dunia","cerita","tentang","daripada","kepada","sebagai","sangat","hingga","kerana","karena","bagaimana","hidup","tersebut","setiap","hingga"],
+    vi: ["của","và","trong","người","những","được","không","một","này","bạn","với","có","cho","là","như","khi","đến","các","nếu","tại","thế","giới","nhân","vật"],
     tr: ["bir","ve","ile","için","icin","bu","şu","su","değil","degil","sen","siz","o","ama","gibi","zaman","nerede","onun","var","olan"]
   };
 
@@ -108,7 +112,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const matchCount = regex => (value.match(regex) || []).length;
 
     return {
-      latin: matchCount(/[A-Za-zÀ-ÖØ-öø-ÿ]/g),
+      latin: matchCount(/\p{Script=Latin}/gu),
       cyrillic: matchCount(/[\u0400-\u04FF]/g),
       greek: matchCount(/[\u0370-\u03FF]/g),
       hiraganaKatakana: matchCount(/[\u3040-\u30FF]/g),
@@ -131,6 +135,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function scriptToLanguage(counts) {
+    if (counts.hiraganaKatakana >= 2 && counts.hiraganaKatakana + counts.cjk > counts.latin) return "ja";
     const entries = [
       ["ru", counts.cyrillic], ["ja", counts.hiraganaKatakana], ["zh", counts.cjk],
       ["ko", counts.hangul], ["ar", counts.arabic], ["he", counts.hebrew],
@@ -162,11 +167,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { code: "", confidence: 0 };
   }
 
+  // Explicit creator-supplied language prefixes are stronger evidence than
+  // short-text heuristics. Only accept supported, standalone bracketed codes
+  // at the start of a title/description; e.g. [FR], not "FR" in ordinary prose.
+  function declaredLanguagePrefix(text) {
+    const match = cleanText(text).match(/^\[([a-z]{2})\](?=\s|$|[:–—-])/i);
+    const code = match?.[1]?.toLowerCase() || "";
+    return Object.hasOwn(LANGUAGE_NAMES, code) ? code : "";
+  }
+
   function detectSentenceLikeTitleLanguage(title) {
     const value = cleanText(title);
     if (!value) return { code: "", confidence: 0 };
     const words = value.match(/[\p{L}]{2,}/gu) || [];
     const letters = (value.match(/[\p{L}]/gu) || []).length;
+    const scriptCounts = getScriptCounts(value);
+    const nonLatin = Object.entries(scriptCounts).filter(([key]) => key !== "latin").reduce((n,[,count]) => n+count,0);
+    if (nonLatin >= 3 && nonLatin > scriptCounts.latin * 2) return { code: scriptToLanguage(scriptCounts), confidence: 0.8, source: "title-script" };
     const sentenceLike = words.length >= 4 && letters >= 18 && (/[¿¡!?…,:;.]/u.test(value) || value.length >= 30);
     if (!sentenceLike) return { code: "", confidence: 0 };
     const detected = detectLikelyLanguage(value);
@@ -206,7 +223,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     })?.[0] || "";
     const description = detectLikelyLanguage(meta?.description || "");
     const title = detectSentenceLikeTitleLanguage(meta?.name || "");
-    const codes = [explicit, title.code, description.code].filter(Boolean);
+    const combined = !title.code && !description.code ? detectLikelyLanguage(`${meta?.name || ""} ${meta?.description || ""}`) : {code:""};
+    const codes = [explicit, declaredLanguagePrefix(meta?.name), declaredLanguagePrefix(meta?.description), title.code, description.code, combined.code].filter(Boolean);
     const hiddenCode = codes.find(code => selectedLanguageShouldHide(code, selected));
     if (!hiddenCode) return ""; // Unknown/ambiguous language stays visible.
     const mode = getLanguageSelectionMode() === "exclude" ? "excluded" : "outside selected languages";
@@ -258,6 +276,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function findCardRootFromAnyElement(el) {
+    const native = el?.closest?.('[data-testid="CharacterCard"]');
+    if (native) return native;
+    const nested = el?.querySelectorAll?.('[data-testid="CharacterCard"]');
+    if (nested?.length === 1) return nested[0];
     let node = el;
 
     for (let i = 0; node && i < 9; i++, node = node.parentElement) {
@@ -319,11 +341,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const raw = result?.[LANGUAGE_CACHE_KEY];
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
       const now = Date.now();
+      let changed = false;
       for (const [id, entry] of Object.entries(raw)) {
         if (!entry || !LANGUAGE_NAMES[entry.code] || now - Number(entry.updatedAt || 0) > LANGUAGE_CACHE_TTL) continue;
         const key = String(id).toLowerCase();
-        if (!languageCache.has(key)) languageCache.set(key, { code: entry.code, updatedAt: Number(entry.updatedAt || now), source: entry.source || "profile" });
+        if (!languageCache.has(key)) {
+          languageCache.set(key, { code: entry.code, updatedAt: Number(entry.updatedAt || now), source: entry.source || "profile" });
+          changed = true;
+        }
       }
+      if (changed) DS.bumpCardFilterStateRevision?.();
     } catch {}
   }
 
@@ -442,6 +469,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.getCardDescriptionText = function getCardDescriptionText(card) {
     const root = findCardRootFromAnyElement(card);
+    // Read the native blurb even when QoL expanded its clamp or the card
+    // sits inside a clickable wrapper. Never infer a language from UI badges.
+    for (const selector of [
+      '[data-testid="CharacterCard-Description"]',
+      '[data-ds-description-expanded="1"]',
+      'div.line-clamp-3 > p, div.line-clamp-2 > p',
+      'div[class*="line-clamp-"][class*="group-hover:line-clamp-none"]'
+    ]) {
+      const native = root?.querySelector?.(selector);
+      if (!native || !isUsableDescriptionElement(native) || native.querySelector?.('a, button, input, select, textarea')) continue;
+      const value = cleanText(native.textContent);
+      if (value && !looksLikeTagOrUi(value)) return value;
+    }
     const candidates = getDescriptionCandidates(root);
     return candidates[0]?.text || "";
   };
@@ -458,29 +498,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const rawText = String(card?.textContent || "");
     const cfg = DS.state?.settings || {};
     const settingsKey = `${getLanguageSelectionMode()}|${allowed.join(",")}|auto:${cfg.languageAutoDetectUntagged ? 1 : 0}|badge:${cfg.languageShowDetectedBadge ? 1 : 0}`;
+    const id = cardBotId(card);
+    const cacheSignature = () => `${id}|${languageCache.get(id)?.code || ""}`;
     const cached = card ? languageReasonCache.get(card) : null;
 
-    if (cached && cached.rawText === rawText && cached.settingsKey === settingsKey) {
+    if (cached && cached.rawText === rawText && cached.settingsKey === settingsKey && cached.cacheSignature === cacheSignature()) {
       return cached.reason;
     }
 
     const description = DS.getCardDescriptionText(card);
     const title = getCardTitle(card);
     const explicit = explicitLanguageCode(card);
+    const prefix = declaredLanguagePrefix(description) || declaredLanguagePrefix(title);
     const localDetected = detectLikelyLanguage(description);
     // A confidently sentence-like title is independent language evidence.
     // Do not suppress it just because the description was detected first: a
     // Spanish title plus an English description still contains Spanish content
     // and should respect an English/German-only (or Spanish-excluded) filter.
     const titleDetected = detectSentenceLikeTitleLanguage(title);
-    const id = cardBotId(card);
     if (id && !explicit) {
-      if (titleDetected.code) cacheLanguage(id, titleDetected.code, "title");
+      if (prefix) cacheLanguage(id, prefix, "language-prefix");
+      else if (titleDetected.code) cacheLanguage(id, titleDetected.code, "title");
       else if (localDetected.code) cacheLanguage(id, localDetected.code, "description");
     }
     const cachedCode = id ? languageCache.get(id)?.code || "" : "";
     const currentEvidence = [
       explicit ? { code: explicit, source: "tag" } : null,
+      prefix ? { code: prefix, source: "prefix" } : null,
       titleDetected.code ? { code: titleDetected.code, source: "title" } : null,
       localDetected.code ? { code: localDetected.code, source: "description" } : null
     ].filter(Boolean);
@@ -491,19 +535,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       || (!currentEvidence.length && cachedCode && selectedLanguageShouldHide(cachedCode, allowed)
         ? { code: cachedCode, source: "cache" }
         : null);
-    const code = hiddenEvidence?.code || explicit || titleDetected.code || localDetected.code || cachedCode;
+    const code = hiddenEvidence?.code || explicit || prefix || titleDetected.code || localDetected.code || cachedCode;
     let reason = "";
     if (hiddenEvidence) {
       const modeLabel = getLanguageSelectionMode() === "exclude" ? "excluded" : "outside selected languages";
-      const sourceLabel = hiddenEvidence.source === "tag" ? " tag" : hiddenEvidence.source === "title" ? " title" : hiddenEvidence.source === "description" ? " description" : " (QoL detected)";
+      const sourceLabel = hiddenEvidence.source === "tag" ? " tag" : hiddenEvidence.source === "prefix" ? " label" : hiddenEvidence.source === "title" ? " title" : hiddenEvidence.source === "description" ? " description" : " (QoL detected)";
       reason = `language: likely ${LANGUAGE_NAMES[hiddenEvidence.code] || hiddenEvidence.code}${sourceLabel} · ${modeLabel}`;
     }
 
-    if (!explicit && !localDetected.code && !titleDetected.code && !cachedCode) {
+    if (!explicit && !prefix && !localDetected.code && !titleDetected.code && !cachedCode) {
       ensureLanguageCacheLoaded().then(() => DS.scheduleRun?.()).catch(() => {});
       queueLanguageProfileCheck(card);
     }
-    applyDetectedLanguageBadge(card, !explicit ? (titleDetected.code || localDetected.code || cachedCode) : "");
+    applyDetectedLanguageBadge(card, !explicit ? (prefix || titleDetected.code || localDetected.code || cachedCode) : "");
 
     if (card?.dataset) {
       card.dataset.dsLanguageDescriptionPresent = description ? "1" : "0";
@@ -512,7 +556,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       card.dataset.dsDetectedLanguage = code || "";
     }
 
-    if (card) languageReasonCache.set(card, { rawText, settingsKey, reason });
+    if (card) languageReasonCache.set(card, { rawText, settingsKey, cacheSignature: cacheSignature(), reason });
     return reason;
   };
 
@@ -520,6 +564,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.getLanguageHideReason(card);
   };
 
+  DS.applyRulebookProfileBotLanguages = function(){
+    if(!/^\/rulebook\/[0-9a-f-]+\/?$/i.test(location.pathname))return;
+    const root=document.querySelector('[data-testid="RulebookProfile-Bots-Cards"]');if(!root)return;
+    for(const card of root.querySelectorAll('[data-testid="CharacterCard"]')){
+      // The horizontal card wrapper is the layout unit; do not hide the whole carousel.
+      const target=card.parentElement?.parentElement===root?card.parentElement:card;
+      const old=String(target.dataset.dsReason||'');
+      const reason=DS.state?.settings?.enabled&&languageFilterEnabled()?DS.getLanguageHideReason(card):'';
+      if(reason&&(!old||old.startsWith('rulebook-linked-language:')))DS.hideElement?.(target,'rulebook-linked-language:'+reason);
+      else if(old.startsWith('rulebook-linked-language:'))DS.unhideElement?.(target);
+    }
+  };
   DS.applyLanguageFilterToCards = function applyLanguageFilterToCards() {
     if (DS.isMyCreationsPage?.()) {
       document.querySelectorAll(".ds-detected-language-badge").forEach(node => node.remove());

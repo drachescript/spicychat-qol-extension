@@ -1,6 +1,6 @@
 {
   "schema": "sqol-custom-feature-catalog/v1",
-  "version": "0.3.2",
+  "version": "0.3.12",
   "sourceBranch": "qol-custom",
   "status": "experimental-unverified",
   "featureCount": 141,
@@ -82,6 +82,7 @@
     "content/tab-diagnostics.js",
     "content/tab-state-control.js",
     "content/update-toast.js",
+    "content/your-stats-native.js",
     "shared/platform-capabilities.js"
   ],
   "sharedStyles": [
@@ -219,6 +220,7 @@
     "content/top-bar.js",
     "content/ui-layout-fixes.js",
     "content/update-toast.js",
+    "content/your-stats-native.js",
     "shared/platform-capabilities.js"
   ],
   "features": [
@@ -636,7 +638,9 @@
       "settingsScripts": [],
       "backgroundFiles": [],
       "backgroundServices": [],
-      "settingKeys": [],
+      "settingKeys": [
+        "quickPanelShowAutoVoice"
+      ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
       "blockers": [
@@ -1025,7 +1029,12 @@
         "showQuickNotInterestedButtons",
         "showQuickUnblockButtons",
         "showRecentlySeenButton",
-        "trackRecentlySeenBots"
+        "trackRecentlySeenBots",
+        "showQuickBotPreview",
+        "showSctOwnedActions",
+        "showSctReferenceActions",
+        "enablePrivateReviews",
+        "scCreatorsCompatibility"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -1886,7 +1895,9 @@
       "backgroundServices": [],
       "settingKeys": [
         "showChatTagLinks",
-        "showChatTagAddButtons"
+        "showChatTagAddButtons",
+        "wrapGroupChatPicker",
+        "showChatTags"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -1929,7 +1940,8 @@
         "chatJumpToStartShortcut",
         "chatOpenWindowShortcut",
         "chatGenerationSettingsShortcut",
-        "keepChatHeaderVisibleWhileTyping"
+        "keepChatHeaderVisibleWhileTyping",
+        "hideChatPlayingAsPersona"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -2382,7 +2394,8 @@
       "backgroundFiles": [],
       "backgroundServices": [],
       "settingKeys": [
-        "dailyMessageLimitTrackerEnabled"
+        "dailyMessageLimitTrackerEnabled",
+        "dailyMessageLimitShowDetailed"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -4421,7 +4434,9 @@
         "rulebookBlockingEnabled",
         "applyBotBlockingToRulebooks",
         "showRulebookBlockButtons",
-        "rulebookBlockedIds"
+        "rulebookBlockedIds",
+        "saveRulebooksEnabled",
+        "rulebookTrackHistory"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",

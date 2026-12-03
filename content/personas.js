@@ -7,6 +7,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let lastPersonaPickerRoot = null;
   let lastPersonaPickerOptions = null;
   let lastPersonaPickerSignature = '';
+  const acceptedPersonaPrompts = new WeakSet();
 
 
   function cleanText(value) {
@@ -123,6 +124,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const input = label.querySelector("input[type='radio'][value]");
     if (!input) return false;
 
+    // Native picker rows have a stable identifier, even without an avatar or
+    // an English heading (the new full-screen picker asks who will chat).
+    if (label.closest('[data-testid="ChoosePersona-PersonaOptions"]') &&
+        input.name === 'ChoosePersona-Persona' &&
+        label.querySelector('[data-testid="PersonaCard-Name"]')) return true;
+
     // A persona row should have an avatar. Payment choices can have logos too,
     // so an image by itself is not enough to prove this is the persona picker.
     const avatar = label.querySelector("img[src], img[alt]");
@@ -200,7 +207,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function findPersonaDescription(card) {
     if (!card) return null;
 
-    const direct = card.querySelector("span.line-clamp-3, span[class*='line-clamp-3']");
+    const direct = card.querySelector("[data-testid='PersonaCard-Highlights'], span.line-clamp-3, span[class*='line-clamp-3']");
     if (direct && cleanText(direct.textContent).length > 20) return direct;
 
     return DS.qsa("span", card)
@@ -285,11 +292,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.applyPersonaDescriptionExpansion = function applyPersonaDescriptionExpansion() {
     const settings = DS.state.settings || {};
-    const enabled = !!(
-      settings.enabled &&
-      settings.expandPersonaDescriptions &&
-      isPersonasListPage()
-    );
+    const picker = findPersonaPicker();
+    const enabled = !!(settings.enabled && settings.expandPersonaDescriptions && (isPersonasListPage() || picker));
 
     if (!enabled) {
       cleanupPersonaDescriptionExpansion();
@@ -299,8 +303,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const activeToggles = new Set();
     const activeDescriptions = new Set();
 
-    DS.qsa("a[aria-label='edit-persona'][href*='/personas/edit/']").forEach(link => {
-      const card = findPersonaCard(link);
+    const cards = picker ? DS.qsa("label", picker).filter(labelLooksLikePersonaChoice) : DS.qsa("a[aria-label='edit-persona'][href*='/personas/edit/']").map(findPersonaCard).filter(Boolean);
+    cards.forEach(card => {
       const description = findPersonaDescription(card);
       if (!description) return;
 
@@ -597,7 +601,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.getPersonaDescriptionFromCard = function getPersonaDescriptionFromCard(card) {
-    const direct = card?.querySelector?.("span.line-clamp-3, span[class*='line-clamp-3']");
+    const direct = card?.querySelector?.("[data-testid='PersonaCard-Highlights'], span.line-clamp-3, span[class*='line-clamp-3']");
     const directText = cleanText(direct?.textContent || "");
     if (directText.length > 20) return directText;
 
@@ -631,7 +635,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .filter(personaNameLooksGood)
       .filter(text => !text.includes("\n"));
 
+    const nativeName = cleanPersonaName(label.querySelector('[data-testid="PersonaCard-Name"]')?.textContent || '');
     const name =
+      (personaNameLooksGood(nativeName) ? nativeName : "") ||
       (personaNameLooksGood(imgName) ? imgName : "") ||
       nameCandidates.find(Boolean) ||
       "";
@@ -776,7 +782,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         .map(link => DS.extractPersonaFromPersonasCard(link))
         .filter(Boolean);
     } else {
-      found = DS.qsa("label")
+      const picker = findPersonaPicker();
+      found = (picker ? DS.qsa("label", picker) : [])
         .map(label => DS.extractPersonaFromModalLabel(label))
         .filter(Boolean);
     }
@@ -863,15 +870,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const modal of modals) {
       const text = DS.normalize(modal.textContent);
 
-      if (!text.includes("change persona")) continue;
+      if (!text.includes("change persona") && !text.includes("changing persona")) continue;
       if (!text.includes("sure") && !text.includes("yes")) continue;
 
       const yesButton = DS.qsa("button", modal).find(button => {
         return DS.normalize(button.textContent) === "yes";
       });
 
-      if (yesButton) {
-        DS.realClick(yesButton);
+      if (yesButton && isVisible(yesButton) && !acceptedPersonaPrompts.has(yesButton)) {
+        acceptedPersonaPrompts.add(yesButton);
+        yesButton.click();
         return true;
       }
     }
@@ -902,11 +910,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }) || null;
   }
 
+  DS.readNativeActivePersona = function readNativeActivePersona() {
+    const pill = document.querySelector('[data-testid="ChatHeroPersonaPill-Button"]');
+    if (!pill?.isConnected || pill.closest('[hidden],[aria-hidden="true"]')) return null;
+    const name = cleanText(pill.querySelector('[data-chat-hero-text="true"]')?.textContent || '');
+    if (!name) return null;
+    return { name, avatar: pill.querySelector('img')?.currentSrc || pill.querySelector('img')?.src || '', source: 'native-chat-persona' };
+  };
+
   function findPersonaPicker() {
+    const native = document.querySelector('[data-testid="ChoosePersona"]');
+    if (native?.isConnected && native.getClientRects().length) {
+      lastPersonaPickerRoot = native;
+      return native;
+    }
     // Once a real native picker is identified, avoid searching every label on
     // the page again until React unmounts it. This cache contains only a DOM
     // reference and is discarded automatically when the modal disappears.
     if (lastPersonaPickerRoot?.isConnected &&
+        lastPersonaPickerRoot.getClientRects().length &&
         lastPersonaPickerRoot.querySelector("label input[type='radio'][value]")) {
       return lastPersonaPickerRoot;
     }
@@ -937,6 +959,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return lastPersonaPickerRoot;
   }
 
+  DS.findNativePersonaPicker = findPersonaPicker;
+
   DS.isPersonaPickerOpen = function isPersonaPickerOpen() {
     return !!findPersonaPicker();
   };
@@ -961,17 +985,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Extracting descriptions and rewriting organizer controls for identical
     // options was taking hundreds of milliseconds. A small, read-only option
     // signature lets the expensive work run only when the picker changes.
+    if (!settings.enabled || !settings.enablePersonaOrganizer) DS.removePersonaPickerOrganization?.();
     const inputs = picker.querySelectorAll("label input[type='radio'][value]");
-    const signature = Array.from(inputs, input => {
+    const signature = `${!!settings.enabled}:${!!settings.enablePersonaOrganizer}:${!!settings.expandPersonaDescriptions}:${!!settings.personaShowLocalMetaInPicker}:${settings.personaFolders || ""}|` + Array.from(inputs, input => {
       const label = input.closest('label');
-      const text = label?.textContent || '';
+      const text = (label?.querySelector('[data-testid="PersonaCard-Name"]')?.textContent || '') + ':' + (label?.querySelector('[data-testid="PersonaCard-Highlights"]')?.textContent || label?.textContent || '');
       return `${input.value}:${input.checked ? 1 : 0}:${input.disabled ? 1 : 0}:${text}`;
     }).join('|');
     const unchanged = lastPersonaPickerOptions === inputs[0] &&
       lastPersonaPickerRoot === picker && lastPersonaPickerSignature === signature;
+    const organizationChanged = settings.enablePersonaOrganizer && !picker.querySelector('.ds-persona-picker-org-toolbar') && !!inputs.length;
     lastPersonaPickerOptions = inputs[0] || null;
     lastPersonaPickerSignature = signature;
-    if (unchanged) {
+    if (unchanged && !organizationChanged) {
       // Confirmation is a separate modal and must remain responsive even if
       // the persona options themselves did not change.
       if (settings.enabled && settings.autoAcceptPersonaChange) DS.acceptPersonaChangeModal?.();
@@ -980,6 +1006,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return true;
     }
 
+    DS.applyPersonaDescriptionExpansion?.();
     if (settings.enabled && settings.savePersonasFromPages) {
       await DS.scanPersonasFromPage?.();
     }
@@ -993,7 +1020,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   function getVisiblePersonaLabels() {
-    return DS.qsa("label")
+    const picker = findPersonaPicker();
+    return (picker ? DS.qsa("label", picker) : [])
       .filter(label => {
         const rect = label.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
@@ -1037,6 +1065,11 @@ function buttonLooksLikePersonaConfirm(button) {
 }
 
 function findPersonaConfirmButton() {
+  const nativePicker = document.querySelector('[data-testid="ChoosePersona"]');
+  if (nativePicker?.isConnected) {
+    const button = nativePicker.querySelector('[data-testid="ChoosePersona-StartChatButton"]');
+    return isVisible(button) ? button : null;
+  }
   const buttons = DS.qsa("button")
     .filter(button => !button.closest("#ds-qol-panel"))
     .filter(isVisible);
@@ -1148,60 +1181,42 @@ function forceReactClick(el) {
 }
 
 async function clickPersonaConfirmButton() {
-  const button = await waitFor(
-    () => findPersonaConfirmButton(),
-    7000,
-    150
-  );
-
-  if (!button) {
-    DS.setQuickStatus?.("Persona selected, but Chat with button was not found.");
-    return false;
-  }
-
-  DS.setQuickStatus?.("Confirming persona switch...", true);
-
-  forceReactClick(button);
-
-  await DS.sleep(900);
-
-  const stillThere = findPersonaConfirmButton();
-
-  if (stillThere) {
-    forceReactClick(stillThere);
-    await DS.sleep(900);
-  }
-
-  return true;
-}
-
-async function clickPersonaConfirmButton() {
   const button = await waitFor(() => findPersonaConfirmButton(), 7000, 150);
-
   if (!button) {
-    DS.setQuickStatus?.("Persona selected, but Chat with button was not found.");
+    DS.setQuickStatus?.("Persona selected, but the native confirmation button was not found.");
     return false;
   }
-
-  DS.setQuickStatus?.(`Clicking: ${button.textContent.trim()}`, true);
-
-  forceReactClick(button);
-
-  await DS.sleep(800);
-
-  const stillThere = findPersonaConfirmButton();
-
-  if (stillThere) {
-    forceReactClick(stillThere);
-    await DS.sleep(800);
+  if (button.matches('[data-testid="ChoosePersona-StartChatButton"]')) {
+    button.click();
+    // Do not submit twice if native navigation is still in progress.
+    return !!(await waitFor(() => !button.isConnected || !findPersonaPicker(), 7000, 150));
   }
-
+  forceReactClick(button);
+  await DS.sleep(800);
   return true;
 }
 
   async function openPersonaPicker() {
     let picker = findPersonaPicker();
     if (picker) return picker;
+
+    const hero = document.querySelector('[data-testid="ChatHeroPersonaPill-Button"]');
+    // The user may hide the native pill for presentation only. An explicit
+    // QoL switch can still use the original native button and confirmation.
+    const hiddenByQol = document.documentElement.getAttribute("data-ds-hide-chat-persona-pill") === "1" &&
+      hero?.isConnected && !hero.disabled && !hero.closest('[hidden],[aria-hidden="true"]');
+    if (isVisible(hero) || hiddenByQol) {
+      hero.click();
+      // Native change confirmation is intentionally respected unless the
+      // user's existing auto-accept option is enabled.
+      picker = await waitFor(() => {
+        DS.acceptPersonaChangeModal?.();
+        return findPersonaPicker();
+      }, 15000);
+      if (picker) await DS.scanPersonasFromPage?.();
+      else DS.setQuickStatus?.("Confirm Change Persona in SpicyChat, then choose a persona.");
+      return picker;
+    }
 
     const dropdown = findChatDropdownButton();
     if (!dropdown) {
@@ -1240,10 +1255,10 @@ async function clickPersonaConfirmButton() {
 
     const choices = getVisiblePersonaLabels();
 
-    return choices.find(item => targetId && item.persona.id === targetId) ||
-      choices.find(item => targetName && DS.normalize(item.persona.name) === targetName) ||
-      choices.find(item => targetName && DS.normalize(item.persona.name).includes(targetName)) ||
-      null;
+    const byId = choices.find(item => targetId && item.persona.id === targetId);
+    if (byId || /^[0-9a-f-]{36}$/i.test(targetId)) return byId || null;
+    const byName = choices.filter(item => targetName && DS.normalize(item.persona.name) === targetName);
+    return byName.length === 1 ? byName[0] : null;
   }
 
   DS.openPersonaPicker = openPersonaPicker;
@@ -1274,7 +1289,12 @@ async function clickPersonaConfirmButton() {
 
     await DS.scanPersonasFromPage?.();
 
-    const choice = findPersonaChoice(persona);
+    let choice = findPersonaChoice(persona);
+    if (!choice && DS.state.settings.enablePersonaOrganizer) {
+      DS.state.personaPickerFilter = 'all';
+      await DS.applyPersonaPickerOrganization?.();
+      choice = findPersonaChoice(persona);
+    }
 
     if (!choice) {
       DS.setQuickStatus?.(persona.pinnedLocalCopy
@@ -1303,8 +1323,13 @@ async function clickPersonaConfirmButton() {
       return false;
     }
 
-    DS.setQuickStatus?.(`Persona switched to ${persona.name}.`);
-    return true;
+    const active = DS.readNativeActivePersona?.();
+    if (active && DS.normalize(active.name) === DS.normalize(persona.name)) {
+      DS.setQuickStatus?.(`Persona switched to ${persona.name}.`);
+      return true;
+    }
+    DS.setQuickStatus?.(`Persona change requested for ${persona.name}. Check the native chat to confirm.`);
+    return !findPersonaPicker();
   };
 
   function personaOptionLabel(persona, index) {

@@ -428,6 +428,7 @@ async function load() {
   setChecked("expandLongCardDescriptions", settings.expandLongCardDescriptions);
   setChecked("showCardGreetingTokenInfo", !!settings.showCardGreetingTokenInfo);
   setChecked("showExactMessageCounts", !!settings.showExactMessageCounts);
+  setChecked("showBotRatingScores", !!settings.showBotRatingScores);
   setChecked("showBotCreationDates", !!settings.showBotCreationDates);
   setChecked("showNewBotBadge", !!settings.showNewBotBadge);
   setChecked("expandBotNamesOnHover", !!settings.expandBotNamesOnHover);
@@ -547,7 +548,7 @@ async function load() {
   setValue("rpStateMaxContextChars", String(Math.max(300, Math.min(3000, Number(settings.rpStateMaxContextChars) || 1200))));
   setChecked("rpStateShowQuickPanel", settings.rpStateShowQuickPanel === true);
 
-  renderChatNudgeManager(result[CHAT_NUDGE_STORE_KEY]);
+  renderChatNudgeManager(result[CHAT_NUDGE_STORE_KEY] ?? []);
   refreshChatNudgePermissionStatus();
   if ($("soundscapesCard") && typeof armLazySoundscapeManager === "function") armLazySoundscapeManager();
 
@@ -667,6 +668,8 @@ async function load() {
   setValue("blockedTags", arrayToLines(settings.blockedTags));
   setValue("blockedWords", arrayToLines(settings.blockedWords));
   setValue("blockedCreators", arrayToLines(settings.blockedCreators));
+  setChecked("saveRulebooksEnabled", settings.saveRulebooksEnabled === true);
+  setChecked("rulebookTrackHistory", settings.rulebookTrackHistory === true);
   setChecked("lorebookBlockingEnabled", settings.lorebookBlockingEnabled === true);
   setChecked("applyBotBlockingToLorebooks", settings.applyBotBlockingToLorebooks === true);
   setChecked("showLorebookBlockButtons", settings.showLorebookBlockButtons === true);
@@ -696,7 +699,6 @@ async function load() {
   // once the feature-owned loaders have finished.
   updateAppearanceColorControlStates?.();
   updateBubbleContrastWarnings?.();
-  if (activeOptionsTab() === "appearance") renderMiniPanelPreview?.();
   settingsAutosaveReady = true;
   window.dsqRefreshPreferenceDiscovery?.();
   if ($("settingsLayoutPreviewToggle")) $("settingsLayoutPreviewToggle").disabled = false;
@@ -730,10 +732,11 @@ async function load() {
       if (status) status.textContent = String(error?.message || error);
     });
   }
+  if (activeTab === "bot-tools") loadCreatorBackupManager().catch(() => {});
   if (activeTab === "control") setupControlCenterView().catch(() => {});
   if (activeTab === "account") refreshAccountSyncUi().catch(() => {});
   if (activeTab === "changelog") loadChangelog();
-  renderMiniPanelPreview();
+  if (activeOptionsTab() === "appearance") renderMiniPanelPreview();
   applyFeatureChangeBadges(String(result[LAST_SEEN_VERSION_KEY] || ""));
   applySettingsSectionDefault(settings);
   applySettingsEnabledOnlyFilter();

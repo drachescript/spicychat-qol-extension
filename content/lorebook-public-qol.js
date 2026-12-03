@@ -17,7 +17,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const clean = value => String(value || "").replace(/\s+/g, " ").trim();
   const normalize = value => DS.searchableTextForMatching?.(value) || DS.normalize?.(value) || clean(value).toLowerCase();
-  const compact = value => normalize(value).replace(/\s+/g, "");
+  const compact = value => normalize(value).replace(/[^\p{L}\p{N}]/gu, "");
   const list = value => [...new Set((Array.isArray(value) ? value : []).map(clean).filter(Boolean))];
 
   function onLorebookSurface() {
@@ -56,6 +56,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const hay = normalize(text);
     const needle = normalize(rawRule);
     if (!needle) return false;
+    if (DS.isTaskForce141Rule?.(rawRule)) return DS.matchesTaskForce141Alias(text, rawRule);
     if (hay.includes(needle)) return true;
     const cNeedle = compact(rawRule);
     return cNeedle.length >= 3 && compact(text).includes(cNeedle);
@@ -160,6 +161,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function blockReason(meta, settings) {
     const rules = effectiveRules(settings);
     if (rules.ids.has(meta.id)) return `blocked lorebook id: ${meta.id}`;
+    if (settings.applyBotBlockingToLorebooks === true) { const preset = DS.getArchiveBlockingPresetTitleMatch?.(meta.name, settings); if (preset?.hide) return `preset: ${preset.reason}`; }
     const word = firstRuleMatch([meta.name, meta.description], rules.words);
     if (word) return `blocked lorebook word: ${word}`;
     const creator = firstRuleMatch([meta.creator], rules.creators);

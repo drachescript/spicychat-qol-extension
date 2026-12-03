@@ -14,12 +14,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const OOC_WRAPPER_CLASS = "ds-chat-ooc-shortcut-wrapper";
   const ASTERISK_SHORTCUT_CLASS = "ds-chat-asterisk-shortcut";
   const ASTERISK_WRAPPER_CLASS = "ds-chat-asterisk-shortcut-wrapper";
-  let asteriskRepairRaf = 0;
   let asteriskRepairListenersInstalled = false;
-  let asteriskRepairObserver = null;
-  let asteriskRepairSafetyTimer = 0;
   let asteriskAutoPairInstalled = false;
-  const asteriskRepairTimeouts = new Set();
 
   function restoreAsteriskShortcuts() {
     DS.qsa(`.${ASTERISK_WRAPPER_CLASS}`).forEach(wrapper => wrapper.remove());
@@ -249,68 +245,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ensureAsteriskShortcut();
   }
 
-  function scheduleAsteriskShortcutRepair() {
-    cancelAnimationFrame(asteriskRepairRaf);
-    for (const timer of asteriskRepairTimeouts) clearTimeout(timer);
-    asteriskRepairTimeouts.clear();
-
-    asteriskRepairRaf = requestAnimationFrame(() => {
-      asteriskRepairRaf = 0;
-      runAsteriskRepair();
-    });
-
-    // React can replace the composer one or two frames AFTER the input event.
-    // Retry a few times instead of assuming the first animation frame won.
-    for (const delay of [40, 140, 420]) {
-      const timer = setTimeout(() => {
-        asteriskRepairTimeouts.delete(timer);
-        if (!asteriskShortcutHealthy()) runAsteriskRepair();
-      }, delay);
-      asteriskRepairTimeouts.add(timer);
-    }
-  }
+  // Native composer mounts and removed QoL shortcuts are already observed by
+  // the main page observer. Only request a bounded repair, not a second deep
+  // observer or three timers per keystroke.
+  DS.requestAsteriskShortcutRepair = function () {
+    if (wantsDedicatedAsteriskButton()) DS.requestForegroundCheck?.("asterisk-shortcut", 80);
+  };
+  DS.registerForegroundCheck?.("asterisk-shortcut", {
+    wanted: () => wantsDedicatedAsteriskButton(),
+    initialDelay: 100, interval: 5000, minInterval: 150,
+    run: () => { if (!asteriskShortcutHealthy()) runAsteriskRepair(); }
+  });
 
   function installAsteriskRepairListeners() {
-    if (!asteriskRepairListenersInstalled) {
-      asteriskRepairListenersInstalled = true;
-
-      document.addEventListener("input", event => {
-        if (!wantsDedicatedAsteriskButton()) return;
-
-        const field = composerFieldNear(document.body);
-        if (field && event.target === field) scheduleAsteriskShortcutRepair();
-      }, true);
-
-      document.addEventListener("click", event => {
-        if (!event.target?.closest?.(`.${ASTERISK_SHORTCUT_CLASS}`)) return;
-        scheduleAsteriskShortcutRepair();
-      }, true);
-    }
-
-    if (!asteriskRepairObserver) {
-      asteriskRepairObserver = new MutationObserver(() => {
-        const settings = DS.state?.settings || {};
-        if (!wantsDedicatedAsteriskButton(settings)) return;
-
-        // This observer intentionally DOES react when React removes only a QoL
-        // node. The main page observer ignores many extension-only mutations,
-        // which was why the shortcut could still vanish in 0.1.8.65/66.
-        if (!asteriskShortcutHealthy()) scheduleAsteriskShortcutRepair();
-      });
-
-      asteriskRepairObserver.observe(document.documentElement, {
-        childList: true,
-        subtree: true
-      });
-    }
-
-    if (!asteriskRepairSafetyTimer) {
-      asteriskRepairSafetyTimer = window.setInterval(() => {
-        const settings = DS.state?.settings || {};
-        if (!wantsDedicatedAsteriskButton(settings)) return;
-        if (!asteriskShortcutHealthy()) runAsteriskRepair();
-      }, 1200);
-    }
+    if (asteriskRepairListenersInstalled) return;
+    asteriskRepairListenersInstalled = true;
+    document.addEventListener("input", event => {
+      if (!wantsDedicatedAsteriskButton()) return;
+      const target = event.target;
+      if (!target?.matches?.('textarea, input[type="text"], [contenteditable="true"]') ||
+          target.closest?.("#ds-qol-panel, [id^='message-']")) return;
+      // The normal case is a connected shortcut; native removals are handled
+      // by the shared observer. No composer-wide geometry scan on each input.
+      if (!DS.qs?.(`.${ASTERISK_SHORTCUT_CLASS}`)?.isConnected) DS.requestAsteriskShortcutRepair();
+    }, true);
+    document.addEventListener("click", event => {
+      if (event.target?.closest?.(`.${ASTERISK_SHORTCUT_CLASS}`)) DS.requestAsteriskShortcutRepair();
+    }, true);
   }
 
   function isComposerTypingField(field) {
@@ -683,6 +644,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       shortcutWrapper = document.createElement("div");
       shortcutWrapper.className = `inline-flex max-w-full ${ASTERISK_WRAPPER_CLASS}`;
       shortcutWrapper.setAttribute("data-tooltip-content", "Asterisks");
+      shortcutWrapper.appendChild(createAsteriskShortcut(original));
+    } else if (!shortcutWrapper.querySelector(`.${ASTERISK_SHORTCUT_CLASS}`)) {
       shortcutWrapper.appendChild(createAsteriskShortcut(original));
     }
 

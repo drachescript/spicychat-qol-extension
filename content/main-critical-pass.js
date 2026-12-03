@@ -9,7 +9,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.createMainCriticalPass = (ctx) => {
     const { anySetting, botEditorRoute, cardBlockUiWanted, cardFilteringWanted, chatStartupQuietActive, chatStartupWarmupActive, chatStartupWarmupRemainingMs, chatTopBarWanted, chatUiWanted, composerWanted, deepSleepEnabled, discardedWakeSessionActive, isCardListingContext, lorebookEditorRoute, memoryManagerWanted, messageQuickActionsEnabled, rerunAfterMenuSettles, runDisabledCleanup, runDiscardedWakeEssentialChatPass, runFeatureStep: baseRunFeatureStep, runPersonaPickerLowImpact, runRoutedFeatureStep: baseRunRoutedFeatureStep, runSavedOpenedLane, runStep: baseRunStep, runtimeCounters, runtimePlan, runtimeProfile, scheduleChatStartupQuietResume, shouldPauseHiddenTab, syncNativeScrollBackToTopVisibility, laneState } = ctx;
   DS.runCritical = async function runCritical() {
-    if (DS.isQolPausedForTab?.()) return;
+    if (!DS.canStartForegroundWork()) return;
+    if (DS.isQolPausedForTab?.() || DS.nativePngImportQuiet?.()) return;
     const passToken = DS.isDiagnosticTraceActive?.("normal") ? DS.diagOperationStart?.("runtime", "critical-pass", {
       trigger: String(DS.state?.lastRunTrigger || "scheduled-runtime"),
       reason: "critical-route-and-dom-reconciliation",
@@ -249,7 +250,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settings.enableContextKeeper || DS.state.contextKeeperWasActive) await runStep("context keeper", () => DS.applyContextKeeper?.());
           if (settings.enableChatNudges || DS.state.chatNudgesWasActive) await runStep("chat nudges", () => DS.applyChatNudges?.());
           if (settings.enableSelectionRemember || DS.state.selectionRememberWasActive) await runStep("selection remember", () => DS.applySelectionRemember?.());
-          await runFeatureStep("auto voice", !!DS.isAutoVoiceEnabled?.(), () => DS.applyAutoVoice?.());
+          await runFeatureStep("auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
           await runStep("auto images", () => DS.applyAutoImage?.());
           if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await runStep("chat text replacements", () => DS.applyChatTextReplacements?.());
           if (settings.enableTranslation || DS.state.translationWasActive) await runStep("translation", () => DS.applyTranslationTools?.());
@@ -304,7 +305,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (DS.state.selectionRememberWasActive) {
           await runStep("selection remember cleanup", () => DS.removeSelectionRemember?.());
         }
-        await runFeatureStep("auto voice cleanup", !!DS.isAutoVoiceEnabled?.(), () => DS.applyAutoVoice?.());
+        await runFeatureStep("auto voice cleanup", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
         await runStep("auto images cleanup", () => DS.applyAutoImage?.());
         if (DS.state.chatTextReplacementsWasActive) {
           await runStep("chat text replacements cleanup", () => DS.removeChatTextReplacements?.());

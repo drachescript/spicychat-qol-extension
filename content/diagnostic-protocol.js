@@ -3,7 +3,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   "use strict";
 
   const DS = window.DragonScriptQoL;
-  if (!DS || DS.__diagnosticProtocolInstalled) return;
+  if (!DS || DS.__diagnosticProtocolInstalled || DS.androidLifecycle?.managed) return;
   DS.__diagnosticProtocolInstalled = true;
 
   const PROTOCOL = "dragon-spicychat-qol-diagnostics-v1";
@@ -68,6 +68,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     lastKnownVersion: "",
     inspectorVersion: "",
     inspectorSessionId: "",
+    inspectorInstance: "",
+    criticalExportBacklog: [],
     metricsTimer: null,
     presenceTimer: null,
     operationSeq: 0,
@@ -507,6 +509,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function setTracePeer(data = {}) {
+    const wasRecording = v2State.recording;
     const peer = data?.payload && typeof data.payload === "object" ? { ...data, ...data.payload } : data;
     const requestedLevel = String(peer.traceLevel || peer.level || (peer.recording === false ? "off" : "normal")).toLowerCase();
     const incomingV2 = data?.protocol === PROTOCOL_V2 || Number(peer.protocolVersion || 0) >= 2;
@@ -537,12 +540,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     installSettingTrace();
     installBackgroundTraceListener();
     subscribeBackgroundTrace(!!v2State.recording);
+    if (v2State.recording && (!wasRecording || data?.type === "recording-start")) {
+      try { DS.onGenerationQuotaDiagnosticSession?.(true); } catch {}
+    }
   }
 
   function stopTracePeer() {
     // Inspector's Detailed QoL switch is independent of general recording.
     // Do not spend CPU serializing pending optional traces after it is disabled.
     v2State.recording = false;
+    state.criticalExportBacklog.length = 0;
+    try { DS.onGenerationQuotaDiagnosticSession?.(false); } catch {}
     v2State.traceLevel = "off";
     v2State.queued.length = 0;
     v2State.aggregate.clear();
@@ -775,11 +783,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function activatePeer(data = {}) {
     state.inspectorActiveUntil = Date.now() + ACTIVE_TTL_MS;
+    const instance = document.documentElement?.dataset?.sciInspectorInstance || "";
+    if (instance !== state.inspectorInstance) state.criticalExportBacklog.length = 0;
+    state.inspectorInstance = instance;
     const peer = data?.payload && typeof data.payload === "object" ? { ...data, ...data.payload } : data;
     if (typeof peer.inspectorVersion === "string") state.inspectorVersion = peer.inspectorVersion.slice(0, 80);
-    if (typeof peer.inspectorSessionId === "string") state.inspectorSessionId = peer.inspectorSessionId.slice(0, 120);
+    if (typeof peer.inspectorSessionId === "string") {
+      const next = peer.inspectorSessionId.slice(0, 120);
+      if (next !== state.inspectorSessionId) state.criticalExportBacklog.length = 0;
+      state.inspectorSessionId = next;
+    }
     startMetricsTimer();
     setTracePeer(data);
+    if (["recording-stop", "stop"].includes(data?.type) || peer.recording === false ||
+        (data?.type === "recording-start" && !peer.inspectorSessionId)) state.criticalExportBacklog.length = 0;
+    if (v2State.recording && state.criticalExportBacklog.length) {
+      const pending = state.criticalExportBacklog.splice(0);
+      for (const row of pending) deliverCriticalExport(row);
+    }
     startOwnershipObserver();
     startV2RouteMonitor();
   }
@@ -1298,7 +1319,49 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return legacyDiagNetworkEnd?.(token, result) || false;
   };
 
+  const criticalExportEvents = new Set(["speed-part-verified", "speed-resource-cleanup", "speed-terminal-completion"]);
+  function deliverCriticalExport(row) {
+    if (!v2State.recording || traceLevelRank(v2State.traceLevel) < 1) return false;
+    if (active()) {
+      while (v2State.queued.length) flushTraceBatch(true);
+    } else {
+      v2State.dropped += v2State.queued.length;
+      v2State.queued.length = 0;
+      clearTimeout(v2State.flushTimer); v2State.flushTimer = null;
+    }
+    row.seq = ++v2State.traceSeq;
+    v2State.emitted += 1;
+    return emitV2Control("trace-batch", { traceLevel: v2State.traceLevel, firstSeq: row.seq,
+      lastSeq: row.seq, events: [row], dropped: v2State.dropped, coalesced: v2State.coalesced }, { force: true });
+  }
   DS.traceEvent = function traceEvent(feature, event, meta = {}, options = {}) {
+    if (feature === "research-export" && criticalExportEvents.has(event)) {
+      // Bypass routine aggregation and background-throttled batch timers, but
+      // respect an explicit Detailed QoL stop and reject replaced peer markers.
+      if (!v2State.peerSupportsV2) return active() ? legacyDiagEvent?.(feature, event, meta) : false;
+      if (!v2State.recording || traceLevelRank(v2State.traceLevel) < 1) return false;
+      const root = document.documentElement?.dataset || {};
+      if (root.sciInspectorRecording === "0" || (state.inspectorInstance && root.sciInspectorInstance && root.sciInspectorInstance !== state.inspectorInstance)) return false;
+      const age = Date.now() - Number(root.sciInspectorHeartbeat);
+      const samePeer = state.inspectorInstance && root.sciInspectorInstance === state.inspectorInstance && root.sciInspectorRecording === "1";
+      const freshPeer = samePeer && root.sciInspectorReady === "1" && age >= 0 && age < 120000;
+      const row = { ts: Date.now(), monoMs: Math.round(performance.now() * 1000) / 1000,
+        type: "feature-event", pageSessionId: sessionId, feature, event, ...safeTraceValue(meta || {}) };
+      if (active() || freshPeer) {
+        // Older retained boundaries must precede this one in the trace stream.
+        for (const pending of state.criticalExportBacklog.splice(0)) deliverCriticalExport(pending);
+        return deliverCriticalExport(row);
+      }
+      // A hidden peer may temporarily stop sending heartbeats. Retain only a
+      // small sanitized set in memory, replay on a matching peer handshake,
+      // and clear it on stop or peer replacement. No polling or disk writes.
+      if (samePeer) {
+        state.criticalExportBacklog.push(row);
+        if (state.criticalExportBacklog.length > 32) state.criticalExportBacklog.shift();
+        return true;
+      }
+      return false;
+    }
     return queueTrace("feature-event", { feature: String(feature || "qol").slice(0, 80), event: String(event || "event").slice(0, 100), ...safeTraceValue(meta || {}) }, options);
   };
 
@@ -1396,6 +1459,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   function handleRequest(data) {
+    if (DS.androidLifecycle?.managed) return;
     if (!data || !SUPPORTED_PROTOCOLS.includes(data.protocol) || data.source !== INSPECTOR_SOURCE) return;
     const type = String(data.type || "");
     const isV2 = data.protocol === PROTOCOL_V2 || Number(data?.protocolVersion || data?.payload?.protocolVersion || 0) >= 2;
@@ -1469,6 +1533,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function sendDiscoveryHandshake(reason = "presence") {
+    if (DS.androidLifecycle?.managed) return;
     if (v2State.peerSupportsV2) return sendV2Handshake(reason);
     const legacy = sendHandshake(reason);
     sendV2Handshake(reason);

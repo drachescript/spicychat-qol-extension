@@ -538,7 +538,7 @@ async function runQuickDislikeBot(message) {
     result = { ...result, ok: false, status: "native-rating-unverified",
       reason: "Native UI did not confirm that the dislike was saved." };
   }
-  await recordHelperLifecycle(result?.ok ? "quickDislikeCompleted" : "quickDislikeFailed", {
+  await recordHelperLifecycle(result?.skipped === true && result?.requestSent === false ? "quickDislikeSkipped" : result?.ok ? "quickDislikeCompleted" : "quickDislikeFailed", {
     botId, status: result?.status || "unknown", executor: "native-chat-rating-worker",
     elapsedMs: Date.now() - totalStartedAt
   });

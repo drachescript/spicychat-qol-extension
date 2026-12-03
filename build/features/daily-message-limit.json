@@ -4,7 +4,8 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [
-    "dailyMessageLimitTrackerEnabled"
+    "dailyMessageLimitTrackerEnabled",
+    "dailyMessageLimitShowDetailed"
   ],
   "requiredHelpers": [],
   "settingsFiles": [
