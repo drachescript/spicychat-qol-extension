@@ -3,6 +3,11 @@ name: Validate release packaging (no publication)
 on:
   pull_request:
     branches: [main]
+    # The generated index is already regenerated and audited by auto-repair.
+    # Index-only repair PRs may merge/delete their branch before this redundant
+    # workflow starts. Keep the full check for every other changed path.
+    paths-ignore:
+      - 'build/custom-package-index.json'
   workflow_dispatch:
 
 permissions:
