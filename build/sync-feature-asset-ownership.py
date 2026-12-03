@@ -448,7 +448,37 @@ def sync_reviewed_dual_context_helpers(entry, modules):
     return added
 
 
-def sync_shared_options_assets(modules):
+def sync_contract_shared_content_helpers(contracts, manifest, modules):
+    """Register explicit shared content dependencies in their primary's bundle."""
+    claims = {}
+    for owner, (_, contract) in contracts.items():
+        for rel in contract.get('requiredHelpers', []):
+            if re.fullmatch(r'shared/[A-Za-z0-9_-]+\.js', rel):
+                claims.setdefault(rel, []).append((owner, contract.get('primary')))
+    paths = [p for block in manifest.get('content_scripts', []) for p in block.get('js', [])]
+    bundles = modules['bundles']
+    added = []
+    for rel, owners in sorted(claims.items()):
+        if rel not in paths:
+            continue
+        primary_bundles = {name for _, primary in owners for name, bundle in bundles.items()
+                           if primary in bundle.get('files', [])}
+        existing = {name for name, bundle in bundles.items() if rel in bundle.get('files', [])}
+        if len(primary_bundles) != 1 or (existing and existing != primary_bundles):
+            raise ValueError(f'Conflicting shared content helper owner: {rel}')
+        if not (ROOT / rel).is_file():
+            raise ValueError(f'Missing shared content helper: {rel}')
+        bundle = bundles[next(iter(primary_bundles))]['files']
+        consumers = [primary for _, primary in owners if primary in paths]
+        if not consumers or not all(paths.index(rel) < paths.index(primary) for primary in consumers):
+            raise ValueError(f'Shared content helper must load before primary: {rel}')
+        if not existing:
+            bundle.insert(min(bundle.index(primary) for primary in consumers), rel)
+            added.append(rel)
+    return added
+
+
+def sync_shared_options_assets(modules, shared_helpers=()):
     """Register real, unconditionally loaded Settings JS (never feature panels)."""
     html = (ROOT / 'options.html').read_text(encoding='utf-8')
     scripts = re.findall(r'<script\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]', html)
@@ -457,7 +487,7 @@ def sync_shared_options_assets(modules):
     for index, rel in enumerate(scripts):
         if rel.startswith('settings/feature-panels/'):
             continue  # Opt-in panels must never be forced into Lite.
-        if rel not in REVIEWED_DUAL_CONTEXT_HELPERS and not re.fullmatch(r'settings/[A-Za-z0-9_./-]+\.js', rel):
+        if rel not in REVIEWED_DUAL_CONTEXT_HELPERS and rel not in shared_helpers and not re.fullmatch(r'settings/[A-Za-z0-9_./-]+\.js', rel):
             continue
         if '..' in Path(rel).parts:
             raise ValueError(f'Unsafe Settings script path: {rel}')
@@ -522,8 +552,11 @@ def scan(write=True):
     modules = json.loads(modules_path.read_text(encoding='utf-8'))
     added_modules = sync_reviewed_worker_helpers(contracts, manifest, modules)
     added_content_modules = sync_manifest_content_modules(manifest, modules)
+    added_content_modules.extend(sync_contract_shared_content_helpers(contracts, manifest, modules))
     added_dual_context = sync_reviewed_dual_context_helpers(entry, modules)
-    added_options_assets = sync_shared_options_assets(modules)
+    shared_helpers = {rel for _, contract in contracts.values() for rel in contract.get('requiredHelpers', [])
+                      if re.fullmatch(r'shared/[A-Za-z0-9_-]+\.js', rel)}
+    added_options_assets = sync_shared_options_assets(modules, shared_helpers)
     added_dynamic_primaries = sync_reviewed_dynamic_primaries(contracts, manifest, modules)
     added_background_assets = sync_reviewed_background_assets(contracts, entry, modules)
     added_background_assets.extend(sync_full_background_imports(entry, modules, contracts))
