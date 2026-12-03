@@ -441,36 +441,58 @@ class ReviewedDualContextHelperTests(unittest.TestCase):
         self.assertEqual(sync.sync_shared_options_assets(self.modules), [])
 
 
-class ReviewedSharedBackgroundGroupTests(unittest.TestCase):
+class FullBackgroundImportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(setattr, sync, 'ROOT', sync.ROOT)
         sync.ROOT = Path(self.temp.name)
-        self.group = sync.REVIEWED_SHARED_BACKGROUND_GROUPS[0]
-        for rel in self.group:
+        self.core = 'background.js'
+        self.shared = 'shared/stats.js'
+        self.gated = 'background/features/optional.js'
+        self.new = 'background/features/new-helper.js'
+        for rel in (self.core, self.shared, self.gated, self.new):
             path = sync.ROOT / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('/* reviewed */', encoding='utf-8')
-        self.entry = 'importScripts("background.js");\nimportScripts(' + ', '.join(json.dumps(rel) for rel in self.group) + ');'
-        self.modules = {'runtimeAssets': {'background': {'required': [], 'helperModules': []}}}
+            path.write_text('/* fixture */', encoding='utf-8')
+        self.modules = {'runtimeAssets': {'background': {'required': [self.core], 'helperModules': []}}}
+        self.contracts = {'optional': (None, {'id': 'optional', 'backgroundFiles': [self.gated], 'backgroundIsolated': False})}
 
-    def test_shared_group_registered_and_idempotent(self):
-        self.assertEqual(sync.sync_reviewed_shared_background_groups(self.entry, self.modules), list(self.group))
-        self.assertEqual(sync.sync_reviewed_shared_background_groups(self.entry, self.modules), [])
+    def sync(self, entry):
+        return sync.sync_full_background_imports(entry, self.modules, self.contracts)
 
-    def test_gated_group_rejected(self):
-        entry = self.entry.replace('\nimportScripts', '\nif (enabled) importScripts')
-        with self.assertRaisesRegex(ValueError, 'group changed'):
-            sync.sync_reviewed_shared_background_groups(entry, self.modules)
+    def test_regrouped_and_multiline_imports(self):
+        entry = f'importScripts("{self.core}",\n "{self.shared}");\nif (dsqBackgroundHasFeature("optional")) importScripts("{self.gated}");\nimportScripts("{self.new}");'
+        self.assertEqual(self.sync(entry), [self.shared, self.gated, self.new])
+        self.assertEqual(self.sync(entry), [])
+        self.assertFalse(self.contracts['optional'][1]['backgroundIsolated'])
 
-    def test_missing_group_file_rejected(self):
-        (sync.ROOT / self.group[0]).unlink()
-        with self.assertRaisesRegex(ValueError, 'Missing reviewed shared background asset'):
-            sync.sync_reviewed_shared_background_groups(self.entry, self.modules)
+    def test_new_unconditional_retained_without_feature_ownership(self):
+        self.assertEqual(self.sync(f'importScripts("{self.core}");\nimportScripts("{self.new}");'), [self.new])
+        self.assertNotIn(self.new, self.contracts['optional'][1]['backgroundFiles'])
 
-    def test_unrelated_import_not_registered(self):
-        self.assertEqual(sync.sync_reviewed_shared_background_groups('importScripts("background.js");', self.modules), [])
+    def test_unknown_or_wrong_gate_rejected(self):
+        for gate, rel in [('unknown', self.gated), ('optional', self.new)]:
+            with self.subTest(gate=gate), self.assertRaisesRegex(ValueError, 'matching contract'):
+                self.sync(f'importScripts("{self.core}");\nif (dsqBackgroundHasFeature("{gate}")) importScripts("{rel}");')
+
+    def test_unsupported_condition_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported background import'):
+            self.sync(f'importScripts("{self.core}");\nif (enabled) importScripts("{self.new}");')
+
+    def test_missing_file_rejected(self):
+        (sync.ROOT / self.new).unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing Full background import'):
+            self.sync(f'importScripts("{self.core}", "{self.new}");')
+
+    def test_isolated_helper_cannot_be_unconditional(self):
+        self.contracts['optional'][1]['backgroundIsolated'] = True
+        with self.assertRaisesRegex(ValueError, 'loaded unconditionally'):
+            self.sync(f'importScripts("{self.core}", "{self.gated}");')
+
+    def test_duplicate_import_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'duplicate imports'):
+            self.sync(f'importScripts("{self.core}", "{self.new}", "{self.new}");')
 
 
 class ReviewedRuntimeOwnershipTests(unittest.TestCase):

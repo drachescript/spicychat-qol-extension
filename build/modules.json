@@ -407,7 +407,8 @@
         "shared/your-stats-scan.js",
         "background/features/background-idle-scan.js",
         "shared/your-stats-actions.js",
-        "background/features/background-stats-actions.js"
+        "background/features/background-stats-actions.js",
+        "background/features/background-opened-lifecycle.js"
       ],
       "services": {
         "background/background-auto-afk.js": {
@@ -476,7 +477,8 @@
         "shared/your-stats-scan.js",
         "background/features/background-idle-scan.js",
         "shared/your-stats-actions.js",
-        "background/features/background-stats-actions.js"
+        "background/features/background-stats-actions.js",
+        "background/features/background-opened-lifecycle.js"
       ],
       "eventModules": [
         "background/events/runtime-messages.js",
