@@ -441,6 +441,32 @@ class ReviewedDualContextHelperTests(unittest.TestCase):
         self.assertEqual(sync.sync_shared_options_assets(self.modules), [])
 
 
+class SharedContentContractTests(unittest.TestCase):
+    def test_explicit_shared_helper_in_content_and_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = sync.ROOT
+            try:
+                sync.ROOT = Path(tmp)
+                rel = 'shared/persona-rules.js'
+                primary = 'content/personas.js'
+                (sync.ROOT / 'shared').mkdir()
+                (sync.ROOT / rel).write_text('/* helper */', encoding='utf-8')
+                (sync.ROOT / 'options.html').write_text(f'<script src="{rel}"></script><script src="options.js"></script>', encoding='utf-8')
+                contracts = {'personas': (None, {'primary': primary, 'requiredHelpers': [rel]})}
+                manifest = {'content_scripts': [{'js': [rel, primary]}]}
+                modules = {'bundles': {'personas': {'files': [primary]}},
+                           'runtimeAssets': {'options': {'required': ['options.js']}}}
+                self.assertEqual(sync.sync_contract_shared_content_helpers(contracts, manifest, modules), [rel])
+                self.assertEqual(sync.sync_shared_options_assets(modules, {rel}), [rel])
+                self.assertEqual(sync.sync_contract_shared_content_helpers(contracts, manifest, modules), [])
+                self.assertEqual(sync.sync_shared_options_assets(modules, {rel}), [])
+                self.assertEqual(modules['bundles']['personas']['files'], [rel, primary])
+                with self.assertRaisesRegex(ValueError, 'must load before primary'):
+                    sync.sync_contract_shared_content_helpers(contracts, {'content_scripts': [{'js': [primary, rel]}]}, modules)
+            finally:
+                sync.ROOT = previous
+
+
 class FullBackgroundImportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -479,6 +505,10 @@ class FullBackgroundImportTests(unittest.TestCase):
     def test_unsupported_condition_rejected(self):
         with self.assertRaisesRegex(ValueError, 'Unsupported background import'):
             self.sync(f'importScripts("{self.core}");\nif (enabled) importScripts("{self.new}");')
+
+    def test_nested_condition_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported background import'):
+            self.sync(f'importScripts("{self.core}");\nif (enabled) {{\n  importScripts("{self.new}");\n}}')
 
     def test_missing_file_rejected(self):
         (sync.ROOT / self.new).unlink()

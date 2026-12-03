@@ -342,6 +342,7 @@
       "files": [
         "content/persona-organizer.js",
         "content/persona-full-backup.js",
+        "shared/persona-rules.js",
         "content/personas.js"
       ]
     }
@@ -503,6 +504,7 @@
         "content/build-profile.js",
         "settings/feature-panels/character-pictures.js",
         "settings/feature-panels/persona-pictures.js",
+        "shared/persona-rules.js",
         "settings/feature-panels/personas.js",
         "settings/feature-panels/picture-library.js",
         "settings/feature-panels/automatic-images.js",
