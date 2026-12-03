@@ -34,6 +34,7 @@ jobs:
           python3 scripts/test_build_package_selection.py
           python3 build/test_background_imports.py
           python3 build/test_sync_feature_asset_ownership.py
+          node build/tests/lorebook-context-fixtures.test.cjs
       - name: Verify Full runtime and build stable packages locally
         run: |
           python3 build/sync-feature-asset-ownership.py

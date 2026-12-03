@@ -1,0 +1,1411 @@
+{
+  "schemaVersion": 1,
+  "contract": "spicychat-lorebook-context-fixtures-v1",
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "scope": "Offline compatibility vectors, not a native runtime trace or tokenizer benchmark.",
+  "identityPolicy": "Synthetic UUIDs represent trusted native identities only for these cases. Consumer adapters must omit unverified IDs or set identityReliable=false; never infer native identity from UUID shape or content.",
+  "counter": {
+    "id": "fixture-whitespace-v1",
+    "description": "Count nonempty whitespace-separated segments. Used only to test data flow. Allocation vectors otherwise supply fixed synthetic estimatedTokens; no native or real tokenizer accuracy asserted."
+  },
+  "commonExpected": {
+    "status": "provisional-estimate",
+    "nativeVerifiedTokens": null
+  },
+  "allocationCases": [
+    {
+      "id": "shared-budget-deduplicate-identity",
+      "description": "One shared allocation; the same book/entry pair counts once, but equal content and distinct book or entry IDs remain separate.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            },
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 25
+      },
+      "expected": {
+        "matchedEntries": 3,
+        "identityDuplicatesRemoved": 1,
+        "entriesWithoutIdentity": 0,
+        "entryPayloadTokens": 30,
+        "originPayloadTokens": {
+          "personaOnly": 10,
+          "chatbotOnly": 10,
+          "bothOrigins": 10
+        },
+        "estimatedTotalTokens": null,
+        "overflowLowerBound": 5,
+        "selectionStatus": "overflow-precedence-unknown",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "same-identity-dedup-disabled",
+      "description": "Comparison hypothesis with identity deduplication disabled.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "identity_dedup": false
+      },
+      "expected": {
+        "matchedEntries": 2,
+        "identityDuplicatesRemoved": 0,
+        "entryPayloadTokens": 20,
+        "originPayloadTokens": {
+          "personaOnly": 10,
+          "chatbotOnly": 10,
+          "bothOrigins": 0
+        },
+        "selectionStatus": "budget-not-supplied",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "same-identity-dedup-enabled",
+      "description": "Reported single-activation observation modeled provisionally.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "identity_dedup": true
+      },
+      "expected": {
+        "matchedEntries": 1,
+        "identityDuplicatesRemoved": 1,
+        "entryPayloadTokens": 10,
+        "originPayloadTokens": {
+          "personaOnly": 0,
+          "chatbotOnly": 0,
+          "bothOrigins": 10
+        },
+        "selectionStatus": "budget-not-supplied",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "equal-content-distinct-entry-ids",
+      "description": "Identical text never supplies identity evidence.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 20,
+        "separator_overhead": 0
+      },
+      "expected": {
+        "matchedEntries": 2,
+        "identityDuplicatesRemoved": 0,
+        "entryPayloadTokens": 20,
+        "originPayloadTokens": {
+          "personaOnly": 10,
+          "chatbotOnly": 10,
+          "bothOrigins": 0
+        },
+        "estimatedTotalTokens": 20,
+        "overflowLowerBound": 0,
+        "selectionStatus": "fits-assumed-overhead",
+        "selectedEntries": 2,
+        "selectedPayloadTokens": 20,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 10,
+          "chatbotOnly": 10,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "equal-entry-id-distinct-books",
+      "description": "Both book and entry identity are required.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expected": {
+        "matchedEntries": 2,
+        "identityDuplicatesRemoved": 0,
+        "entryPayloadTokens": 20,
+        "originPayloadTokens": {
+          "personaOnly": 10,
+          "chatbotOnly": 10,
+          "bothOrigins": 0
+        },
+        "selectionStatus": "budget-not-supplied",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "global-older-first",
+      "description": "Hypothetical global creation ordering; not a native priority verdict.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 10,
+        "separator_overhead": 2,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "matchedEntries": 2,
+        "entryPayloadTokens": 16,
+        "estimatedTotalTokens": 18,
+        "originPayloadTokens": {
+          "personaOnly": 8,
+          "chatbotOnly": 8,
+          "bothOrigins": 0
+        },
+        "selectionStatus": "provisional-older-first-stop",
+        "selectedEntries": 1,
+        "selectedPayloadTokens": 8,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 8,
+          "chatbotOnly": 0,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "global-newer-first",
+      "description": "Hypothetical global creation ordering; not a native priority verdict.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 10,
+        "separator_overhead": 2,
+        "precedence": "newer-first"
+      },
+      "expected": {
+        "matchedEntries": 2,
+        "entryPayloadTokens": 16,
+        "estimatedTotalTokens": 18,
+        "originPayloadTokens": {
+          "personaOnly": 8,
+          "chatbotOnly": 8,
+          "bothOrigins": 0
+        },
+        "selectionStatus": "provisional-newer-first-stop",
+        "selectedEntries": 1,
+        "selectedPayloadTokens": 8,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 0,
+          "chatbotOnly": 8,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "unknown-precedence",
+      "description": "Do not invent a winning origin.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 10,
+        "separator_overhead": 2
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "estimatedTotalTokens": 18,
+        "selectionStatus": "overflow-precedence-unknown",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "creation-not-modification-or-array-order",
+      "description": "Creation-order scenario must ignore input array position, updatedAt, observedAt and sortPriority.",
+      "attachments": [
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore.",
+              "sortPriority": 999,
+              "updatedAt": "2026-01-02T00:00:00Z",
+              "observedAt": "2026-01-03T00:00:00Z"
+            }
+          ]
+        },
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore.",
+              "sortPriority": 0,
+              "updatedAt": "2026-01-20T00:00:00Z",
+              "observedAt": "2026-01-25T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "selectionStatus": "provisional-older-first-stop",
+        "selectedEntries": 1,
+        "selectedPayloadTokens": 8,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 8,
+          "chatbotOnly": 0,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "missing-created",
+      "description": "No inferred timestamp, unit or tie-break.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": null,
+              "content": "Synthetic gate lore.",
+              "updatedAt": "2026-01-02T00:00:00Z",
+              "observedAt": "2026-01-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "invalid-created",
+      "description": "No inferred timestamp, unit or tie-break.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "not-a-time",
+              "content": "Synthetic gate lore.",
+              "updatedAt": "2026-01-02T00:00:00Z",
+              "observedAt": "2026-01-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "naive-created",
+      "description": "No inferred timestamp, unit or tie-break.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00",
+              "content": "Synthetic gate lore.",
+              "updatedAt": "2026-01-02T00:00:00Z",
+              "observedAt": "2026-01-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "numeric-created",
+      "description": "No inferred timestamp, unit or tie-break.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": 1767225600,
+              "content": "Synthetic gate lore.",
+              "updatedAt": "2026-01-02T00:00:00Z",
+              "observedAt": "2026-01-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "tied-created",
+      "description": "No inferred timestamp, unit or tie-break.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T01:00:00+01:00",
+              "content": "Synthetic gate lore.",
+              "updatedAt": "2026-01-02T00:00:00Z",
+              "observedAt": "2026-01-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "conflicting-creation-aliases",
+      "description": "Conflicting native timestamp aliases remain ambiguous.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore.",
+              "created_at": "2026-01-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "precedence": "newer-first"
+      },
+      "expected": {
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "missing-identities",
+      "description": "Missing identities and times are not reconstructed from content.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "estimatedTokens": 8,
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "estimatedTokens": 8,
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "matchedEntries": 2,
+        "entriesWithoutIdentity": 2,
+        "identityDuplicatesRemoved": 0,
+        "entryPayloadTokens": 16,
+        "selectionStatus": "overflow-incomparable-or-tied-creation-times",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "missing-parent-identity",
+      "description": "An entry ID alone is insufficient.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": null,
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": null,
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expected": {
+        "matchedEntries": 2,
+        "entriesWithoutIdentity": 2,
+        "identityDuplicatesRemoved": 0,
+        "entryPayloadTokens": 20,
+        "selectionStatus": "budget-not-supplied",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "editor-fallback-not-native",
+      "description": "Explicitly unreliable local/editor identities must not be deduplicated.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "editor:1",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore.",
+              "identityReliable": false
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "editor:1",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore.",
+              "identityReliable": false
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expected": {
+        "matchedEntries": 2,
+        "entriesWithoutIdentity": 2,
+        "identityDuplicatesRemoved": 0,
+        "entryPayloadTokens": 20,
+        "selectionStatus": "budget-not-supplied",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "overflow-stop",
+      "description": "Overflow policy is a scenario, not confirmed native behavior.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 4,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            },
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 9,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000103",
+              "estimatedTokens": 3,
+              "createdAt": "2026-01-03T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first",
+        "overflow_policy": "stop"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "overflowLowerBound": 8,
+        "selectionStatus": "provisional-older-first-stop",
+        "selectedEntries": 1,
+        "selectedPayloadTokens": 4,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 4,
+          "chatbotOnly": 0,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "overflow-skip",
+      "description": "Overflow policy is a scenario, not confirmed native behavior.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 4,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            },
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 9,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000103",
+              "estimatedTokens": 3,
+              "createdAt": "2026-01-03T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first",
+        "overflow_policy": "skip"
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "overflowLowerBound": 8,
+        "selectionStatus": "provisional-older-first-skip",
+        "selectedEntries": 2,
+        "selectedPayloadTokens": 7,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 4,
+          "chatbotOnly": 3,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "overhead-unknown",
+      "description": "Payload fits; unknown separators may still exceed the budget.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 16
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "separatorOverhead": null,
+        "estimatedTotalTokens": null,
+        "overflowLowerBound": 0,
+        "selectionStatus": "payload-fits-overhead-unknown",
+        "selectedEntries": 2,
+        "selectedPayloadTokens": 16,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 8,
+          "chatbotOnly": 8,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "overhead-explicit-zero",
+      "description": "Explicit zero is a comparison assumption, not the default.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 16,
+        "separator_overhead": 0
+      },
+      "expected": {
+        "entryPayloadTokens": 16,
+        "separatorOverhead": 0,
+        "estimatedTotalTokens": 16,
+        "selectionStatus": "fits-assumed-overhead",
+        "selectedEntries": 2,
+        "selectedPayloadTokens": 16,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 8,
+          "chatbotOnly": 8,
+          "bothOrigins": 0
+        }
+      }
+    },
+    {
+      "id": "overhead-alone-exceeds-budget",
+      "description": "A supplied overhead greater than the allocation must not be presented as fitting.",
+      "attachments": [],
+      "options": {
+        "budget": 1,
+        "separator_overhead": 2
+      },
+      "expected": {
+        "entryPayloadTokens": 0,
+        "estimatedTotalTokens": 2,
+        "selectionStatus": "assumed-overhead-exceeds-budget",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "budget-not-supplied",
+      "description": "No inferred native budget.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-02T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "separator_overhead": 2
+      },
+      "expected": {
+        "budget": null,
+        "entryPayloadTokens": 16,
+        "estimatedTotalTokens": 18,
+        "overflowLowerBound": null,
+        "selectionStatus": "budget-not-supplied",
+        "selectedEntries": null,
+        "selectedPayloadTokens": null,
+        "selectedOriginPayloadTokens": null
+      }
+    },
+    {
+      "id": "zero-budget",
+      "description": "Zero is an explicit scenario, not missing.",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 8,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {
+        "budget": 0,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 8,
+        "overflowLowerBound": 8,
+        "selectionStatus": "provisional-older-first-stop",
+        "selectedEntries": 0,
+        "selectedPayloadTokens": 0,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 0,
+          "chatbotOnly": 0,
+          "bothOrigins": 0
+        }
+      }
+    }
+  ],
+  "errorCases": [
+    {
+      "id": "conflicting-identity-content",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Different synthetic lore."
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expectedError": "conflicting-observations"
+    },
+    {
+      "id": "conflicting-identity-count",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 11,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expectedError": "conflicting-observations"
+    },
+    {
+      "id": "conflicting-identity-created",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": 10,
+              "createdAt": "2026-01-03T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expectedError": "conflicting-observations"
+    },
+    {
+      "id": "invalid-negative-budget",
+      "attachments": [],
+      "options": {
+        "budget": -1
+      },
+      "expectedError": "invalid-scenario"
+    },
+    {
+      "id": "invalid-negative-token-count",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "estimatedTokens": -1,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "content": "Synthetic gate lore."
+            }
+          ]
+        }
+      ],
+      "options": {},
+      "expectedError": "invalid-scenario"
+    }
+  ],
+  "lexicalCases": [
+    {
+      "id": "overlapping-keywords-match-once",
+      "scope": "Archive exact-keyword helper only; not a matcher parity requirement for other runtimes",
+      "attachments": [
+        {
+          "origin": "persona",
+          "lorebookId": "00000000-0000-4000-8000-000000000001",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000101",
+              "content": "one two",
+              "keywords": [
+                "Gate",
+                "road"
+              ]
+            }
+          ]
+        },
+        {
+          "origin": "chatbot",
+          "lorebookId": "00000000-0000-4000-8000-000000000002",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000102",
+              "content": "one two",
+              "keywords": [
+                "gate"
+              ]
+            }
+          ]
+        }
+      ],
+      "triggers": [
+        "gate",
+        "road"
+      ],
+      "expected": {
+        "matchedEntries": 2,
+        "entryPayloadTokens": 4,
+        "originPayloadTokens": {
+          "personaOnly": 2,
+          "chatbotOnly": 2,
+          "bothOrigins": 0
+        }
+      }
+    }
+  ],
+  "placeholderCases": [
+    {
+      "id": "substitution-before-chat-estimate",
+      "template": "{{char}} meets {{user}} at {{char}}'s gate.",
+      "substitutions": {
+        "char": "Ari North",
+        "user": "Mira Vale"
+      },
+      "expectedRendered": "Ari North meets Mira Vale at Ari North's gate.",
+      "expectedLiteralTokens": 6,
+      "expectedRenderedTokens": 9,
+      "origin": "persona",
+      "lorebookId": "00000000-0000-4000-8000-000000000001",
+      "entryId": "00000000-0000-4000-8000-000000000101",
+      "options": {
+        "budget": 8,
+        "separator_overhead": 0,
+        "precedence": "older-first"
+      },
+      "expected": {
+        "entryPayloadTokens": 9,
+        "estimatedTotalTokens": 9,
+        "overflowLowerBound": 1,
+        "selectionStatus": "provisional-older-first-stop",
+        "selectedEntries": 0,
+        "selectedPayloadTokens": 0,
+        "selectedOriginPayloadTokens": {
+          "personaOnly": 0,
+          "chatbotOnly": 0,
+          "bothOrigins": 0
+        }
+      }
+    }
+  ],
+  "evidenceAssertions": {
+    "source": "Kevin Karl, technical findings supplied by project owner",
+    "reported": [
+      "simultaneous Persona and Chatbot Lorebook activation",
+      "same keyword matching, wildcard, placeholder and duration mechanics"
+    ],
+    "provisional": [
+      "shared token allocation",
+      "creation-order precedence",
+      "source-identifying separators",
+      "same Lorebook/entry identity activates once"
+    ],
+    "unknown": [
+      "older/newer precedence direction",
+      "global or per-book ordering",
+      "edit/import/replacement effects",
+      "ties and overflow selection",
+      "exact allocation and separator formatting/token cost"
+    ],
+    "estimateContract": {
+      "nativeVerifiedTokens": null,
+      "sharedBudgetDefault": null,
+      "separatorOverheadDefault": null,
+      "precedenceDefault": "unknown",
+      "identityDeduplicationDefault": "provisional-enabled-configurable",
+      "deduplicateBy": [
+        "lorebookId",
+        "entryId"
+      ],
+      "originBuckets": [
+        "personaOnly",
+        "chatbotOnly",
+        "bothOrigins"
+      ],
+      "independentIdenticalTextDeduplicated": false
+    }
+  },
+  "consumerNotes": [
+    "Use the existing matcher, wildcard handling, activation duration and placeholder resolver; these fixtures do not prescribe their implementation.",
+    "Pre-matched allocationCases are evaluated after matching and chat substitution; estimatedTokens are injected fixture values.",
+    "Only lexicalCases exercise Archive's exact normalized keyword helper; consumers may use their own matcher for unrelated tests.",
+    "Unknown selected entries are null, not zero; numeric overhead and budget are scenario values, not native defaults.",
+    "Selected payload with unknown overhead is optimistic, never proof of native admission.",
+    "overflowLowerBound is max(0, payload-budget), excluding overhead; compare total separately only when provided.",
+    "Errors are semantic categories, not required exception classes or text.",
+    "No private user data, requests, runtime changes or native counts."
+  ]
+}
