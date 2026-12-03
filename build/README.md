@@ -44,3 +44,7 @@ Keep reusable build scripts named for their purpose, not for a release, chat, ba
 ## Release identity
 
 Use the canonical three-part `manifest.json` `version` for current tags, stable ZIP filenames and the exact changelog heading. Do not add `version_name`. Historical padded tags remain untouched; a canonical tag for the same numeric version can be published only from the matching current source. The read-only PR packaging workflow builds and verifies local Chrome/Firefox ZIPs and the experimental Core + OOC recipe without publishing.
+
+### Background import registration
+
+Full background inclusion follows the literal `importScripts` statements in `background-entry.js`. Splitting, regrouping, or adding unconditional runtime helpers under `background/` or `shared/` no longer requires a hard-coded import tuple. New unconditional helpers are conservatively retained in Full without inferred Custom ownership. Literal `dsqBackgroundHasFeature` gates must match a reviewed feature contract; missing files, duplicate imports, unsupported condition syntax and conflicts with isolated contracts fail validation. This does not certify Custom Lite omit-safety.

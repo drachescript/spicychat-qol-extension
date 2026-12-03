@@ -4,7 +4,9 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [],
-  "requiredHelpers": [],
+  "requiredHelpers": [
+    "shared/persona-rules.js"
+  ],
   "settingsIsolated": false,
   "stylesIsolated": false,
   "backgroundIsolated": false,

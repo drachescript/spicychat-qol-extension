@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Synchronize explicitly owned Settings panels, styles and background services.
 
-Only known, reviewed single-feature mappings may be repaired automatically.
-Shared assets and isolation flags are never inferred or modified. All changes
+Full literal background imports are derived from the worker entry. Feature
+ownership and isolation flags are never inferred from unconditional imports. All changes
 stay in the local checkout until reviewed/committed by a developer.
 """
 import argparse
@@ -275,44 +275,61 @@ def sync_reviewed_dynamic_primaries(contracts, manifest, modules):
 
 # Shared account dashboard and idle service: these are not independently
 # removable feature modules. Exact reviewed top-level import groups only.
-REVIEWED_SHARED_BACKGROUND_GROUPS = (
-    (
-        'shared/your-stats-details.js',
-        'shared/your-stats-storage.js',
-        'shared/your-stats-research-import.js',
-        'shared/your-stats-scan.js',
-        'background/features/background-idle-scan.js',
-        'shared/your-stats-actions.js',
-        'background/features/background-stats-actions.js',
-    ),
-)
+def sync_full_background_imports(entry, modules, contracts):
+    """Derive Full inclusion from literal worker imports, not fixed groups.
 
-
-def sync_reviewed_shared_background_groups(entry, modules):
-    """Register exact explicitly reviewed unconditional groups, not arbitrary imports."""
-    imported = set(parse_background_imports(entry))
+    Accept unconditional imports and the existing explicit feature-gate syntax.
+    No new Custom feature owner or isolation flag is inferred. New gated
+    helpers need a matching reviewed contract; new unconditional helpers are
+    conservatively retained in Full. Unsupported syntax and missing files fail.
+    """
+    imported = parse_background_imports(entry)
+    # Match complete statements, allowing whitespace and multiline literal
+    # argument lists. No arbitrary conditional expressions or dynamic paths.
+    statement = re.compile(
+        r'(?m)^[ \t]*(?:if[ \t]*\([ \t]*dsqBackgroundHasFeature[ \t]*'
+        r'\([ \t]*["\x27]([a-z0-9-]+)["\x27][ \t]*\)[ \t]*\)[ \t]*)?'
+        r'importScripts[ \t]*\(([^;]*)\)[ \t]*;[ \t]*\r?$')
+    residual = statement.sub('', entry)
+    residual = re.sub(r'(?m)^[ \t]*//[^\r\n]*', '', residual)
+    residual = re.sub(r'(?m)^[ \t]*["\x27]use strict["\x27];[ \t]*\r?$', '', residual)
+    if residual.strip():
+        raise ValueError('Unsupported background import statement or conditional syntax; review required')
+    ordered = []
     background = modules['runtimeAssets']['background']
+    required = background['required']
+    helpers = background['helperModules']
+    claims = {}
+    for owner, (_, contract) in contracts.items():
+        for rel in contract.get('backgroundFiles', []):
+            claims.setdefault(rel, set()).add(owner)
     added = []
-    for group in REVIEWED_SHARED_BACKGROUND_GROUPS:
-        if not imported.intersection(group):
-            continue
-        # Same strict single-line, unindented syntax as standalone reviewed
-        # imports; preserve order and reject partial or gated groups.
-        matches = re.findall(r'(?m)^importScripts\(([^;\n]+)\);[ \t]*\r?$', entry)
-        exact = any(tuple(parse_background_imports('importScripts(' + args + ');')) == group
-                    for args in matches)
-        if not exact:
-            raise ValueError('Reviewed shared background import group changed; review required')
-        for rel in group:
+    for match in statement.finditer(entry):
+        gate, args = match.groups()
+        files = parse_background_imports('importScripts(' + args + ');')
+        for rel in files:
+            ordered.append(rel)
+            if not re.fullmatch(r'(?:background|shared)/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.js', rel) and rel != 'background.js':
+                raise ValueError(f'Unexpected Full background import path: {rel}')
             if not (ROOT / rel).is_file():
-                raise ValueError(f'Missing reviewed shared background asset: {rel}')
-            changed = False
-            for key in ('required', 'helperModules'):
-                if rel not in background[key]:
-                    background[key].append(rel)
-                    changed = True
-            if changed:
+                raise ValueError(f'Missing Full background import: {rel}')
+            owners = claims.get(rel, set())
+            if gate and (gate not in contracts or owners != {gate}):
+                raise ValueError(f'Feature-gated background import needs matching contract: {rel} -> {gate}, owners={sorted(owners)}')
+            if not gate and any(contracts[owner][1].get('backgroundIsolated') is True
+                                for owner in owners):
+                raise ValueError(f'Isolated background asset loaded unconditionally: {rel}')
+            if rel not in required:
+                required.append(rel)
+                if rel.startswith('background/events/'):
+                    if rel not in background.setdefault('eventModules', []):
+                        background['eventModules'].append(rel)
+                elif rel.startswith(('shared/', 'background/features/')) or rel.startswith('background/'):
+                    if rel not in helpers:
+                        helpers.append(rel)
                 added.append(rel)
+    if ordered != imported:
+        raise ValueError('Unsupported background import statement or conditional syntax; review required')
     return added
 
 
@@ -431,7 +448,37 @@ def sync_reviewed_dual_context_helpers(entry, modules):
     return added
 
 
-def sync_shared_options_assets(modules):
+def sync_contract_shared_content_helpers(contracts, manifest, modules):
+    """Register explicit shared content dependencies in their primary's bundle."""
+    claims = {}
+    for owner, (_, contract) in contracts.items():
+        for rel in contract.get('requiredHelpers', []):
+            if re.fullmatch(r'shared/[A-Za-z0-9_-]+\.js', rel):
+                claims.setdefault(rel, []).append((owner, contract.get('primary')))
+    paths = [p for block in manifest.get('content_scripts', []) for p in block.get('js', [])]
+    bundles = modules['bundles']
+    added = []
+    for rel, owners in sorted(claims.items()):
+        if rel not in paths:
+            continue
+        primary_bundles = {name for _, primary in owners for name, bundle in bundles.items()
+                           if primary in bundle.get('files', [])}
+        existing = {name for name, bundle in bundles.items() if rel in bundle.get('files', [])}
+        if len(primary_bundles) != 1 or (existing and existing != primary_bundles):
+            raise ValueError(f'Conflicting shared content helper owner: {rel}')
+        if not (ROOT / rel).is_file():
+            raise ValueError(f'Missing shared content helper: {rel}')
+        bundle = bundles[next(iter(primary_bundles))]['files']
+        consumers = [primary for _, primary in owners if primary in paths]
+        if not consumers or not all(paths.index(rel) < paths.index(primary) for primary in consumers):
+            raise ValueError(f'Shared content helper must load before primary: {rel}')
+        if not existing:
+            bundle.insert(min(bundle.index(primary) for primary in consumers), rel)
+            added.append(rel)
+    return added
+
+
+def sync_shared_options_assets(modules, shared_helpers=()):
     """Register real, unconditionally loaded Settings JS (never feature panels)."""
     html = (ROOT / 'options.html').read_text(encoding='utf-8')
     scripts = re.findall(r'<script\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]', html)
@@ -440,7 +487,7 @@ def sync_shared_options_assets(modules):
     for index, rel in enumerate(scripts):
         if rel.startswith('settings/feature-panels/'):
             continue  # Opt-in panels must never be forced into Lite.
-        if rel not in REVIEWED_DUAL_CONTEXT_HELPERS and not re.fullmatch(r'settings/[A-Za-z0-9_./-]+\.js', rel):
+        if rel not in REVIEWED_DUAL_CONTEXT_HELPERS and rel not in shared_helpers and not re.fullmatch(r'settings/[A-Za-z0-9_./-]+\.js', rel):
             continue
         if '..' in Path(rel).parts:
             raise ValueError(f'Unsafe Settings script path: {rel}')
@@ -505,11 +552,14 @@ def scan(write=True):
     modules = json.loads(modules_path.read_text(encoding='utf-8'))
     added_modules = sync_reviewed_worker_helpers(contracts, manifest, modules)
     added_content_modules = sync_manifest_content_modules(manifest, modules)
+    added_content_modules.extend(sync_contract_shared_content_helpers(contracts, manifest, modules))
     added_dual_context = sync_reviewed_dual_context_helpers(entry, modules)
-    added_options_assets = sync_shared_options_assets(modules)
+    shared_helpers = {rel for _, contract in contracts.values() for rel in contract.get('requiredHelpers', [])
+                      if re.fullmatch(r'shared/[A-Za-z0-9_-]+\.js', rel)}
+    added_options_assets = sync_shared_options_assets(modules, shared_helpers)
     added_dynamic_primaries = sync_reviewed_dynamic_primaries(contracts, manifest, modules)
     added_background_assets = sync_reviewed_background_assets(contracts, entry, modules)
-    added_background_assets.extend(sync_reviewed_shared_background_groups(entry, modules))
+    added_background_assets.extend(sync_full_background_imports(entry, modules, contracts))
     added_background_assets.extend(added_dual_context)
     added_reviewed_runtime = sync_reviewed_runtime_owners(manifest, modules)
     if write and (added_modules or added_content_modules or added_options_assets or
