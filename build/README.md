@@ -48,3 +48,7 @@ Use the canonical three-part `manifest.json` `version` for current tags, stable 
 ### Background import registration
 
 Full background inclusion follows the literal `importScripts` statements in `background-entry.js`. Splitting, regrouping, or adding unconditional runtime helpers under `background/` or `shared/` no longer requires a hard-coded import tuple. New unconditional helpers are conservatively retained in Full without inferred Custom ownership. Literal `dsqBackgroundHasFeature` gates must match a reviewed feature contract; missing files, duplicate imports, unsupported condition syntax and conflicts with isolated contracts fail validation. This does not certify Custom Lite omit-safety.
+
+### Manifest formatting
+
+All main, PR and release build checkouts normalize the manifest before validation. `python3 scripts/normalize_manifest.py` converts valid JSON to UTF-8 without BOM, two-space indentation and LF with one final newline; `--check` verifies formatting. Duplicate keys, malformed JSON and invalid encodings fail rather than being guessed. Field values, object key order and array order are preserved; version/changelog and runtime checks still apply. The existing ownership audit persists the formatting repair on main, using a narrow direct commit for format-only changes or its audited PR for combined repairs, then dispatches the normal validated build. Custom and legacy branches are not rewritten.

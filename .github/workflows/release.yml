@@ -74,6 +74,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Normalize manifest formatting
+        run: |
+          python3 scripts/test_normalize_manifest.py
+          python3 scripts/normalize_manifest.py
+          python3 scripts/normalize_manifest.py --check
+
       - name: Resolve and validate release version
         id: release
         env:
