@@ -16,7 +16,7 @@ const DS = new Proxy(backing, {
 });
 const context = vm.createContext({
   window: { DragonScriptQoL: DS, __DSQ_TAB_GATE__: { paused: false } },
-  document: { documentElement: {}, getElementById: () => null },
+  document: { documentElement: {}, getElementById: () => null, querySelectorAll: selector => selector === '[data-ds-reason^="rulebook-linked-language:"]' ? [{}] : [] },
   console,
 });
 for (const file of ["content/runtime-kernel.js", "content/feature-lifecycle.js"]) {
@@ -54,6 +54,7 @@ for (const file of ["content/runtime-kernel.js", "content/feature-lifecycle.js"]
   await lifecycle.shutdownAll({runStep:async(name,fn)=>{shutdown.push(name);await fn();},syncNativeScrollBackToTopVisibility:()=>shutdown.push("native-scroll-recovery")});
   assert.equal(shutdown.filter(x=>x !== 'native-scroll-recovery').length,fullSteps.length);
   assert.equal(shutdown[0],'remove disabled panel');
+  assert.equal(calls.filter(x=>x === 'unhideElement').length, 1, 'Linked-language Rulebook visibility restored during shutdown');
   assert.equal(shutdown.at(-1),'OOC cleanup');
   await lifecycle.shutdownAll({runStep:async()=>{throw Error('should not repeat');}});
   assert.equal(lifecycle.activeFeatures().length,0);
