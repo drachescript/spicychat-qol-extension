@@ -9,8 +9,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function isSupportedToolbarPage() {
-    // Home/search/recommendation listings already get the native-sidebar
-    // "Has Lorebook" control from lorebook-search-filter.js. Keep this
+    // Home/search/recommendation listings use SpicyChat’s native feature filters. Keep this
     // larger sort/filter toolbar on My Creations only so it can never become
     // a direct child of SpicyChat's app-shell grid and disturb the page layout.
     return !!DS.isMyCreationsChatbotsPage?.();

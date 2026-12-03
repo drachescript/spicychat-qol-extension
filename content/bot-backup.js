@@ -668,6 +668,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       greeting: clean(greeting,12000), personality: clean(personality,18000),
       scenario: clean(pick("scenario"),12000),
       exampleDialogues: clean(pick("example_dialogues","example_dialogue","exampleDialogues","mes_example","dialogue"),18000),
+      image: clean(pick("image", "imageUrl", "image_url", "avatar_url", "avatarUrl"), 2048),
       visibility: clean(pick("visibility") || qol.visibility,80),
       tags: [...new Set(tags.map(tag=>typeof tag === "string" ? clean(tag,100) : clean(tag?.name || "",100)).filter(Boolean))].slice(0,12)
     };
@@ -825,6 +826,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  async function prepareBotCover(url, placeholder = false) {
+    const initial = editorInfo();
+    const form = editorForm();
+    if (!initial || !form || editorReadOnlyState()) throw Error('Open an editable chatbot first.');
+    const picker = form.querySelector('input[type="file"][data-testid="AvatarCreate-UploadInput"]');
+    if (!picker) throw Error('The native picture picker is not ready.');
+    const reply = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('Picture download timed out.')), 20500);
+      try { chrome.runtime.sendMessage({type:'DS_BOT_COVER_FETCH',url,placeholder}, result => {
+        clearTimeout(timer);
+        const error = chrome.runtime.lastError?.message;
+        if (error || !result?.ok) reject(Error(error || result?.error || 'Picture unavailable.'));
+        else resolve(result);
+      }); } catch (error) { clearTimeout(timer); reject(error); }
+    });
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(reply.dataUrl || '');
+    if (!match) throw Error('Unsupported picture.');
+    const bytes = Uint8Array.from(atob(match[2]), c => c.charCodeAt(0));
+    if (!bytes.length || bytes.length > 2*1024*1024) throw Error('Picture exceeds the 2 MB limit.');
+    if (JSON.stringify(editorInfo()) !== JSON.stringify(initial) || editorForm() !== form || !picker.isConnected || editorReadOnlyState()) throw Error('The editor changed. Picture was not applied.');
+    const files = new DataTransfer();
+    files.items.add(new File([bytes], 'imported-cover.' + (match[1] === 'image/jpeg' ? 'jpg' : match[1].split('/')[1]), {type: match[1]}));
+    picker.files = files.files;
+    picker.dispatchEvent(new Event('input', {bubbles:true}));
+    picker.dispatchEvent(new Event('change', {bubbles:true}));
+  }
+
   async function applySelectedBotFields(fields, selected) {
     const form = editorForm();
     if (!form) throw new Error("SpicyChat's bot form is not ready. Try again after it loads.");
@@ -859,6 +887,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         : typeof DS.insertChatbotTagsFromList === "function"
           ? await DS.insertChatbotTagsFromList(missingTags)
           : "Tag picker isn't ready; tags were not imported.";
+    }
+    if (selected.includes('image')) {
+      try { if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor)) throw Error('The editor changed.'); await prepareBotCover(fields.image); result.picture = 'Picture sent to native uploader; finish crop and review before saving'; }
+      catch (error) { result.picture = 'Picture not prepared: ' + error.message; }
     }
     return result;
   }
@@ -927,7 +959,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const labels = {
         name: "Name", title: "Title", description: "Description", greeting: "Greeting",
         personality: "Personality", scenario: "Scenario", exampleDialogues: "Example dialogue",
-        tags: "Add tags (keeps existing tags)", visibility: "Visibility (optional)"
+        tags: "Add tags (keeps existing tags)", visibility: "Visibility (optional)", image: "Picture URL (optional; native uploader)"
       };
       for (const key of Object.keys(labels)) {
         const value = importFieldValue(candidate.fields, key);
@@ -938,7 +970,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const check = document.createElement("input");
         check.type = "checkbox";
         check.value = key;
-        check.checked = !contextGuard && key !== "visibility" && !(key === "name" && editorInfo()?.mode === "edit" && current.name && current.name.toLowerCase() !== value.toLowerCase());
+        check.checked = !contextGuard && key !== "visibility" && key !== "image" && !(key === "name" && editorInfo()?.mode === "edit" && current.name && current.name.toLowerCase() !== value.toLowerCase());
         const before = key === "tags" ? selectedTags() : String(current[key] || "");
         const compareText = key === "tags" ? "add without removing current tags" : value === before ? "unchanged" : before ? "will replace existing text" : "will fill empty field";
         label.append(check, document.createTextNode(` ${labels[key]} · ${value.length.toLocaleString()} chars · ${compareText}`));
@@ -984,12 +1016,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (result.unchanged.length) parts.push(`${result.unchanged.length} unchanged`);
         if (result.missing.length) parts.push(`Couldn't find ${result.missing.join(", ")}`);
         if (result.tags) parts.push(result.tags);
+        if (result.picture) parts.push(result.picture);
         if (selected.includes("visibility")) parts.push(result.visibility ? "Visibility selected" : "Visibility not changed");
         const message = `${parts.join(" · ") || "No fields changed"}. Review everything and use SpicyChat's own Save button.`;
         setStatus(message);
         resultText.textContent = message;
         await refreshPanelStatus(message);
-        apply.textContent = "Applied to editor";
+        apply.textContent = result.picture?.startsWith("Picture not prepared:") ? "Review import results" : "Applied to editor";
       } catch (error) {
         if(contextGuard&&localOperationId)try{DS.emitSctInspectorEvent?.({phase:'failure',action:'import',creationType:'chatbot',outcome:'reported-failure',correlation:{operationId:localOperationId}});}catch{}
         resultText.textContent = `Import stopped: ${error?.message || String(error)}`;
@@ -1060,6 +1093,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       } finally { importButton.disabled = false; }
     });
     actions.append(importButton, importInput);
+    const coverButton = document.createElement('button');
+    coverButton.type = 'button'; coverButton.textContent = 'Picture from URL';
+    coverButton.addEventListener('click', async () => {
+      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL');
+      if (!url) return;
+      coverButton.disabled = true;
+      try { await prepareBotCover(url); setStatus('Picture sent to native uploader. Finish crop and review before saving.'); }
+      catch(error) { setStatus(error.message); }
+      finally { coverButton.disabled = false; }
+    });
+    const placeholderButton = document.createElement('button');
+    placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
+    placeholderButton.addEventListener('click', async () => {
+      placeholderButton.disabled = true;
+      try { await prepareBotCover('', true); setStatus('Temporary picture sent to native uploader. Review before saving.'); }
+      catch(error) { setStatus(error.message); }
+      finally { placeholderButton.disabled = false; }
+    });
+    actions.append(coverButton, placeholderButton);
 
     if (editorInfo()?.mode === "edit") {
       const save = document.createElement("button");

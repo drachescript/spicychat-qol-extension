@@ -208,7 +208,7 @@ async function dsqLorebookCaptureMessage(m,s) {
       if(action==='capture-read'){
         const c=b.complete;if(!c){result={snapshot:null};return;}
         const rows=Array(c.keys.length);let pending=c.keys.length;
-        const finish=()=>{result={snapshot:{schema:'spicychat-qol-lorebook-recovery-copy',version:1,savedAt:c.at,fetchedAt:new Date(c.at).toISOString(),source:'saved-verified-capture',completeness:{details:true,entries:true,entryCountVerified:true},lorebook:c.meta,entries:rows}};};
+        const finish=()=>{result={snapshot:{schema:'spicychat-qol-lorebook-recovery-copy',version:1,savedAt:c.at,fetchedAt:new Date(c.at).toISOString(),source:'saved-verified-capture',entryOrderSource:'native-api-response-order',completeness:{details:true,entries:true,entryCountVerified:true},lorebook:c.meta,entries:rows}};};
         if(!pending){finish();return;}
         c.keys.forEach((k,i)=>{const r=st.get(k);r.onsuccess=()=>{if(!r.result||r.result.id!==c.ids[i]){fail(Error('Saved capture is missing an entry'));return;}rows[i]=r.result;if(!--pending)finish();};});return;
       }

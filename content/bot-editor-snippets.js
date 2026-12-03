@@ -6,6 +6,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   if (!DS) return;
 
   const TOOLBAR_CLASS = "ds-bot-editor-snippets";
+  const toolbarsByField = new Map();
   const FIELD_HINTS = [
     "personality",
     "scenario",
@@ -276,7 +277,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function isRelevantField(field) {
-    if (!field || field.disabled || field.readOnly) return false;
+    if (!field || field.disabled || field.readOnly || field.closest('[hidden],[aria-hidden="true"],[inert],[data-ds-owned="1"]') || field.getAttribute('data-testid') === 'MarkdownTextarea-AutosizeMeasure') return false;
+    if (!field.getClientRects().length || getComputedStyle(field).visibility === 'hidden') return false;
     if (field.closest("#ds-qol-panel, #ds-chat-export-modal, .ds-bot-editor-snippets, [data-role='alertbox']")) return false;
     if (field.closest("form[role='search'], [role='search']")) return false;
     if (/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname)) return false;
@@ -408,6 +410,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function createToolbar(field, buttons) {
     const toolbar = document.createElement("div");
     toolbar.className = TOOLBAR_CLASS;
+    toolbar.dataset.dsOwned = "1";
     toolbar.dataset.dsSignature = signature(buttons);
 
     buttons.forEach(definition => {
@@ -429,6 +432,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function clearToolbars() {
+    toolbarsByField.clear();
     document.querySelectorAll(`.${TOOLBAR_CLASS}`).forEach(element => element.remove());
     document.querySelectorAll("[data-ds-bot-editor-snippet-target]").forEach(field => {
       delete field.dataset.dsBotEditorSnippetTarget;
@@ -470,20 +474,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const fields = [...document.querySelectorAll("textarea, [contenteditable='true']")]
       .filter(isRelevantField);
 
-    fields.forEach(field => {
-      const existing = field.previousElementSibling;
-      if (existing?.classList?.contains(TOOLBAR_CLASS)) {
-        if (existing.dataset.dsSignature === currentSignature) return;
-        existing.remove();
+    const liveFields = new Set(fields);
+    for (const [field, toolbar] of toolbarsByField) {
+      if (!liveFields.has(field) || !toolbar.isConnected) {
+        toolbar.remove(); toolbarsByField.delete(field);
+        delete field.dataset.dsBotEditorSnippetTarget;
       }
-
-      field.insertAdjacentElement("beforebegin", createToolbar(field, buttons));
-      field.dataset.dsBotEditorSnippetTarget = "1";
-    });
-
-    document.querySelectorAll(`.${TOOLBAR_CLASS}`).forEach(toolbar => {
-      const target = toolbar.nextElementSibling;
-      if (!target || !fields.includes(target)) toolbar.remove();
+    }
+    const known = new Set(toolbarsByField.values());
+    for (const toolbar of document.querySelectorAll(`.${TOOLBAR_CLASS}`)) {
+      if (!known.has(toolbar)) toolbar.remove();
+    }
+    fields.forEach(field => {
+      const anchor = field.closest('.markdownFormField,[data-testid$="-MarkdownField"]') ||
+        field.closest('.markdownFormField-box,.chatV2MarkdownTextarea') ||
+        field.closest('[data-field-name]') || field;
+      const existing = toolbarsByField.get(field);
+      if (existing?.isConnected && existing.parentElement === anchor.parentElement && existing.dataset.dsSignature === currentSignature) return;
+      existing?.remove();
+      if (!anchor.parentElement) return;
+      const toolbar = createToolbar(field, buttons);
+      anchor.insertAdjacentElement('beforebegin', toolbar);
+      toolbarsByField.set(field, toolbar);
+      field.dataset.dsBotEditorSnippetTarget = '1';
     });
   };
 })();

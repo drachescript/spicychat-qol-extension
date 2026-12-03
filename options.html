@@ -778,10 +778,10 @@ Testing"></textarea></label>
 <fieldset class="bot-status-opened-tracking">
 <legend>Opened history tracking</legend>
 <div id="ds-feature-panel-previously-chatted-indicator" data-dsq-feature-panel="previously-chatted-indicator"></div>
-<label class="row"><input id="trackOpenedChats" type="checkbox"/><span>Track chats I open in Bot Status Center</span></label>
-<label class="row"><input id="importOpenedFromChatsPage" type="checkbox"/><span>When I visit /chat or /chats, import those into opened history</span></label>
-<label class="row"><input id="hideOpenedChats" type="checkbox"/><span>Hide bots already in opened history from recommendations/listings</span></label>
-<label class="row"><input id="compactAfterHiding" type="checkbox"/><span>Compact card grids after hiding cards</span></label>
+<label class="row"><input id="trackOpenedChats" type="checkbox"/><span>Track confirmed chat interactions in Bot Status Center</span></label>
+<label class="row"><input id="importOpenedFromChatsPage" type="checkbox"/><span>When I visit /chat or /chats, import confirmed interaction evidence when available</span></label>
+<label class="row"><input id="hideOpenedChats" type="checkbox"/><span>Hide temporarily open and permanently seen bots from recommendations/listings</span></label>
+<p class="hint">Just opening a greeting is temporary. The bot returns when its last chat tab closes unless you send a message, save an edited greeting, or mark it as seen. Previously saved history is preserved.</p><label class="row"><input id="compactAfterHiding" type="checkbox"/><span>Compact card grids after hiding cards</span></label>
 </fieldset>
 <fieldset class="bot-status-opened-history">
 <legend>Opened history</legend>
@@ -1116,15 +1116,6 @@ Testing"></textarea></label>
 <label class="row"><input id="hideChatImageButton" type="checkbox"/><span>Hide image generation button</span></label>
 <label class="row"><input id="replaceChatImageWithOocButton" type="checkbox"/><span>Show OOC button in the chat input</span></label>
 <p class="hint">The OOC button inserts your selected preset. With one preset it inserts directly; with several you choose one.</p>
-<label class="row"><input id="showAsteriskButton" type="checkbox"/><span>Show dedicated * button in the chat input</span></label>
-<label>Dedicated * / backtick shortcut position
-<select id="composerShortcutPlacement">
-<option value="inside-right">Inside typing box — right (auto outside on V2)</option>
-<option value="outside-left">Outside typing box — left</option>
-<option value="outside-right">Outside typing box — right</option>
-</select>
-</label>
-<p class="hint">Wrap selected text in *asterisks*, or insert a pair at the cursor. Duplicate formatting buttons are hidden automatically.</p>
 <label class="row"><input id="autoPairAsterisks" type="checkbox"/><span>Automatically add the matching * when typing an asterisk</span></label>
 <p class="hint">Auto * turns a typed * into ** with the cursor between them, so you can type the action without manually adding the closing asterisk.</p>
 <label>Enter / Return key behavior
@@ -1135,14 +1126,14 @@ Testing"></textarea></label>
 </select>
 </label>
 <p class="hint">The new-line mode is meant for mobile/browser keyboards too. QoL handles both keyboard Enter and mobile <code>beforeinput</code>/IME line-break events without replacing SpicyChat's composer.</p>
-<label class="row"><input id="showFormattingToolbar" type="checkbox"/><span>Show a small formatting toolbar beside the chat composer</span></label>
+<label class="row"><input id="showFormattingToolbar" type="checkbox"/><span>Show extra formatting shortcuts beside the chat composer</span></label>
 <div class="sub-card">
-<label class="row"><input id="formatToolbarAsterisk" type="checkbox"/><span>* action wrapper</span></label>
+<label class="row"><input id="formatToolbarAsterisk" type="checkbox"/><span>* action wrapper (fallback when native formatting is unavailable)</span></label>
 <label class="row"><input id="formatToolbarBold" type="checkbox"/><span>** bold wrapper</span></label>
 <label class="row"><input id="formatToolbarBoldItalic" type="checkbox"/><span>*** bold + italic wrapper</span></label>
 <label class="row"><input id="formatToolbarStrike" type="checkbox"/><span>~~ strikethrough wrapper</span></label>
 <label class="row"><input id="formatToolbarParens" type="checkbox"/><span>( ) parentheses wrapper</span></label>
-<label class="row"><input id="formatToolbarQuotes" type="checkbox"/><span>" " quote wrapper</span></label>
+<label class="row"><input id="formatToolbarQuotes" type="checkbox"/><span>" " quote wrapper (fallback when native formatting is unavailable)</span></label>
 <label class="row"><input id="formatToolbarBackticks" type="checkbox"/><span>` ` backtick / alternate dialogue wrapper</span></label>
 <label class="row"><input id="formatToolbarBrackets" type="checkbox"/><span>[ ] square-bracket wrapper</span></label>
 <label class="row"><input id="formatToolbarBraces" type="checkbox"/><span>{ } brace wrapper</span></label>
@@ -1152,7 +1143,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 </label>
 <p class="hint">Custom buttons: one per line as <code>Label | before | after</code>. Up to 5 buttons are shown; labels are kept short and the wrapper text is inserted literally.</p>
 </div>
-<p class="hint">Wrap selected text, or insert matching formatting marks at the cursor. Supports native and Toolkit editors.</p>
+<p class="hint">Wrap selected text, or insert matching formatting marks at the cursor. Native action and quote shortcuts take priority; the remaining shortcuts and custom wrappers are optional. Supports native and Toolkit editors.</p>
 <label class="row"><input id="hideChatVoiceButton" type="checkbox"/><span>Hide voice recording button</span></label>
 <label class="row"><input id="hideUnlockCustomVoices" type="checkbox"/><span>Hide "Unlock Custom Voices" option</span></label>
 <label class="row"><input id="allowTypingWhileAiResponding" type="checkbox"/><span>Keep the message box usable while the AI is responding</span></label>
@@ -1304,6 +1295,7 @@ Testing" spellcheck="false"></textarea></label>
 <p class="hint">Start uses the existing scroll navigation and only loads older messages if you have enabled that option. Opening a window is controlled by the browser.</p>
 </section>
 <div id="ds-feature-panel-chat-topbar" data-dsq-feature-panel="chat-topbar"></div>
+<div id="ds-feature-panel-chat-tags" data-dsq-feature-panel="chat-tags"></div>
 
 <div id="ds-feature-panel-text-replacements" data-dsq-feature-panel="text-replacements"></div>
 
@@ -1523,7 +1515,7 @@ Testing" spellcheck="false"></textarea></label>
 
 
 <div id="ds-feature-panel-bot-editor-snippets" data-dsq-feature-panel="bot-editor-snippets"></div>
-<div id="ds-feature-panel-chat-tags" data-dsq-feature-panel="chat-tags"></div>
+
 </div>
 
 <div class="tab-page" data-page="blocking"><p class="page-intro">Discovery filters, bot blocking and dislikes, recommendation helpers, listing refill, language cleanup, and Not Interested entries.</p>
@@ -1533,7 +1525,7 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="expandLongCardDescriptions" type="checkbox"/><span>Show full bot descriptions on cards (no hover)</span></label>
 <label class="row"><input id="showCardGreetingTokenInfo" type="checkbox"/><span>Show token counts on bot cards</span></label>
 <label class="row"><input id="showExactMessageCounts" type="checkbox"/><span>Show exact message counts on bot cards</span></label>
-<label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores (public index; not a verified vote percentage)</span></label>
+<label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores as percentages</span></label>
 <label class="row"><input id="showBotCreationDates" type="checkbox"/><span>Show bot creation dates on bot cards and profiles</span></label>
 <label class="row"><input id="showNewBotBadge" type="checkbox"/><span>Mark bots created in the last 7 days as New (when a real date is available)</span></label>
 <label class="row"><input id="expandBotNamesOnHover" type="checkbox"/><span>Expand cut-off bot names horizontally on hover / tap</span></label>
@@ -1547,7 +1539,7 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="hideGroupChats" type="checkbox"/><span>Hide group chats / multiple participant bots</span></label>
 <label class="row"><input id="publicPersonalityOnly" type="checkbox"/><span>Only show bots with a publicly visible Personality on listing pages</span></label>
 <p class="hint">Uses SpicyChat's existing “definition visible” marker on loaded cards. Does not request private definitions or scan bot profiles. Also available in Narrow by Features. Unknown markers are left visible.</p>
-<label class="row"><input id="showLorebookFilters" type="checkbox"/><span>Add Lorebook filter/sort tools to bot listings (including Has Lorebook search)</span></label>
+<label class="row"><input id="showLorebookFilters" type="checkbox"/><span>Add Lorebook filter/sort tools to My Creations</span></label>
 <label class="row"><input id="showRulebookFilters" type="checkbox"/><span>Add Rulebook Has / confirmed No / Unknown filter to My Creations (no profile requests)</span></label>
 <label class="row"><input id="lorebookUnknownSafeFilter" type="checkbox"/><span>Separate unknown Lorebook status from confirmed No Lorebook in general listing filters</span></label>
 <p class="hint">Unknown means the loaded card does not prove whether a Lorebook is attached. My Creations and Creation Audit always distinguish confirmed absence from unknown. Private/public visibility is not inferred from missing icons or denied API requests.</p>
@@ -2257,9 +2249,10 @@ step sister" spellcheck="false"></textarea></label>
 <p class="hint">Thanks for poking at builds, finding the weird stuff, and sending useful screenshots and reports.</p>
 <ul>
 <li><strong>Lilith Rose</strong> <span class="tester-note">📱 Android testing · 🐛 Bug Hunter</span></li>
-<li><strong>Fatty_Mayonnaise</strong> <span class="tester-username">renniko25</span></li>
-<li><strong>🚀 #1 Trek Tormenter fan, Eris! 🌟</strong> <span class="tester-username">blackarmsqueen</span></li>
+<li><strong>Macgyver16502</strong> <span class="tester-note">🐛 Top 2 Bug Hunter</span></li>
 <li><strong>SeregaKR</strong> <span class="tester-note">Firefox testing · Language exclude-filter suggestion</span></li>
+<li><strong>Eris</strong> <span class="tester-username">- blackarmsqueen</span></li>
+<li><strong>Fatty_Mayonnaise</strong> <span class="tester-username">renniko25</span></li>
 
 
 
@@ -2277,7 +2270,7 @@ step sister" spellcheck="false"></textarea></label>
 <span id="settingsToastText"></span>
 <button id="settingsToastUndo" type="button">Undo</button>
 </div>
-<script src="content/build-profile.js"></script><script src="settings/feature-panels/character-pictures.js"></script><script src="settings/feature-panels/persona-pictures.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/personas.js"></script><script src="settings/feature-panels/picture-library.js"></script><script src="settings/feature-panels/automatic-images.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-backgrounds.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/command-palette.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/translation.js"></script><script src="settings/feature-panels/daily-message-limit.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-format-repair.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-scene-notes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/reply-instructions.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/context-keeper.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/selection-memory.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-memory-probe.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-day-tracker.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-state-tracker.js"></script><script src="settings/feature-panels/chat-nudges.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/character-qol-profiles.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/alternate-dialogue.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/soundscapes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/animation-control.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-smart-folders.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-topbar.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-search.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-bookmarks.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-continuation.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/focus-mode.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-rating-helpers.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/profile-export.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/creator-writing-assistant.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/card-workflow.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/archive-website-link.js"></script><script src="shared/platform-capabilities.js"></script><script src="shared/feature-registry.js"></script><script src="settings/options-feature-availability.js"></script><script src="settings/options-settings-defaults.js"></script><script src="settings/options-reading-accessibility.js"></script><script src="settings/options-section-navigation.js"></script><script src="settings/options-tab-cleanup-core.js"></script><script src="settings/options-lazy-tab-cleanup.js"></script><script type="application/x-ds-lazy" src="settings/options-tab-cleanup.js"></script><script src="settings/options-soundscapes.js"></script><script src="settings/options-platform-compatibility.js"></script><script src="settings/options-account-sync.js"></script><script src="settings/options-github-backup.js"></script><script src="settings/options-ooc.js"></script><script src="settings/features/options-foundation.js"></script>
+<script src="content/build-profile.js"></script><script src="settings/feature-panels/character-pictures.js"></script><script src="settings/feature-panels/persona-pictures.js"></script><script src="shared/persona-rules.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/personas.js"></script><script src="settings/feature-panels/picture-library.js"></script><script src="settings/feature-panels/automatic-images.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-backgrounds.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/command-palette.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/translation.js"></script><script src="settings/feature-panels/daily-message-limit.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-format-repair.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-scene-notes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/reply-instructions.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/context-keeper.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/selection-memory.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-memory-probe.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-day-tracker.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-state-tracker.js"></script><script src="settings/feature-panels/chat-nudges.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/character-qol-profiles.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/alternate-dialogue.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/soundscapes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/animation-control.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-smart-folders.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-topbar.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-search.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-bookmarks.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-continuation.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/focus-mode.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-rating-helpers.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/profile-export.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/creator-writing-assistant.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/card-workflow.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/archive-website-link.js"></script><script src="shared/platform-capabilities.js"></script><script src="shared/feature-registry.js"></script><script src="settings/options-feature-availability.js"></script><script src="settings/options-settings-defaults.js"></script><script src="settings/options-reading-accessibility.js"></script><script src="settings/options-section-navigation.js"></script><script src="settings/options-tab-cleanup-core.js"></script><script src="settings/options-lazy-tab-cleanup.js"></script><script type="application/x-ds-lazy" src="settings/options-tab-cleanup.js"></script><script src="settings/options-soundscapes.js"></script><script src="settings/options-platform-compatibility.js"></script><script src="settings/options-account-sync.js"></script><script src="settings/options-github-backup.js"></script><script src="settings/options-ooc.js"></script><script src="settings/features/options-foundation.js"></script>
 <script src="settings/features/options-bot-editor-snippets.js"></script>
 <script src="settings/features/options-bot-archive.js"></script>
 <script src="settings/features/options-lorebook-status.js"></script>

@@ -224,7 +224,7 @@ function readSettingsFromPage() {
     hideNativeChatQuickFormatting: checked("hideNativeChatQuickFormatting"),
     hideChatImageButton: checked("hideChatImageButton"),
     replaceChatImageWithOocButton: checked("replaceChatImageWithOocButton"),
-    showAsteriskButton: checked("showAsteriskButton"),
+    showAsteriskButton: false,
     composerShortcutPlacement: ["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right",
     chatEnterKeyBehavior: ["site-default", "send", "newline"].includes(value("chatEnterKeyBehavior")) ? value("chatEnterKeyBehavior") : "site-default",
     autoPairAsterisks: checked("autoPairAsterisks"),
@@ -747,7 +747,7 @@ function readSingleSettingFromPage(settingKey) {
     case "hideNativeChatQuickFormatting": return (checked("hideNativeChatQuickFormatting"));
     case "hideChatImageButton": return (checked("hideChatImageButton"));
     case "replaceChatImageWithOocButton": return (checked("replaceChatImageWithOocButton"));
-    case "showAsteriskButton": return (checked("showAsteriskButton"));
+    case "showAsteriskButton": return false;
     case "composerShortcutPlacement": return (["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right");
     case "chatEnterKeyBehavior": return (["site-default", "send", "newline"].includes(value("chatEnterKeyBehavior")) ? value("chatEnterKeyBehavior") : "site-default");
     case "autoPairAsterisks": return (checked("autoPairAsterisks"));

@@ -1409,7 +1409,7 @@ if (!(() => { try {
     const d=bridgeDetail(event), requestId=d.requestId;
     const speed=d.researchSpeed===true;
     if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
-    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata'].includes(d.action))return;
+    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata','cachedAccount'].includes(d.action))return;
     const now=()=>typeof performance!=='undefined'?performance.now():Date.now(),handlerAt=now();
     const timing={version:1,nativeRequests:0,accountRequests:0,fetchBodyMs:0,decodeMs:0};
     const send=(data)=>{
@@ -1423,6 +1423,7 @@ if (!(() => { try {
       }else if(typeof event.detail==='string')detail=JSON.stringify(detail);
       window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail}));
     };
+    if(!speed&&d.action==='cachedAccount'){const identity=statsIdentity;send(identity&&isJwt(capturedToken)&&identity.token===capturedToken&&Date.now()-identity.at<=60000?{ok:true,id:identity.id}:{ok:false,error:'No current verified account'});return;}
     if(statsBusy){send({ok:false,error:'A native statistics read is already running.',...(speed?{code:'reader-busy'}:{})});return;}
     const token=capturedToken;
     if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}

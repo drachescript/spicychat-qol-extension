@@ -198,7 +198,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       await runStep("remove disabled panel", () => DS.removeQuickPanelIfDisabled?.());
       if (!settings.enablePrivateReviews) DS.closePrivateReview?.();
-      await runFeatureStep("SCT quick access", !!settings.showSctOwnedActions || !!settings.showSctReferenceActions || !!settings.enablePrivateReviews || !!document.querySelector(".ds-sct-quick-access,.ds-sct-resource-review"), () => DS.applySctQuickAccess?.());
+      await runFeatureStep("SCT quick access", !!settings.showSctAssociationLookup || !!settings.showSctOwnedActions || !!settings.showSctReferenceActions || !!settings.enablePrivateReviews || !!document.querySelector(".ds-sct-quick-access,.ds-sct-resource-review,.ds-sct-association-lookup"), () => DS.applySctQuickAccess?.());
       await runFeatureStep("S.AI Toolkit detection", !!settings.saiToolkitCompatibility, () => DS.startSaiToolkitDetection?.());
       syncNativeScrollBackToTopVisibility();
       await runFeatureStep("scroll to top", !!settings.showScrollToTopButton || !!settings.showScrollToBottomButton || !!document.querySelector("#ds-scroll-to-top,#ds-scroll-to-bottom"), () => DS.applyScrollToTopButton?.());
@@ -341,7 +341,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("listing refill dedupe", !!document.querySelector("[data-ds-autofill-extra='1']"), () => DS.removeDuplicateListingRefillCards?.());
         await runFeatureStep("lorebook listing tools", !!settings.showLorebookFilters || !!document.querySelector("[data-ds-lorebook-filter]"), () => DS.applyLorebookListingTools?.());
         await runFeatureStep("rulebook listing tools", !!settings.showRulebookFilters || !!document.getElementById("ds-rulebook-filter-toolbar"), () => DS.applyRulebookListingTools?.());
-        await runFeatureStep("lorebook search filter", !!settings.showLorebookFilters || !!document.getElementById("ds-lorebook-search-filter") || !!document.querySelector(".ds-lorebook-search-filter-hidden"), () => DS.applyLorebookSearchFilter?.());
+        await runFeatureStep("lorebook search filter", !!document.getElementById("ds-lorebook-search-filter") || !!document.querySelector(".ds-lorebook-search-filter-hidden"), () => DS.applyLorebookSearchFilter?.());
         await runFeatureStep("lorebook tag expansion", !!settings.lorebookExpandTags || !!document.querySelector("[data-ds-lorebook-tags-expanded]"), () => DS.applyLorebookTagExpansion?.());
         await runFeatureStep("public lorebook blocking/history", !!settings.lorebookTrackHistory || !!settings.lorebookBlockingEnabled || !!settings.showLorebookBlockButtons || (Array.isArray(settings.lorebookBlockedIds) && settings.lorebookBlockedIds.length > 0) || (!!settings.enableLanguageFilter && !!settings.languageFilterLorebooks) || !!document.querySelector("[data-ds-reason^='lorebook:block'], [data-ds-reason^='lorebook:language:'], .ds-lorebook-block-button"), () => DS.applyPublicLorebookQoL?.());
         await runFeatureStep("smart filter presets", !!settings.enableSmartFilterPresets || !!document.querySelector("[data-ds-smart-filter]"), () => DS.applySmartFilterPresets?.());

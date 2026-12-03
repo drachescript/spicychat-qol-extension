@@ -187,6 +187,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const secondaryKeywords = normalizeEntryKeywordList(entry.secondaryKeywords ?? entry.secondary_keywords ?? entry.secondary_keys ?? []);
     return {
       id: id || `index:${index}`,
+      lorebookId: clean(entry.lorebookId ?? entry.lorebook_id ?? "") || null,
+      sortPriority: (typeof entry.sortPriority === "number" && Number.isFinite(entry.sortPriority)) || typeof entry.sortPriority === "string" && entry.sortPriority !== "" ? entry.sortPriority : null,
       name: clean(entry.name || entry.title || entry.label || entry.comment || ""),
       keywords,
       secondaryKeywords,
@@ -478,6 +480,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ...(captureSummary?{captureSummary}:{}),
         fetchedAt: new Date().toISOString(),
         source: "current-live-api",
+        entryOrderSource: "native-api-response-order",
         completeness: { details: true, entries: true, entryCountVerified: entries.length === expected },
         lorebook: { ...meta, entryCount: expected },
         entries

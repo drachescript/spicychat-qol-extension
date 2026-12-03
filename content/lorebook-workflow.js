@@ -1617,11 +1617,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function ensureChatMenuShortcut() {
     if(!settings().lorebookEditShortcuts)return document.querySelectorAll("[data-ds-edit-lorebook-menu]").forEach(n=>n.remove());
+    if(!/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname))return;
     const chatbotId=currentChatbotId(); if(!chatbotId)return;
-    const menus=[...document.querySelectorAll("[role='menu'],[data-radix-menu-content],div")].filter(node=>node.offsetParent!==null&&[...node.querySelectorAll("button,a")].some(b=>/edit chatbot/i.test(textOf(b,80))));
-    for(const menu of menus){
-      if(menu.querySelector("[data-ds-edit-lorebook-menu]"))continue;
-      const edit=[...menu.querySelectorAll("button,a")].find(b=>/edit chatbot/i.test(textOf(b,80))); if(!edit)continue;
+    // Scan candidate controls once, never the descendants of every DIV on the page.
+    const candidates=document.querySelectorAll("[role='menu'] button,[role='menu'] a,[data-radix-menu-content] button,[data-radix-menu-content] a,button[aria-label],a[href*='/chatbot/'],button");
+    for(const edit of candidates){
+      if(edit.closest('[data-ds-owned], [data-ds-edit-lorebook-menu]')||!/edit chatbot/i.test(textOf(edit,80)+' '+(edit.getAttribute('aria-label')||''))||!edit.getClientRects().length)continue;
+      const menu=edit.closest("[role='menu'],[data-radix-menu-content]")||edit.parentElement;
+      if(!menu||menu.querySelector("[data-ds-edit-lorebook-menu]"))continue;
       const clone=document.createElement(edit.tagName.toLowerCase()==="a"?"button":"button"); clone.type="button"; clone.className=edit.className; clone.textContent="Edit Lorebook"; clone.dataset.dsEditLorebookMenu="1"; clone.dataset.dsChatbotId=chatbotId;
       edit.insertAdjacentElement("afterend",clone);
     }

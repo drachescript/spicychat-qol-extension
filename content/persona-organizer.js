@@ -743,7 +743,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"} — review the copy before pressing Create Persona.`, "info");
 
       const avatarResult = await tryCopyAvatar(form, draft);
-      const attachmentReminder = ["lorebook", "rulebook"].map(kind => draft[`${kind}Attachment`]?.status === "attached" ? ` Reattach ${kind} manually: ${draft[`${kind}Attachment`].name || "saved attachment"}.` : "").join("");
+      const attachmentReminder = ["lorebook", "rulebook"].map(kind => draft[`${kind}Attachment`]?.status === "attached" ? ` Reattach the Persona ${kind} manually: ${draft[`${kind}Attachment`].name || "saved attachment"}.` : "").join("");
       if (avatarResult.ok) {
         setDuplicateNotice(form, `${actionWord} ${draft.sourceName || "persona"}. Saved text was filled and the avatar file was attached; review everything before creating it.${attachmentReminder}`, "success");
       } else {

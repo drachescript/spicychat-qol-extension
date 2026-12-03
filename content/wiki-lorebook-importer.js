@@ -1023,7 +1023,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       await createSpicyEntry(item, null, durable);
       return {action:"created",item};
     }
-    const existing = findExistingRowByName(item.name);
+    const key = clean(item.name, 50).toLowerCase();
+    const matching = existingEntryRows().filter(row => existingEntryName(row).toLowerCase() === key);
+    if (['merge','replace'].includes(duplicatePolicy) && matching.length > 1) throw Object.assign(Error('Multiple destination entries share this name. Review and rename them before updating.'),{dsqMergeConflict:true});
+    const existing = matching[0] || null;
     if (!existing) {
       await createSpicyEntry(item, null, durable);
       return { action: "created", item };
@@ -1499,7 +1502,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Keep a complete, stable name set. React may reset its mounted cards
       // to the first page after a Create, so consulting the DOM alone for each
       // subsequent item could miss pre-existing names that were loaded earlier.
-      const knownNames = new Set((useVerified ? verified.names : existingEntryRows().map(existingEntryName)).filter(Boolean).map(name => name.toLowerCase()));
+      const existingNames = (useVerified ? verified.names : existingEntryRows().map(existingEntryName)).filter(Boolean).map(name => name.toLowerCase());
+      const knownNames = new Set(existingNames);
+      if (['merge','replace'].includes(duplicatePolicy)) {
+        const duplicates = new Set(), seenNames = new Set();
+        for (const name of existingNames) { if(seenNames.has(name))duplicates.add(name); seenNames.add(name); }
+        if(items.slice(startIndex).some(item=>duplicates.has(clean(item.name,50).toLowerCase()))) throw Object.assign(Error('Multiple destination entries share an imported name. Review and rename them before updating; no entries submitted.'),{dsqMergeConflict:true});
+      }
       if (options.durable) {
         const total=nativeExistingEntryTotal();
         const additions=duplicatePolicy==='add' ? items.length-startIndex : new Set(items.slice(startIndex).map(item=>item.name.toLowerCase()).filter(name=>!knownNames.has(name))).size;

@@ -552,6 +552,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       currentLiveFetch: true,
       completeness: snapshot?.completeness || { details: true, entries: true },
       source: snapshot?.source || "current-live-api",
+      entryOrderSource: snapshot?.entryOrderSource ?? null,
       ...(snapshot?.captureSummary?{captureSummary:snapshot.captureSummary}:{}),
       lorebook: {
         ...lorebook,

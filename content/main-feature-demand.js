@@ -39,7 +39,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function composerWanted(settings) {
     return anySetting(settings, [
       "hideChatPlusButton", "hideNativeChatQuickFormatting", "hideChatImageButton", "replaceChatImageWithOocButton",
-      "showAsteriskButton", "autoPairAsterisks", "hideChatVoiceButton", "hideUnlockCustomVoices"
+      "autoPairAsterisks", "hideChatVoiceButton", "hideUnlockCustomVoices"
     ]);
   }
 
@@ -83,7 +83,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function personaToolsWanted(settings) {
-    return /^\/personas\/?$/.test(location.pathname) || anySetting(settings, ["autoAcceptPersonaChange", "savePersonasFromPages", "keepLocalPersonaCopies", "expandPersonaDescriptions", "enablePersonaOrganizer", "showPersonaQuickSwitch"]);
+    return /^\/personas\/?$/.test(location.pathname) || anySetting(settings, ["autoAcceptPersonaChange", "savePersonasFromPages", "keepLocalPersonaCopies", "expandPersonaDescriptions", "enablePersonaOrganizer", "showPersonaQuickSwitch", "enableAutoPersonaAssignment"]);
   }
 
   function memoryManagerWanted(settings) {

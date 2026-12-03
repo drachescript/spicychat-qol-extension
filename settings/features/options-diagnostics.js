@@ -619,6 +619,8 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
     ...(partialSources.length ? [`Partial diagnostics: ${partialSources.join(", ")} timed out or were unavailable; the rest of this section is still valid.`] : [])
   ];
 
+  const openedLifecycle=await runtimeMessageWithTimeout({type:"DSQ_OPENED_LIFECYCLE_SUMMARY"},1000);
+  if(openedLifecycle?.ok){const c=openedLifecycle.counts||{};diagnosticLines.push(`Opened lifecycle (worker session): temporary additions ${Number(c.temporaryAdded||0)}; temporary removals ${Number(c.temporaryRemoved||0)}; promotions ${Number(c.promoted||0)}; preserved-entry updates ${Number(c.preserved||0)}; unresolved promotion requests ${Number(c.unresolved||0)}`);}
   const runtimeLog = Array.isArray(context?.pageDiagnostics?.runtimeLog) ? context.pageDiagnostics.runtimeLog.slice(-60) : [];
   if (runtimeLog.length) {
     const grouped = new Map();

@@ -533,7 +533,8 @@ function renderBotAvailability(renderOptions = {}) {
       const rawResult = await checkBotAvailability({ ...tracked, ...(previous || {}), sources: uniqueClean([...(previous?.sources || []), ...(tracked?.sources || [])]) });
       const result = reconcileBotUpdate(previous, rawResult);
       botAvailabilityState.meta[id] = result;
-      const metadataRepaired = applyAuthoritativeBotMetadata(rawResult);
+      const metadataDirtyKeys = new Set();
+      const metadataRepaired = applyAuthoritativeBotMetadata(rawResult, null, metadataDirtyKeys);
       let archiveChanged = false;
       if (rawResult.status === "available" && rawResult.archiveSnapshot) {
         archiveChanged = saveArchiveSnapshotForBot(id, rawResult.archiveSnapshot, {
@@ -553,7 +554,7 @@ function renderBotAvailability(renderOptions = {}) {
       const payload = {
         [BOT_AVAILABILITY_KEY]: botAvailabilityState,
         ...(archiveChanged ? { [BOT_ARCHIVE_KEY]: botArchiveState } : {}),
-        ...(metadataRepaired ? botStatusMetadataStoragePayload() : {})
+        ...(metadataRepaired ? botStatusMetadataStoragePayload(metadataDirtyKeys) : {})
       };
       if (restored.restored) {
         Object.assign(payload, botStatusRecoveryStoragePayload({ restoreBlockedIds: restored.blocked ? [id] : [] }).payload);

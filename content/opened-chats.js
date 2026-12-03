@@ -92,7 +92,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // been committed. A crash between saves will replay a few rows, never skip
     // unsaved rows. Existing per-bot/chat deduplication makes replays safe.
     if (state.dirty) {
-      await DS.saveOpenedChats?.({ skipBlockedCleanup: true });
+      await flushConfirmedOpenedImports();
       state.dirty = false;
     }
     await DS.chatIndexCheckpoint?.();
@@ -166,6 +166,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return new Promise(resolve => {
       try {
         chrome.runtime.sendMessage(message, response => {
+          try { void chrome.runtime.lastError; } catch {}
           resolve(response || null);
         });
       } catch {
@@ -242,81 +243,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : `${location.origin}/chat/${encodeURIComponent(botId)}`;
   }
 
+  function confirmedApiRow(row) {
+    const count = row?.num_user_messages ?? row?.user_message_count ?? row?.user_messages_count;
+    if (Number.isSafeInteger(Number(count)) && Number(count) > 0) return true;
+    const last = row?.last_text_message || row?.last_message;
+    return last?.role === 'user' && /^[0-9a-f-]{36}$/i.test(String(last?.id || ''));
+  }
+  const pendingOpenedImports = new Map();
   function importConversationApiRows(rows) {
-    const openedChats = DS.state.openedChats;
-    DS.state.openedChatMeta = DS.state.openedChatMeta || {};
-    let added = 0;
-    let metadataChanged = false;
-    let conversations = 0;
-
-    for (const row of Array.isArray(rows) ? rows : []) {
-      const character = row?.character && typeof row.character === "object" ? row.character : {};
-      const id = String(row?.character_id || character.id || "").trim().toLowerCase();
-      if (!/^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)) continue;
-      if (isIgnoredBotId(id)) continue;
-
-      const conversationId = String(row?.id || "").trim().toLowerCase();
-      const name = cleanMetaText(character.name || "");
-      const description = cleanMetaText(character.description || character.title || "");
-      const image = canonicalConversationImage(character.avatar_url || character.avatar || character.image || "");
-      const lastMessagePreview = conversationMessageText(row?.last_text_message || row?.last_message);
-      const messageCount = Math.max(0, Number(row?.num_messages ?? row?.message_count ?? 0) || 0);
-      const userMessageCount = Math.max(0, Number(row?.num_user_messages ?? row?.user_message_count ?? row?.user_messages_count ?? 0) || 0);
-      const chatUrl = exactConversationUrl(id, conversationId);
-      const candidateMeta = { id, name, image, description, chatUrl };
-
-      if (DS.isBlockedForOpenedHistory?.(id, candidateMeta)) {
-        if (openedChats.delete(id)) {
-          delete DS.state.openedChatMeta[id];
-          metadataChanged = true;
-        }
-        continue;
-      }
-
+    let added=0, conversations=0, metadataChanged=false;
+    for (const row of Array.isArray(rows)?rows:[]) {
+      const character=row?.character||{}, id=String(row?.character_id||character.id||'').toLowerCase();
+      if(!/^[0-9a-f-]{36}$/.test(id)||isIgnoredBotId(id))continue;
       conversations++;
-      const existing = DS.state.openedChatMeta[id] || {};
-      const existingUrls = Array.isArray(existing.chatUrls) ? existing.chatUrls : [];
-      const nextUrls = [...new Set([
-        ...(existing.chatUrl ? [existing.chatUrl] : []),
-        ...existingUrls,
-        ...(chatUrl ? [chatUrl] : [])
-      ].map(value => String(value || "").trim()).filter(Boolean))].slice(0, 50);
-      const existingHasExactConversation = /\/chat\/[^/?#]+\/[^/?#]+/i.test(String(existing.chatUrl || ""));
-      const firstExactConversationUrl = nextUrls.find(url => /\/chat\/[^/?#]+\/[^/?#]+/i.test(url)) || "";
-      const nextChatUrl = existingHasExactConversation ? existing.chatUrl : (firstExactConversationUrl || nextUrls[0] || chatUrl || `${location.origin}/chat/${id}`);
-
-      const next = {
-        ...existing,
-        id,
-        name: name || existing.name || id,
-        image: image || existing.image || "",
-        creator: existing.creator || "",
-        description: description || existing.description || "",
-        lastMessagePreview: lastMessagePreview || existing.lastMessagePreview || "",
-        messageCount: Math.max(messageCount, Number(existing.messageCount || 0) || 0),
-        userMessageCount: Math.max(userMessageCount, Number(existing.userMessageCount || 0) || 0),
-        chatUrl: nextChatUrl,
-        chatUrls: nextUrls,
-        profileUrl: existing.profileUrl || `${location.origin}/chatbot/${id}`,
-        savedAt: existing.savedAt || Date.now(),
-        // Reopening the same imported page should not rewrite thousands of
-        // unchanged bot metadata rows just because their scan time changed.
-        lastSeenAt: Math.floor(Date.now() / 3600000) > Math.floor(Number(existing.lastSeenAt || 0) / 3600000)
-          ? Date.now() : Number(existing.lastSeenAt || 0),
-        cardMetaCaptured: true,
-        apiMetaCaptured: true
-      };
-
-      const before = JSON.stringify(existing);
-      DS.state.openedChatMeta[id] = next;
-      if (before !== JSON.stringify(next)) metadataChanged = true;
-      if (!openedChats.has(id)) {
-        openedChats.add(id);
-        added++;
-      }
+      if(!confirmedApiRow(row)){openedLifecycleCount('unresolved');continue;}
+      const conversationId=String(row?.id||'').toLowerCase();
+      const meta={id,name:cleanMetaText(character.name||''),image:canonicalConversationImage(character.avatar_url||character.avatar||character.image||''),description:cleanMetaText(character.description||character.title||''),chatUrl:exactConversationUrl(id,conversationId),profileUrl:`${location.origin}/chatbot/${id}`,userMessageCount:Math.max(1,Number(row?.num_user_messages??row?.user_message_count??row?.user_messages_count)||0)};
+      if(DS.isBlockedForOpenedHistory?.(id,meta))continue;
+      if(DS.state.openedChatMeta?.[id]?.hasConfirmedUserMessage===true||pendingOpenedImports.has(id))continue;
+      if(!DS.state.openedChats.has(id))added++;
+      pendingOpenedImports.set(id,{id,evidence:'history',meta});metadataChanged=true;
     }
-
-    return { added, conversations, metadataChanged };
+    return {added,conversations,metadataChanged};
+  }
+  async function flushConfirmedOpenedImports(){
+    if(!pendingOpenedImports.size)return;
+    const rows=[...pendingOpenedImports.values()];
+    for(let offset=0;offset<rows.length;offset+=100){const batch=rows.slice(offset,offset+100);const result=await promoteOpenedRows(batch);if(!result?.ok)throw Error('Could not save confirmed Opened entries');for(const r of batch)pendingOpenedImports.delete(r.id);}
   }
 
   function getCardCreator(card) {
@@ -546,31 +499,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const id = DS.chatIdFromHref(anchor?.href || "");
       if (!id || isIgnoredBotId(id)) continue;
 
-      const candidateMeta = DS.makeBotMeta?.({ id, card, anchor }) || {
-        id,
-        name: DS.getCardTitle?.(card) || ""
-      };
-      if (DS.isBlockedForOpenedHistory?.(id, candidateMeta)) {
-        if (openedChats.delete(id)) {
-          delete DS.state.openedChatMeta?.[id];
-          metadataChanged = true;
-        }
-        continue;
-      }
-
       visible++;
-      const wasKnown = openedChats.has(id);
-      const existingMeta = DS.state.openedChatMeta?.[id];
-
-      if (!wasKnown || !existingMeta?.cardMetaCaptured) {
-        saveOpenedMetaFromCard(id, card, anchor, candidateMeta);
-        metadataChanged = true;
-      }
-
-      if (!wasKnown) {
-        openedChats.add(id);
-        added++;
-      }
+      // A visible conversation row does not establish user participation.
+      // The same bot may already have confirmed evidence; keep it unchanged.
+      if (!openedChats.has(id)) openedLifecycleCount('unresolved');
     }
 
     DS.state.openedImportRevision = revision;
@@ -675,10 +607,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }) || null;
       let saveOk = false;
       try {
-        await DS.saveOpenedChats?.({ skipBlockedCleanup: true });
+        await flushConfirmedOpenedImports();
         state.dirty = false;
         saveOk = true;
-      } catch {}
+      } catch { message = "Paused: confirmed history could not be saved. Resume the API import."; }
       DS.diagOperationEnd?.(saveDiag, {
         scanned: Number(state.conversationsImported || 0),
         changed: saveOk ? Number(state.importedTotal || 0) : 0,
@@ -1120,177 +1052,72 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await DS.startLoadAllChats(true, { forceFullRescan: true });
   };
 
-  let openedCurrentSaveTimer = null;
-  let openedCurrentSaveInFlight = null;
-
-  function queueCurrentOpenedSave(delay = DS.isNativeAndroidStorage?.() ? 1200 : 450) {
-    const runtime = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
-    if (openedCurrentSaveTimer) {
-      clearTimeout(openedCurrentSaveTimer);
-      runtime.openedSaveCoalesced = Number(runtime.openedSaveCoalesced || 0) + 1;
-    }
-    runtime.openedSaveQueued = Number(runtime.openedSaveQueued || 0) + 1;
-    runtime.openedSavePending = 1;
-    openedCurrentSaveTimer = setTimeout(() => {
-      openedCurrentSaveTimer = null;
-      const started = performance.now?.() || Date.now();
-      openedCurrentSaveInFlight = Promise.resolve(DS.saveOpenedChats?.({ skipBlockedCleanup: true }))
-        .catch(() => false)
-        .finally(() => {
-          const now = performance.now?.() || Date.now();
-          runtime.openedSaveFlushes = Number(runtime.openedSaveFlushes || 0) + 1;
-          runtime.openedSaveLastMs = Math.round((now - started) * 10) / 10;
-          runtime.openedSavePending = 0;
-          openedCurrentSaveInFlight = null;
-        });
-    }, Math.max(0, Number(delay) || 0));
+  const TEMP_OPENED_KEY='dsqTemporaryOpenedV1';
+  const openedUuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const confirmedInFlight=new Map();
+  const earlyEvidence=Array.isArray(window.__DSQ_OPENED_EVIDENCE_BUFFER__)?window.__DSQ_OPENED_EVIDENCE_BUFFER__:[];
+  function openedLifecycleCount(key,n=1){const perf=DS.state.runtimePerformance||=(Object.create(null));const counters=perf.openedLifecycle||=(Object.create(null));counters[key]=Math.min(1000000,Number(counters[key]||0)+n);}
+  function currentBot(){return String(DS.getPageState?.()?.chatId||'').toLowerCase();}
+  function tempMembership(ids){
+    const next=new Set((Array.isArray(ids)?ids:[]).filter(id=>openedUuid.test(id)));
+    const old=DS.state.temporaryOpenedChats||new Set();
+    if(old.size===next.size&&[...next].every(id=>old.has(id)))return;
+    openedLifecycleCount('temporaryAdded',[...next].filter(id=>!old.has(id)).length);
+    openedLifecycleCount('temporaryRemoved',[...old].filter(id=>!next.has(id)).length);
+    DS.state.temporaryOpenedChats=next;
+    DS.state.cardFilterStateRevision=Number(DS.state.cardFilterStateRevision||0)+1;
+    DS.state.listingDirtyNeedsFullPass=true;
+    if(DS.state.settings?.enabled&&DS.state.settings?.hideOpenedChats&&DS.canStartForegroundWork?.()!==false&&!DS.isSingleChatPage?.())void Promise.resolve(DS.applyCardHiding?.({force:true})).catch(()=>{});
   }
-
-  DS.flushCurrentOpenedSave = function flushCurrentOpenedSave() {
-    if (!openedCurrentSaveTimer) return openedCurrentSaveInFlight || Promise.resolve(true);
-    clearTimeout(openedCurrentSaveTimer);
-    openedCurrentSaveTimer = null;
-    const runtime = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
-    const started = performance.now?.() || Date.now();
-    openedCurrentSaveInFlight = Promise.resolve(DS.saveOpenedChats?.({ skipBlockedCleanup: true }))
-      .catch(() => false)
-      .finally(() => {
-        const now = performance.now?.() || Date.now();
-        runtime.openedSaveFlushes = Number(runtime.openedSaveFlushes || 0) + 1;
-        runtime.openedSaveLastMs = Math.round((now - started) * 10) / 10;
-        runtime.openedSavePending = 0;
-        openedCurrentSaveInFlight = null;
-      });
-    return openedCurrentSaveInFlight;
+  DS.isTemporarilyOpened=id=>DS.state?.settings?.trackOpenedChats===true&&DS.state.temporaryOpenedChats?.has(id)===true;
+  DS.isOpenedForHiding=id=>DS.state.openedChats?.has(id)||DS.isTemporarilyOpened(id);
+  async function promoteOpenedRows(rows){
+    const result=await sendBackgroundMessage({type:'DSQ_OPENED_PROMOTE',rows});
+    if(result?.ok){for(const id of result.accepted||[])DS.state.openedChats.add(id);DS.updateQuickPanel?.();}
+    return result;
+  }
+  async function confirmCurrentOpened(evidence,botId=currentBot()){
+    const s=DS.state.settings||{};
+    if(!s.enabled||!s.trackOpenedChats||!openedUuid.test(botId)||botId!==currentBot()||!DS.isSingleChatPage?.()||isIgnoredBotId(botId))return false;
+    const previous=DS.state.openedChatMeta?.[botId];
+    if((['history','user-message'].includes(evidence)&&previous?.hasConfirmedUserMessage===true)||(evidence==='greeting-save'&&previous?.hasConfirmedGreetingSave===true)||(evidence==='manual'&&previous?.openedConfirmedAt))return true;
+    const key=botId+':'+evidence;
+    if(confirmedInFlight.has(key))return confirmedInFlight.get(key);
+    const meta=getCurrentChatHeaderMeta(botId);
+    if(DS.isBlockedForOpenedHistory?.(botId,meta))return false;
+    const task=(async()=>{
+      const result=await promoteOpenedRows([{id:botId,evidence,meta}]);
+      if(!result?.ok||!result.accepted?.includes(botId)){openedLifecycleCount('unresolved');return false;}
+      const prior=DS.state.openedChatMeta?.[botId]||{};
+      DS.state.openedChatMeta[botId]={...prior,id:botId,openedConfirmedAt:prior.openedConfirmedAt||Date.now(),openedEvidence:prior.openedEvidence||evidence,...(['history','user-message'].includes(evidence)?{hasConfirmedUserMessage:true}:evidence==='greeting-save'?{hasConfirmedGreetingSave:true,greetingSavedAt:prior.greetingSavedAt||Date.now()}:{})};
+      openedLifecycleCount(result.added?'promoted':'preserved');return true;
+    })().finally(()=>confirmedInFlight.delete(key));
+    confirmedInFlight.set(key,task);return task;
+  }
+  DS.confirmCurrentOpened=confirmCurrentOpened;
+  DS.markCurrentChatAsOpened=function(){
+    // Only consume server-confirmed observations, never the rendered greeting,
+    // optimistic user bubbles, drafts, or merely a conversation URL.
+    if(!DS.state.settings?.enabled||!DS.state.settings?.trackOpenedChats||!DS.isSingleChatPage?.())return;
+    for(const entry of earlyEvidence.splice(0))if(entry.botId===currentBot())void confirmCurrentOpened(entry.evidence,entry.botId).catch(()=>{});
   };
-
-  if (!DS.state.openedSaveLifecycleInstalled) {
-    DS.state.openedSaveLifecycleInstalled = true;
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) DS.flushCurrentOpenedSave?.();
-    }, true);
-    window.addEventListener("pagehide", () => { DS.flushCurrentOpenedSave?.(); }, true);
-  }
-
-  let lastOpenedHeaderProbe = { id: "", at: 0 };
-  DS.markCurrentChatAsOpened = function markCurrentChatAsOpened() {
-    const { settings, openedChats } = DS.state;
-
-    if (!settings.enabled || !settings.trackOpenedChats) return;
-    if (!DS.isSingleChatPage()) return;
-
-    const id = DS.chatIdFromHref(location.href);
-    if (!id || isIgnoredBotId(id)) return;
-
-    const existingMeta = DS.state.openedChatMeta?.[id] || null;
-    const alreadyComplete = openedChats.has(id) && !!existingMeta?.name && !!existingMeta?.image;
-    if (DS.state.lastMarkedChatId === id && alreadyComplete) return;
-
-    if (DS.isNativeAndroidStorage?.() && DS.state.lastMarkedChatId === id && lastOpenedHeaderProbe.id === id && Date.now() - lastOpenedHeaderProbe.at < 1500) return;
-    lastOpenedHeaderProbe = { id, at: Date.now() };
-    const currentMeta = getCurrentChatHeaderMeta(id);
-    if (DS.isBlockedForOpenedHistory?.(id, currentMeta)) {
-      if (openedChats.delete(id)) {
-        delete DS.state.openedChatMeta?.[id];
-        queueCurrentOpenedSave(0);
-      }
-      return;
-    }
-
-    const wasNew = !openedChats.has(id);
-    const needsMetaSave = (!existingMeta?.name && !!currentMeta?.name) || (!existingMeta?.image && !!currentMeta?.image);
-
-    if (DS.state.lastMarkedChatId === id && !wasNew && !needsMetaSave) {
-      return;
-    }
-
-    openedChats.add(id);
-    DS.state.lastMarkedChatId = id;
-
-    if (wasNew || needsMetaSave) {
-      DS.saveOpenedChatMeta?.(id, currentMeta);
-      // Do not hold the scheduler lane open while Chrome serializes thousands
-      // of opened-history metadata records. State updates immediately; one
-      // debounced persistence write follows shortly after.
-      queueCurrentOpenedSave();
-    }
-  };
-
-  let openedLinkSaveTimer = null;
-
-  async function rememberOpenedChatLink(link, source = "click") {
-    const { settings, openedChats } = DS.state;
-
-    if (!settings.enabled || !settings.trackOpenedChats) return false;
-    if (!link) return false;
-
-    const id = DS.chatIdFromHref(link.href || "");
-    if (!id || isIgnoredBotId(id)) return false;
-
-    const card = DS.getCardFromChatLink?.(link);
-    const candidateMeta = DS.makeBotMeta?.({ id, card, anchor: link }) || {
-      id,
-      name: DS.getCardTitle?.(card) || ""
-    };
-    if (DS.isBlockedForOpenedHistory?.(id, candidateMeta)) {
-      if (openedChats.delete(id)) {
-        delete DS.state.openedChatMeta?.[id];
-        await DS.saveOpenedChats();
-      }
-      return false;
-    }
-
-    const wasKnown = openedChats.has(id);
-    const existingMeta = DS.state.openedChatMeta?.[id];
-
-    if (!wasKnown || !existingMeta?.cardMetaCaptured) {
-      saveOpenedMetaFromCard(id, card, link);
-    }
-
-    if (wasKnown) return false;
-
-    openedChats.add(id);
-
-    if (
-      settings.hideOpenedChats &&
-      !isChatListPage() &&
-      !DS.isSingleChatPage?.() &&
-      !DS.isMyCreationsChatbotsPage?.()
-    ) {
-      if (card) DS.hideCard?.(card, "card:opened chat");
-    }
-
-    clearTimeout(openedLinkSaveTimer);
-    openedLinkSaveTimer = setTimeout(async () => {
-      await DS.saveOpenedChats();
-      await DS.applyCardHiding?.();
-      DS.applyListingAutoFill?.();
-      DS.updateQuickPanel?.();
-    }, 0);
-
-    return true;
-  }
-
-  DS.installOpenedClickTracker = function installOpenedClickTracker() {
-    if (DS.state.openedClickTrackerInstalled) return;
-    DS.state.openedClickTrackerInstalled = true;
-
-    const handleOpenIntent = event => {
-      const link = event.target.closest?.("a[href*='/chat/']");
-      if (!link) return;
-
-      const isLeftClick = event.type === "click" && (event.button === 0 || event.button === undefined);
-      const isMiddleClick = event.type === "auxclick" && event.button === 1;
-
-      // Right-click by itself should not mark a bot as opened. If the user chooses
-      // Open in new tab, that new chat tab will mark itself when it loads.
-      if (!isLeftClick && !isMiddleClick) return;
-
-      rememberOpenedChatLink(link, event.ctrlKey || event.metaKey ? "modified-click" : event.type);
-    };
-
-    document.addEventListener("click", handleOpenIntent, true);
-    document.addEventListener("auxclick", handleOpenIntent, true);
+  DS.flushCurrentOpenedSave=()=>Promise.allSettled([...confirmedInFlight.values()]);
+  DS.installOpenedClickTracker=function(){
+    if(DS.state.openedClickTrackerInstalled)return;DS.state.openedClickTrackerInstalled=true;
+    // Link clicks are intent, not proof. Native tab creation/navigation owns
+    // temporary membership, including ctrl-click, cancelled and discarded tabs.
+    const refresh=()=>{if(DS.state.settings?.enabled&&DS.state.settings?.trackOpenedChats)void sendBackgroundMessage({type:'DSQ_OPENED_TEMP_REFRESH'}).then(r=>{if(r?.ok)tempMembership(r.ids);});else tempMembership([]);};
+    try{chrome.storage.onChanged.addListener((changes,area)=>{
+      if(area&&area!=='local')return;
+      if(changes[TEMP_OPENED_KEY])tempMembership(changes[TEMP_OPENED_KEY].newValue);
+      if(changes.settings||changes['dsSettingV1:enabled']||changes['dsSettingV1:trackOpenedChats'])queueMicrotask(refresh);
+    });}catch{}
+    window.addEventListener('ds-qol-opened-evidence-v1',event=>{
+      let item;try{item=JSON.parse(event.detail);}catch{return;}
+      if(!openedUuid.test(item?.botId||'')||!['history','user-message','greeting-save'].includes(item.evidence)||item.botId!==currentBot())return;
+      void confirmCurrentOpened(item.evidence,item.botId).catch(()=>{});
+    });
+    refresh();DS.markCurrentChatAsOpened();
   };
 
   DS.resetChatListLoaderForRoute = function resetChatListLoaderForRoute() {

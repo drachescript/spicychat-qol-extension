@@ -49,7 +49,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "showMessageTokenEstimate", "enableContextWindowWarning", "contextWarningShowMeter",
     "contextWarningThreshold", "contextWarningManualLimit", "contextWarningBrowserNotifications"
   ],
-  "personas": ["showPersonaLimitIndicator"],
+  "personas": ["showPersonaLimitIndicator", "enableAutoPersonaAssignment", "autoPersonaRules", "rememberLastPersonaPerBot"],
   "selection-memory": ["enableSelectionRemember"],
   "chat-continuation": ["enableChatContinuationAssistant"],
   "command-palette": [
@@ -209,6 +209,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "showCopyBotInfoButtons",
     "showQuickBotPreview",
     "showSctOwnedActions",
+    "showSctAssociationLookup",
     "showSctReferenceActions",
     "enablePrivateReviews",
     "scCreatorsCompatibility",

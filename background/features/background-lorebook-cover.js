@@ -5,6 +5,8 @@
   const TYPE = "DS_LOREBOOK_COVER_FETCH";
   const MAX_BYTES = 2 * 1024 * 1024;
   const HOSTS = new Set(["spicychat.ai", "www.spicychat.ai", "cdn.nd-api.com"]);
+  const PROJECT_HOST = "spicychat.drache.uk";
+  const projectPath = path => /^\/assets\/icons\/[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i.test(path);
   const AVATAR_KEY = /^\/?avatars\/[A-Za-z0-9._/-]{1,250}\.(?:png|jpe?g|webp)$/i;
   const allowedPath = path => /^\/avatars\/[A-Za-z0-9._/-]{1,250}\.(?:png|jpe?g|webp)$/i.test(path) && !path.includes("..");
 
@@ -17,8 +19,9 @@
     } else {
       try { url = new URL(value); } catch { return null; }
     }
-    if (url.protocol !== "https:" || !HOSTS.has(url.hostname) || url.port || url.username ||
-        url.password || (url.search && url.search !== "?class=avatar256x256") || url.hash || !allowedPath(url.pathname)) return null;
+    if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash) return null;
+    if (url.hostname === PROJECT_HOST) return !url.search && projectPath(url.pathname) ? url : null;
+    if (!HOSTS.has(url.hostname) || (url.search && url.search !== "?class=avatar256x256") || !allowedPath(url.pathname)) return null;
     return url;
   }
 
@@ -35,11 +38,11 @@
 
   async function fetchCover(raw) {
     const url = coverUrl(raw);
-    if (!url) return {ok:false, error:"The cover is not on a permitted SpicyChat image URL."};
+    if (!url) return {ok:false, error:"The cover is not on a permitted SpicyChat or project image URL."};
     // The site itself commonly loads avatars with ?class=avatar256x256.
     // Keep the original first, then try only that known first-party variant.
     const candidates = [url];
-    if (!url.search) {
+    if (!url.search && url.hostname !== PROJECT_HOST) {
       const thumbnail = new URL(url.href);
       thumbnail.search = '?class=avatar256x256';
       candidates.push(thumbnail);
@@ -83,15 +86,26 @@
     return {ok:false,error:`Could not read the cover (${reasons.join('; ') || 'not available'}). Choose the original image file if needed.`};
   }
 
-  dsqRegisterBackgroundMessageHandler(TYPE,"lorebook-backup",(message,sender,sendResponse)=>{
+  async function packagedPlaceholder() {
+    const res = await fetch(chrome.runtime.getURL('icons/creation-placeholder.png'));
+    if (!res.ok) throw Error('Temporary picture unavailable');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > MAX_BYTES || !validSignature(bytes, 'image/png')) throw Error('Invalid temporary picture');
+    let binary = '';
+    for (let i=0; i<bytes.length; i+=0x6000) binary += String.fromCharCode(...bytes.subarray(i,i+0x6000));
+    return {ok:true,dataUrl:`data:image/png;base64,${btoa(binary)}`,variant:'placeholder'};
+  }
+  function handleCover(message,sender,sendResponse,editor) {
     let page;
     try {page=new URL(String(sender?.url||sender?.tab?.url||""));}catch{}
-    if (!page || page.protocol!=="https:" || !["spicychat.ai","www.spicychat.ai"].includes(page.hostname) ||
-        !/^\/lorebook\/(?:create|edit(?:\/|$))/i.test(page.pathname)) {
-      sendResponse({ok:false,error:"Open SpicyChat's Lorebook editor first."});
+    if (sender?.id !== chrome.runtime.id || sender?.frameId !== 0 || !page || page.protocol!=="https:" || !["spicychat.ai","www.spicychat.ai"].includes(page.hostname) ||
+        !editor.test(page.pathname)) {
+      sendResponse({ok:false,error:"Open a supported SpicyChat creation editor first."});
       return false;
     }
-    fetchCover(message?.url).then(sendResponse,()=>sendResponse({ok:false,error:"Cover download failed."}));
+    (message?.type === "DS_BOT_COVER_FETCH" && message?.placeholder === true ? packagedPlaceholder() : fetchCover(message?.url)).then(sendResponse,()=>sendResponse({ok:false,error:"Cover download failed."}));
     return true;
-  });
+  }
+  dsqRegisterBackgroundMessageHandler(TYPE,"lorebook-backup",(m,s,r)=>handleCover(m,s,r,/^\/(?:[a-z]{2}\/)?lorebook\/(?:create|edit)(?:\/|$)/i));
+  dsqRegisterBackgroundMessageHandler("DS_BOT_COVER_FETCH","bot-backup",(m,s,r)=>handleCover(m,s,r,/^\/(?:[a-z]{2}\/)?(?:chatbot\/(?:create|edit|[^/]+\/edit)|create\/chatbot)(?:\/|$)/i));
 })();

@@ -3,7 +3,7 @@
  * extension context only, after verifying the native account and consent. */
 (() => {
   'use strict';
-  const DB='dsq-your-stats-v1', VERSION=1, STORE='conversations';
+  const DB='dsq-your-stats-v1', VERSION=2, STORE='conversations';
   const MAX_MESSAGES=500000, MAX_BATCH=64, MAX_DAYS=20000;
   const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v.toLowerCase():null;
   const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -91,11 +91,21 @@
   }
   const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error('Statistics request failed'));});
   const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Statistics transaction aborted'));tx.onerror=()=>reject(tx.error||Error('Statistics transaction failed'));});
+  function openResult(r){return new Promise((resolve,reject)=>{let blocked=false;r.onsuccess=()=>{if(blocked)r.result.close();else resolve(r.result);};r.onerror=()=>reject(r.error);r.onblocked=()=>{blocked=true;reject(Error('Statistics database upgrade blocked; reload other QoL pages'));};});}
+  function upgrade(r){const db=r.result,store=db.objectStoreNames.contains(STORE)?r.transaction.objectStore(STORE):db.createObjectStore(STORE,{keyPath:['accountKey','conversationId']});for(const kind of ['complete','partial']){const index='accountBot_'+kind;if(!store.indexNames.contains(index))store.createIndex(index,['accountKey',kind+'.botId']);}}
+  function latestPersonaFromRows(rows,botId){
+    let latest=null,tied=false,unknown=false;
+    for(const row of rows){const entries=[row.complete,row.partial].filter(s=>s?.botId===botId).sort((a,b)=>b.capturedAt-a.capturedAt);const s=entries[0];if(!s||!entries.some(v=>v.totals?.user>0))continue;
+      // Only a known recent message timestamp can order a past interaction.
+      const times=entries.map(v=>stamp(v.newest)).filter(v=>v!==null);if(!times.length){unknown=true;continue;}const at=Math.max(...times);const persona=s.totals?.user>0&&stamp(s.newest)===at?uuid(s.personaId):null;
+      if(!latest||at>latest.at){latest={persona,at};tied=false;}else if(at===latest.at&&persona!==latest.persona)tied=true;
+    }return latest&&!tied&&!unknown&&latest.persona?latest:null;
+  }
   async function open({enabled,accountKey}={}){
     requireValue(enabled===true&&typeof accountKey==='string'&&/^[0-9a-f]{64}$/.test(accountKey),'Disabled or missing verified account scope');
     const r=indexedDB.open(DB,VERSION);
-    r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains(STORE))db.createObjectStore(STORE,{keyPath:['accountKey','conversationId']});};
-    const db=await new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Statistics database upgrade blocked'));});
+    r.onupgradeneeded=()=>upgrade(r);
+    const db=await openResult(r);
     let closed=false;function close(){closed=true;db.close();}db.onversionchange=close;
     function transaction(mode){requireValue(!closed,'Statistics store closed');let tx;try{tx=mode==='readwrite'?db.transaction(STORE,mode,{durability:'strict'}):db.transaction(STORE,mode);}catch(e){if(e instanceof TypeError)tx=db.transaction(STORE,mode);else throw e;}return {tx,store:tx.objectStore(STORE),finished:done(tx)};}
     const range=after=>IDBKeyRange.bound([accountKey,after||''],[accountKey,'\uffff'],!!after,false);
@@ -112,15 +122,16 @@
     async function get(id){requireValue(uuid(id)===id,'Invalid conversation ID');const {store,finished}=transaction('readonly');const row=await req(store.get([accountKey,id]));await finished;return row||null;}
     async function clear(){const {store,finished}=transaction('readwrite');await req(store.delete(range(null)));await finished;}
     async function countRows(){const {store,finished}=transaction('readonly');const n=await req(store.count(range(null)));await finished;return n;}
-    return Object.freeze({putBatch,page,get,clear,countRows,close});
+    async function latestPersona(botId){requireValue(uuid(botId)===botId,'Invalid bot ID');const {store,finished}=transaction('readonly');const range=IDBKeyRange.only([accountKey,botId]);const [a,b]=await Promise.all(['complete','partial'].map(kind=>req(store.index('accountBot_'+kind).getAll(range,257))));await finished;if(a.length>256||b.length>256)return null;const rows=[...new Map([...a,...b].map(row=>[row.conversationId,row])).values()];return latestPersonaFromRows(rows,botId);}
+    return Object.freeze({putBatch,page,get,clear,countRows,close,latestPersona});
   }
   // Discover existing account namespaces even if the dashboard's account list was lost.
   async function accountCounts(){
-    const r=indexedDB.open(DB,VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:['accountKey','conversationId']});};
-    const db=await req(r);try{const tx=db.transaction(STORE,'readonly'),finished=done(tx),counts={};
+    const r=indexedDB.open(DB,VERSION);r.onupgradeneeded=()=>upgrade(r);
+    const db=await openResult(r);db.onversionchange=()=>db.close();try{const tx=db.transaction(STORE,'readonly'),finished=done(tx),counts={};
       await new Promise((resolve,reject)=>{const cursor=tx.objectStore(STORE).openKeyCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const k=c.primaryKey?.[0];if(typeof k==='string'&&/^[a-f0-9]{64}$/.test(k))counts[k]=(counts[k]||0)+1;c.continue();};});await finished;return counts;
     }finally{db.close();}
   }
-  const api=Object.freeze({schemaVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts});
-  if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge});else globalThis.DSQYourStatsStorage=api;
+  const api=Object.freeze({schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts});
+  if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

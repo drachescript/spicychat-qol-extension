@@ -385,7 +385,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         selectRow("Message count", "messages", [
           ["all", "All"], ["0", "0"], ["1-9", "1–9"], ["10-49", "10–49"], ["50-99", "50–99"], ["100-499", "100–499"], ["500-999", "500–999"], ["1000+", "1,000+"], ["unknown", "Unknown"]
         ]),
-        selectRow("Rating score (enable rating display to collect)", "rating", [["all", "All"], ["known", "Score available"], ["unknown", "Score unavailable"], ["zero", "Score is zero"], ["at-least-0.5", "Raw score ≥ 0.5"], ["at-least-0.9", "Raw score ≥ 0.9"], ["below-0.5", "Raw score below 0.5"]]),
+        selectRow("Rating score (enable rating display to collect)", "rating", [["all", "All"], ["known", "Score available"], ["unknown", "Score unavailable"], ["zero", "Score is 0%"], ["at-least-0.5", "Score ≥ 50%"], ["at-least-0.9", "Score ≥ 90%"], ["below-0.5", "Score below 50%"]]),
         selectRow("Lorebook", "lorebook", [
           ["all", "All"], ["has", "Has Lorebook"], ["missing", "No Lorebook (confirmed)"], ["unknown", "Unknown"]
         ]),

@@ -158,18 +158,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.formattingToolbarWasActive = true;
     const field = composerField();
     const row = controlRow(field);
-    if (!field || !row) return;
+    if (!field || !row) { cleanup(); return; }
+    // The native quick bar offers actions and quotes. Keep our wrappers as
+    // fallbacks only on composers without that control or if explicitly hidden.
+    const nativeQuickBar = settings.hideNativeChatQuickFormatting !== true &&
+      !!document.querySelector('[data-testid="ChatV2MessageBox-Controls"] :is(button[data-testid="chat-quick-bar-folded-button"], .chatV2QuickBar-folded, .chatV2QuickBar-expanded)');
     const definitions = [];
-    if (settings.formatToolbarAsterisk !== false) definitions.push(["asterisk", "*", "Wrap in *asterisks*", "*", "*"]);
+    if (!nativeQuickBar && settings.formatToolbarAsterisk !== false) definitions.push(["asterisk", "*", "Wrap in *asterisks*", "*", "*"]);
     if (settings.formatToolbarBold !== false) definitions.push(["bold", "**", "Wrap in **bold**", "**", "**"]);
     if (settings.formatToolbarBoldItalic) definitions.push(["boldItalic", "***", "Wrap in ***bold italic***", "***", "***"]);
     if (settings.formatToolbarStrike) definitions.push(["strike", "~~", "Wrap in ~~strikethrough~~", "~~", "~~"]);
     if (settings.formatToolbarParens !== false) definitions.push(["parens", "( )", "Wrap in parentheses", "(", ")"]);
-    if (settings.formatToolbarQuotes !== false) definitions.push(["quotes", '" "', "Wrap in quotes", '"', '"']);
+    if (!nativeQuickBar && settings.formatToolbarQuotes !== false) definitions.push(["quotes", '" "', "Wrap in quotes", '"', '"']);
     if (settings.formatToolbarBackticks) definitions.push(["backticks", "` `", "Wrap in backticks / alternate dialogue", "`", "`"]);
     if (settings.formatToolbarBrackets) definitions.push(["brackets", "[ ]", "Wrap in square brackets", "[", "]"]);
     if (settings.formatToolbarBraces) definitions.push(["braces", "{ }", "Wrap in braces", "{", "}"]);
     definitions.push(...customDefinitions(settings.formatToolbarCustomWrappers));
+
+    if (!definitions.length) { cleanup(); return; }
 
     const signature = definitions.map(([key]) => key).join("|");
 

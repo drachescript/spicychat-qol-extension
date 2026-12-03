@@ -327,10 +327,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       label = document.createElement("div");
       label.className = "ds-bot-rating-score";
       label.dataset.dsOwned = "1";
-      label.title = "Public rating score reported by SpicyChat; calculation and vote percentage not verified";
       anchor.insertAdjacentElement("afterend", label);
     }
-    const text = `Rating score: ${score}`;
+    if (label.hasAttribute("title")) label.removeAttribute("title");
+    const text = `Rating score: ${(score >= 0 && score <= 1 ? `${Number((score * 100).toFixed(2))}%` : String(score))}`;
     if (label.textContent !== text) label.textContent = text;
     if (label.dataset.dsBotId !== id) label.dataset.dsBotId = id;
     const body = label.closest('[data-testid="CharacterCardBody"]') || label.closest('[class*="h-[180px]"]');

@@ -2,6 +2,10 @@
 // The canonical background message router retains protocol/response behavior.
 // Feature recipes may reject messages for services not installed in Custom.
 const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
+  "DSQ_PERSONA_LAST": "personas",
+  "DSQ_OPENED_LIFECYCLE_SUMMARY": "opened-chats",
+  "DSQ_OPENED_TEMP_REFRESH": "opened-chats",
+  "DSQ_OPENED_PROMOTE": "opened-chats",
   "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH": "character-token-optimizer",
   "DS_AUTO_AFK_ACTIVITY": "performance-mode",
   "DS_AUTO_AFK_RUN_NOW": "performance-mode",
@@ -69,9 +73,11 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_LOREBOOK_EXPORT_HELPER": "lorebook-backup",
   "DS_LOREBOOK_EXPORT_HELPER_RELEASE": "lorebook-backup",
   "DS_LOREBOOK_COVER_FETCH": "lorebook-backup",
+  "DS_BOT_COVER_FETCH": "bot-backup",
   "DS_LOREBOOK_PUBLIC_RECOVERY_FETCH": "lorebook-public-qol",
   "DS_LOREBOOK_STATUS_HELPER_CHECK": "lorebook-public-qol",
   "DS_LOREBOOK_STATUS_PUBLIC_CHECK_BATCH": "lorebook-public-qol",
+  "DS_OPEN_SCT_ASSOCIATION_LOOKUP": "card-workflow",
   "DS_OPEN_OPTIONS": "core",
   "DS_OPEN_OPTIONS_CHANGELOG": "core",
   "DS_OPEN_OPTIONS_FROM_POPUP": "core",

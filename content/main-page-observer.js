@@ -249,7 +249,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
           if (roots.size >= 16) break;
         }
-        if (composerMounted) DS.requestAsteriskShortcutRepair?.();
         if (roots.size || composerMounted) scheduleEssentialChatControls("native-toolbar-mount", roots);
       }
 
@@ -289,7 +288,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (persistentChatShortcutRemoved) {
         // Repair after native rendering settles; never synchronously re-enter
         // a full chat pass for a QoL-owned button removal.
-        DS.requestAsteriskShortcutRepair?.();
         queueChatControlRepair("composer-shortcut");
       }
 

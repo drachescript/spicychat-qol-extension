@@ -54,7 +54,9 @@ if (!(() => { try {
   });
   let injected = false;
   let enabled = false;
-  let quotaEnabled = false;
+  let quotaEnabled = false, openedTracking = false;
+  window.__DSQ_OPENED_EVIDENCE_BUFFER__ ||= [];
+  window.addEventListener("ds-qol-opened-evidence-v1",event=>{if(window.DragonScriptQoL?.state?.openedClickTrackerInstalled)return;try{const row=JSON.parse(event.detail);const buffer=window.__DSQ_OPENED_EVIDENCE_BUFFER__;if(buffer.length<32)buffer.push(row);}catch{}});
   const lifecycle=globalThis.DSQAndroidLifecycle;
   window.addEventListener("ds-qol-android-generation-v1",e=>{try{const row=JSON.parse(e.detail); lifecycle?.activity("generation",row.id,row.phase);}catch{}});
 
@@ -73,7 +75,7 @@ if (!(() => { try {
     window.postMessage({
       source: CONTROL_SOURCE,
       type: "DSQ_GENERATION_METADATA_ENABLED",
-      enabled, quotaEnabled, androidActivity: lifecycle?.managed === true
+      enabled, quotaEnabled, openedTracking, androidActivity: lifecycle?.managed === true
     }, "*");
   }
 
@@ -116,18 +118,21 @@ if (!(() => { try {
   function setEnabled(nextEnabled, nextQuota = quotaEnabled) {
     const next = !!nextEnabled, quota = !!nextQuota;
     if (enabled === next && quotaEnabled === quota) {
-      if ((next || quota || lifecycle?.managed) && !injected) injectBridge();
+      if ((next || quota || openedTracking || lifecycle?.managed) && !injected) injectBridge();
       return;
     }
     enabled = next; quotaEnabled = quota;
-    if (enabled || quotaEnabled || lifecycle?.managed) injectBridge();
+    if (enabled || quotaEnabled || openedTracking || lifecycle?.managed) injectBridge();
     else if (injected) sendState();
   }
 
   function applySettings(settings) {
     // Capture generation responses whenever QoL requests metadata or context
     // diagnostics, regardless of which extension draws the visual statistics.
+    const nextOpened=!!settings?.enabled&&settings?.trackOpenedChats===true;
+    const changedOpened=nextOpened!==openedTracking;openedTracking=nextOpened;
     setEnabled(!!settings?.enabled && metadataRequested(settings), !!settings?.enabled && settings?.dailyMessageLimitTrackerEnabled === true);
+    if(changedOpened&&injected)sendState();
   }
 
 
@@ -146,7 +151,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }

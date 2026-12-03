@@ -248,7 +248,8 @@ function renderDeletedSavedBots(renderOptions = {}) {
     const rawResult = await checkBotAvailability({ ...(previous || {}), id, sources: uniqueClean([...(previous?.sources || []), "archive"]) });
     const result = reconcileBotUpdate(previous, rawResult);
     botAvailabilityState.meta[id] = result;
-    const metadataRepaired = applyAuthoritativeBotMetadata(rawResult);
+    const metadataDirtyKeys = new Set();
+    const metadataRepaired = applyAuthoritativeBotMetadata(rawResult, null, metadataDirtyKeys);
     if (rawResult.status === "available" && rawResult.archiveSnapshot) {
       saveArchiveSnapshotForBot(id, rawResult.archiveSnapshot, {
         name: result.name,
@@ -260,7 +261,7 @@ function renderDeletedSavedBots(renderOptions = {}) {
       });
     }
     botAvailabilityState = normalizeBotAvailability(botAvailabilityState);
-    await storageSet({ [BOT_AVAILABILITY_KEY]: botAvailabilityState, [BOT_ARCHIVE_KEY]: botArchiveState, ...(metadataRepaired ? botStatusMetadataStoragePayload() : {}) });
+    await storageSet({ [BOT_AVAILABILITY_KEY]: botAvailabilityState, [BOT_ARCHIVE_KEY]: botArchiveState, ...(metadataRepaired ? botStatusMetadataStoragePayload(metadataDirtyKeys) : {}) });
     renderBotAvailability();
     showSettingsToast(result.status === "available" ? "Bot is available again." : `Bot status: ${botAvailabilityStatusLabel(result.status)}.`);
   }));

@@ -975,6 +975,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           <button id="ds-qol-soundscape-toggle" type="button">Play</button>
         </div>
 
+        <div class="ds-qol-row" id="ds-qol-opened-manual-row" style="display:none"><button id="ds-qol-mark-opened" type="button">Mark as seen permanently</button></div>
         <div class="ds-qol-row" id="ds-qol-chat-row">
           <button id="ds-qol-copy-chat" type="button">Copy chat</button>
           <button id="ds-qol-export-chat" type="button">Export chat</button>
@@ -1002,6 +1003,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
 
     panel.querySelector("#ds-qol-options")?.addEventListener("click", openOptionsPage);
+    panel.querySelector("#ds-qol-mark-opened")?.addEventListener("click", async event=>{
+      const btn=event.currentTarget;btn.disabled=true;
+      try {const ok=await DS.confirmCurrentOpened?.('manual');DS.setQuickStatus?.(ok?'Marked as seen.':'Could not mark this chat.');}catch{DS.setQuickStatus?.('Could not mark this chat.');}finally{btn.disabled=false;DS.updateQuickPanel?.({bypassThrottle:true});}
+    });
 
     panel.querySelector("#ds-qol-fill-listing")?.addEventListener("click", async () => {
       if (DS.state.autoFillRunning) {
@@ -1351,7 +1356,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "showPerCharacterChatHistory",
       "showQuickNewChatButton",
       "enableBulkMemoryManager",
-      "showAsteriskButton",
       "autoPairAsterisks",
       "showFormattingToolbar",
       "showChatSearch",
@@ -1807,6 +1811,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     setShown(document.getElementById("ds-qol-copy-chat"), showExport);
     setShown(document.getElementById("ds-qol-export-chat"), showExport);
     setShown(document.getElementById("ds-qol-chat-row"), showExport, "flex");
+    setShown(document.getElementById("ds-qol-opened-manual-row"), !!(onSingleChatPage&&settings.trackOpenedChats&&DS.confirmCurrentOpened&&!DS.state.openedChats.has(page.chatId)), "flex");
 
     const sort = document.getElementById("ds-qol-chat-sort");
     const storedSortMode = settings.chatListSortMode || "default";

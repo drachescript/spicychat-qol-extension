@@ -151,6 +151,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: false, error: "This feature is not installed in this build." });
     return false;
   }
+  if (message?.type === "DSQ_PERSONA_LAST") {
+    (async()=>{let u;try{u=new URL(sender?.url||sender?.tab?.url||'');}catch{return {ok:false};}const id=String(message.botId||'').toLowerCase();if(sender.id!==chrome.runtime.id||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!dsqOpenedUUID.test(id)||!new RegExp('^/(?:[a-z]{2}/)?(?:chat|chatbot)/'+id+'/?$','i').test(u.pathname)||! /^[a-f0-9]{64}$/.test(message.accountKey||''))return {ok:false};const stored=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:enableAutoPersonaAssignment','dsSettingV1:rememberLastPersonaPerBot']);if((stored['dsSettingV1:enabled']??stored.settings?.enabled)===false||(stored['dsSettingV1:enableAutoPersonaAssignment']??stored.settings?.enableAutoPersonaAssignment)!==true||(stored['dsSettingV1:rememberLastPersonaPerBot']??stored.settings?.rememberLastPersonaPerBot)!==true||!globalThis.DSQYourStatsStorage)return {ok:false};const store=await DSQYourStatsStorage.open({enabled:true,accountKey:message.accountKey});try{return {ok:true,persona:(await store.latestPersona(id))?.persona||null};}finally{store.close();}})().then(sendResponse,()=>sendResponse({ok:false}));return true;
+  }
+  if (message?.type === "DSQ_OPENED_LIFECYCLE_SUMMARY") {if(sender.id!==chrome.runtime.id||String(sender.url||'').split(/[?#]/)[0]!==chrome.runtime.getURL('options.html')){sendResponse({ok:false});return false;}sendResponse({ok:true,counts:{...dsqOpenedCounts}});return false;}
+  if (message?.type === "DSQ_OPENED_TEMP_REFRESH") { dsqOpenedTempRefresh().then(sendResponse,()=>sendResponse({ok:false})); return true; }
+  if (message?.type === "DSQ_OPENED_PROMOTE") { dsqOpenedPromote(message,sender).then(result=>{if(!result?.ok)dsqOpenedCount('unresolved');sendResponse(result);},error=>{dsqOpenedCount('unresolved');sendResponse({ok:false,error:String(error?.message||error)});}); return true; }
   if (message?.type === "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH") return dsqOptimizationGuideMessage(message,sender,sendResponse);
   if (["DS_REPORT_LINK_ADD", "DS_REPORT_LINK_GET", "DS_REPORT_LINK_CLEAR"].includes(message?.type)) {
     return dsReportLinkMessage(message, sender, sendResponse);
@@ -859,7 +865,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "DSQ_STATS_ACTION") { dsqStatsActionMessage(message,sender).then(sendResponse,e=>sendResponse({ok:false,error:String(e?.message||e)}));return true; }
   if (message?.type === "DSQ_STATS_DIAGNOSTIC") {
     if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("your-stats.html")) { sendResponse({ok:false}); return false; }
     const kinds = ['account','dashboard','import-progress','import-finished','scan-finished','scan-progress','storage'];
@@ -900,6 +905,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: error?.message || String(error) });
       }
     });
+    return true;
+  }
+
+  if (message?.type === "DS_OPEN_SCT_ASSOCIATION_LOOKUP") {
+    (async()=>{
+      const routes={chatbot:"chatbots",lorebook:"lorebooks",rulebook:"rulebooks",group:"groups"};
+      const kind=message.kind,id=message.nativeId;
+      if(sender.id!==chrome.runtime.id||sender.frameId!==0||!Object.hasOwn(routes,kind)||typeof id!=="string"||!DS_REPORT_UUID.test(id))return {ok:false};
+      const u=new URL(sender.url||"");
+      if(u.protocol!=="https:"||!["spicychat.ai","www.spicychat.ai"].includes(u.hostname)||!new RegExp("^/(?:[a-z]{2}(?:-[a-z]{2})?/)?my-creations/"+routes[kind]+"/?$","i").test(u.pathname))return {ok:false};
+      const stored=await dsReportStorageCall("get","settings");
+      if(stored.settings?.enabled!==true||stored.settings?.showSctAssociationLookup!==true)return {ok:false};
+      const url=chrome.runtime.getURL("sct-lookup.html#"+kind+":"+id.toLowerCase());
+      return await new Promise(resolve=>chrome.tabs.create({url},tab=>resolve({ok:!!tab&&!chrome.runtime.lastError})));
+    })().then(sendResponse,()=>sendResponse({ok:false}));
     return true;
   }
 

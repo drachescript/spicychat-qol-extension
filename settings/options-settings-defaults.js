@@ -417,6 +417,7 @@ const DEFAULT_SETTINGS = {
   showCopyBotInfoButtons: false,
   showQuickBotPreview: false,
     showSctOwnedActions: false,
+    showSctAssociationLookup: false,
     showSctReferenceActions: false,
     enablePrivateReviews: false,
   scCreatorsCompatibility: true,
@@ -607,6 +608,9 @@ const DEFAULT_SETTINGS = {
   globalMemoryShowChatButton: true,
 
   autoAcceptPersonaChange: false,
+  enableAutoPersonaAssignment: false,
+  autoPersonaRules: "",
+  rememberLastPersonaPerBot: false,
   savePersonasFromPages: false,
   personaFullBackupEnabled: false,
   keepLocalPersonaCopies: false,

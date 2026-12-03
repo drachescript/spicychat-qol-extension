@@ -28,6 +28,9 @@
   section.append(make(["label",{"class":"row"},["input",{"id":"showSctOwnedActions","type":"checkbox"}],["span",{},"Open / manage owned creations in SCT"]]),make(["p",{"class":"hint"},"Opens Creator Tools to resolve project associations. No account credentials or definitions are sent."]));
   readers["showSctOwnedActions"] = () => checked("showSctOwnedActions");
   loaders["showSctOwnedActions"] = settings => setChecked("showSctOwnedActions", settings["showSctOwnedActions"] === true);
+  section.append(make(["label",{"class":"row"},["input",{"id":"showSctAssociationLookup","type":"checkbox"}],["span",{},"Check SCT project associations"]]),make(["p",{"class":"hint"},"Adds a manual check for owned creations. Requires approval in SCT and a one-time code. No automatic checks or saved credentials."]));
+  readers["showSctAssociationLookup"] = () => checked("showSctAssociationLookup");
+  loaders["showSctAssociationLookup"] = settings => setChecked("showSctAssociationLookup", settings.showSctAssociationLookup === true);
   section.append(make(["label",{"class":"row"},["input",{"id":"showSctReferenceActions","type":"checkbox"}],["span",{},"Save public resources as SCT references"]]),make(["p",{"class":"hint"},"Opens the SCT reference form. Saving requires confirmation in Creator Tools."]));
   readers["showSctReferenceActions"] = () => checked("showSctReferenceActions");
   loaders["showSctReferenceActions"] = settings => setChecked("showSctReferenceActions", settings["showSctReferenceActions"] === true);

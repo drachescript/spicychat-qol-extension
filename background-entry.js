@@ -6,6 +6,8 @@ if (dsqBackgroundHasFeature("archive-blocking-presets")) importScripts("backgrou
 importScripts("background/sct-inspector-gate.js");
 // MV3 requires worker dependencies to be installed up front. The SCT factory does not initialize until opted in.
 if (dsqBackgroundHasFeature("creator-tools-integration")) importScripts("background/features/background-sct-inspector.js");
-importScripts("shared/your-stats-details.js", "shared/your-stats-storage.js", "shared/your-stats-research-import.js", "shared/your-stats-scan.js", "background/features/background-idle-scan.js", "shared/your-stats-actions.js", "background/features/background-stats-actions.js");
+importScripts("shared/your-stats-details.js", "shared/your-stats-storage.js", "shared/your-stats-research-import.js", "shared/your-stats-scan.js", "background/features/background-idle-scan.js");
+if (dsqBackgroundHasFeature("daily-message-limit")) importScripts("shared/your-stats-actions.js", "background/features/background-stats-actions.js");
+importScripts("background/features/background-opened-lifecycle.js");
 importScripts("background/events/runtime-messages.js", "background/events/alarms.js", "background/events/notification-click.js", "background/events/tab-activated.js", "background/events/tab-updated.js", "background/events/tab-created.js", "background/events/window-focus.js", "background/events/tab-removed.js", "background/events/storage-changed.js", "background/events/installed.js", "background/events/startup.js", "background/events/sync-bootstrap.js", "background/background-events.js");
 

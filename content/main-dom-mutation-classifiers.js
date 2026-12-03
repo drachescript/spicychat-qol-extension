@@ -17,8 +17,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   }
 
-  const PERSISTENT_SHORTCUT_SELECTOR = ".ds-chat-asterisk-shortcut,"
-    + ".ds-chat-asterisk-shortcut-wrapper,.ds-chat-ooc-shortcut,.ds-chat-ooc-shortcut-wrapper";
+  const PERSISTENT_SHORTCUT_SELECTOR = ".ds-chat-ooc-shortcut,.ds-chat-ooc-shortcut-wrapper";
   function nodeContainsPersistentChatShortcut(node) {
     if (!(node instanceof Element)) return false;
     return node.matches?.(PERSISTENT_SHORTCUT_SELECTOR) ||

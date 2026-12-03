@@ -292,8 +292,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.applyPersonaDescriptionExpansion = function applyPersonaDescriptionExpansion() {
     const settings = DS.state.settings || {};
-    const picker = findPersonaPicker();
-    const enabled = !!(settings.enabled && settings.expandPersonaDescriptions && (isPersonasListPage() || picker));
+    const picker = isPersonasListPage() ? findPersonaPicker() : null;
+    const enabled = !!(settings.enabled && settings.expandPersonaDescriptions && isPersonasListPage() && !picker);
 
     if (!enabled) {
       cleanupPersonaDescriptionExpansion();
@@ -965,7 +965,79 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!findPersonaPicker();
   };
 
+  let personaAssignmentRoute = '';
+  let personaAssignmentConsumed = false;
+  let personaAssignmentEpoch = 0;
+  function syncPersonaAssignmentRoute() {
+    const route = location.pathname;
+    if (route !== personaAssignmentRoute) {
+      personaAssignmentRoute = route;
+      personaAssignmentConsumed = false;
+      personaAssignmentEpoch++;
+    }
+    return route;
+  }
+  const {parse:parseAutoPersonaRules,match:matchAutoPersonaRule,normalize:ruleNorm,uuid:personaAssignmentUUID}=globalThis.DSQPersonaRules || {parse:()=>[],match:()=>null,normalize:v=>String(v??'').trim().toLowerCase(),uuid:/^[0-9a-f-]{36}$/i};
+  function freshPickerScope() {
+    const page = DS.getPageState?.() || {};
+    if (page.isSingleChatPage && !page.conversationId && personaAssignmentUUID.test(page.chatId || '')) return page.chatId.toLowerCase();
+    if (page.isBotProfilePage && personaAssignmentUUID.test(page.botId || '')) return page.botId.toLowerCase();
+    return '';
+  }
+  async function applyAutomaticPersonaAssignment(picker) {
+    const routeKey = syncPersonaAssignmentRoute();
+    const s = DS.state?.settings || {};
+    if (!s.enabled || !s.enableAutoPersonaAssignment || DS.canStartForegroundWork?.() === false) return;
+    const botId = freshPickerScope();
+    if (!botId || !picker?.matches('[data-testid="ChoosePersona"]') || !picker.querySelector('[data-testid="ChoosePersona-StartChatButton"]') || personaAssignmentConsumed) return;
+    const rules = parseAutoPersonaRules(s.autoPersonaRules);
+    if ((!rules.length && !s.rememberLastPersonaPerBot) || !picker.querySelector('label input[type="radio"][value]')) return;
+    // Consume before any asynchronous lookup. Picker replacement must not restart this decision.
+    personaAssignmentConsumed = true;
+    const epoch = personaAssignmentEpoch;
+    let manual = false;
+    const cancel = event => { if (event.isTrusted) manual = true; };
+    // Any real interaction with this picker wins over an asynchronous rule.
+    for (const name of ['pointerdown','keydown','change']) picker.addEventListener(name,cancel,true);
+    const valid = () => !manual && picker.isConnected && location.pathname === routeKey && personaAssignmentRoute === routeKey && personaAssignmentEpoch === epoch && freshPickerScope() === botId && DS.state?.settings?.enabled && DS.state.settings.enableAutoPersonaAssignment && DS.state.settings.autoPersonaRules === s.autoPersonaRules && DS.state.settings.rememberLastPersonaPerBot === s.rememberLastPersonaPerBot && DS.canStartForegroundWork?.() !== false;
+    const selected = () => [...picker.querySelectorAll('input[type="radio"][value]')].filter(input=>input.checked).map(input=>input.value).join('|');
+    const initial = selected();
+    try {
+      const engine=globalThis.DSQPersonaRules;
+      if(!engine||!engine.isValid(s.autoPersonaRules))return;
+      let decision=engine.resolve(rules,botId,null);
+      if (decision.unresolved && typeof DS.fetchPublicCharacterFieldsDetailed === 'function') {
+        const result = await DS.fetchPublicCharacterFieldsDetailed(botId);
+        if (result?.ok && ruleNorm(result.fields?.characterId) === botId) decision=engine.resolve(rules,botId,result.fields);
+      }
+      if(decision.unresolved||!valid()||initial!==selected())return;
+      let rule=decision.rule;
+      if(!rule&&s.rememberLastPersonaPerBot&&typeof DS.readPersonaHistoryAccount==='function'){
+        const account=await DS.readPersonaHistoryAccount();if(!valid()||initial!==selected()||typeof account!=='string'||!account||account.length>160||/[\s\x00-\x1f\x7f]/.test(account))return;
+        const normalized=personaAssignmentUUID.test(account)?account.toLowerCase():account;
+        const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+normalized));
+        const accountKey=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+        const result=await chrome.runtime.sendMessage({type:'DSQ_PERSONA_LAST',botId,accountKey});
+        if(!result?.ok||!personaAssignmentUUID.test(result.persona||'')||!valid()||initial!==selected()||await DS.readPersonaHistoryAccount({cachedOnly:true})!==account)return;
+        const choice=getVisiblePersonaLabels().find(item=>picker.contains(item.label)&&ruleNorm(item.persona.id)===ruleNorm(result.persona));
+        if(!choice||rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(choice.persona.id),ruleNorm(choice.persona.name)].includes(ruleNorm(r.persona))))return;
+        rule={persona:result.persona};
+      }
+      if (!rule || !valid() || initial !== selected()) return;
+      const choices = getVisiblePersonaLabels().filter(item => picker.contains(item.label));
+      const exactId = personaAssignmentUUID.test(rule.persona);
+      const matching = choices.filter(item=>ruleNorm(exactId ? item.persona.id : item.persona.name) === ruleNorm(rule.persona));
+      if (matching.length !== 1) return;
+      const input = matching[0].label.querySelector('input[type="radio"]');
+      if (!input || input.disabled || input.checked || !valid()) return;
+      // Use native radio control once, never submit or auto-confirm the dialog.
+      input.click();
+    } catch {} finally {
+      for (const name of ['pointerdown','keydown','change']) picker.removeEventListener(name,cancel,true);
+    }
+  }
   DS.applyPersonaPickerLightweight = async function applyPersonaPickerLightweight() {
+    syncPersonaAssignmentRoute();
     const settings = DS.state?.settings || {};
     const picker = findPersonaPicker();
     if (!picker) {
@@ -973,6 +1045,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       lastPersonaPickerSignature = '';
       return false;
     }
+
+    void applyAutomaticPersonaAssignment(picker);
 
     // The native picker can animate/re-render while it is open. Keep QoL's
     // modal-specific work bounded so those native updates do not wake the full
@@ -1469,8 +1543,11 @@ async function clickPersonaConfirmButton() {
   };
 
   DS.applyPersonas = async function applyPersonas() {
+    syncPersonaAssignmentRoute();
     if (!DS.state.settings.enabled) return;
 
+    const picker = DS.state.settings.enableAutoPersonaAssignment ? findPersonaPicker() : null;
+    if (picker) void applyAutomaticPersonaAssignment(picker);
     await DS.scanPersonasFromPage?.();
     await DS.applyPersonaPickerOrganization?.();
     DS.acceptPersonaChangeModal?.();

@@ -803,11 +803,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           version: 1,
           savedAt: Date.now(), fetchedAt: new Date().toISOString(),
           source: "current-live-api-and-native-editor",
+          entryOrderSource: "native-editor-display-order",
           completeness: { details: true, entries: true, entryCountVerified: true,
             entryMetadata: "name-keywords-content-from-native-editor" },
           lorebook: { ...partialLorebook, id, entryCount: expected },
           entries: native.entries.map((entry, index) => ({
-            id: `editor:${index + 1}`, name: clean(entry.name, 500),
+            id: `editor:${index + 1}`, lorebookId: null, sortPriority: null, name: clean(entry.name, 500),
             keywords: unique(entry.keywords || [], 12), secondaryKeywords: [],
             content: clean(entry.content, 24000), version: "", createdAt: "", updatedAt: "",
             priority: "", status: "", enabled: true, constant: false, selective: false,
@@ -853,6 +854,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         savedAt: Date.now(),
         fetchedAt: new Date().toISOString(),
         source: "current-live-editor",
+        entryOrderSource: "native-editor-display-order",
         completeness: { details: true, entries: true, entryCountVerified: true },
         lorebook: {
           id, name: clean(payload.name, 500), description: clean(payload.description, 4000),
@@ -863,7 +865,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           isNsfw: false, avatarIsNsfw: false
         },
         entries: payload.entries.map((entry, index) => ({
-          id: `editor:${index + 1}`, name: clean(entry?.name, 500),
+          id: `editor:${index + 1}`, lorebookId: null, sortPriority: null, name: clean(entry?.name, 500),
           keywords: unique(entry?.keywords || [], 12), secondaryKeywords: [],
           content: clean(entry?.content, 24000), version: "", createdAt: "", updatedAt: "",
           priority: "", status: "", enabled: true, constant: false, selective: false,
@@ -1095,7 +1097,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!allowDuplicateNames && entryNames.length !== new Set(entryNames).size) {
       throw new Error("This backup has duplicate entry names (SpicyChat uses the first 50 characters). Rename those entries before importing.");
     }
-    const image = clean(book.image || book.avatar_url || book.avatarUrl || "", 3000);
+    const image = clean(book.image || book.imageUrl || book.image_url || book.avatar_url || book.avatarUrl || "", 3000);
     const imageData = typeof payload.imageData === "string" ? payload.imageData :
       (typeof book.imageData === "string" ? book.imageData : "");
     if (imageData && (imageData.length > 3 * 1024 * 1024 || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageData))) {
@@ -1699,7 +1701,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (!original?.completeness?.entries || original.completeness.entryCountVerified !== true ||
               !Array.isArray(original.entries)) throw new Error("A complete current Lorebook backup could not be verified. Nothing changed.");
           const backup = await downloadJson({format:"spicychat-qol-lorebook-before-merge",version:2,
-            exportedAt:new Date().toISOString(),source:"verified-before-json-merge",lorebook:original.lorebook,
+            exportedAt:new Date().toISOString(),source:"verified-before-json-merge",entryOrderSource:original.entryOrderSource??null,lorebook:original.lorebook,
             entries:original.entries,completeness:original.completeness},
             `${safeFilename(original.lorebook?.name || "lorebook")}-before-json-merge.json`);
           if (!backup?.ok) throw new Error("Could not start downloading the safety backup. Nothing changed.");
@@ -1758,7 +1760,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try { await startPrivateCloneFromJson(file); }
       catch (error) { description.textContent = `JSON import failed: ${error.message} `; }
     });
-    panel.append(description,choose,input);
+    const linkButton = document.createElement('button');
+    linkButton.type = 'button'; linkButton.textContent = 'Picture from URL';
+    const placeholderButton = document.createElement('button');
+    placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
+    const prepare = async payload => {
+      linkButton.disabled = placeholderButton.disabled = true;
+      try { await uploadPictureFromJson(payload); description.textContent = 'Picture prepared in native editor. Review before saving. '; }
+      catch(error) { description.textContent = `${error.message} `; }
+      finally { linkButton.disabled = placeholderButton.disabled = false; }
+    };
+    linkButton.addEventListener('click', () => {
+      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL');
+      if (url) void prepare({image:url});
+    });
+    placeholderButton.addEventListener('click', () => { void prepare({imageData:automaticPlaceholderCoverData()}); });
+    panel.append(description,choose,input,linkButton,placeholderButton);
     form.parentElement.insertBefore(panel,form);
     return true;
   }
@@ -1796,7 +1813,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const status = document.createElement("p");
     status.setAttribute('role','status');
     status.textContent = data.imageData ? "An embedded cover is available to upload through SpicyChat." :
-      (data.image ? "QoL can try downloading the cover from an approved SpicyChat image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
+      (data.image ? "QoL can try downloading the cover from an approved SpicyChat or project image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
     const controls = document.createElement("div");
     controls.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
     const imageInput = document.createElement("input");
@@ -1815,11 +1832,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       status.textContent = "Local picture selected. QoL can upload it using SpicyChat's signed-image API." + overrideNote;
     });
     controls.append(imageInput);
+    let explicitCover = null;
+    imageInput.addEventListener('change', () => { explicitCover = null; });
+    const selectCover = async data => {
+      const file = fileFromEmbeddedCover(data);
+      explicitCover = file;
+      imageInput.value = '';
+      status.textContent = 'Picture prepared. Create private copy to upload it, or use the native picture picker.';
+    };
+    const linkButton = document.createElement('button');
+    linkButton.type = 'button'; linkButton.textContent = 'Picture from URL';
+    linkButton.addEventListener('click', async () => {
+      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL', data.image || '');
+      if (!url) return;
+      linkButton.disabled = true;
+      try { const picture = await imageDataForBackup(url); if (!picture) throw Error(lastCoverError || 'Image unavailable'); await selectCover(picture); }
+      catch (error) { status.textContent = error.message; }
+      finally { linkButton.disabled = false; }
+    });
+    const placeholderButton = document.createElement('button');
+    placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
+    placeholderButton.addEventListener('click', () => { void selectCover(automaticPlaceholderCoverData()).catch(e => {status.textContent=e.message;}); });
+    controls.append(linkButton, placeholderButton);
     const complete = document.createElement('button');
     complete.type='button'; complete.textContent='Create private copy';
     complete.addEventListener('click', async () => {
       complete.disabled=true;
-      try { await createCompletePrivateClone(record,message=>{status.textContent=message;},imageInput.files?.[0]||null); }
+      try { await createCompletePrivateClone(record,message=>{status.textContent=message;},imageInput.files?.[0]||explicitCover||null); }
       finally {complete.disabled=false;}
     });
     controls.append(complete);
@@ -2140,7 +2179,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       updateHint();
       const note = document.createElement("p");
       note.style.cssText = "margin:0 0 14px;color:#aeb8c7";
-      note.textContent = "Only entries are imported here. For a new Lorebook with its details and cover, use Create private copy (.json).";
+      note.textContent = "Only entries are imported here. Merge/Replace edits existing entries in place by unique name; new entries receive native IDs and creation times. File order and displayed order do not guarantee activation precedence. Original timestamps and priorities are not restored by the native form. For a new Lorebook with details and cover, use Create private copy (.json).";
       const buttons = document.createElement("div");
       buttons.style.cssText = "display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px";
       const cancel = document.createElement("button");
@@ -2197,7 +2236,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const response = await downloadJson({
       format: "spicychat-qol-lorebook-before-import", version: 2,
-      exportedAt: new Date().toISOString(), source: "verified-before-json-entry-import",
+      exportedAt: new Date().toISOString(), source: "verified-before-json-entry-import", entryOrderSource: original.entryOrderSource ?? null,
       lorebook: original.lorebook, entries: original.entries, completeness: original.completeness
     }, `${safeFilename(original.lorebook?.name || "lorebook")}-before-json-import.json`);
     if (!response?.ok) throw new Error("Could not download the safety backup. Nothing imported.");
@@ -2683,7 +2722,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const fullySaved = item.lastFullBackupValid === true && item.lastFullBackupCount === entries.length;
     const response = await downloadJson({
       format: "spicychat-qol-lorebook-backup", version: 2,
-      exportedAt: new Date().toISOString(), source: "last-local-copy",
+      exportedAt: new Date().toISOString(), source: "last-local-copy", entryOrderSource: null,
       completeness: { details: fullySaved, entries: fullySaved, keywords: entries.every(entry => entry.keywordsComplete), entryCountVerified: fullySaved, liveVerified: false },
       warning: fullySaved
         ? "This complete local copy was verified when saved, but is not a fresh live export."
@@ -2741,10 +2780,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         : new URL(normalized, location.origin);
     } catch { lastCoverError = 'Unrecognized cover reference.'; return ''; }
     const allowedHosts = new Set(['spicychat.ai', 'www.spicychat.ai', 'cdn.nd-api.com']);
-    if (url.protocol !== 'https:' || !allowedHosts.has(url.hostname) || url.username || url.password || url.port ||
-        (url.search && url.search !== '?class=avatar256x256') || url.hash ||
-        !/^\/avatars\/[a-zA-Z0-9._/-]{1,250}\.(?:png|jpe?g|webp)$/i.test(url.pathname) || url.pathname.includes('..')) {
-      lastCoverError = 'Cover reference is not an approved SpicyChat avatar URL.';
+    const projectImage = url.hostname === 'spicychat.drache.uk' && !url.search && /^\/assets\/icons\/[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i.test(url.pathname);
+    const nativeImage = allowedHosts.has(url.hostname) && (!url.search || url.search === '?class=avatar256x256') &&
+        /^\/avatars\/[a-zA-Z0-9._/-]{1,250}\.(?:png|jpe?g|webp)$/i.test(url.pathname) && !url.pathname.includes('..');
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || !(projectImage || nativeImage)) {
+      lastCoverError = 'Cover reference is not an approved SpicyChat avatar or project icon URL.';
       return '';
     }
     // The browser extension can read CDN files when page CORS blocks fetch.
@@ -2757,7 +2797,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try {
       const pageUrl = new URL(url.href);
       const candidates = [pageUrl];
-      if (!pageUrl.search) {
+      if (!pageUrl.search && !projectImage) {
         const thumbnail = new URL(pageUrl.href);
         thumbnail.search = '?class=avatar256x256';
         candidates.push(thumbnail);
@@ -2843,6 +2883,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const download = await downloadJson({
         format: "spicychat-qol-lorebook-backup", version: 2,
         exportedAt: new Date().toISOString(), source: full.source || "current-live",
+        entryOrderSource: full.entryOrderSource ?? null,
         completeness: { ...full.completeness, liveVerified: true, imageEmbedded: !!imageData },
         lorebook: item,
         ...(imageData ? { imageData } : {})
@@ -3071,7 +3112,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!snapshot)throw Error("No fully verified saved API capture yet. Run a live backup first.");
         const at=new Date(snapshot.savedAt).toLocaleString();
         if(!confirm(`Download ${snapshot.entries.length} entries captured at ${at}? Changes since that time are not included.`))return;
-        const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries}},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
+        const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,entryOrderSource:snapshot.entryOrderSource??null,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries}},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
         if(!result?.ok)throw Error(result?.error||"Download failed.");setStatus(`Saved capture download started: ${snapshot.entries.length} entries (verified ${at}).`);
       }catch(e){setStatus(`Saved capture: ${e?.message||e}`);}finally{downloadCapture.disabled=clearCapture.disabled=false;}
     };

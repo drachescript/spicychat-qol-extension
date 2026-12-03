@@ -413,6 +413,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     showCopyBotInfoButtons: false,
     showQuickBotPreview: false,
     showSctOwnedActions: false,
+    showSctAssociationLookup: false,
     showSctReferenceActions: false,
     enablePrivateReviews: false,
     scCreatorsCompatibility: true,
@@ -597,6 +598,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     globalMemoryShowChatButton: true,
 
     autoAcceptPersonaChange: false,
+    enableAutoPersonaAssignment: false,
+    autoPersonaRules: "",
+    rememberLastPersonaPerBot: false,
     savePersonasFromPages: false,
     personaFullBackupEnabled: false,
     keepLocalPersonaCopies: false,

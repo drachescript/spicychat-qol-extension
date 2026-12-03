@@ -44,12 +44,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   let tagRequest = null;
   function heroAnchor() {
-    const pill = document.querySelector('[data-testid="ChatHeroPersonaPill"]');
-    const hero = pill?.parentElement;
-    if (!hero?.closest('[data-testid="ChatPage"]')) return null;
-    const intro = hero.firstElementChild;
-    if (!intro || intro === pill || !intro.querySelector('[data-testid="Avatar"]')) return null;
-    return intro;
+    const root = document.querySelector('[data-testid="ChatPage"]');
+    const list = root?.querySelector('[data-testid="ChatMessageList"]') || document.querySelector('[data-testid="ChatMessageList"]');
+    const scope = root || list;
+    if (!scope) return null;
+    const explicit = scope.querySelector('[data-testid="ChatHero"], [data-testid="ChatHeroCharacter"], [data-testid="ChatHero-Character"]');
+    if (explicit && isBeforeFirstMessage(explicit)) return explicit;
+    const pill = scope.querySelector('[data-testid="ChatHeroPersonaPill"], [data-testid="ChatHeroPersonaPill-Button"]');
+    if (pill) {
+      let parent = pill.parentElement;
+      for (let depth = 0; parent && parent !== scope && depth < 5; depth++, parent = parent.parentElement) {
+        const intro = [...parent.children].find(el => !el.contains(pill) && el.querySelector('[data-testid="Avatar"], img') && isBeforeFirstMessage(el));
+        if (intro) return intro;
+      }
+    }
+    // Native introductions may omit the Persona pill. Only use a character
+    // heading/avatar inside the message-list, before the first message.
+    for (const heading of (list || scope).querySelectorAll('[data-chat-hero-text="true"], h1, h2, h3')) {
+      if (!isBeforeFirstMessage(heading) || heading.closest('[data-testid*="Persona"], header, nav, [id^="message-"]')) continue;
+      let parent = heading.parentElement;
+      for (let depth = 0; parent && parent !== scope && depth < 4; depth++, parent = parent.parentElement) {
+        if (parent.querySelector('[id^="message-"]')) break;
+        if (parent.querySelector('[data-testid="Avatar"], img') && isBeforeFirstMessage(parent)) return parent;
+      }
+    }
+    return null;
   }
   function removeRestoredTags() {
     document.querySelectorAll('.ds-chat-restored-tags').forEach(el => el.remove());
@@ -61,10 +80,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       tagRequest = null; removeRestoredTags(); return;
     }
     const anchor = heroAnchor();
-    if (!anchor) { removeRestoredTags(); return; }
-    const row = anchor.querySelector('.ds-chat-restored-tags');
-    if (row && row.dataset.dsTagBot !== id) row.remove();
-    if (!tagRequest || tagRequest.route !== route || tagRequest.id !== id) tagRequest = {route,id,started:false,tags:null};
+    if (!anchor) return; // Keep cached data during temporary Persona re-renders.
+    const rows = [...document.querySelectorAll('.ds-chat-restored-tags')];
+    const row = rows.find(el => el.dataset.dsTagBot === id);
+    for (const extra of rows) if (extra !== row) extra.remove();
+    if (row && !anchor.contains(row)) anchor.append(row);
+    if (!tagRequest || tagRequest.route !== route || tagRequest.id !== id) tagRequest = {route,id,started:false,tags:null,attempts:0,nextAttempt:0};
     const request = tagRequest;
     if (request.tags) {
       if (!request.tags.length || anchor.querySelector('.ds-chat-restored-tags')) return;
@@ -82,19 +103,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       anchor.append(box);
       return;
     }
-    if (request.started || typeof DS.fetchPublicCharacterFieldsDetailed !== 'function' || DS.canStartForegroundWork?.() === false) return;
+    if (request.started || request.attempts >= 3 || Date.now() < request.nextAttempt || typeof DS.fetchPublicCharacterFieldsDetailed !== 'function' || DS.canStartForegroundWork?.() === false) return;
     request.started = true;
+    request.attempts++;
+    const retry = (status) => {
+      if (tagRequest !== request || location.pathname !== route || !settings().enabled || !settings().showChatTags) return;
+      request.started = false;
+      if (request.attempts >= 3 || ['unavailable','restricted','id-mismatch','identity-unverified','rate-limited'].includes(status)) { request.attempts = 3; return; }
+      const delay = request.attempts === 1 ? 1500 : 5000;
+      request.nextAttempt = Date.now() + delay;
+      setTimeout(() => {
+        if (tagRequest === request && location.pathname === route && settings().enabled && settings().showChatTags && DS.canStartForegroundWork?.() !== false) DS.applyChatTagTools?.();
+      }, delay);
+    };
     Promise.resolve().then(() => DS.fetchPublicCharacterFieldsDetailed(id)).then(result => {
       if (tagRequest !== request || location.pathname !== route || !settings().enabled || !settings().showChatTags) return;
-      if (!result?.ok || String(result.fields?.characterId || '').toLowerCase() !== id) return;
+      if (!result?.ok) { retry(result?.status); return; }
+      if (String(result.fields?.characterId || '').toLowerCase() !== id) { retry('id-mismatch'); return; }
       const raw = result.fields.tags;
       request.tags = uniqueTags(Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).filter(tag => tag.length <= 45).slice(0, 30);
+      request.started = false;
       if (DS.canStartForegroundWork?.() !== false) DS.applyChatTagTools?.();
-    }).catch(() => {});
+    }).catch(() => retry("unknown"));
   }
   function findTagContainer() {
     const anchor = heroAnchor();
-    const candidates = [...(anchor || document).querySelectorAll("div.flex-wrap.justify-center, div[class*='flex-wrap'][class*='justify-center']")]
+    if (!anchor) return null;
+    const candidates = [...anchor.querySelectorAll("div.flex-wrap.justify-center, div[class*='flex-wrap'][class*='justify-center']")]
       .filter(el => !el.closest?.("nav, header, footer, #ds-qol-panel, #ds-chat-export-modal"))
       .filter(isBeforeFirstMessage)
       .map(el => ({ el, buttons: directTagButtons(el) }))

@@ -857,7 +857,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       (!DS.isChatListPage() || discoveryContext) &&
       !DS.isMyCreationsPage?.() &&
       id &&
-      openedChats.has(id)
+      (openedChats.has(id) || DS.isTemporarilyOpened?.(id))
     ) {
       return "opened chat";
     }
