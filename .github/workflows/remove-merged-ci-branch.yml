@@ -1,0 +1,23 @@
+name: Remove merged temporary CI branch
+on:
+  push:
+    branches: [ci/full-background-registry]
+permissions:
+  contents: write
+  pull-requests: read
+jobs:
+  cleanup:
+    if: github.repository == 'drachescript/spicychat-qol-extension' && github.ref == 'refs/heads/ci/full-background-registry'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete only verified merged branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          branch="ci/full-background-registry"
+          gh api "repos/$repo/pulls/34" --jq '.merged == true and .head.ref == "ci/full-background-registry" and .head.sha == "c2ecc2d5f9c85cace217ef4b214508e5aef359ef"' | grep -x true
+          [[ -z "$(gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[] | select(.head.ref == "ci/full-background-registry" or .base.ref == "ci/full-background-registry") | .number')" ]]
+          [[ "$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha')" == "$GITHUB_SHA" ]]
+          gh api --method DELETE "repos/$repo/git/refs/heads/$branch"
