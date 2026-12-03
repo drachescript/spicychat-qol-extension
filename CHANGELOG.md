@@ -1,33 +1,36 @@
 ## 0.3.13
-- Compare combined Persona and Chatbot Lorebook context in Token Optimizer using local backups or pre-matched entries, optional shared budget and separator estimates, and clearly hypothetical older/newer-first scenarios. Native counts and activation remain unknown.
-- Lorebook backups retain native entry parent IDs and sort priorities when exposed, distinguish API response order from editor display order, and warn about native creation-time limits during import.
-- Merge and Replace refuse ambiguous matching destination entries instead of updating an arbitrary entry.
-- Clarified Persona Lorebook restoration and the limits of native runtime token allocation estimates.
-- Added whole-word, exact and contains matching for Persona rules. Short older text rules now match whole words, so labels such as GL do not match unrelated words.
-- The Persona rule builder offers the native chatbot tag list and warns about unknown tags without blocking future tags.
-- Import reviewed Persona rules from a text file or paste a batch; up to 2,000 rules are supported, with duplicates and conflicts checked before saving.
-- Optionally reuse the last known Persona from your recovered chat history when no explicit rule matches. Existing chats and manual choices remain untouched.
-- Reduced repeated Lorebook menu searches and unnecessary saved-bot metadata writes, and avoided loading full recovery data just to display inactive Archive transfer settings.
-- Support diagnostics now include aggregate temporary Opened, permanent promotion and unresolved-write counts.
-- Removed Show more buttons from the chat Persona picker; the My Personas page keeps its expandable descriptions.
-- Persona rules support combined conditions, exclusions, a rule builder and preview. Your Stats can suggest reviewed rules and identify bots with confirmed past user messages.
-- Saved greeting edits count as confirmed Opened activity without counting as a user message.
-- Opening a chat temporarily hides its bot from discovery; merely viewing a greeting no longer adds a permanent Opened entry. Confirmed interactions and manual marks are saved, and older history is kept.
-- Show public bot rating scores as percentages instead of decimals.
-- Prevent automatic Persona rules from running again when the picker is rebuilt, and keep chat tags stable when changing Persona.
-- Removed the duplicate Has Lorebook search filter and its background page observer. My Creations tools and the Public Personality filter remain available.
-- Added experimental automatic Persona selection rules for new chats that use SpicyChat’s native Persona picker. Existing saved chats are not changed.
-- Moved bot tags and group-chat selection settings into Chat, and improved Settings search so it opens the actual option after loading its section.
-- Improved chat-introduction tag detection and retry handling when the native connection is not ready yet.
-- Removed the standalone asterisk shortcut now that SpicyChat offers native formatting. Extra formatting and custom wrappers remain available, without duplicate action and quote buttons on the native quick bar.
-- Fixed a problem that could move formatting buttons back and forth near the message box.
-- Added Macgyver16502 to the tester credits as a Top 2 Bug Hunter.
-- Fixed duplicate Review writing buttons and moved writing and snippet controls outside the native text editor to prevent overlap and cursor alignment problems.
-- Added picture URL imports for supported SpicyChat avatars and project-hosted images, with a temporary “Change Me” cover option for Chatbots and Lorebooks.
-- Improved opened-chat tracking when a tab changes or an update fails.
-- Reduced unnecessary background code in custom builds without generation and action tracking.
+- Added optional automatic Persona selection for new chats using SpicyChat's Persona picker. Existing chats and manual choices are left alone.
+- Choose Personas based on bot tags, names, titles, descriptions or IDs. Combine rules, add exceptions and preview which Persona would be chosen.
+- Added whole-word, exact and partial text matching. Short labels such as GL no longer match unrelated words like "single" or "glowing" in older rules.
+- Added a chatbot tag picker and helpful warnings for unknown tags when creating Persona rules.
+- Import up to 2,000 Persona rules from a text file or pasted text, with checks for duplicates and conflicting rules.
+- Optionally reuse the last known Persona from your saved chat history. Your Stats can also suggest rules for you to review.
+- Prevented automatic Persona selection from repeating when the picker refreshes or you manually switch Personas.
+- Removed Show more buttons from chat Persona selection to make the selection buttons easier to use. Expandable descriptions remain on My Personas.
+- Opening a bot temporarily hides it from discovery. Close its last chat tab without interacting and it can appear again.
+- Bots are now permanently marked as Opened after sending a successful message, saving a greeting edit, finding confirmed past activity or manually marking them as seen. Existing Opened history is preserved.
+- Saved greeting edits no longer count as user messages when recording confirmed Opened activity.
+- Added a review in Your Stats to find bots you've actually chatted with.
+- Improved chat tags at the start of conversations, including when switching Personas or when bot information takes longer to load.
+- Moved bot tags and group-chat selection options into Chat Settings.
+- Fixed Settings search sometimes taking you to the wrong option.
+- Changed public bot rating scores from decimals to percentages.
+- Removed the duplicate Has Lorebook discovery filter because SpicyChat now offers its own. Public Personality and My Creations filters remain available.
+- Removed the extra asterisk shortcut and avoided duplicate action and quote formatting buttons when SpicyChat's own formatting tools are available. Additional formatting options remain available.
+- Fixed formatting buttons moving around near the message box.
+- Fixed duplicate Review writing buttons, overlapping writing tools and potential typing-cursor alignment problems in creation editors.
+- Added picture imports from supported image links and a temporary "Change Me" cover for Chatbots and Lorebooks.
+- Improved Persona Lorebook backup and restore guidance.
+- Improved Lorebook backups to retain original entry IDs, creation and edit dates, and saved order information when available. Missing information is left unknown.
+- Improved Lorebook imports to avoid updating the wrong entry when several entries have the same name. New entries may receive new creation dates.
+- Token Optimizer can now compare estimated token usage for Persona and Chatbot Lorebooks together or separately, using local backups or supplied matching results.
+- Compare different token limits, repeated entries and possible older-first or newer-first entry selection. These are estimates for planning, not confirmed SpicyChat activation or token usage.
+- Download selected Lorebook entry information for use with compatible tools without including private entry text or chat messages.
 - Added a manual SCT project association check using a one-time approval code, without sharing your SpicyChat login or saving credentials.
-- Improved troubleshooting for bot ratings so missing ratings can be distinguished from failed lookups.
+- Reduced unnecessary work when using Lorebooks, saved bot lists and Archive transfer settings, and made repeat Lorebook backups more efficient.
+- Improved Opened tracking during tab changes and failed updates, and reduced unnecessary background work in Custom Lite builds without generation and action tracking.
+- Improved support reports for Opened history and missing bot ratings.
+- Added Macgyver16502 to the tester credits as a Top 2 Bug Hunter.
 
 ## 0.3.12
 - Added shortcuts to manage your creations in SCT or save public resources as references, without sharing your SpicyChat login.

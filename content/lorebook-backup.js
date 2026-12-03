@@ -808,7 +808,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             entryMetadata: "name-keywords-content-from-native-editor" },
           lorebook: { ...partialLorebook, id, entryCount: expected },
           entries: native.entries.map((entry, index) => ({
-            id: `editor:${index + 1}`, lorebookId: null, sortPriority: null, name: clean(entry.name, 500),
+            id: `editor:${index + 1}`, lorebookId: null, sortPriority: null,
+            nativeEvidence: {entryId:null,lorebookId:UUID_RE.test(id)?id:null,entryIdSource:"local-editor-position",lorebookIdSource:UUID_RE.test(id)?"native-editor-route":"unknown",createdAt:null,updatedAt:null,createdAtSource:"unknown",updatedAtSource:"unknown"},
+            observation: {source:"native-editor-display",sourceArrayPosition:index,pageIndex:null,observedAt:Number.isFinite(entry?.capturedAt)&&entry.capturedAt>0?new Date(entry.capturedAt).toISOString():null},
+            name: clean(entry.name, 500),
             keywords: unique(entry.keywords || [], 12), secondaryKeywords: [],
             content: clean(entry.content, 24000), version: "", createdAt: "", updatedAt: "",
             priority: "", status: "", enabled: true, constant: false, selective: false,
@@ -865,7 +868,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           isNsfw: false, avatarIsNsfw: false
         },
         entries: payload.entries.map((entry, index) => ({
-          id: `editor:${index + 1}`, lorebookId: null, sortPriority: null, name: clean(entry?.name, 500),
+          id: `editor:${index + 1}`, lorebookId: null, sortPriority: null,
+            nativeEvidence: {entryId:null,lorebookId:UUID_RE.test(id)?id:null,entryIdSource:"local-editor-position",lorebookIdSource:UUID_RE.test(id)?"native-editor-route":"unknown",createdAt:null,updatedAt:null,createdAtSource:"unknown",updatedAtSource:"unknown"},
+            observation: {source:"native-editor-display",sourceArrayPosition:index,pageIndex:null,observedAt:Number.isFinite(entry?.capturedAt)&&entry.capturedAt>0?new Date(entry.capturedAt).toISOString():null},
+            name: clean(entry?.name, 500),
           keywords: unique(entry?.keywords || [], 12), secondaryKeywords: [],
           content: clean(entry?.content, 24000), version: "", createdAt: "", updatedAt: "",
           priority: "", status: "", enabled: true, constant: false, selective: false,
@@ -2725,7 +2731,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       exportedAt: new Date().toISOString(), source: "last-local-copy", entryOrderSource: null,
       completeness: { details: fullySaved, entries: fullySaved, keywords: entries.every(entry => entry.keywordsComplete), entryCountVerified: fullySaved, liveVerified: false },
       warning: fullySaved
-        ? "This complete local copy was verified when saved, but is not a fresh live export."
+        ? "This complete local copy was verified when saved, but is not a fresh live export. Name-keyed local entries do not establish native UUIDs or creation timestamps. Use Saved capture → Download verified capture for retained native entry evidence, if available."
         : "This local copy may be incomplete or changed since the last verified full backup.",
       lorebook: item
     }, `${safeFilename(item.name)}-last-saved-lorebook.json`);
@@ -2882,7 +2888,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const imageData = await imageDataForBackup(item.image || "");
       const download = await downloadJson({
         format: "spicychat-qol-lorebook-backup", version: 2,
-        exportedAt: new Date().toISOString(), source: full.source || "current-live",
+        exportedAt: new Date().toISOString(), capturedAt: full.fetchedAt ?? null, source: full.source || "current-live",
         entryOrderSource: full.entryOrderSource ?? null,
         completeness: { ...full.completeness, liveVerified: true, imageEmbedded: !!imageData },
         lorebook: item,

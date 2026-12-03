@@ -290,7 +290,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const values = keys.map(k => row?.[k]).filter(v => v != null && v !== "");
     // Retain original values when unambiguous, not a synthesized timestamp.
     if (!values.length) return null;
-    if (!values.every(v => (typeof v === "string" || typeof v === "number" && Number.isFinite(v)) && v === values[0])) throw Error("Conflicting or invalid native timestamp aliases; review the input.");
+    if (!values.every(v => (typeof v === "string" && v.length <= 128 || typeof v === "number" && Number.isFinite(v)) && v === values[0])) throw Error("Conflicting or invalid native timestamp aliases; review the input.");
     return values[0];
   }
   function comparableTime(value) {
@@ -311,13 +311,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!Number.isSafeInteger(value) || value < 0 || value > 1000000000) throw Error(`Invalid ${label}; use a nonnegative integer up to 1 billion.`);
     return value;
   }
-  function combinedContextEstimate(attachments, options = {}) {
-    const {budget=null, separatorOverhead=null, overflowPolicy="stop", identityDedup=true} = options;
-    contextAmount(budget,"budget"); contextAmount(separatorOverhead,"separator overhead");
-    if (typeof identityDedup !== "boolean" || !["stop","skip"].includes(overflowPolicy)) throw Error("Invalid allocation scenario.");
+  // Provenance-aware candidate projection. Old caller-provided UUIDs remain
+  // usable as supplied observations, but explicitly local/unknown evidence wins.
+  function contextNativeEvidence(row, book, attachment) {
+    const e = row.nativeEvidence;
+    const a = attachment.nativeEvidence;
+    const rawParent = contextIdentity(row,["lorebookId","lorebook_id"]);
+    const rawEntry = contextIdentity(row,["id","entryId","entry_id"]);
+    if (book && rawParent && book !== rawParent) throw Error("Entry parent ID differs from the supplied attachment ID.");
+    if ((!e && !a) || (!a && e?.entryIdSource==="caller-supplied-unverified" && e?.lorebookIdSource==="caller-supplied-unverified")) return {lorebookId:book||rawParent,entryId:rawEntry,createdAt:contextTimestamp(row,["createdAt","created_at"]),updatedAt:contextTimestamp(row,["updatedAt","updated_at"]),entryIdSource:"caller-supplied-unverified",lorebookIdSource:"caller-supplied-unverified",createdAtSource:"caller-supplied-unverified",updatedAtSource:"caller-supplied-unverified"};
+    const nativeSources=["native-response","native-entry-parent","native-response-parent","native-editor-route"];
+    const known=(obj,key,source)=>nativeSources.includes(obj?.[source])?contextIdentity(obj,[key]):null;
+    const parent=known(e,"lorebookId","lorebookIdSource"), attach=known(a,"lorebookId","lorebookIdSource");
+    if (attach && book && attach!==book) throw Error("Conflicting native attachment identity evidence.");
+    const nativeEntry=e?.entryIdSource==="native-response"?known(e,"entryId","entryIdSource"):null;
+    if ((parent&&attach&&parent!==attach)||(parent&&book&&parent!==book)||(nativeEntry&&rawEntry&&nativeEntry!==rawEntry)) throw Error("Conflicting native identity evidence.");
+    const stamp=(key,source)=>e?.[source]==="native-response"?contextTimestamp(e,[key]):null;
+    return {lorebookId:parent||(!e?attach:null),entryId:nativeEntry,createdAt:stamp("createdAt","createdAtSource"),updatedAt:stamp("updatedAt","updatedAtSource"),entryIdSource:nativeEntry?"native-response":e?.entryIdSource==="local-editor-position"?"local-editor-position":"unknown",lorebookIdSource:parent?e.lorebookIdSource:!e&&attach?a.lorebookIdSource:"unknown",createdAtSource:stamp("createdAt","createdAtSource")!==null?"native-response":"unknown",updatedAtSource:stamp("updatedAt","updatedAtSource")!==null?"native-response":"unknown"};
+  }
+  function contextObservation(row) {
+    const o=row?.observation;
+    return {source:["native-api-response","native-editor-display"].includes(o?.source)?o.source:"unknown",observedAt:typeof o?.observedAt==="string"&&o.observedAt.length<=64?o.observedAt:null,sourceArrayPosition:Number.isSafeInteger(o?.sourceArrayPosition)&&o.sourceArrayPosition>=0?o.sourceArrayPosition:null,pageIndex:Number.isSafeInteger(o?.pageIndex)&&o.pageIndex>=0?o.pageIndex:null};
+  }
+  function readContextCandidates(attachments) {
     if (!Array.isArray(attachments) || attachments.length > 100) throw Error("Expected up to 100 local attachments.");
-    const entries = [], byId = new Map();
-    let duplicates=0, inputRows=0, totalChars=0;
+    const items=[];
+    let inputRows=0,totalChars=0;
     for (const attachment of attachments) {
       const origin = attachment?.origin;
       if (!["persona","chatbot"].includes(origin) || !Array.isArray(attachment.entries)) throw Error("Each attachment needs a Persona or Chatbot origin and an entries array.");
@@ -325,10 +344,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for (const row of attachment.entries) {
         if (++inputRows > CONTEXT_LIMIT) throw Error(`At most ${CONTEXT_LIMIT} candidate observations per calculation.`);
         if (!row || typeof row !== "object" || Array.isArray(row)) throw Error("Invalid candidate entry.");
-        const parent = contextIdentity(row,["lorebookId","lorebook_id"]);
-        if (book && parent && book !== parent) throw Error("Entry parent ID differs from the supplied attachment ID.");
-        const nativeBook = book || parent, nativeEntry = contextIdentity(row,["id","entryId","entry_id"]);
-        const key = nativeBook && nativeEntry ? `${nativeBook}/${nativeEntry}` : null;
+        const evidence=contextNativeEvidence(row,book,attachment);
+        const nativeBook=evidence.lorebookId,nativeEntry=evidence.entryId;
         const raw = typeof row.content === "string" ? row.content : null;
         const resolved = typeof row.resolvedContent === "string" ? row.resolvedContent : null;
         totalChars += (raw?.length||0)+(resolved?.length||0);
@@ -336,20 +353,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const supplied = contextAmount(row.estimatedTokens,"candidate estimated tokens");
         if (supplied === null && resolved === null && raw === null) throw Error("A candidate needs estimatedTokens, resolvedContent or content.");
         const tokens = supplied ?? estimate(resolved ?? raw);
-        const createdAt = contextTimestamp(row,["createdAt","created_at"]), updatedAt = contextTimestamp(row,["updatedAt","updated_at"]);
-        const source = supplied !== null ? "supplied-estimate" : resolved !== null ? "resolved-content-estimate" : "raw-content-estimate";
-        const unresolvedPlaceholders = resolved === null && (raw === null || /\{\{[^{}\n]{1,120}\}\}|\{(?:user|char)\}/i.test(raw));
-        const item = {index:entries.length,lorebookId:nativeBook,entryId:nativeEntry,createdAt,updatedAt,tokens,origins:new Set([origin]),raw,resolved,source,unresolvedPlaceholders};
+        const {createdAt,updatedAt}=evidence;
+        const source = supplied !== null ? (["supplied-estimate","resolved-content-estimate","raw-content-estimate"].includes(row.estimateSource)?row.estimateSource:"supplied-estimate") : resolved !== null ? "resolved-content-estimate" : "raw-content-estimate";
+        const unresolvedPlaceholders = typeof row.unresolvedPlaceholders === "boolean" ? row.unresolvedPlaceholders : resolved === null && (raw === null || /\{\{[^{}\n]{1,120}\}\}|\{(?:user|char)\}/i.test(raw));
+        const localEntryId=[row.localEntryId,row.id].find(v=>typeof v==="string" && /^(?:editor|index):[0-9]{1,6}$/.test(v)) ?? null;
+        const nativeVersion=typeof (row.nativeVersion??row.version)==="number" && Number.isFinite(row.nativeVersion??row.version) || typeof (row.nativeVersion??row.version)==="string" && (row.nativeVersion??row.version).length<=64 && (row.nativeVersion??row.version)!=="" ? row.nativeVersion??row.version : null;
+        const item = {index:items.length,localEntryId,nativeVersion,lorebookId:nativeBook,entryId:nativeEntry,createdAt,updatedAt,tokens,origins:new Set([origin]),raw,resolved,source,unresolvedPlaceholders,nativeEvidence:evidence,observations:[{origin,...contextObservation(row)}]};
+        items.push(item);
+      }
+    }
+    return items;
+  }
+  function estimateContextItems(items, options = {}) {
+    const {budget=null, separatorOverhead=null, overflowPolicy="stop", identityDedup=true} = options;
+    contextAmount(budget,"budget"); contextAmount(separatorOverhead,"separator overhead");
+    if (typeof identityDedup !== "boolean" || !["stop","skip"].includes(overflowPolicy)) throw Error("Invalid allocation scenario.");
+    const entries=[], byId=new Map(); let duplicates=0;
+    for(const sourceItem of items) {
+      const item={...sourceItem,index:entries.length,origins:new Set(sourceItem.origins),nativeEvidence:{...sourceItem.nativeEvidence},observations:[...sourceItem.observations]};
+      const {lorebookId:nativeBook,entryId:nativeEntry,tokens,source,unresolvedPlaceholders}=item;
+      const key=nativeBook&&nativeEntry?`${nativeBook}/${nativeEntry}`:null;
         if (identityDedup && key && byId.has(key)) {
           const previous=byId.get(key);
-          if (previous.tokens !== tokens || ["raw","resolved","createdAt","updatedAt"].some(k=>previous[k]!==null && item[k]!==null && previous[k]!==item[k])) throw Error("Conflicting observations of the same native entry. Use consistent snapshots or compare without identity deduplication.");
-          for(const k of ["raw","resolved","createdAt","updatedAt"]) if(previous[k]===null) previous[k]=item[k];
-          previous.origins.add(origin); previous.unresolvedPlaceholders ||= unresolvedPlaceholders;
+          if (previous.tokens !== tokens || ["raw","resolved","createdAt","updatedAt","nativeVersion"].some(k=>previous[k]!==null && item[k]!==null && previous[k]!==item[k])) throw Error("Conflicting observations of the same native entry. Use consistent snapshots or compare without identity deduplication.");
+          for(const k of ["raw","resolved","createdAt","updatedAt","nativeVersion"]) if(previous[k]===null) {
+            previous[k]=item[k];
+            if(k==="createdAt"||k==="updatedAt"){previous.nativeEvidence[k]=item[k];previous.nativeEvidence[k+"Source"]=item.nativeEvidence[k+"Source"];}
+          }
+          for(const origin of item.origins) previous.origins.add(origin); previous.observations.push(...item.observations); previous.unresolvedPlaceholders ||= unresolvedPlaceholders;
           if(previous.source!==source) previous.source="mixed-estimate";
           duplicates++; continue;
         }
         entries.push(item); if(key)byId.set(key,item);
-      }
     }
     const contribution = rows => {
       const sums={personaOnly:0,chatbotOnly:0,bothOrigins:0};
@@ -384,6 +419,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // Metadata is returned locally, never persisted or included in diagnostics.
       entries:entries.map(({raw,resolved,origins,...entry})=>({...entry,origins:[...origins]}))};
   }
+  function combinedContextEstimate(attachments,options={}) {return estimateContextItems(readContextCandidates(attachments),options);}
   function contextBackupAttachment(parsed,origin){
     if(!parsed || typeof parsed!=="object" || Array.isArray(parsed))throw Error("Expected a Lorebook JSON object.");
     const book=parsed.lorebook && typeof parsed.lorebook==="object"?parsed.lorebook:parsed;
@@ -391,7 +427,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(!Array.isArray(rows)||rows.length>CONTEXT_LIMIT)throw Error(`Expected a Lorebook backup with up to ${CONTEXT_LIMIT} entries.`);
     if(rows.some(row=>!row||typeof row!=="object"||typeof row.content!=="string"))throw Error("Backup entries must contain text content.");
     const lorebookId=contextIdentity(book,["id","lorebookId","lorebook_id"]);
-    return {origin,lorebookId,entries:rows,completeness:parsed.completeness??null};
+    return {origin,lorebookId,entries:rows,completeness:parsed.completeness??null,...(book.nativeEvidence?{nativeEvidence:book.nativeEvidence}:{})};
+  }
+  function contextCandidateResult(attachments, candidateSource="caller-supplied") {
+    if (!["caller-supplied","manual-selection"].includes(candidateSource)) throw Error("Unknown candidate source.");
+    const items=readContextCandidates(attachments);
+    const r=estimateContextItems(items,{identityDedup:false});
+    // Validate same-identity conflicts while original text and timestamps still exist.
+    // Export occurrence rows even when deduplication is ambiguous; record the conflict.
+    let deduplicationStatus="no-observed-conflict";
+    try { estimateContextItems(items,{identityDedup:true}); } catch { deduplicationStatus="conflicting-observations"; }
+    return {schema:"dsq-lorebook-context-candidates",version:1,candidateSource,nativeActivationVerified:false,nativeVerifiedTokens:null,deduplicationStatus,contentEvidence:"not-exported",
+      attachments:["persona","chatbot"].filter(origin=>attachments.some(a=>a.origin===origin)).map(origin=>({origin,entries:r.entries.filter(e=>e.origins[0]===origin).map(e=>({id:e.entryId,entryId:e.entryId,localEntryId:e.localEntryId,nativeVersion:e.nativeVersion,lorebookId:e.lorebookId,estimatedTokens:e.tokens,createdAt:e.createdAt,updatedAt:e.updatedAt,estimateSource:e.source,unresolvedPlaceholders:e.unresolvedPlaceholders,nativeEvidence:e.nativeEvidence,observation:e.observations[0]}))}))};
+  }
+  function contextComparison(attachments,options={}) {
+    if(options.identityDedup!==undefined&&typeof options.identityDedup!=="boolean")throw Error("Invalid allocation scenario.");
+    const items=readContextCandidates(attachments);
+    const occurrences=estimateContextItems(items,{...options,identityDedup:false});
+    let deduplicated=null, deduplicationStatus="no-observed-conflict";
+    try {deduplicated=estimateContextItems(items,{...options,identityDedup:true});}catch(e){if(!String(e.message).startsWith("Conflicting observations of the same native entry"))throw e;deduplicationStatus="conflicting-observations";}
+    const shared=options.identityDedup===false?occurrences:deduplicated;
+    const separate={};
+    for(const origin of ["persona","chatbot"]){
+      const budget=options.separateBudgets?.[origin]??null, separatorOverhead=options.separateSeparatorOverheads?.[origin]??null;
+      contextAmount(budget,`${origin} budget`);contextAmount(separatorOverhead,`${origin} separator overhead`);
+      const hasOrigin=attachments.some(a=>a.origin===origin);
+      // Independent allocation hypothesis counts each origin's occurrences.
+      separate[origin]=!hasOrigin?null:estimateContextItems(items.filter(item=>item.origins.has(origin)),{budget,separatorOverhead,overflowPolicy:options.overflowPolicy??"stop",identityDedup:false});
+    }
+    return {shared,occurrences,deduplicated,deduplicationStatus,separate};
+  }
+  function downloadContextCandidates(payload) {
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
+    try {const a=el("a");a.href=url;a.download="lorebook-context-candidates.json";a.click();} finally {setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }
   function combinedContextPanel(){
     const section=el("details");section.id="ds-cto-combined-context";
@@ -399,7 +467,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const method=el("select");method.setAttribute("aria-label","Candidate source");
     for(const [value,label] of [["backup","Select candidates from local Lorebook JSON backups"],["matched","Import already-matched candidates (JSON)"]]){const option=el("option",label);option.value=value;method.append(option);}
     const backup=el("div"), matched=el("div"), status=el("p","","ds-cto-muted"), result=el("div");matched.hidden=true;
-    const sources=new Map();let preMatched=null;
+    const sources=new Map();let preMatched=null, preMatchedSource="caller-supplied";
     const invalidate=()=>{result.replaceChildren();status.textContent="Inputs changed. Calculate to refresh estimates.";};
     function fileInput(label,accept){const wrapper=el("label",label+" ");const control=el("input");control.type="file";control.accept=accept;wrapper.append(control);return {wrapper,control};}
     async function readFile(file){if(file.size>CONTEXT_FILE_LIMIT)throw Error("JSON file exceeds 4 MiB.");return JSON.parse(await file.text());}
@@ -419,8 +487,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       });choices.append(message,list);group.append(file.wrapper,clear,choices);backup.append(group);
     }
     const candidateFile=fileInput("Already-matched candidate JSON", ".json,application/json"), matchedStatus=el("p","No candidate file loaded.","ds-cto-muted");let matchedSerial=0;
-    candidateFile.control.addEventListener("change",async()=>{const file=candidateFile.control.files?.[0], serial=++matchedSerial;candidateFile.control.value="";if(!file)return;preMatched=null;invalidate();matchedStatus.textContent="Reading local candidates…";
-      try{const parsed=await readFile(file);const rows=Array.isArray(parsed)?parsed:parsed?.attachments;if(serial!==matchedSerial)return;if(!Array.isArray(rows))throw Error("Expected an attachments array.");const preview=combinedContextEstimate(rows,{identityDedup:false});preMatched=rows;matchedStatus.textContent=`${preview.matchedEntries} candidate observations loaded. Candidate selection and matching are supplied by the caller.`;}
+    candidateFile.control.addEventListener("change",async()=>{const file=candidateFile.control.files?.[0], serial=++matchedSerial;candidateFile.control.value="";if(!file)return;preMatched=null;preMatchedSource="caller-supplied";invalidate();matchedStatus.textContent="Reading local candidates…";
+      try{const parsed=await readFile(file);const rows=Array.isArray(parsed)?parsed:parsed?.attachments;if(parsed?.schema==="dsq-lorebook-context-candidates" && (parsed.version!==1 || parsed.deduplicationStatus==="conflicting-observations"))throw Error("Candidate result has conflicting observations or unsupported version; use original sources.");if(serial!==matchedSerial)return;if(!Array.isArray(rows))throw Error("Expected an attachments array.");const preview=combinedContextEstimate(rows,{identityDedup:false});preMatched=rows;preMatchedSource=parsed?.candidateSource==="manual-selection"?"manual-selection":"caller-supplied";matchedStatus.textContent=`${preview.matchedEntries} candidate observations loaded. Candidate selection and matching are supplied by the caller. Native activation is not verified.`;}
       catch(e){if(serial===matchedSerial)matchedStatus.textContent=`Not loaded: ${e instanceof SyntaxError?"Invalid JSON":String(e.message).slice(0,180)}`;}
     });
     const format=el("details");format.append(el("summary","Candidate JSON format (synthetic example)"),el("pre",JSON.stringify({attachments:[{origin:"persona",lorebookId:"11111111-1111-4111-8111-111111111111",entries:[{id:"22222222-2222-4222-8222-222222222222",createdAt:"2026-01-01T00:00:00Z",updatedAt:"2026-01-02T00:00:00Z",resolvedContent:"Already matched and resolved text."}]}]},null,2)));format.querySelector("pre").style.whiteSpace="pre-wrap";
@@ -428,6 +496,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     method.addEventListener("change",()=>{backup.hidden=method.value!=="backup";matched.hidden=method.value!=="matched";invalidate();});
     const numberInput=(name)=>{const label=el("label",name+" "),input=el("input");input.type="number";input.min="0";input.max="1000000000";input.step="1";input.placeholder="Unknown";input.style.maxWidth="130px";input.addEventListener("input",invalidate);label.append(input);return {label,input};};
     const budget=numberInput("Assumed shared budget"), overhead=numberInput("Assumed total separator overhead");
+    const personaBudget=numberInput("Assumed separate Persona budget"), chatbotBudget=numberInput("Assumed separate Chatbot budget"), personaOverhead=numberInput("Assumed Persona separator overhead"), chatbotOverhead=numberInput("Assumed Chatbot separator overhead");
+    const separateInputs=el("details");separateInputs.append(el("summary","Optional separate-budget comparison"),el("p","Independent occurrence allocation; each origin counts its own entries. Blank values remain unknown.","ds-cto-muted"),personaBudget.label,chatbotBudget.label,personaOverhead.label,chatbotOverhead.label);
     const dedupLabel=el("label"),dedup=el("input");dedup.type="checkbox";dedup.checked=true;dedup.addEventListener("change",invalidate);dedupLabel.append(dedup,document.createTextNode(" Deduplicate native book + entry identity (provisional assumption)"));
     const policyLabel=el("label","Overflow scenario "), policy=el("select");for(const [v,t] of [["stop","Stop at first non-fitting entry"],["skip","Skip non-fitting entries"]]){const option=el("option",t);option.value=v;policy.append(option);}policy.addEventListener("change",invalidate);policyLabel.append(policy);
     const amount=(input,name)=>{if(input.validity.badInput)throw Error(`Invalid ${name}.`);return input.value.trim()===""?null:contextAmount(Number(input.value),name);};
@@ -438,20 +508,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       result.replaceChildren();try{
         const attachments=method.value==="matched"?preMatched:[...sources.values()].filter(s=>s.attachment).map(s=>({...s.attachment,entries:[...s.selected].map(i=>s.attachment.entries[i])}));
         if(!attachments?.length)throw Error("Load candidate JSON or at least one local backup first.");
-        const r=combinedContextEstimate(attachments,{budget:amount(budget.input,"budget"),separatorOverhead:amount(overhead.input,"separator overhead"),identityDedup:dedup.checked,overflowPolicy:policy.value});
+        const comparison=contextComparison(attachments,{budget:amount(budget.input,"budget"),separatorOverhead:amount(overhead.input,"separator overhead"),identityDedup:dedup.checked,overflowPolicy:policy.value,separateBudgets:{persona:amount(personaBudget.input,"Persona budget"),chatbot:amount(chatbotBudget.input,"Chatbot budget")},separateSeparatorOverheads:{persona:amount(personaOverhead.input,"Persona separator overhead"),chatbot:amount(chatbotOverhead.input,"Chatbot separator overhead")}});
+        const r=comparison.shared ?? comparison.occurrences;
+        if(!comparison.shared) result.append(el("p","Deduplicated allocation unavailable because identity observations conflict. Showing occurrence-based allocation instead.","ds-cto-muted"));
         status.textContent="Calculated locally. Native verified token allocation: unknown.";
         const origins=new Set(attachments.map(a=>a.origin));
         if(!r.matchedEntries)result.append(el("p","No candidates selected or supplied. Zero is the candidate payload, not evidence of no native activations.","ds-cto-muted"));
-        if(method.value==="backup")result.append(el("p","Only the manually selected backup entries are included. Their actual activation, attachment status and current revision are not verified.","ds-cto-muted"));
+        if(method.value==="backup" || preMatchedSource==="manual-selection")result.append(el("p","Only the manually selected backup entries are included. Their actual activation, attachment status and current revision are not verified.","ds-cto-muted"));
         if(origins.size!==2)result.append(el("p","Only one origin supplied; the other origin is unknown, not verified empty.","ds-cto-muted"));
         result.append(el("p",`${r.matchedEntries} candidate entries · ${r.identityDuplicatesRemoved} identity duplicates removed · ${r.entriesWithoutIdentity} without complete native identity.`),el("p",`Entry payload: ${fmt(r.entryPayloadTokens)} tokens · Combined total including assumed separators: ${fmt(r.estimatedTotalTokens)}. ${buckets(r.originPayloadTokens)}.`),el("p",`Unavoidable payload overflow lower bound: ${fmt(r.overflowLowerBound)} tokens. ${r.separatorOverhead===null?"Separator overhead unknown; scenario admission is payload-only, not a fit guarantee.":"Supplied separator overhead is a hypothetical fixed total, not a native cost."}`,"ds-cto-muted"),el("p",`${r.missingOrIncomparableCreationTimes} missing/incomparable creation timestamps · ${r.tiedCreationTimes} additional tied timestamps · ${r.unresolvedPlaceholderEntries} entries with unresolved/unknown placeholder status. Modification time is not used as creation time.`,"ds-cto-muted"));
         for(const [name,s] of Object.entries(r.scenarios))result.append(el("p",`${name}: ${statusLabels[s.selectionStatus]??"Provisional order / overflow scenario"} · selected entries ${s.selectedEntries??"Unknown"} · selected payload ${fmt(s.selectedPayloadTokens)} · ${buckets(s.selectedOriginPayloadTokens)}`));
+        result.append(el("p",`Occurrence payload: ${fmt(comparison.occurrences.entryPayloadTokens)} · Identity-deduplicated payload: ${fmt(comparison.deduplicated?.entryPayloadTokens??null)}. ${comparison.deduplicationStatus==="conflicting-observations"?"Identity observations conflict; deduplicated result unavailable.":"Deduplication remains provisional."}`));
+        for(const [origin,scenario] of Object.entries(comparison.separate)) {
+          result.append(el("h4",`${origin} independent allocation`));
+          if(!scenario){result.append(el("p","Origin not supplied; unknown."));continue;}
+          result.append(el("p",`Payload ${fmt(scenario.entryPayloadTokens)} · budget ${fmt(scenario.budget)} · total with assumed overhead ${fmt(scenario.estimatedTotalTokens)}`));
+          for(const [name,s] of Object.entries(scenario.scenarios))result.append(el("p",`${name}: ${statusLabels[s.selectionStatus]??"Provisional order / overflow scenario"} · selected payload ${fmt(s.selectedPayloadTokens)}`));
+        }
+        result.append(btn("Download private candidate metadata JSON",()=>{
+          try{downloadContextCandidates(contextCandidateResult(attachments,method.value==="backup"?"manual-selection":preMatchedSource));}catch(e){status.textContent=String(e.message||e).slice(0,200);}
+        }),el("p","Explicit local download only. Contains candidate IDs, origin, timestamps and token estimates; no entry text, keywords or conversation context. Review before sharing. Matching is not performed or verified.","ds-cto-muted"));
         const metadata=el("details");metadata.append(el("summary","Local candidate identity, timestamps and scenario membership"));
         metadata.addEventListener("toggle",()=>{if(!metadata.open||metadata.querySelector("pre"))return;const pre=el("pre",JSON.stringify({entries:r.entries,selectedEntryIndexes:Object.fromEntries(Object.entries(r.scenarios).map(([name,s])=>[name,s.selectedEntryIndexes]))},null,2));pre.style.whiteSpace="pre-wrap";pre.style.overflowWrap="anywhere";pre.style.maxHeight="260px";pre.style.overflow="auto";metadata.append(pre);});result.append(metadata);
       }catch(e){status.textContent=`Calculation unavailable: ${String(e.message||e).slice(0,200)}`;}
     });
     const inputs=el("div",null,"ds-cto-row");inputs.append(budget.label,overhead.label,policyLabel,dedupLabel);
-    section.append(method,backup,matched,inputs,calculate,status,result,el("p","No native requests, uploads, automatic matching, persistence, or editor changes. Missing identity is never inferred from text; independent equal text stays separate.","ds-cto-muted"));
+    section.append(method,backup,matched,inputs,separateInputs,calculate,status,result,el("p","No native requests, uploads, automatic matching, persistence, or editor changes. Missing identity is never inferred from text; independent equal text stays separate.","ds-cto-muted"));
     return section;
   }
   function openOptimizer() {
@@ -612,5 +694,5 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     mountedTarget = target;
   };
   DS.removeCharacterTokenOptimizer = cleanup;
-  DS.characterTokenOptimizer = Object.freeze({ estimate, findSuggestions, collectFields, applyToEditor, validateGuide, localGuideSignals, combinedContextEstimate, contextBackupAttachment });
+  DS.characterTokenOptimizer = Object.freeze({ estimate, findSuggestions, collectFields, applyToEditor, validateGuide, localGuideSignals, combinedContextEstimate, contextBackupAttachment, contextCandidateResult, contextComparison });
 })();
