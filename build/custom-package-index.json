@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.12",
+  "sourceVersion": "0.3.13",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -1215,7 +1215,10 @@
         "settings/feature-panels/daily-message-limit.js"
       ],
       "styles": [],
-      "background": [],
+      "background": [
+        "shared/your-stats-actions.js",
+        "background/features/background-stats-actions.js"
+      ],
       "helpers": [],
       "settingsKeys": [
         "dailyMessageLimitTrackerEnabled",
@@ -2004,7 +2007,9 @@
       ],
       "styles": [],
       "background": [],
-      "helpers": [],
+      "helpers": [
+        "shared/persona-rules.js"
+      ],
       "settingsKeys": [],
       "fullyIndependent": false
     },
