@@ -218,7 +218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("premium-notifications", any(s, ["hideNotifications","hideFeatureReleasePopups","hideTabNotificationBadge","autoReadNotifications","hidePremium","hideFloatingPremiumPopups","hideTopBarNotifications"]));
     add("ad-banners", s.hideAdvertBanners === true || jobs.has("ad-banners"));
     add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes"]));
-    add("chat-tags", chat && any(s,["showChatTagLinks","showChatTagAddButtons"]));
+    add("chat-tags", chat && any(s,["wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
     add("native-rating-helpers", s.enableNativeRatingHelpers === true);
     add("formatting-toolbar", chat && s.showFormattingToolbar === true);
     add("alternate-dialogue", chat && s.styleAlternateDialogue === true);
@@ -252,7 +252,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("animation-control", any(settings, ["reduceAnimatedBotImages", "animatedImagesListings",
       "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"]));
     add("exact-message-counts", (LISTING.test(path) || path === "/" || myCreations || PROFILES.test(path)) &&
-      any(settings, ["showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
+      any(settings, ["showBotRatingScores", "showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
     add("previously-chatted-indicator", settings.enablePreviouslyChattedIndicator === true &&
       (chat || CHATS.test(path) || LISTING.test(path) || path === "/" || myCreations));
     add("native-memory-probe", chat && settings.nativeMemoryQualityProbe === true);

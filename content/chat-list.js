@@ -824,13 +824,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function chatFillRows(rows) {
     const keys = new Set(), visible = new Set();
+    const countAll = !!DS.isDiagnosticTraceActive?.("normal");
     for (const item of rows) {
       const row = item.row, key = chatFillKey(item);
       if (!key || !row?.isConnected || DS.isQolOwnedNode?.(row)) continue;
       keys.add(key);
       if (!row.hidden && !row.classList.contains('ds-chat-row-hidden-by-folder') &&
           !row.classList.contains('ds-chat-row-hidden-by-filter') && !row.classList.contains('ds-chat-row-hidden-by-search') &&
-          visible.size < CHAT_FILL_TARGET && row.getClientRects().length) visible.add(key);
+          (visible.size < CHAT_FILL_TARGET || countAll) && row.getClientRects().length) visible.add(key);
     }
     return {keys, visible: visible.size};
   }
@@ -891,7 +892,42 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  let chatFillDiag = null;
+  function fillDiagStart(trigger, counts, now) {
+    if (!DS.isDiagnosticTraceActive?.('normal')) return;
+    if (chatFillDiag && chatFillDiag.trigger !== trigger) fillDiagTerminal('trigger-changed');
+    if (!chatFillDiag) chatFillDiag = {trigger, startedAt:now, before:counts, last:counts, attemptedPages:0, completedPages:0};
+    chatFillDiag.attemptedPages++;
+    chatFillDiag.page = {before:counts, startedAt:now};
+  }
+  function fillDiagPage(outcome, counts) {
+    const d = chatFillDiag;
+    if (!d?.page) return;
+    if (outcome === 'completed') d.completedPages++;
+    if (counts) d.last = counts;
+    const p = d.page; d.page = null;
+    try { DS.traceEvent?.('chat-list','chat-fill-page',{
+      trigger:d.trigger, visibleBefore:p.before.visible, loadedBefore:p.before.loaded,
+      visibleAfter:counts?.visible ?? null, loadedAfter:counts?.loaded ?? null,
+      attemptedPages:d.attemptedPages, completedPages:d.completedPages,
+      durationMs:Math.max(0,Date.now()-p.startedAt), outcome
+    },{critical:true}); } catch {}
+  }
+  function fillDiagTerminal(outcome, counts) {
+    const d = chatFillDiag;
+    if (!d) return;
+    if (d.page) fillDiagPage(outcome, counts);
+    chatFillDiag = null;
+    try { DS.traceEvent?.('chat-list','chat-fill-terminal',{
+      trigger:d.trigger, visibleBefore:d.before.visible, loadedBefore:d.before.loaded,
+      visibleAfter:counts?.visible ?? null, loadedAfter:counts?.loaded ?? null,
+      attemptedPages:d.attemptedPages, completedPages:d.completedPages,
+      durationMs:Math.max(0,Date.now()-d.startedAt), outcome
+    },{critical:true}); } catch {}
+  }
+
   function resetChatFill() {
+    fillDiagTerminal('reset');
     clearChatFillTimer(); chatFillSession = null; chatFillPending = null; chatFillNextAt = 0;
     chatFillStatus('');
   }
@@ -909,10 +945,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // start the new filter's next page while the preceding click is in flight.
     if (!active && !chatFillPending) { resetChatFill(); return; }
     const {keys, visible} = chatFillRows(rows);
+    const diagCounts = {visible:visible>=CHAT_FILL_TARGET&&!DS.isDiagnosticTraceActive?.("normal")?null:visible, loaded:keys.size};
     const nativeQuery = document.querySelector('input[placeholder="Search conversations, names"]')?.value || '';
     const nativeSort = DS.qsa('button').find(b => !DS.isQolOwnedNode?.(b) && /^(recent|most active|oldest|least active)$/i.test(String(b.textContent || '').trim()))?.textContent || '';
     const scope = JSON.stringify([location.href, folder?.filter || 'all', query, filters, nativeQuery, nativeSort]);
     if (chatFillSession?.scope !== scope) {
+      fillDiagTerminal('filter-changed');
       chatFillSession = {scope, pages:0, stopped:false, reason:''};
       chatFillNextAt = now + 400; // debounce filter changes
     }
@@ -922,8 +960,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const pager = chatFillPager(rows);
       const busy = pager && (pager.disabled || pager.getAttribute('aria-disabled') === 'true' || pager.getAttribute('aria-busy') === 'true');
       if (grew && !busy) {
+        fillDiagPage('completed', diagCounts);
+        if (chatFillDiag?.trigger === 'manual') fillDiagTerminal('completed',diagCounts);
         chatFillPending = null; chatFillNextAt = now + 400;
       } else if (now >= chatFillPending.deadline) {
+        fillDiagPage('no-progress',diagCounts); fillDiagTerminal('no-progress',diagCounts);
         session.reason = 'Load More did not return a new page. Use native Load More to retry.';
         chatFillPending = null; chatFillNextAt = now + 400;
       } else {
@@ -932,13 +973,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }
     if (!active) { resetChatFill(); return; }
-    if (visible >= CHAT_FILL_TARGET) { clearChatFillTimer(); chatFillStatus(''); return; }
-    if (folder?.bulk) { clearChatFillTimer(); chatFillStatus('Auto-loading paused while selecting chats.'); return; }
+    if (visible >= CHAT_FILL_TARGET) { fillDiagTerminal('target-reached',diagCounts); clearChatFillTimer(); chatFillStatus(''); return; }
+    if (folder?.bulk) { fillDiagTerminal('bulk-selection',diagCounts); clearChatFillTimer(); chatFillStatus('Auto-loading paused while selecting chats.'); return; }
     if (folder?.assignedKeys) {
-      if (!folder.assignedKeys.length) { clearChatFillTimer(); chatFillStatus('No chats assigned to this folder yet. Select All chat folders to add chats.'); return; }
-      if (folder.assignedKeys.every(key => keys.has(key))) { clearChatFillTimer(); chatFillStatus(`${visible} matching chats. All locally assigned chats are loaded.`); return; }
+      if (!folder.assignedKeys.length) { fillDiagTerminal('empty-folder',diagCounts); clearChatFillTimer(); chatFillStatus('No chats assigned to this folder yet. Select All chat folders to add chats.'); return; }
+      if (folder.assignedKeys.every(key => keys.has(key))) { fillDiagTerminal('folder-loaded',diagCounts); clearChatFillTimer(); chatFillStatus(`${visible} matching chats. All locally assigned chats are loaded.`); return; }
     }
     if (session.stopped || session.reason || session.pages >= CHAT_FILL_PAGE_BUDGET) {
+      fillDiagTerminal(session.stopped ? 'stopped' : session.reason ? 'interrupted' : 'page-budget',diagCounts);
       clearChatFillTimer();
       chatFillStatus(session.reason || (session.stopped ? `Auto-loading stopped. ${visible} matching chats.` : `${visible} matching chats after ${session.pages} more pages.`), 'Continue auto-loading');
       return;
@@ -947,16 +989,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Require a rendered native list, and avoid a click while a modal is open.
     if (!keys.size || document.querySelector('[role="dialog"][aria-modal="true"],dialog[open]')) { clearChatFillTimer(); return; }
     const pager = chatFillPager(rows);
-    if (!pager) { clearChatFillTimer(); chatFillStatus(`${visible} matching chats. No available Load More button.`); return; }
+    if (!pager) { fillDiagTerminal('pager-unavailable',diagCounts); clearChatFillTimer(); chatFillStatus(`${visible} matching chats. No available Load More button.`); return; }
     if (pager.disabled || pager.getAttribute('aria-disabled') === 'true' || pager.getAttribute('aria-busy') === 'true') { clearChatFillTimer(); return; }
     const ownership = DS.foregroundWorkToken?.();
     if (!chatFillAllowed() || DS.foregroundWorkCurrent?.(ownership) === false) return;
     // Record before dispatch so a synchronous DOM update cannot double-click.
     chatFillPending = {keys, scope, deadline:now + CHAT_FILL_TIMEOUT};
     session.pages++;
+    fillDiagStart('automatic',diagCounts,now);
     try {
       if (DS.realClick(pager, {scroll:false}) === false) throw new Error('click declined');
     } catch {
+      fillDiagPage('click-failed',null); fillDiagTerminal('click-failed');
       chatFillPending = null; session.reason = 'Load More could not be clicked.';
       chatFillStatus(session.reason, 'Continue auto-loading'); return;
     }
@@ -973,14 +1017,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         !button.querySelector('[data-translate-key="common:loadMore"]'))) return;
     const rows = DS.collectChatRows();
     if (button !== chatFillPager(rows)) return;
-    chatFillPending = {keys:chatFillRows(rows).keys, scope:chatFillSession.scope, deadline:Date.now()+CHAT_FILL_TIMEOUT};
+    const observed = chatFillRows(rows);
+    // Do not overwrite the diagnostic for an already outstanding request.
+    if (!chatFillPending) fillDiagStart('manual',{visible:observed.visible,loaded:observed.keys.size},Date.now());
+    chatFillPending = {keys:observed.keys, scope:chatFillSession.scope, deadline:Date.now()+CHAT_FILL_TIMEOUT};
     scheduleChatFill(chatFillPending.deadline);
   }, true);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) clearChatFillTimer();
     else if (chatFillSession && chatFillAllowed()) scheduleChatFill(Date.now()+400);
   });
-  window.addEventListener('pagehide', clearChatFillTimer);
+  window.addEventListener('pagehide', () => { fillDiagTerminal('page-hidden'); clearChatFillTimer(); });
   window.addEventListener('popstate', () => { if (!DS.isChatListPage?.()) resetChatFill(); });
   DS.resetFilteredChatFill = resetChatFill;
 

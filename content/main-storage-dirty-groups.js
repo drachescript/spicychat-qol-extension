@@ -15,6 +15,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const oldValue = monolithic.oldValue && typeof monolithic.oldValue === "object" ? monolithic.oldValue : {};
       const newValue = monolithic.newValue && typeof monolithic.newValue === "object" ? monolithic.newValue : {};
       for (const key of new Set([...Object.keys(oldValue), ...Object.keys(newValue)])) {
+        // Most settings are identical primitives; only serialize differing
+        // references that may still have identical structured JSON content.
+        if (Object.is(oldValue[key], newValue[key])) continue;
         try {
           if (JSON.stringify(oldValue[key]) !== JSON.stringify(newValue[key])) names.add(key);
         } catch { names.add(key); }

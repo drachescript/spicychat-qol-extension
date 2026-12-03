@@ -16,6 +16,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelObsoleteAnimationWork?.();
     DS.cancelObsoleteBulkSelection?.();
     DS.cancelObsoleteFavoriteSelection?.();
+    DS.closeQuickBotPreview?.();
+    DS.removeSctQuickAccess?.();
+    DS.closePrivateReview?.();
     DS.cancelObsoleteOrganizerSelection?.();
     DS.syncListingLongTaskDiagnosticRoute?.();
     DS.cancelMyCreationsAutoLoad?.();
@@ -38,6 +41,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clearBlockedRefreshBatch();
     invalidateLoadedChatMessageCount();
     DS.bumpDomRevision?.();
+    DS.syncForegroundChecks?.();
 
     if (DS.isSingleChatPage?.()) {
       startChatStartupQuietWindow("route-change");

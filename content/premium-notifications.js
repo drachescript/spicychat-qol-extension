@@ -71,6 +71,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       text.includes("choose a model") ||
       text.includes("model selection");
 
+    // Every positive branch requires the heading. Avoid descendant reads for
+    // unrelated buttons and popups.
+    if (!hasModelHeading) return false;
     const hasModelBadges =
       /\b\d{1,3}b\b/i.test(text) ||
       /\b\d{1,3}k\b/i.test(text) ||
@@ -84,16 +87,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       text.includes("multiple languages") ||
       text.includes("longer conversations");
 
+    if (hasModelBadges || hasKnownModelCopy) return true;
     const hasManyModelRows =
       DS.qsa("p", el).filter(p => {
         const value = cleanText(p.textContent);
         return /\b(\d{1,3}b|\d{1,3}k|true supporter|get a taste)\b/i.test(value);
       }).length >= 2;
 
-    return (
-      (hasModelHeading && (hasModelBadges || hasKnownModelCopy)) ||
-      (hasModelHeading && hasManyModelRows)
-    );
+    return hasManyModelRows;
   }
 
   function isRealContextLimitPopup(el) {
@@ -122,7 +123,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       el.matches("[role='dialog'], [aria-modal='true'], div.fixed") ||
       !!el.closest("[role='dialog'], [aria-modal='true']");
 
-    return hasPopupShape && hasUpgradeText && !isModelSelector(el);
+    return hasPopupShape && hasUpgradeText; // already excluded model selectors above
   }
 
   const nativeDismissAttempts = new WeakSet();
@@ -230,9 +231,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     for (const link of targets) {
       if (!link.isConnected) document.head.appendChild(link);
-      link.setAttribute("rel", "icon");
-      link.setAttribute("type", "image/x-icon");
-      link.setAttribute("sizes", "32x32");
+      if (link.getAttribute("rel") !== "icon") link.setAttribute("rel", "icon");
+      if (link.getAttribute("type") !== "image/x-icon") link.setAttribute("type", "image/x-icon");
+      if (link.getAttribute("sizes") !== "32x32") link.setAttribute("sizes", "32x32");
       if (link.getAttribute("href") !== CLEAN_FAVICON) {
         link.setAttribute("href", CLEAN_FAVICON);
       }
@@ -555,9 +556,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (notificationGuardNeeded()) {
+      const alreadyInstalled = guardInstalled;
       installNotificationGuard();
-      observeNotificationBadge();
-      runNotificationGuard(false);
+      if (alreadyInstalled) runNotificationGuard(false);
     } else {
       teardownNotificationGuard();
     }

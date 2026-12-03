@@ -428,6 +428,7 @@ function readSettingsFromPage() {
     expandLongCardDescriptions: checked("expandLongCardDescriptions"),
     showCardGreetingTokenInfo: checked("showCardGreetingTokenInfo"),
     showExactMessageCounts: checked("showExactMessageCounts"),
+    showBotRatingScores: checked("showBotRatingScores"),
     showBotCreationDates: checked("showBotCreationDates"),
     showNewBotBadge: checked("showNewBotBadge"),
     expandBotNamesOnHover: checked("expandBotNamesOnHover"),
@@ -944,6 +945,7 @@ function readSingleSettingFromPage(settingKey) {
     case "hideHomeForYouCards": return (checked("hideHomeForYouCards"));
     case "expandLongCardDescriptions": return (checked("expandLongCardDescriptions"));
     case "showCardGreetingTokenInfo": return (checked("showCardGreetingTokenInfo"));
+    case "showBotRatingScores": return checked("showBotRatingScores");
     case "showExactMessageCounts": return (checked("showExactMessageCounts"));
     case "showBotCreationDates": return (checked("showBotCreationDates"));
     case "expandBotNamesOnHover": return (checked("expandBotNamesOnHover"));

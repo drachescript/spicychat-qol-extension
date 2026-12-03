@@ -45,6 +45,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "creation bulk input tools": () => DS.removeCreationBulkInputTools?.(),
     "creator writing assistant": () => DS.removeCreatorWritingAssistant?.(),
     "creator moderation warnings": () => DS.removeCreatorModerationWarnings?.(),
+    "SCT quick access": () => DS.removeSctQuickAccess?.(),
     "card workflow": () => DS.removeCardWorkflow?.(),
     "recommendation helpers": () => DS.removeRecommendationHelpers?.(),
     "chat bubbles": () => DS.removeChatBubbleCustomization?.(),
@@ -218,6 +219,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("my creations backup cleanup", () => DS.removeMyCreationsBackupTools?.());
     await runStep("recommendation helper cleanup", () => DS.removeRecommendationHelpers?.());
     await runStep("bot organizer cleanup", () => DS.removeBotOrganizer?.());
+    await runStep("SCT quick access cleanup", () => DS.removeSctQuickAccess?.());
+    await runStep("private review cleanup", () => DS.closePrivateReview?.());
     await runStep("card workflow cleanup", () => DS.removeCardWorkflow?.());
     await runStep("formatting toolbar cleanup", () => DS.removeFormattingToolbar?.());
     await runStep("alternate dialogue cleanup", () => DS.removeAlternateDialogueStyling?.());

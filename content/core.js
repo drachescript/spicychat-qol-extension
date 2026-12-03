@@ -185,6 +185,80 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
 
+  // Low-risk presentation/observation timers only. Do not use for generation,
+  // import/export, heartbeats or other work that must survive hidden tabs.
+  const foregroundChecks = new Map();
+  let foregroundChecksStarted = false;
+  let foregroundChecksPageHidden = false;
+  let foregroundChecksNativeSuspended = false;
+  function foregroundCheckEligible(task) {
+    return foregroundChecksStarted && !foregroundChecksPageHidden &&
+      !foregroundChecksNativeSuspended && !document.hidden && !DS.isQolPausedForTab?.() &&
+      DS.canStartForegroundWork() && DS.state?.persistedSettingsReady &&
+      DS.state?.settings?.enabled && !DS.state?.qolBackgroundWorker && !DS.isQolWorkerTab() && task.wanted();
+  }
+  function stopForegroundCheck(task) {
+    if (task.timer) clearTimeout(task.timer);
+    task.timer = 0;
+    task.dueAt = 0;
+    if (task.active) { task.active = false; task.onStop?.(); }
+  }
+  function queueForegroundCheck(task, delay) {
+    task.dueAt = Date.now() + delay;
+    task.timer = setTimeout(() => {
+      task.timer = 0;
+      task.dueAt = 0;
+      if (!foregroundCheckEligible(task) || task.route !== location.href) {
+        stopForegroundCheck(task);
+        return;
+      }
+      task.lastRunAt = Date.now();
+      try { task.run(); }
+      catch (error) { DS.runtimeLog?.("warn", "foreground-check", task.name, error); }
+      if (task.active && foregroundCheckEligible(task) && task.route === location.href) queueForegroundCheck(task, typeof task.interval === "function" ? task.interval() : task.interval);
+      else stopForegroundCheck(task);
+    }, delay);
+  }
+  DS.syncForegroundChecks = function () {
+    for (const task of foregroundChecks.values()) {
+      if (!foregroundCheckEligible(task)) { stopForegroundCheck(task); task.onInactive?.(); continue; }
+      if (task.active && task.route === location.href) continue;
+      stopForegroundCheck(task);
+      task.active = true;
+      task.route = location.href;
+      task.lastRunAt = 0;
+      queueForegroundCheck(task, task.initialDelay);
+    }
+  };
+  DS.registerForegroundCheck = function (name, config) {
+    if (foregroundChecks.has(name)) return;
+    foregroundChecks.set(name, { ...config, name, timer: 0, dueAt: 0, lastRunAt: 0, active: false, route: "" });
+    if (foregroundChecksStarted) DS.syncForegroundChecks();
+  };
+  // A mutation may bring a fallback check forward, never postpone it or
+  // exceed its original minimum cadence. Reuse the one outstanding timer.
+  DS.requestForegroundCheck = function (name, delay) {
+    const task = foregroundChecks.get(name);
+    if (!task?.active || !foregroundCheckEligible(task) || task.route !== location.href) return;
+    const now = Date.now();
+    const due = Math.max(now + delay, task.lastRunAt + (task.minInterval || 0));
+    if (task.timer && task.dueAt <= due) return;
+    if (task.timer) clearTimeout(task.timer);
+    queueForegroundCheck(task, due - now);
+  };
+  DS.setForegroundChecksSuspended = function (suspended) {
+    foregroundChecksNativeSuspended = !!suspended;
+    DS.syncForegroundChecks();
+  };
+  DS.startForegroundChecks = function () {
+    if (foregroundChecksStarted) return;
+    foregroundChecksStarted = true;
+    document.addEventListener("visibilitychange", DS.syncForegroundChecks);
+    window.addEventListener("pagehide", () => { foregroundChecksPageHidden = true; DS.syncForegroundChecks(); });
+    window.addEventListener("pageshow", () => { foregroundChecksPageHidden = false; DS.syncForegroundChecks(); });
+    DS.syncForegroundChecks();
+  };
+
   DS.EXT_NAME = "SpicyChat QoL";
   DS.OPENED_KEY = "openedChats";
   DS.OPENED_META_KEY = "openedChatMeta";
@@ -357,6 +431,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (DS.state?.settings) {
       DS.state.settings.enabled = globalEnabled && !!enabled;
       document.documentElement?.toggleAttribute?.("data-ds-full-card-descriptions", !!DS.state.settings.enabled && !!DS.state.settings.expandLongCardDescriptions);
+      DS.syncForegroundChecks?.();
     }
     DS.state.disabledCleanupDone = false;
     DS.runtimeLog?.("info", "tab-control", enabled ? "QoL enabled for this tab" : "QoL paused for this tab");
@@ -2127,6 +2202,9 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     // CSS handles normal card descriptions at first paint after settings load.
     // No card traversal, observer or extra timer is needed for this preference.
     document.documentElement?.toggleAttribute?.("data-ds-full-card-descriptions", !!runtimeSettings.enabled && !!runtimeSettings.expandLongCardDescriptions);
+    DS.syncNativeTopBarVisibility?.();
+    DS.syncNativeSidebarVisibility?.();
+    DS.syncForegroundChecks?.();
 
     DS.state.openedChats = new Set(
       Array.isArray(result[DS.OPENED_KEY])
@@ -2307,6 +2385,9 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.applyQolTabEnabledOverride?.(next);
       DS.state.settings = next;
       document.documentElement?.toggleAttribute?.("data-ds-full-card-descriptions", !!next.enabled && !!next.expandLongCardDescriptions);
+      DS.syncNativeTopBarVisibility?.();
+      DS.syncNativeSidebarVisibility?.();
+      DS.syncForegroundChecks?.();
       DS.state.settings.oocTemplates = DS.normalizeOocTemplates(
         changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (rawSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
       );
@@ -2327,6 +2408,9 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.applyQolTabEnabledOverride?.(next);
       DS.state.settings = next;
       document.documentElement?.toggleAttribute?.("data-ds-full-card-descriptions", !!next.enabled && !!next.expandLongCardDescriptions);
+      DS.syncNativeTopBarVisibility?.();
+      DS.syncNativeSidebarVisibility?.();
+      DS.syncForegroundChecks?.();
       rebuildBlockedStateFromCache();
       refreshLookups = true;
       cardFilterStateChanged = true;

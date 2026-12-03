@@ -42,10 +42,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       const added = new Set();
       const removed = new Set();
+      const byNode = new WeakMap();
       const collect = (node, target) => {
         if (!(node instanceof Element)) return;
-        if (node.matches?.("[id^='message-']")) target.add(node);
-        node.querySelectorAll?.("[id^='message-']").forEach(root => target.add(root));
+        let roots = byNode.get(node);
+        if (!roots) {
+          roots = [];
+          if (node.matches?.("[id^='message-']")) roots.push(node);
+          if (node.childElementCount > 0) node.querySelectorAll?.("[id^='message-']").forEach(root => roots.push(root));
+          byNode.set(node, roots);
+        }
+        for (const root of roots) target.add(root);
       };
       for (const mutation of mutations || []) {
         for (const node of mutation.addedNodes || []) collect(node, added);

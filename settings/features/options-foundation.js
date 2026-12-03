@@ -2621,6 +2621,26 @@ function setupSettingsSearch() {
       name: "Quick Not Interested button",
       description: "Adds a Not Interested button to cards. This updates QoL's local filters, not a public SpicyChat rating."
     },
+    showSctOwnedActions: {
+      name: "Open / manage owned creations in SCT",
+      description: "Opens Creator Tools to resolve project associations. No account credentials or definitions are sent."
+    },
+    showSctReferenceActions: {
+      name: "Save public resources as SCT references",
+      description: "Opens the SCT reference form. Saving requires confirmation in Creator Tools."
+    },
+    enablePrivateReviews: {
+      name: "Private personal ratings and reviews",
+      description: "Keep separate, account-scoped local reviews. No native votes or automatic review upload."
+    },
+    showQuickBotPreview: {
+      name: "Quick Bot Preview",
+      description: "Inspect available public bot details without starting a chat. Loads details only when opened."
+    },
+    scCreatorsCompatibility: {
+      name: "SC Creators compatibility",
+      description: "Keep QoL card controls separate from SC Creators overlays. No data sharing."
+    },
     showCopyBotInfoButtons: {
       name: "Copy Bot Info button",
       description: "Adds a button on bot cards to copy available public bot details."

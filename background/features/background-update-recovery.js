@@ -472,6 +472,9 @@ async function matchOpenTabSessionItems(items, protectPinned = true) {
 }
 
 async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
+  const diag = dsqCleanupDiagnostics('tab-cleanup');
+  let outcome='failed';
+  try {
   const ids = [...new Set((Array.isArray(tabIds) ? tabIds : []).map(Number).filter(Number.isFinite))];
   let closed = 0;
   let protectedSkipped = 0;
@@ -479,23 +482,28 @@ async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
   let failed = 0;
   const errors = [];
   for (const tabId of ids) {
+    diag.checked.add(tabId);
     const tab = await tabsGet(tabId);
     if (!tab) {
-      failed += 1;
+      failed += 1; diag.failed.add(tabId);
       continue;
     }
     if (protectPinned && tab.pinned) {
-      pinnedSkipped += 1;
+      pinnedSkipped += 1; diag.skip(tab,undefined);
       continue;
     }
+    diag.eligible.add(tabId);
     const result = await tabsRemove(tabId);
-    if (result.ok) closed += 1;
-    else if (result.protected) protectedSkipped += 1;
+    if(result.protectionReason==='preferences-unavailable')diag.observePreferences(null);
+    else diag.observePreferences(new Set());
+    if (result.ok) {closed += 1;diag.cleaned.add(tabId);diag.closed.add(tabId);}
+    else if (result.protected) {protectedSkipped += 1;diag.skip(tab,undefined,result);}
     else {
-      failed += 1;
+      failed += 1;diag.failed.add(tabId);
       if (result.error) errors.push(result.error);
     }
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  return { closed, pinnedSkipped, protectedSkipped, failed, errors: errors.slice(0, 20) };
+  outcome=failed?'partial':'completed';return { closed, pinnedSkipped, protectedSkipped, failed, errors: errors.slice(0, 20) };
+  } finally {diag.finish(outcome);}
 }

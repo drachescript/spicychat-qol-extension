@@ -13,6 +13,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let running = 0;
   let auditEpoch = 0;
   let renderTimer = null;
+  let auditDiagnosticPending = true;
 
   function clean(value) {
     return String(value || "").replace(/\s+/g, " ").trim();
@@ -467,6 +468,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         const refresh = event.target.closest("button[data-audit-refresh]");
         if (refresh) {
+          auditDiagnosticPending = true;
           const current = entries();
           const hasAnyResult = current.some(entry => entry.id && auditById.has(entry.id));
           for (const entry of current) {
@@ -630,12 +632,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanup() {
+    auditDiagnosticPending = true;
     auditEpoch++; auditById.clear(); pendingIds.clear(); taskQueue.length = 0;
     restore();
     document.getElementById(PANEL_ID)?.remove();
     document.querySelectorAll(".ds-creation-audit-card").forEach(el => el.remove());
     DS.state.creationAuditWasActive = false;
     DS.state.creationAuditReviewIndex = 0;
+  }
+
+  function emitAuditAttachmentSummary(stats, metas) {
+      try { DS.traceEvent?.('creation-audit','attachment-summary',{
+        attachmentKind:'lorebook', attached:stats.withLorebook, confirmedNone:stats.missingLorebook,
+        unknown:stats.unknownLorebook, checked:metas.filter(item=>item.meta.audit && item.meta.audit.source !== 'unknown').length
+      },{critical:true}); } catch {}
   }
 
   DS.applyCreationAudit = function applyCreationAudit() {
@@ -669,6 +679,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       checking: metas.filter(item => item.meta.checking && !item.meta.audit).length
     };
 
+    if (auditDiagnosticPending && pendingIds.size === 0 && DS.isDiagnosticTraceActive?.('normal')) {
+      auditDiagnosticPending = false;
+      emitAuditAttachmentSummary(stats, metas);
+    }
     ensurePanel(list, stats);
     restore(list);
 

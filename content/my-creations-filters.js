@@ -12,6 +12,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const DEFAULT_FILTERS = Object.freeze({
     visibility: "all",
     messages: "all",
+    rating: "all",
     lorebook: "all",
     definition: "all",
     tokens: "all",
@@ -111,6 +112,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         nativeIndex,
         meta: {
           visibility: visibility(card),
+          rating: DS.getBotRatingScore?.(id) ?? null,
           messages: DS.getExactBotMessageCount?.(id) ?? numberNearIcon(card, "lucide-message-square-text"),
           tokens: numberNearIcon(card, "lucide-blocks"),
           lorebookState: DS.cardLorebookState?.(card, id) || "unknown",
@@ -195,8 +197,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function compareNullableNumber(a, b, direction = "desc") {
-    const aa = Number.isFinite(Number(a)) ? Number(a) : null;
-    const bb = Number.isFinite(Number(b)) ? Number(b) : null;
+    const aa = a != null && Number.isFinite(Number(a)) ? Number(a) : null;
+    const bb = b != null && Number.isFinite(Number(b)) ? Number(b) : null;
     if (aa === null && bb === null) return 0;
     if (aa === null) return 1;
     if (bb === null) return -1;
@@ -214,6 +216,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (diff) return diff;
       } else if (mode === "messages-asc") {
         const diff = compareNullableNumber(a.meta.messages, b.meta.messages, "asc");
+        if (diff) return diff;
+      } else if (mode === "rating-desc" || mode === "rating-asc") {
+        const diff = compareNullableNumber(a.meta.rating, b.meta.rating, mode === "rating-desc" ? "desc" : "asc");
         if (diff) return diff;
       } else if (mode === "tokens-desc") {
         const diff = compareNullableNumber(a.meta.tokens, b.meta.tokens, "desc");
@@ -275,6 +280,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function matches(meta, filters = state()) {
     if (filters.visibility !== "all" && meta.visibility !== filters.visibility) return false;
     if (!messageMatches(meta.messages, filters.messages)) return false;
+    if (filters.rating === "known" && meta.rating == null) return false;
+    if (filters.rating === "unknown" && meta.rating != null) return false;
+    if (filters.rating === "zero" && meta.rating !== 0) return false;
+    if (filters.rating === "at-least-0.5" && (meta.rating == null || meta.rating < .5)) return false;
+    if (filters.rating === "at-least-0.9" && (meta.rating == null || meta.rating < .9)) return false;
+    if (filters.rating === "below-0.5" && (meta.rating == null || meta.rating >= .5)) return false;
     if (filters.lorebook === "has" && meta.lorebookState !== "has") return false;
     if (filters.lorebook === "missing" && meta.lorebookState !== "none") return false;
     if (filters.lorebook === "unknown" && meta.lorebookState !== "unknown") return false;
@@ -374,6 +385,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         selectRow("Message count", "messages", [
           ["all", "All"], ["0", "0"], ["1-9", "1–9"], ["10-49", "10–49"], ["50-99", "50–99"], ["100-499", "100–499"], ["500-999", "500–999"], ["1000+", "1,000+"], ["unknown", "Unknown"]
         ]),
+        selectRow("Rating score (enable rating display to collect)", "rating", [["all", "All"], ["known", "Score available"], ["unknown", "Score unavailable"], ["zero", "Score is zero"], ["at-least-0.5", "Raw score ≥ 0.5"], ["at-least-0.9", "Raw score ≥ 0.9"], ["below-0.5", "Raw score below 0.5"]]),
         selectRow("Lorebook", "lorebook", [
           ["all", "All"], ["has", "Has Lorebook"], ["missing", "No Lorebook (confirmed)"], ["unknown", "Unknown"]
         ]),
@@ -390,7 +402,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           ["all", "All"], ["attention", "Needs attention"], ["audit", "Creation Audit issues"], ["needs-work", "Needs work"], ["testing", "Testing"], ["finished", "Finished"], ["no-status", "No local status"]
         ]),
         selectRow("Order", "sort", [
-          ["native", "SpicyChat default"], ["recent", "Recently used"], ["messages-desc", "Most messages"], ["messages-asc", "Fewest messages"], ["tokens-desc", "Highest tokens"], ["tokens-asc", "Lowest tokens"], ["name", "Name A–Z"]
+          ["native", "SpicyChat default"], ["recent", "Recently used"], ["messages-desc", "Most messages"], ["messages-asc", "Fewest messages"], ["rating-desc", "Highest rating score"], ["rating-asc", "Lowest rating score"], ["tokens-desc", "Highest tokens"], ["tokens-asc", "Lowest tokens"], ["name", "Name A–Z"]
         ])
       );
 

@@ -655,7 +655,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       expectedStructure:'object.messages-array-max-'+SPEED_HISTORY_MAX_ROWS,observedStructure:SPEED_RESPONSE_SHAPES.has(error?.observedStructure)?error.observedStructure:'unknown',observedRows:Number.isSafeInteger(error?.observedRows)?error.observedRows:null};
   }
   function speedTrace(event,counts={}){
-    try{if(DS.isDiagnosticTraceActive?.('normal'))DS.traceEvent?.('research-export',event,{mode:'speed',...counts},{critical:event==='speed-history-failure'||event==='speed-interruption'});}catch{}
+    try{const terminal=['speed-part-verified','speed-resource-cleanup','speed-terminal-completion'].includes(event);if(terminal||DS.isDiagnosticTraceActive?.('normal'))DS.traceEvent?.('research-export',event,{mode:'speed',...counts},{critical:terminal||event==='speed-history-failure'||event==='speed-interruption'});}catch{}
   }
   // Read-only, sequential, page-local retries. Do not mutate the accepted
   // cursor or accumulated messages until a page has passed validation.

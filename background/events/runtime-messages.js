@@ -2,6 +2,41 @@
 // Report-link collector: separate from Archive uploads and native reporting.
 // Serializing mutations in this background context prevents concurrent cards,
 // tabs and the popup from overwriting one another's saved lists.
+const DSQ_RATING_HISTORY_KEY = "dsqPublicBotRatingHistoryV1";
+let dsqRatingWrites = Promise.resolve();
+function dsqRatingStorageUpdate(message, sender) {
+  // Only the extension's content scripts on the native site may provide public
+  // observations. The dashboard can explicitly clear its browser-local history.
+  let site = false, dashboard = false;
+  try { const url = new URL(sender?.url || sender?.tab?.url || ""); site = url.protocol === "https:" && url.hostname === "spicychat.ai"; } catch {}
+  try { dashboard = sender?.url === chrome.runtime.getURL("your-stats.html"); } catch {}
+  if (!(message.clear === true ? dashboard : site)) return Promise.resolve({ ok: false });
+  const job = dsqRatingWrites.catch(() => {}).then(async () => {
+    if (message.clear === true) { await dsReportStorageCall("remove", DSQ_RATING_HISTORY_KEY); return { ok: true }; }
+    const rows = Array.isArray(message.rows) ? message.rows.slice(0, 200) : [];
+    const stored = await dsReportStorageCall("get", ["settings", DSQ_RATING_HISTORY_KEY]);
+    if (stored.settings?.enabled === false || stored.settings?.showBotRatingScores !== true) return { ok: false };
+    const history = new Map(Object.entries(stored[DSQ_RATING_HISTORY_KEY] || {}).filter(([id, samples]) => DS_REPORT_UUID.test(id) && Array.isArray(samples)));
+    const now = Date.now(), day = Math.floor(now / 86400000);
+    let changed = false;
+    for (const row of rows) {
+      const id = String(row?.id || "").toLowerCase(), score = row?.score;
+      if (!DS_REPORT_UUID.test(id) || typeof score !== "number" || !Number.isFinite(score)) continue;
+      const samples = (history.get(id) || []).filter(v => Number.isFinite(v?.at) && Number.isFinite(v?.score)).slice(-8);
+      const last = samples[samples.length - 1];
+      if (last?.score === score && Math.floor(last.at / 86400000) === day) continue;
+      samples.push({ at: now, score });
+      history.delete(id); history.set(id, samples.slice(-8)); changed = true;
+    }
+    if (changed) {
+      while (history.size > 2000) history.delete(history.keys().next().value);
+      await dsReportStorageCall("set", { [DSQ_RATING_HISTORY_KEY]: Object.fromEntries(history) });
+    }
+    return { ok: true };
+  });
+  dsqRatingWrites = job;
+  return job;
+}
 const DS_REPORT_LINKS_KEY = "dsReportBotLinksV1";
 const DS_REPORT_UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 let dsReportLinksWrites = Promise.resolve();
@@ -341,6 +376,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     fetchCharacterIndexMetadata(message)
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, status: "worker-error", error: error?.message || String(error), metadata: [], missing: [] }));
+    return true;
+  }
+
+  if (message?.type === "DSQ_RATING_OBSERVATIONS") {
+    dsqRatingStorageUpdate(message, sender).then(sendResponse).catch(() => sendResponse({ ok: false }));
     return true;
   }
 

@@ -429,6 +429,7 @@ async function load() {
   setChecked("expandLongCardDescriptions", settings.expandLongCardDescriptions);
   setChecked("showCardGreetingTokenInfo", !!settings.showCardGreetingTokenInfo);
   setChecked("showExactMessageCounts", !!settings.showExactMessageCounts);
+  setChecked("showBotRatingScores", !!settings.showBotRatingScores);
   setChecked("showBotCreationDates", !!settings.showBotCreationDates);
   setChecked("showNewBotBadge", !!settings.showNewBotBadge);
   setChecked("expandBotNamesOnHover", !!settings.expandBotNamesOnHover);

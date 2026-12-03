@@ -1,3 +1,25 @@
+## 0.3.12
+- Added shortcuts to manage your creations in SCT or save public resources as references, without sharing your SpicyChat login.
+- Added private star ratings and written reviews for bots, Lorebooks and Rulebooks, separate from public scores and native votes.
+- Save Lorebooks and Rulebooks for Later and organize them with personal folders, tags and notes.
+- Added personal review statistics, preference suggestions and individual conversation statuses in Your Stats. Recovered chats with user messages are marked as played.
+- Added Quick Bot Preview to inspect public bot details and greetings without starting a chat.
+- Improved compatibility with SC Creators so QoL card actions stay separate from its overlay.
+- Added an option to show bot tags at the start of a chat again.
+- Added an option to display group-chat bot choices across multiple rows instead of scrolling sideways.
+- Fixed ad hiding sometimes removing the group-chat bot selector and chat introduction.
+- Added bot rating scores to cards, including My Creations, when available. Scores are shown as reported by SpicyChat, not as vote percentages.
+- Added rating score sorting and filters in My Creations, plus locally recorded rating changes in Your Stats.
+- Fixed Create and My Creations opening incorrectly from the mini sidebar, with smoother transitions.
+- Fixed clipped mini-sidebar shortcuts and badges; Your Stats and Later now use icons when collapsed.
+- Made hidden sidebar and top-bar items stay hidden when the website refreshes its interface.
+- Improved performance when browsing large bot lists, using Bot Organizer, filtering creators and displaying tag aliases.
+- Reduced unnecessary work in long chats, animated images, composer shortcuts and draft recovery.
+- Reduced unnecessary background checks, especially in inactive tabs and on Android.
+- Fixed interrupted card filtering so it can resume safely after switching tabs.
+- Improved troubleshooting information for chat loading, tab cleanup, Persona backups, Creation Audit and Lorebook imports.
+- Improved Speed Export troubleshooting so important ZIP verification and completion events are sent without waiting for routine diagnostic batches.
+
 ## 0.3.11
 - Improved Persona backup attachment readiness checks to allow native Rulebooks and Lorebooks to finish loading; retain unresolved conflicts and unknown UUIDs.
 - Added a direct folder button on conversation cards to add or remove local folder assignments without entering bulk selection.

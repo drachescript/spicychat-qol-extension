@@ -851,7 +851,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return withWrapperMetadata(direct);
   }
 
-  async function fetchProfileApi(botId, card, forceAuth = false, includePublicMeta = false, requireGreeting = true) {
+  function previewFieldsFromApiCharacter(sc, botId, card) {
+    const meta = publicMetadataFromApiCharacter(sc);
+    if (String(meta.characterId).toLowerCase() !== botId) throw new Error("Character identity could not be verified");
+    const visibility = String(meta.visibility).toLowerCase();
+    if (!["public", "published"].includes(visibility)) throw new Error("Public visibility could not be verified");
+    // Definition access must be positively indicated by the native card. An
+    // owner-only or hidden-definition field in a response is not permission.
+    const profile = card?.querySelector?.("a[aria-label='character-info'],a[href*='/chatbot/']");
+    const marker = profile?.closest?.("[data-tooltip-content]")?.getAttribute("data-tooltip-content") || "";
+    const explicitlyPublic = /^(?:character )?definition visible(?: publicly)?$/i.test(marker.trim());
+    const explicitPrivate = [sc?.definition_visible, sc?.definitionVisible, sc?.show_definition, sc?.showDefinition].some(v => v === false);
+    const definitionAllowed = visibility === "public" && !explicitPrivate && explicitlyPublic;
+    const plain = value => typeof value === "string" ? value : "";
+    const alternatives = sc?.alternative_greetings ?? sc?.alternativeGreetings ?? sc?.alternate_greetings;
+    const greeting = plain(sc?.greeting ?? sc?.first_message ?? sc?.firstMessage);
+    const fields = fieldsFromApiCharacter(sc, definitionAllowed);
+    // Keep newlines/formatting, do not interpret returned text as HTML.
+    const publicAttachment = value => {
+      if (!value || typeof value !== "object" || String(value.visibility || "").toLowerCase() !== "public") return "";
+      return plain(value.name || value.title);
+    };
+    return { ...meta, greeting, alternatives: Array.isArray(alternatives) ? alternatives.slice(0, 30).map(v => plain(typeof v === "string" ? v : v?.greeting ?? v?.text)).filter(Boolean) : [],
+      personality: definitionAllowed ? plain(sc.persona ?? sc.personality ?? sc.definition) : "",
+      scenario: definitionAllowed ? plain(sc.scenario) : "",
+      examples: definitionAllowed ? plain(sc.dialogue ?? sc.example_dialogue ?? sc.exampleDialogue ?? sc.example_dialogues ?? sc.exampleDialogues) : "",
+      definitionAllowed, lorebook: publicAttachment(sc.lorebook), rulebook: publicAttachment(sc.rulebook),
+      description: meta.description || fields.description };
+  }
+
+  async function fetchProfileApi(botId, card, forceAuth = false, includePublicMeta = false, requireGreeting = true, preview = false) {
     const auth = await discoverSpicychatAuth(forceAuth);
     let mainError = null;
 
@@ -874,6 +903,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const fields = fieldsFromApiCharacter(sc, definitionVisibleFromCard(card));
       if (requireGreeting && !fields.greeting) throw new Error("main-world character API returned no greeting");
       DS.diagNetworkEnd?.(mainNet, { status: 200, ok: true, outcome: "main-world-success" });
+      if (preview) {
+        try { return previewFieldsFromApiCharacter(sc, botId, card); }
+        catch { return null; }
+      }
       return includePublicMeta ? { ...fields, ...publicMetadataFromApiCharacter(sc) } : fields;
     } catch (error) {
       DS.diagNetworkEnd?.(mainNet, { status: Number(error?.httpStatus || 0), ok: false, outcome: error?.name === "AbortError" ? "timeout" : "main-world-failed" });
@@ -883,6 +916,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         throw error;
       }
     }
+
+    if (preview) throw mainError || new Error("Public preview unavailable");
 
     // The background worker cannot reuse a MAIN-world-only captured token. If
     // no explicit token was found, another fetch would just repeat the failure.
@@ -915,8 +950,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!sc || typeof sc !== "object") throw new Error("character API returned no character data");
     const fields = fieldsFromApiCharacter(sc, definitionVisibleFromCard(card));
     if (requireGreeting && !fields.greeting) throw new Error("character API returned no greeting");
+    if (preview) { try { return previewFieldsFromApiCharacter(sc, botId, card); } catch { return null; } }
     return includePublicMeta ? { ...fields, ...publicMetadataFromApiCharacter(sc) } : fields;
   }
+
+  DS.fetchQuickBotPreview = async function(botId, card, anchor) {
+    const id = String(botId || "").toLowerCase();
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+        !DS.state?.settings?.enabled || !DS.state.settings.showQuickBotPreview ||
+        DS.canStartForegroundWork?.() === false || DS.isChatListPage?.() ||
+        (DS.isMyCreationsPage?.() && !card?.querySelector?.('button[aria-label="Public" i]')) ||
+        !card?.isConnected || !anchor?.isConnected || !card.contains(anchor) ||
+        DS.botIdFromHref?.(anchor.href)?.toLowerCase() !== id) return null;
+    const route = location.href, owner = DS.foregroundWorkToken?.();
+    try { window.DSCardTokenBridgeLoader?.ensure?.(); } catch {}
+    const result = await fetchProfileApi(id, card, false, true, false, true);
+    if (location.href !== route || !DS.state.settings?.enabled || !DS.state.settings.showQuickBotPreview ||
+        DS.foregroundWorkCurrent?.(owner) === false ||
+        (DS.isMyCreationsPage?.() && !card.querySelector('button[aria-label="Public" i]')) || !card.isConnected || !anchor.isConnected || !card.contains(anchor) ||
+        DS.botIdFromHref?.(anchor.href)?.toLowerCase() !== id) return null;
+    return result;
+  };
 
   // Shared public-data helper for Local Bot Archive. This deliberately uses
   // the same already-working character request path as token estimates, but

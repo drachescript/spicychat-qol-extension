@@ -31,6 +31,7 @@
   }
 
   function numeric(value) {
+    if (value == null || typeof value === "boolean" || value === "") return null;
     if (typeof value === "string" && !/^\s*\d+(?:\.\d+)?\s*$/.test(value)) return null;
     const number = Number(value);
     return Number.isFinite(number) && number >= 0 ? Math.round(number) : null;
@@ -38,9 +39,9 @@
 
   function botId(document) {
     const candidates = [
+      document?.character_id,
       document?.id,
       document?.uuid,
-      document?.character_id,
       document?.characterId,
       document?.chatbot_id,
       document?.chatbotId
@@ -81,9 +82,14 @@
       if (!document || typeof document !== "object") return;
       const id = botId(document);
       const count = exactCount(document);
-      if (id && count != null) {
+      const score = document.rating_score;
+      const hasScore = typeof score === "number" && Number.isFinite(score) &&
+        String(document.character_id || "").toLowerCase() === id;
+      if (id && (count != null || hasScore)) {
         const createdAt = createdAtValue(document);
-        const row = { id, count };
+        const row = { id };
+        if (count != null) row.count = count;
+        if (hasScore) row.ratingScore = score;
         if (createdAt != null) row.createdAt = createdAt;
         rows.push(row);
       }
@@ -105,7 +111,7 @@
     const deduped = new Map();
     for (const row of rows) {
       const previous = deduped.get(row.id);
-      const merged = { id: row.id, count: row.count };
+      const merged = { ...previous, ...row };
       const createdAt = row.createdAt ?? previous?.createdAt;
       if (createdAt != null) merged.createdAt = createdAt;
       deduped.set(row.id, merged);

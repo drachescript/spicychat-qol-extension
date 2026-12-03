@@ -194,6 +194,9 @@ async function writeAutoAfkStatus(status) {
 }
 
 async function runAutoAfkScan() {
+  const diag = dsqCleanupDiagnostics("tab-cleanup");
+  let outcome = "failed";
+  try {
   const settings = await getAutoAfkSettings();
   const now = Date.now();
   const minutes = normalizedAutoAfkMinutes(settings);
@@ -231,16 +234,17 @@ async function runAutoAfkScan() {
 
   if (!summary.enabled) {
     await writeAutoAfkStatus(summary);
-    return summary;
+    outcome = "disabled"; return summary;
   }
 
   await dsqRestoreLorebookImportProtection().catch(()=>{});
   const cutoff = now - minutes * 60 * 1000;
   const tabs = await tabsQuery({
     url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
-  });
+  },diag.observeInventory);
   summary.totalSpicyTabs = tabs.length;
   const protectedIds = await dsqReadProtectedConversations();
+  diag.observePreferences(protectedIds);
 
   const activity = await getAutoAfkActivity();
   let activityChanged = false;
@@ -267,6 +271,7 @@ async function runAutoAfkScan() {
   const workers = tabs.filter(isDedicatedWorkerTab);
   const normalTabs = tabs.filter(tab => !isDedicatedWorkerTab(tab));
   summary.workerTabs = workers.length;
+  for (const tab of workers) if(tab?.id){diag.checked.add(tab.id);diag.skip(tab,protectedIds,null,"workProtectedSkipped");}
   summary.normalTabs = normalTabs.length;
   summary.loadedWorkers = workers.filter(tab => !tab.discarded).length;
   summary.loadedNormal = normalTabs.filter(tab => !tab.discarded).length;
@@ -278,7 +283,12 @@ async function runAutoAfkScan() {
   // immediately ping-pong the tab back to sleep. During that grace we allow a
   // tiny +2 burst, then the normal one-minute scan trims back by LRU.
   if (lowMemoryEnabled && summary.loadedNormal > awakeLimit) {
-    const loadedCandidates = normalTabs.filter(tab => !tab.discarded && !lowMemoryProtectedTab(tab, protectedIds));
+    const loadedCandidates = normalTabs.filter(tab => {
+      if (tab.discarded) return false;
+      diag.checked.add(tab.id);
+      if (lowMemoryProtectedTab(tab,protectedIds)) {diag.skip(tab,protectedIds);return false;}
+      return true;
+    });
     const graceCount = loadedCandidates.filter(tab => lowMemoryWakeGraceActive(tab.id, now)).length;
     const severeOverflow = summary.loadedNormal > awakeLimit + LOW_MEMORY_WAKE_BURST_ALLOWANCE + 2;
     const effectiveLimit = graceCount && !severeOverflow
@@ -311,10 +321,11 @@ async function runAutoAfkScan() {
       if (needed <= 0) break;
       const lastActive = autoAfkLastActivity(tab, activity);
       const current=await tabsGet(tab.id);
-      if (!current || lowMemoryProtectedTab(current, protectedIds) || isDedicatedWorkerTab(current)) continue;
+      if (!current || lowMemoryProtectedTab(current, protectedIds) || isDedicatedWorkerTab(current)) {diag.skip(current||tab,protectedIds);continue;}
+      diag.eligible.add(tab.id);
       const result = await tabsDiscard(tab.id);
       if (result.ok) {
-        summary.lruDiscarded += 1;
+        summary.lruDiscarded += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
         summary.loadedNormal = Math.max(0, summary.loadedNormal - 1);
         summary.discardedNormal += 1;
         needed -= 1;
@@ -327,9 +338,9 @@ async function runAutoAfkScan() {
           remainingNeeded: needed
         });
       } else if (result.protected) {
-        summary.protected += 1;
+        summary.protected += 1; diag.skip(current,protectedIds,result);
       } else {
-        summary.failed += 1;
+        summary.failed += 1; diag.failed.add(tab.id);
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
         qolBackgroundTrace("pc-protection", "pc-protection", {
           action: "discard-failed",
@@ -357,12 +368,12 @@ async function runAutoAfkScan() {
   if (timerEnabled) {
     for (const tab of normalTabs) {
       if (!tab?.id || !autoAfkApplies(tab.url, settings)) continue;
-      summary.monitored += 1;
+      summary.monitored += 1; diag.checked.add(tab.id);
       const key = String(tab.id);
       const lastActive = autoAfkLastActivity(tab, activity);
 
       if (autoAfkProtectedTab(tab, action, settings, protectedIds)) {
-        summary.protected += 1;
+        summary.protected += 1; diag.skip(tab,protectedIds);
         continue;
       }
 
@@ -379,18 +390,18 @@ async function runAutoAfkScan() {
       }
 
       const current=await tabsGet(tab.id);
-      if (!current || autoAfkProtectedTab(current,action,settings,protectedIds) || isDedicatedWorkerTab(current)) {summary.protected += 1;continue;}
-      summary.eligible += 1;
+      if (!current || autoAfkProtectedTab(current,action,settings,protectedIds) || isDedicatedWorkerTab(current)) {summary.protected += 1;diag.skip(current||tab,protectedIds);continue;}
+      summary.eligible += 1; diag.eligible.add(tab.id);
       if (action === "close") {
         const result = await tabsRemove(tab.id);
         if (result.ok) {
-          summary.cleaned += 1;
+          summary.cleaned += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
           delete activity[key];
           activityChanged = true;
         } else if (result.protected) {
-          summary.protected += 1;
+          summary.protected += 1; diag.skip(current,protectedIds,result);
         } else {
-          summary.failed += 1;
+          summary.failed += 1; diag.failed.add(tab.id);
           if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
         }
         continue;
@@ -398,11 +409,11 @@ async function runAutoAfkScan() {
 
       const result = await tabsDiscard(tab.id);
       if (result.ok) {
-        summary.cleaned += 1;
+        summary.cleaned += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
       } else if (result.protected) {
-        summary.protected += 1;
+        summary.protected += 1; diag.skip(current,protectedIds,result);
       } else {
-        summary.failed += 1;
+        summary.failed += 1; diag.failed.add(tab.id);
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
       }
     }
@@ -418,7 +429,8 @@ async function runAutoAfkScan() {
 
   if (activityChanged) await storageSet({ [AUTO_AFK_ACTIVITY_KEY]: activity });
   await writeAutoAfkStatus(summary);
-  return summary;
+  outcome = summary.failed ? "partial" : "completed"; return summary;
+  } finally { diag.finish(outcome); }
 }
 
 

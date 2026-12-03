@@ -314,6 +314,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!composerText(field).trim();
   }
 
+  function autoLongChatReloadWanted() {
+    const s = settings();
+    return !!(s.enabled && s.autoReloadLargeChats && DS.isSingleChatPage?.() && !DS.isNativeAndroidStorage?.());
+  }
+
+  function scheduleAutoReloadRetry(delay) {
+    const route = location.href;
+    autoReloadTimer = setTimeout(() => {
+      autoReloadTimer = 0;
+      if (route === location.href && !document.hidden && DS.canStartForegroundWork?.() !== false &&
+          !DS.isQolPausedForTab?.() && autoLongChatReloadWanted()) evaluateAutoLongChatReload();
+    }, delay);
+  }
+
   function evaluateAutoLongChatReload() {
     clearTimeout(autoReloadTimer);
     autoReloadTimer = 0;
@@ -322,11 +336,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // editor/generation state may be in flux, and the user cannot see it.
     // The next periodic check after becoming visible still honors the user's
     // existing auto-reload preference without changing that preference.
-    if (document.hidden || DS.isNativeAndroidStorage?.()) return;
+    if (document.hidden || DS.canStartForegroundWork?.() === false || DS.isQolPausedForTab?.() || !autoLongChatReloadWanted()) return;
     const s = settings();
     if (!s.enabled || !s.autoReloadLargeChats || !DS.isSingleChatPage?.()) return;
     if (DS.isChatStartupWarmup?.() || DS.state?.bulkChatHistoryLoadActive) {
-      autoReloadTimer = setTimeout(evaluateAutoLongChatReload, 1800);
+      scheduleAutoReloadRetry(1800);
       return;
     }
 
@@ -348,7 +362,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (guard?.routeKey === routeKey) return;
 
     if (generationLikelyActive() || DS.hasActiveMessageEditor?.() || autoReloadComposerBusy()) {
-      autoReloadTimer = setTimeout(evaluateAutoLongChatReload, 1200);
+      scheduleAutoReloadRetry(1200);
       return;
     }
 
@@ -356,7 +370,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.diagPerformance?.("auto-chat-reload", { mountedMessages: mounted, threshold, routeKey });
     if (!refreshChatForPerformance({ automatic: true })) {
       clearAutoReloadGuard();
-      autoReloadTimer = setTimeout(evaluateAutoLongChatReload, 1200);
+      scheduleAutoReloadRetry(1200);
     }
   }
 
@@ -442,13 +456,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let node = profileLink;
     for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
       if (!(node instanceof HTMLElement)) continue;
+      if (!node.querySelector?.("button[aria-label='chat-dropdown']")) continue;
       const rect = node.getBoundingClientRect?.();
       if (!rect || rect.height < 40 || rect.height > 120) continue;
-      if (!node.querySelector?.("button[aria-label='chat-dropdown']")) continue;
       top = Math.max(72, Math.round(rect.bottom + 8));
       break;
     }
-    chatWindowControl.style.setProperty("--ds-long-chat-window-top", `${top}px`);
+    const value = `${top}px`;
+    if (chatWindowControl.style.getPropertyValue("--ds-long-chat-window-top") !== value) {
+      chatWindowControl.style.setProperty("--ds-long-chat-window-top", value);
+    }
   }
 
   function ensureChatWindowControl({ hiddenCount, total, config }) {
@@ -493,17 +510,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const all = chatWindowControl.querySelector("button[data-action='all']");
     const fold = chatWindowControl.querySelector("button[data-action='fold']");
     const refresh = chatWindowControl.querySelector("button[data-action='refresh']");
-    if (status) status.textContent = hiddenCount
+    const statusText = hiddenCount
       ? `${hiddenCount} older message${hiddenCount === 1 ? "" : "s"} folded · ${total - hiddenCount} shown`
       : `All ${total} messages shown`;
+    if (status && status.textContent !== statusText) status.textContent = statusText;
     if (older) {
       const amount = Math.min(config.reveal, hiddenCount);
-      older.textContent = amount ? `Show ${amount} older` : "Show older";
-      older.hidden = hiddenCount <= 0;
+      const label = amount ? `Show ${amount} older` : "Show older";
+      if (older.textContent !== label) older.textContent = label;
+      if (older.hidden !== (hiddenCount <= 0)) older.hidden = hiddenCount <= 0;
     }
-    if (all) all.hidden = hiddenCount <= 0;
-    if (fold) fold.hidden = hiddenCount > 0 || total <= config.keep;
-    if (refresh) refresh.title = "Reload this chat, preserve the current composer draft, and return to the bottom. QoL does not alter SpicyChat's own draft storage.";
+    if (all && all.hidden !== (hiddenCount <= 0)) all.hidden = hiddenCount <= 0;
+    if (fold && fold.hidden !== (hiddenCount > 0 || total <= config.keep)) fold.hidden = hiddenCount > 0 || total <= config.keep;
+    const title = "Reload this chat, preserve the current composer draft, and return to the bottom. QoL does not alter SpicyChat's own draft storage.";
+    if (refresh && refresh.title !== title) refresh.title = title;
   }
 
   function applyChatWindowing(roots) {
@@ -791,8 +811,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   schedulePerformanceReloadRestore();
-  setInterval(evaluateAutoLongChatReload, 2500);
-  setTimeout(evaluateAutoLongChatReload, 1400);
+  DS.registerForegroundCheck?.("large-chat-auto-reload", {
+    wanted: autoLongChatReloadWanted, initialDelay: 1400, interval: 2500,
+    run: evaluateAutoLongChatReload,
+    onStop: () => { clearTimeout(autoReloadTimer); autoReloadTimer = 0; }
+  });
 })();
 
 }

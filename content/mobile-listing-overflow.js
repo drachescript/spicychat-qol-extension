@@ -3,6 +3,8 @@
 if (!window.__DSQ_TAB_GATE__?.paused) {
 (() => {
   'use strict';
+  const DS = window.DragonScriptQoL;
+  if (!DS) return;
   const LISTING_SELECTOR = '[data-testid="SearchClientCharacterListing"]';
   const BODY_SELECTOR = '[data-testid="SearchClientCharacterListingBody"]';
   const STYLE_ID = 'ds-mobile-listing-overflow-style';
@@ -142,6 +144,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const settings = window.DragonScriptQoL?.state?.settings;
     if (!mobile.matches || !mobileViewport() || settings?.enabled === false ||
         window.__DSQ_TAB_GATE__?.paused) { cleanup(); return; }
+    if (document.hidden || DS?.canStartForegroundWork?.() === false || !DS?.state?.persistedSettingsReady) return;
 
     const listing = document.querySelector(LISTING_SELECTOR) || document.querySelector(BODY_SELECTOR);
     if (!listing) { cleanup(); return; }
@@ -170,22 +173,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  function viewportChanged() {
+    DS.syncForegroundChecks?.();
+    if (!mobile.matches) { cleanup(); return; }
+    DS.requestForegroundCheck?.("mobile-listing-layout", 120);
+  }
   function start() {
     if (!document.body) return;
-    inspect();
-    // Retain the existing mobile-only SPA route check; no second observer or
-    // additional timer. Hidden tabs do not run layout checks.
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'hidden') return;
-      inspect();
-    }, 3000);
-    mobile.addEventListener?.('change', inspect);
-    window.addEventListener('resize', inspect, { passive: true });
-    window.addEventListener('pageshow', inspect);
-    window.addEventListener('pagehide', () => {
-      window.clearInterval(interval);
-      cleanup();
-    }, { once: true });
+    DS.registerForegroundCheck?.("mobile-listing-layout", {
+      wanted: () => mobile.matches && !!mobileViewport(),
+      initialDelay: 0, interval: 3000, minInterval: 250, run: inspect,
+      onInactive: () => {
+        if (!mobile.matches || DS.state?.settings?.enabled === false || activationRoute !== location.pathname) cleanup();
+      }
+    });
+    if (mobile.addEventListener) mobile.addEventListener('change', viewportChanged);
+    else mobile.addListener?.(viewportChanged);
+    window.addEventListener('resize', viewportChanged, { passive: true });
+    window.addEventListener('pagehide', cleanup);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

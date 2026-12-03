@@ -49,7 +49,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("swipe navigation", true, () => DS.applySwipeNavigation?.());
       }
       await runRoutedFeatureStep(plan, "chat", "generation profiles", () => !!settings.enableGenerationProfiles || !!document.querySelector("[data-ds-generation-profile]"), () => DS.applyGenerationProfileTools?.());
-      await runFeatureStep("chat tags", !!settings.showChatTagLinks || !!settings.showChatTagAddButtons, () => DS.applyChatTagTools?.());
+      await runFeatureStep("chat tags", !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
       await runFeatureStep("personas", personaToolsWanted(settings), () => DS.applyPersonas?.());
       await runFeatureStep("OOC", !!settings.showOocTools || !!settings.replaceChatImageWithOocButton || !!settings.quickPanelShowOoc, () => DS.applyOocTools?.());
       if (settings.enableReplyInstructions || settings.enableGlobalMemory || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
@@ -197,6 +197,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       await runStep("remove disabled panel", () => DS.removeQuickPanelIfDisabled?.());
+      if (!settings.enablePrivateReviews) DS.closePrivateReview?.();
+      await runFeatureStep("SCT quick access", !!settings.showSctOwnedActions || !!settings.showSctReferenceActions || !!settings.enablePrivateReviews || !!document.querySelector(".ds-sct-quick-access,.ds-sct-resource-review"), () => DS.applySctQuickAccess?.());
       await runFeatureStep("S.AI Toolkit detection", !!settings.saiToolkitCompatibility, () => DS.startSaiToolkitDetection?.());
       syncNativeScrollBackToTopVisibility();
       await runFeatureStep("scroll to top", !!settings.showScrollToTopButton || !!settings.showScrollToBottomButton || !!document.querySelector("#ds-scroll-to-top,#ds-scroll-to-bottom"), () => DS.applyScrollToTopButton?.());
@@ -282,7 +284,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         await runFeatureStep("chat lorebook manager", !!settings.enableChatLorebookManager || !!document.getElementById("ds-chat-lorebook-modal"), () => DS.applyChatLorebookManager?.());
         await runFeatureStep("private lorebook bridge", !!settings.enablePrivateLorebookBridge || !!document.getElementById("ds-private-lorebook-bridge") || !!document.getElementById("ds-private-lorebook-bridge-launch"), () => DS.applyPrivateLorebookBridge?.());
-        await runFeatureStep("chat tags", !!settings.showChatTagLinks || !!settings.showChatTagAddButtons, () => DS.applyChatTagTools?.());
+        await runFeatureStep("chat tags", !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
         await runFeatureStep("generation metadata", generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning"), () => DS.applyGenerationMetadata?.());
         await runFeatureStep("personas", personaToolsWanted(settings), () => DS.applyPersonas?.());
         await runFeatureStep("OOC", !!settings.showOocTools || !!settings.replaceChatImageWithOocButton || !!settings.quickPanelShowOoc, () => DS.applyOocTools?.());
@@ -343,7 +345,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("lorebook tag expansion", !!settings.lorebookExpandTags || !!document.querySelector("[data-ds-lorebook-tags-expanded]"), () => DS.applyLorebookTagExpansion?.());
         await runFeatureStep("public lorebook blocking/history", !!settings.lorebookTrackHistory || !!settings.lorebookBlockingEnabled || !!settings.showLorebookBlockButtons || (Array.isArray(settings.lorebookBlockedIds) && settings.lorebookBlockedIds.length > 0) || (!!settings.enableLanguageFilter && !!settings.languageFilterLorebooks) || !!document.querySelector("[data-ds-reason^='lorebook:block'], [data-ds-reason^='lorebook:language:'], .ds-lorebook-block-button"), () => DS.applyPublicLorebookQoL?.());
         await runFeatureStep("smart filter presets", !!settings.enableSmartFilterPresets || !!document.querySelector("[data-ds-smart-filter]"), () => DS.applySmartFilterPresets?.());
-        await runThrottledFeatureStep("exact message counts / creation dates", !!settings.showExactMessageCounts || !!settings.showBotCreationDates || !!settings.showNewBotBadge || !!document.querySelector("[data-ds-exact-message-count-applied=\"1\"], .ds-bot-created-date, .ds-bot-new-badge"), listingCardInterval, () => DS.applyExactMessageCounts?.(), !!options.force);
+        await runThrottledFeatureStep("exact message counts / creation dates", !!settings.showBotRatingScores || !!settings.showExactMessageCounts || !!settings.showBotCreationDates || !!settings.showNewBotBadge || !!document.querySelector("[data-ds-exact-message-count-applied=\"1\"], .ds-bot-created-date, .ds-bot-new-badge, .ds-bot-rating-score, .ds-card-rating-body"), listingCardInterval, () => DS.applyExactMessageCounts?.(), !!options.force);
         await runFeatureStep("my creations view memory", !!settings.rememberMyCreationsView, () => DS.applyMyCreationsViewMemory?.());
         await runFeatureStep("my creations auto-load", !!settings.autoLoadMyCreations, () => { Promise.resolve(DS.applyMyCreationsAutoLoad?.()).catch(error => DS.runtimeLog?.("warn", "my-creations-auto-load", "Auto-load failed", error)); });
         await runFeatureStep("my creations backup", true, () => DS.applyMyCreationsBackupTools?.());
@@ -378,6 +380,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (DS.runtimePlanAllows?.(plan, "discovery") && (
         settings.trackRecentlySeenBots ||
         settings.cardDensityMode !== "normal" ||
+        settings.enablePrivateReviews ||
+        settings.showQuickBotPreview ||
         settings.showCopyBotInfoButtons ||
         settings.showRecentlySeenButton ||
         settings.enableBotComparison ||
@@ -392,7 +396,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       } else if (!DS.runtimePlanAllows?.(plan, "discovery")) {
         runtimeCounters().routeFeatureStepSkips = Number(runtimeCounters().routeFeatureStepSkips || 0) + 1;
       }
-      await runFeatureStep("animation controls", !!settings.reduceAnimatedBotImages || anySetting(settings, ["animatedImagesListings", "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"]) || !!DS.state.animationControlsWasActive, () => DS.applyAnimationControls?.());
+      await runFeatureStep("animation controls", !!settings.reduceAnimatedBotImages || anySetting(settings, ["animatedImagesListings", "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"]) || !!DS.state.animationControlWasActive, () => DS.applyAnimationControls?.());
       await runFeatureStep("update panel", !!settings.showQuickPanel || !!document.getElementById("ds-qol-panel"), () => DS.updateQuickPanel?.());
     } catch (error) {
       if (error !== routeGuard.cancelled) throw error;

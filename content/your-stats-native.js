@@ -37,6 +37,8 @@
       }catch(e){reply({ok:false,error:String(e.message||e).slice(0,200)});}
     })();return true;
   });
+  // Explicit local review account check; no new native transport.
+  DS.readPrivateReviewAccount=async()=>{const read=()=>request({action:'account'});const r=navigator.locks?.request?await navigator.locks.request('dsq-research-export-v1',{mode:'shared',ifAvailable:true},lock=>lock?read():{ok:false,error:'Research Export is active. Try again after it finishes.'}):await read();if(!r?.ok)throw Error(r?.error||'Account unavailable');return r.id;};
   async function request(data){
     if(DS?.canStartForegroundWork?.()===false)return {ok:false,error:"foreground-tab-required"};
     const ownership=DS?.foregroundWorkToken?.();

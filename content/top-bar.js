@@ -4,6 +4,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
 
+  // Use the verified persistent header structure, not global text matching.
+  // Rules survive React remounts; no DOM observer or polling is required.
+  const headerControls = '[data-testid="NavigationHeader"][data-page-spinner-header="true"] > div:has(> a[data-testid="UserAccountLink"])';
+  const nativeHeaderRules = {
+    language: `${headerControls} > div:has([data-testid="LocaleSelector"])`,
+    notifications: `${headerControls} > div[data-announcekit-mode]:has(> button[aria-label="notifications"])`,
+    theme: `${headerControls} > button[data-testid="NavigationHeader-ThemeButton"]`
+  };
+  let visibilitySignature = "";
+  DS.syncNativeTopBarVisibility = function () {
+    const s = DS.state?.settings || {};
+    const rules = [s.hideTopBarLanguage, s.hideTopBarNotifications, s.hideTopBarTheme];
+    const active = !!s.enabled && !!DS.state?.persistedSettingsReady && CSS.supports?.("selector(:has(*))");
+    const css = active ? Object.values(nativeHeaderRules).filter((_, i) => rules[i]).join(",\n") : "";
+    const styleId = "ds-qol-native-header-visibility";
+    let style = document.getElementById(styleId);
+    if (css === visibilitySignature && (!css || style)) return;
+    visibilitySignature = css;
+    if (!css) { style?.remove(); return; }
+    if (!style) { style = document.createElement("style"); style.id = styleId; (document.head || document.documentElement).appendChild(style); }
+    style.textContent = `${css} {display:none!important}`;
+  };
+
+  function coveredNativeHeaderItem(reason) {
+    if (!visibilitySignature) return false;
+    // Only skip legacy discovery when the precise verified element exists.
+    return !!document.querySelector(nativeHeaderRules[reason]);
+  }
+
   function cleanText(value) {
     return String(value || "")
       .replace(/\s+/g, " ")
@@ -262,6 +291,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     if (!pill) return;
 
+    if (mode === "normal" && pill.dataset.dsTopbarMutated !== "1" && pill.dataset.dsReason !== "topbar:profile-pill") return;
     rememberOriginalPill(pill);
 
     if (mode === "hide") {
@@ -295,6 +325,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyTopBarCleanup = function applyTopBarCleanup() {
     const settings = DS.state?.settings || {};
 
+    DS.syncNativeTopBarVisibility();
     if (!settings.enabled) {
       unhideTopBarReason("language");
       unhideTopBarReason("notifications");
@@ -304,23 +335,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    const language = findLanguageItem();
     if (settings.hideTopBarLanguage) {
-      hideTopBarElement(language, "language");
+      if (!coveredNativeHeaderItem("language")) hideTopBarElement(findLanguageItem(), "language");
     } else {
       unhideTopBarReason("language");
     }
 
-    const notifications = findNotificationItem();
     if (settings.hideTopBarNotifications) {
-      hideTopBarElement(notifications, "notifications");
+      if (!coveredNativeHeaderItem("notifications")) hideTopBarElement(findNotificationItem(), "notifications");
     } else {
       unhideTopBarReason("notifications");
     }
 
-    const theme = findThemeItem();
     if (settings.hideTopBarTheme) {
-      hideTopBarElement(theme, "theme");
+      if (!coveredNativeHeaderItem("theme")) hideTopBarElement(findThemeItem(), "theme");
     } else {
       unhideTopBarReason("theme");
     }

@@ -7,7 +7,7 @@
     interface: ['enableCommandPalette', 'showQuickPanel', 'showFloatingMiniPanel', 'hidePremium', 'hideAdvertBanners', 'enableSounds', 'showScrollToTopButton'],
     chat: ['showChatExportButton', 'chatExportIncludeBotInfo', 'chatExportIncludeRulebook', 'chatExportIncludeRulebookState', 'chatExportIncludeGenerationDetails', 'showOocTools', 'showChatTopBar', 'showMessageTimestamps', 'enableGenerationProfiles', 'enableGlobalMemory', 'enableReplyInstructions', 'showMessageBookmarks'],
     chatList: ['showChatListTools', 'enableChatOrganizer', 'enableChatPins', 'enableChatSmartFolders', 'enableChatIndex', 'chatIndexEnabled', 'chatIndexStandaloneLauncher'],
-    listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery'],
+    listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showBotRatingScores', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery'],
     creator: ['enableCreationAudit', 'enableMyCreationsFilters', 'enableMyCreationsBulkBackup', 'enableAccountMigrationAssistant', 'enableBotEditorDraftHistory'],
     lorebook: ['showLorebookFilters', 'enableWikiLorebookImporter', 'enableLorebookEntryManager', 'lorebookEntryManager', 'lorebookTrackHistory'],
     personas: ['enablePersonaOrganizer', 'enablePersonaFullBackup']

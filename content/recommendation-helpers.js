@@ -63,8 +63,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return String(value || "").split(/[\n,;]+/).map(tag => tag.trim()).filter(Boolean).map(tag => (DS.resolveTagAlias?.(tag) || tag).toLowerCase());
   }
 
-  function hasConfiguredTag(card, value) {
-    const wanted = new Set(configuredTags(value));
+  function hasConfiguredTag(card, value, prepared) {
+    const wanted = prepared || new Set(configuredTags(value));
     if (!wanted.size) return false;
     return cardTags(card).some(tag => wanted.has(String(tag).toLowerCase()));
   }
@@ -99,13 +99,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!(id && (src.ids?.includes?.(id) || src.meta?.[id]));
   }
 
-  function isFavoriteCreator(card) {
+  function isFavoriteCreator(card, lookup) {
     const handle = cardHandle(card);
     if (!handle) return false;
     const src = DS.state?.favoriteCreators || {};
-    const handles = Array.isArray(src.handles) ? src.handles.map(v => String(v).replace(/^@/, "").toLowerCase()) : [];
-    return handles.includes(handle) || !!src.meta?.[handle] || !!src.meta?.[`@${handle}`];
+    const handles = lookup?.favoriteHandles || new Set(Array.isArray(src.handles) ? src.handles.map(v => String(v).replace(/^@/, "").toLowerCase()) : []);
+    return handles.has(handle) || !!src.meta?.[handle] || !!src.meta?.[`@${handle}`];
   }
+
+  DS.createRecommendationFilterLookup = function () {
+    const settings = DS.state?.settings || {};
+    if (!settings.enableRecommendationHelpers) return null;
+    return { avoidedTags: new Set(configuredTags(settings.recommendationAvoidTags)),
+      preferredTags: new Set(configuredTags(settings.recommendationPreferredTags)),
+      favoriteHandles: new Set((Array.isArray(DS.state?.favoriteCreators?.handles) ? DS.state.favoriteCreators.handles : []).map(v => String(v).replace(/^@/, "").toLowerCase())) };
+  };
 
   DS.shouldHideRecommendationCard = function shouldHideRecommendationCard(card, anchor, context = {}) {
     const settings = DS.state?.settings || {};
@@ -116,7 +124,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!context.ignoreFavorite && settings.recommendationHideFavoriteBots && id && DS.state.favoriteBotIdSet?.has(id)) return "recommendation: already favorite";
     if (!context.ignoreLater && settings.recommendationHideLaterBots && id && DS.state.laterBotIdSet?.has(id)) return "recommendation: already in Later";
     if (settings.recommendationHideNotInterested && isNotInterested(id)) return "recommendation: Not Interested";
-    if (settings.recommendationAvoidTags && hasConfiguredTag(card, settings.recommendationAvoidTags)) return "recommendation: avoided tag";
+    if (settings.recommendationAvoidTags && hasConfiguredTag(card, settings.recommendationAvoidTags, context.recommendationLookup?.avoidedTags)) return "recommendation: avoided tag";
     if (settings.recommendationAvoidWords && avoidedWord(card, settings.recommendationAvoidWords)) return "recommendation: avoided word";
     if (!context.ignoreOpened && settings.recommendationOnlyUnopened && id && DS.state.openedChats?.has(id)) return "recommendation: already opened";
     if (settings.recommendationOnlyLorebook && !DS.cardHasLorebook?.(card)) return "recommendation: no Lorebook";
@@ -135,13 +143,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.getElementById("ds-recommendation-toolbar")?.remove();
   }
 
-  function addSessionButtons() {
+  function addSessionButtons(entries) {
     const settings = DS.state?.settings || {};
     if (!settings.recommendationSessionHideButtons) {
       document.querySelectorAll(`.${SESSION_BUTTON_CLASS}`).forEach(button => button.remove());
       return;
     }
-    for (const { card, anchor } of DS.collectCards?.() || []) {
+    for (const { card, anchor } of entries) {
       if (!isRecommendationContext(card)) continue;
       const id = DS.chatIdFromHref?.(anchor.href || "");
       if (!id || card.querySelector(`.${SESSION_BUTTON_CLASS}`)) continue;
@@ -154,7 +162,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       button.addEventListener("click", event => {
         event.preventDefault();
         event.stopPropagation();
-        sessionHidden.add(id);
+        // Resolve the current card identity, not a closure over a recycled bot.
+        const live = (DS.collectCards?.() || []).find(entry => entry.card === card);
+        const liveId = live?.anchor?.isConnected && DS.chatIdFromHref?.(live.anchor.href || "");
+        if (!liveId || !card.isConnected || !card.contains(live.anchor) || !isRecommendationContext(card)) return;
+        sessionHidden.add(liveId);
         DS.applyCardHiding?.();
       });
       card.appendChild(button);
@@ -162,15 +174,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function visibleRecommendationEntries() {
+    const recommendationLookup = DS.createRecommendationFilterLookup();
     return (DS.collectCards?.() || []).filter(({ card, anchor }) => {
       if (!isRecommendationContext(card)) return false;
       const target = DS.getBestHideTarget?.(card) || card;
       if (target.dataset?.dsHidden === "1" || target.classList.contains("ds-hidden") || target.classList.contains("ds-smart-filter-hidden") || target.classList.contains("ds-lorebook-filter-hidden")) return false;
-      return !DS.shouldHideRecommendationCard(card, anchor);
+      return !DS.shouldHideRecommendationCard(card, anchor, { recommendationLookup });
     });
   }
 
-  function ensureRandomToolbar() {
+  function ensureRandomToolbar(entries) {
     const settings = DS.state?.settings || {};
     const isRecommendationsPage = /^\/recommended-bots\/?$/i.test(location.pathname);
     if (!settings.recommendationRandomButton || !isRecommendationsPage) {
@@ -189,19 +202,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const picked = entries[Math.floor(Math.random() * entries.length)];
         picked.anchor?.click?.();
       });
-      const first = DS.collectCards?.()[0];
+      const first = entries[0];
       const grid = first ? (DS.getBestHideTarget?.(first.card) || first.card)?.parentElement : null;
       if (grid?.parentElement) grid.parentElement.insertBefore(toolbar, grid);
     }
   }
 
-  function applyPreferenceDecorations() {
+  function applyPreferenceDecorations(entries, lookup) {
     const settings = DS.state?.settings || {};
-    for (const { card } of DS.collectCards?.() || []) {
+    for (const { card } of entries) {
       if (!isRecommendationContext(card)) continue;
       const target = DS.getBestHideTarget?.(card) || card;
-      const preferredTag = !!settings.recommendationPreferredTags && hasConfiguredTag(card, settings.recommendationPreferredTags);
-      const favoriteCreator = !!settings.recommendationPreferFavoriteCreators && isFavoriteCreator(card);
+      const preferredTag = !!settings.recommendationPreferredTags && hasConfiguredTag(card, settings.recommendationPreferredTags, lookup?.preferredTags);
+      const favoriteCreator = !!settings.recommendationPreferFavoriteCreators && isFavoriteCreator(card, lookup);
       const preferred = preferredTag || favoriteCreator;
       // Reconciliation runs during ordinary browsing. Avoid rewriting the
       // same order and removing/readding an identical badge on every pass:
@@ -244,9 +257,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     DS.state.recommendationHelpersWasActive = true;
     await loadOwnHandles();
-    addSessionButtons();
-    ensureRandomToolbar();
-    applyPreferenceDecorations();
+    // The native inventory is synchronous; share it across the three UI steps.
+    if (!DS.state?.settings?.enabled || !DS.state.settings.enableRecommendationHelpers) return;
+    const entries = DS.collectCards?.() || [];
+    const lookup = DS.createRecommendationFilterLookup();
+    addSessionButtons(entries);
+    ensureRandomToolbar(entries);
+    applyPreferenceDecorations(entries, lookup);
   };
 
   DS.removeRecommendationHelpers = function removeRecommendationHelpers() {

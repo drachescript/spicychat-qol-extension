@@ -42,6 +42,7 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_DOWNLOAD_TEXT_FILE": "core",
   "DS_DUPLICATE_TABS_RUN_NOW": "core",
   "DS_EXACT_MESSAGE_COUNTS_FETCH": "exact-message-counts",
+  "DSQ_RATING_OBSERVATIONS": "exact-message-counts",
   "DS_FETCH_PERSONA_IMAGE_DATA_URL": "personas",
   "DS_GET_DIAGNOSTIC_CONTEXT": "core",
   "DS_SUPPORT_HISTORY_APPEND": "core",

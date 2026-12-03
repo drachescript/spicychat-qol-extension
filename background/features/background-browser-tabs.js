@@ -123,8 +123,11 @@ function tabsGet(tabId) {
   });
 }
 
-function tabsQuery(queryInfo) {
-  return new Promise(resolve => chrome.tabs.query(queryInfo, tabs => resolve(tabs || [])));
+function tabsQuery(queryInfo, observeAvailability) {
+  return new Promise(resolve => chrome.tabs.query(queryInfo, tabs => {
+    if (observeAvailability) observeAvailability(!chrome.runtime.lastError && Array.isArray(tabs));
+    resolve(tabs || []);
+  }));
 }
 
 async function querySpicyChatTabsRobust() {
@@ -185,11 +188,11 @@ function tabsSendMessageWithTimeout(tabId, message, timeoutMs = 10000) {
 // No page signal or temporary tab ID can grant or remove protection.
 async function dsqCheckDestructiveTabOperation(tabId) {
   const ids = await dsqReadProtectedConversations();
-  if (ids === null) return { ok: false, protected: true, error: "Protected conversation preferences unavailable" };
+  if (ids === null) return { ok: false, protected: true, protectionReason: "preferences-unavailable", error: "Protected conversation preferences unavailable" };
   if (!ids.size) return { ok: true };
   const tab = await tabsGet(tabId);
   if (!tab || (!tab.url && !tab.pendingUrl)) return { ok: false, protected: true, error: "Tab identity unavailable" };
-  if (dsqProtectedConversationMatches(tab, ids)) return { ok: false, protected: true, error: "Protected conversation" };
+  if (dsqProtectedConversationMatches(tab, ids)) return { ok: false, protected: true, protectionReason: "conversation", error: "Protected conversation" };
   return { ok: true };
 }
 
@@ -518,7 +521,43 @@ async function writeDuplicateTabStatus(status) {
   } catch {}
 }
 
+// Counts only; never send URLs, tab IDs, preference contents or errors.
+function dsqCleanupDiagnostics(feature) {
+  const started = Date.now(), checked = new Set(), eligible = new Set(), cleaned = new Set(), discarded = new Set(), closed = new Set(), failed = new Set(), skips = new Map();
+  let preferencesAvailable = null, inventoryAvailable = null;
+  const observeInventory = available => {inventoryAvailable=available;};
+  const observePreferences = ids => { if (preferencesAvailable !== false) preferencesAvailable = ids instanceof Set; };
+  function skip(tab, ids, result, forcedReason) {
+    const key = tab?.id;
+    if (!key) return;
+    let reason = 'other';
+    if (forcedReason) reason = forcedReason;
+    else if (result?.protectionReason === 'preferences-unavailable' || ids === null) { reason = 'preferencesUnavailableSkipped'; preferencesAvailable = false; }
+    else if (tab.pinned) reason = 'pinnedSkipped';
+    else if (result?.protectionReason === 'conversation' || (ids instanceof Set && dsqProtectedConversationMatches(tab,ids))) reason = 'conversationProtectedSkipped';
+    else if ((typeof isDedicatedWorkerTab === "function" && isDedicatedWorkerTab(tab)) || dsqReadWorkProtected(tab) || (typeof dsqChatExportTabProtected === "function" && dsqChatExportTabProtected(tab)) || (typeof dsqLorebookImportTabProtected === "function" && dsqLorebookImportTabProtected(tab))) reason = 'workProtectedSkipped';
+    skips.set(key,reason);
+  }
+  function finish(outcome) {
+    if (outcome === "disabled") return; // No scan took place.
+    const unknownInventory = inventoryAvailable===false || (outcome==='failed' && inventoryAvailable===null && !checked.size);
+    const count = reason => unknownInventory?null:[...skips.values()].filter(v=>v===reason).length;
+    const size = set => unknownInventory?null:set.size;
+    try { qolBackgroundTrace('feature-event',feature,{
+      event:'scan-summary', checked:size(checked), eligible:size(eligible), cleaned:size(cleaned),
+      discarded:size(discarded), closed:size(closed), protected:size(skips), failed:size(failed),
+      pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
+      workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'),
+      preferencesAvailable, durationMs:Math.max(0,Date.now()-started), outcome:inventoryAvailable===false?"inventory-unavailable":outcome
+    },{critical:true}); } catch {}
+  }
+  return {checked,eligible,cleaned,discarded,closed,failed,skip,observePreferences,observeInventory,finish};
+}
+
 async function runDuplicateTabScan(options = {}) {
+  const diag = dsqCleanupDiagnostics("duplicate-tabs");
+  let outcome = "failed";
+  try {
   const settings = await getDuplicateTabSettings();
   const summary = {
     at: Date.now(),
@@ -536,20 +575,22 @@ async function runDuplicateTabScan(options = {}) {
 
   if (!summary.enabled) {
     await writeDuplicateTabStatus(summary);
-    return summary;
+    outcome = "disabled"; return summary;
   }
 
   const tabs = await tabsQuery({
     url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
-  });
+  },diag.observeInventory);
   const protectedIds = await dsqReadProtectedConversations();
+  diag.observePreferences(protectedIds);
   const groups = new Map();
 
   for (const tab of tabs) {
-    if (!tab?.id || isDedicatedWorkerTab(tab) || tabCleanupWorkerTabIds.has(Number(tab.id)) || quickDislikeWorkerTabIds.has(Number(tab.id)) || quickLessLikeWorkerTabIds.has(Number(tab.id)) || botStatusWorkerTabIds.has(Number(tab.id)) || listingRefillWorkerTabIds.has(Number(tab.id)) || isQuickDislikeWorkerUrl(tab.url || tab.pendingUrl) || isQuickLessLikeWorkerUrl(tab.url || tab.pendingUrl) || isBotStatusWorkerUrl(tab.url || tab.pendingUrl) || isListingRefillWorkerUrl(tab.url || tab.pendingUrl)) continue;
+    if (!tab?.id) continue;
+    if (isDedicatedWorkerTab(tab) || tabCleanupWorkerTabIds.has(Number(tab.id)) || quickDislikeWorkerTabIds.has(Number(tab.id)) || quickLessLikeWorkerTabIds.has(Number(tab.id)) || botStatusWorkerTabIds.has(Number(tab.id)) || listingRefillWorkerTabIds.has(Number(tab.id)) || isQuickDislikeWorkerUrl(tab.url || tab.pendingUrl) || isQuickLessLikeWorkerUrl(tab.url || tab.pendingUrl) || isBotStatusWorkerUrl(tab.url || tab.pendingUrl) || isListingRefillWorkerUrl(tab.url || tab.pendingUrl)) {diag.checked.add(tab.id);diag.skip(tab,protectedIds,null,"workProtectedSkipped");continue;}
     const key = duplicateTabKey(tab.url || tab.pendingUrl, settings);
     if (!key) continue;
-    summary.checked += 1;
+    summary.checked += 1; diag.checked.add(tab.id);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(tab);
   }
@@ -574,24 +615,25 @@ async function runDuplicateTabScan(options = {}) {
       // Never auto-close pinned tabs. If multiple pinned copies exist, report them
       // as protected and leave the user's deliberate browser state alone.
       if (tab.pinned || dsqProtectedConversationMatches(tab, protectedIds)) {
-        summary.protected += 1;
+        summary.protected += 1; diag.skip(tab,protectedIds);
         continue;
       }
 
       const current=await tabsGet(tab.id);
-      if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current) || dsqProtectedConversationMatches(current, protectedIds)) {summary.protected += 1;continue;}
+      if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current) || dsqProtectedConversationMatches(current, protectedIds)) {summary.protected += 1;diag.skip(current || tab,protectedIds);continue;}
+      diag.eligible.add(tab.id);
       const result = await tabsRemove(tab.id);
       if (result.ok) {
-        summary.closed += 1;
+        summary.closed += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
         await removeAutoAfkActivity(tab.id);
         if (initiatorTabId && Number(tab.id) === initiatorTabId) {
           initiatorWasClosed = true;
           keeperToFocus = keeper;
         }
       } else if (result.protected) {
-        summary.protected += 1;
+        summary.protected += 1; diag.skip(current,protectedIds,result);
       } else {
-        summary.failed += 1;
+        summary.failed += 1; diag.failed.add(tab.id);
         if (result.error && summary.errors.length < 3) summary.errors.push(result.error);
       }
     }
@@ -603,7 +645,8 @@ async function runDuplicateTabScan(options = {}) {
   }
 
   await writeDuplicateTabStatus(summary);
-  return summary;
+  outcome = summary.failed ? "partial" : "completed"; return summary;
+  } finally { diag.finish(outcome); }
 }
 
 // Persona Manager's existing read-only helper protocol. One bounded editor
@@ -684,6 +727,14 @@ async function runPersonaRenderedSnapshotWorker(message, sender) {
                 readiness: state.resolved && formStable ? "settled-observation" : state.conflict ? "list-conflict-unresolved" : "settling-timeout",
                 samples: state.samples, stableForMs: now - state.first};
             }
+            for (const kind of ["lorebook", "rulebook"]) {
+              const a = persona[`${kind}Attachment`];
+              try { qolBackgroundTrace('feature-event','persona-backup',{
+                event:'attachment-readiness', attachmentKind:kind,
+                attachmentStatus:['attached','none','unavailable','unknown'].includes(a.status)?a.status:'unknown',
+                readiness:a.readiness, samples:a.samples, stableForMs:a.stableForMs
+              },{critical:true}); } catch {}
+            }
             return response;
           }
         } else {
@@ -692,6 +743,12 @@ async function runPersonaRenderedSnapshotWorker(message, sender) {
         }
       } else if (tab.status === "complete") return {ok:false,status:"editor-unavailable"};
       await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(deadline - Date.now(), firstFormAt === null ? 350 : 700))));
+    }
+    for (const kind of ["lorebook", "rulebook"]) {
+      try { qolBackgroundTrace('feature-event','persona-backup',{
+        event:'attachment-readiness',attachmentKind:kind,attachmentStatus:'unknown',readiness:'settling-timeout',
+        samples:states[kind]?.samples??null,stableForMs:null
+      },{critical:true}); } catch {}
     }
     return {ok:false,status:"editor-timeout"};
   } finally {

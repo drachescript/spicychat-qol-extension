@@ -1604,7 +1604,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   }
 
-  function ensureMessageButtons() {
+  function ensureMessageButtons(alreadyRepaired = null) {
     if (!DS.state?.settings?.enableContextKeeper || DS.state?.settings?.contextKeeperMessageButtons !== true || !DS.isSingleChatPage?.()) {
       if (DS.state.contextKeeperWasActive) {
         document.querySelectorAll(`.${BUTTON_CLASS}`).forEach(button => button.remove());
@@ -1625,6 +1625,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       || Array.from(document.querySelectorAll(MESSAGE_SELECTOR)).slice(-12);
     const roots = Array.from(new Set([...(pending || []), ...(repair || [])]));
     roots.forEach(root => {
+      if (alreadyRepaired?.has(root)) return;
       DS.repairMessageToolbarForRoot?.(root);
       ensureMessageButtonForRoot(root);
     });
@@ -1637,7 +1638,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clearTimeout(messageButtonRepairTimer);
     messageButtonRepairTimer = window.setTimeout(() => {
       messageButtonRepairTimer = 0;
-      if (document.hidden) return;
+      if (document.hidden || DS.canStartForegroundWork?.() === false || !messageButtonsWanted()) return;
       ensureMessageButtons();
     }, Math.max(150, Number(delay) || 450));
   }
@@ -1664,7 +1665,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     activeRecall={chatId:id,details:[...(entry?.details || [])],ready:true};
   };
   function syncContextKeeperListeners() {
-    const wanted = messageButtonsWanted();
+    const wanted = messageButtonsWanted() && !DS.sharedMessageToolbarWatchdog;
     if (wanted && !messageButtonListenersInstalled) {
       window.addEventListener("pageshow", onMessageButtonsPageShow, true);
       document.addEventListener("visibilitychange", onMessageButtonsVisible, true);
@@ -1687,7 +1688,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function syncMessageButtonWatchdog() {
     syncContextKeeperListeners();
-    const wanted = messageButtonsWanted();
+    const wanted = messageButtonsWanted() && !DS.sharedMessageToolbarWatchdog;
     if (wanted && !messageButtonWatchdog) {
       messageButtonWatchdog = window.setInterval(() => {
         if (messageButtonsWanted() && !document.hidden) scheduleMessageButtonRepair(300);
@@ -1699,6 +1700,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       messageButtonRepairTimer = 0;
     }
   }
+  DS.runContextKeeperToolbarRepair = inspectedRoots => {
+    if (messageButtonsWanted() && !document.hidden && DS.canStartForegroundWork?.() !== false) ensureMessageButtons(inspectedRoots);
+  };
   DS.openContextKeeper = openManager;
   DS.addContextKeeperDetails = addManyDetails;
   DS.ensureContextKeeperMessageButtonForRoot = ensureMessageButtonForRoot;

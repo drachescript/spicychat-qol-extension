@@ -69,6 +69,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.state.favoriteCreators;
   }
 
+  DS.createFavoriteCreatorLookup = function () {
+    const store = getStore();
+    return { handles: new Set(store.handles), meta: store.meta };
+  };
+
   function getCreatorLabel(anchor, handle) {
     const text = String(anchor?.textContent || "")
       .replace(/\s+/g, " ")
@@ -87,10 +92,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : `Add ${label} to favorite creators`;
   }
 
-  function updateOneButton(button) {
+  function updateOneButton(button, lookup) {
     const handle = normalizeHandle(button.dataset.dsCreatorHandle);
-    const store = getStore();
-    const isFavorite = store.handles.includes(handle);
+    const isFavorite = lookup.handles.has(handle);
     const label = button.dataset.dsCreatorLabel || `@${handle}`;
 
     const icon = buttonIcon(isFavorite);
@@ -107,6 +111,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function toggleCreatorFavorite(anchor, button) {
     const handle = normalizeHandle(button?.dataset.dsCreatorHandle || creatorHandleFromHref(anchor?.href || ""));
     if (!handle) return;
+    const liveHandle = button?.dataset.dsCreatorPage === "1" ? currentCreatorHandle() : normalizeHandle(creatorHandleFromHref(anchor?.href || ""));
+    if (!button?.isConnected || !anchor?.isConnected || liveHandle !== handle) return;
 
     const label = button?.dataset?.dsCreatorLabel || getCreatorLabel(anchor, handle);
     const store = getStore();
@@ -148,20 +154,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ? creatorHandleFromHref(handleOrHref)
         : handleOrHref
     );
-    if (!handle || !getStore().handles.includes(handle)) return null;
-    return normalizePreferences(getStore().meta?.[handle]?.preferences);
+    if (!handle) return null;
+    const lookup = DS.createFavoriteCreatorLookup();
+    return lookup.handles.has(handle) ? normalizePreferences(lookup.meta?.[handle]?.preferences) : null;
   };
 
-  DS.favoriteCreatorContextForCard = function favoriteCreatorContextForCard(card) {
+  DS.favoriteCreatorContextForCard = function favoriteCreatorContextForCard(card, lookup) {
     if (!card) return null;
+    lookup ||= DS.createFavoriteCreatorLookup();
+    if (!lookup.handles.size) return null;
     const pageHandle = currentCreatorHandle();
-    if (pageHandle && DS.isFavoriteCreator?.(pageHandle)) {
-      return { handle: pageHandle, preferences: DS.getFavoriteCreatorPreferences(pageHandle) || normalizePreferences(null) };
+    if (pageHandle && lookup.handles.has(pageHandle)) {
+      return { handle: pageHandle, preferences: normalizePreferences(lookup.meta?.[pageHandle]?.preferences) };
     }
     for (const anchor of DS.qsa("a[href*='/creator/']", card)) {
       const handle = normalizeHandle(creatorHandleFromHref(anchor.href || ""));
-      if (!handle || !DS.isFavoriteCreator?.(handle)) continue;
-      return { handle, preferences: DS.getFavoriteCreatorPreferences(handle) || normalizePreferences(null) };
+      if (!handle || !lookup.handles.has(handle)) continue;
+      return { handle, preferences: normalizePreferences(lookup.meta?.[handle]?.preferences) };
     }
     return null;
   };
@@ -179,9 +188,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.cardHasFavoriteCreator = function cardHasFavoriteCreator(card) {
     if (!card) return false;
 
+    const lookup = DS.createFavoriteCreatorLookup();
+    if (!lookup.handles.size) return false;
     for (const anchor of DS.qsa("a[href*='/creator/']", card)) {
-      const handle = creatorHandleFromHref(anchor.href || "");
-      if (handle && DS.isFavoriteCreator(handle)) return true;
+      const handle = normalizeHandle(creatorHandleFromHref(anchor.href || ""));
+      if (handle && lookup.handles.has(handle)) return true;
     }
 
     return false;
@@ -208,6 +219,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    const lookup = DS.createFavoriteCreatorLookup();
     for (const anchor of DS.qsa("a[href*='/creator/']")) {
       scanned++;
       if (anchor.closest("#ds-qol-panel") || anchor.closest(".ds-creator-fav-row")) {
@@ -246,7 +258,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const nextLabel = getCreatorLabel(anchor, handle);
       if (button.dataset.dsCreatorLabel !== nextLabel) { button.dataset.dsCreatorLabel = nextLabel; changed++; }
-      changed += updateOneButton(button);
+      changed += updateOneButton(button, lookup);
     }
 
     // Creator profile pages do not have a creator link in the page heading.
@@ -279,7 +291,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (pageButton.dataset.dsCreatorHandle !== pageHandle) { pageButton.dataset.dsCreatorHandle = pageHandle; changed++; }
         const pageLabel = `@${pageHandle}`;
         if (pageButton.dataset.dsCreatorLabel !== pageLabel) { pageButton.dataset.dsCreatorLabel = pageLabel; changed++; }
-        changed += updateOneButton(pageButton);
+        changed += updateOneButton(pageButton, lookup);
       }
     }
     DS.diagOperationEnd?.(token, { scanned, changed, skipped });

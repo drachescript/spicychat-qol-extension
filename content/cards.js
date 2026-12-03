@@ -771,7 +771,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // against the user's own My Creations cards.
     if (!discoveryContext && DS.isMyCreationsPage?.()) return null;
 
-    const favoriteCreator = DS.favoriteCreatorContextForCard?.(card) || null;
+    const favoriteCreator = DS.favoriteCreatorContextForCard?.(card, context.favoriteCreatorLookup) || null;
     const favoritePrefs = favoriteCreator?.preferences || {};
     const legacyProtectAll = !!favoriteCreator && settings.protectFavoriteCreatorsFromFiltering === true;
     const favoriteShowAll = !!favoriteCreator && (legacyProtectAll || favoritePrefs.showAllBots === true);
@@ -1333,14 +1333,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .filter(el => !el.closest?.("#ds-qol-panel"))
       .filter(el => !el.closest?.("a, button, input, textarea, select"))
       .filter(el => !el.querySelector?.("a, button, input, textarea, select"))
-      .filter(el => {
-        try {
-          const rect = el.getBoundingClientRect();
-          return !!(rect.width || rect.height);
-        } catch {
-          return true;
-        }
-      })
       .map(el => {
         const text = cleanCardText(el.textContent);
         const cls = DS.classText(el);
@@ -1366,7 +1358,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .filter(item => !isLikelyTagText(item.text));
 
     candidates.sort((a, b) => b.score - a.score);
-    return candidates[0]?.el || null;
+    // Rank using text/structure first. The previous implementation forced
+    // layout for every candidate, including empty/tag/title elements that
+    // could never win. Check visibility only until the best visible match.
+    for (const { el } of candidates) {
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect.width || rect.height) return el;
+      } catch { return el; }
+    }
+    return null;
   }
 
   function descriptionSignature(block) {
@@ -1785,7 +1786,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let cardHidingQueued = null;
   DS.applyCardHiding = function applyCardHiding(options = {}) {
     if (!DS.canStartForegroundWork()) return;
-    const ownership = DS.foregroundWorkToken();
     if (cardHidingInFlight) {
       cardHidingQueued = { ...options, force: !!(options.force || cardHidingQueued?.force) };
       const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
@@ -1803,7 +1803,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return cardHidingInFlight;
   };
   async function applyCardHidingPass(options = {}) {
-    if (!DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
+    if (!DS.canStartForegroundWork() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
+    const ownership = DS.foregroundWorkToken();
     syncPublicPersonalityControl();
 
     DS.recoverAccidentalCardPageHide?.();
@@ -1916,6 +1917,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let alreadyBlockedSkips = 0;
     const chunkLargeListing = cards.length >= 8;
     let lastCardYieldAt = performance.now();
+    let favoriteCreatorLookup, recommendationLookup;
 
     for (const { card, anchor } of cards) {
       processed += 1;
@@ -1926,6 +1928,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const yieldStarted = performance.now();
         await new Promise(resolve => setTimeout(resolve, 0));
         lastCardYieldAt = performance.now();
+        favoriteCreatorLookup = recommendationLookup = undefined;
         filterYieldMs += performance.now() - yieldStarted;
         traceYieldMs = normalizationYieldMs + filterYieldMs;
         if (passStale()) {
@@ -1969,6 +1972,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.applyArchiveCommunityThemeWarning?.(card,
         DS.botIdFromHref?.(anchor.href || "") || "", DS.state.settings);
       const reason = DS.shouldHideCard(card, anchor, {
+        get favoriteCreatorLookup() { return favoriteCreatorLookup ||= DS.createFavoriteCreatorLookup?.(); },
+        get recommendationLookup() { return recommendationLookup ||= DS.createRecommendationFilterLookup?.(); },
         // An explicit membership Smart Filter should temporarily win over the
         // matching "hide saved/opened" preference. Unrelated safety/content
         // filters still apply normally.

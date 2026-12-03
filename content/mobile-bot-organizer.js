@@ -56,15 +56,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function updateToolbar(toolbar) {
     const button = toolbar.querySelector(`#${ID}`);
     if (!button) return;
-    toolbar.dataset.dsMobileCollapsed = expanded ? '0' : '1';
-    button.textContent = expanded ? 'Close organizer' : 'Organize bots';
-    button.setAttribute('aria-expanded', String(expanded));
-    button.setAttribute('aria-label', expanded ? 'Close bot organizer controls' : 'Open bot organizer controls');
+    const collapsed = expanded ? '0' : '1';
+    const text = expanded ? 'Close organizer' : 'Organize bots';
+    const label = expanded ? 'Close bot organizer controls' : 'Open bot organizer controls';
+    if (toolbar.dataset.dsMobileCollapsed !== collapsed) toolbar.dataset.dsMobileCollapsed = collapsed;
+    if (button.textContent !== text) button.textContent = text;
+    if (button.getAttribute('aria-expanded') !== String(expanded)) button.setAttribute('aria-expanded', String(expanded));
+    if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
   }
 
   function refresh() {
     const toolbar = document.getElementById('ds-bot-organizer-toolbar');
-    if (!media.matches || !toolbar) {
+    const settings = DS.state?.settings;
+    if (!media.matches || !toolbar || (settings && (!settings.enabled || !settings.enableBotOrganizer))) {
       if (observedToolbar) {
         toolbarObserver?.disconnect();
         observedToolbar.removeAttribute('data-ds-mobile-collapsed');
@@ -73,10 +77,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       return;
     }
-    const settings = DS.state?.settings;
-    if (settings && (!settings.enabled || !settings.enableBotOrganizer)) return;
     installStyle();
-    if (observedToolbar !== toolbar) {
+    if (observedToolbar !== toolbar || !toolbarObserver) {
       toolbarObserver?.disconnect();
       observedToolbar = toolbar;
       toolbarObserver = new MutationObserver(() => {
@@ -111,13 +113,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         refresh();
       }
     });
-    observer.observe(parent, { childList: true });
-    media.addEventListener?.('change', refresh);
+    let watching = false;
+    let pageHidden = false;
+    const sync = () => {
+      const wanted = media.matches && !pageHidden;
+      if (wanted !== watching) {
+        watching = wanted;
+        if (wanted) observer.observe(parent, { childList: true });
+        else observer.disconnect();
+      }
+      if (!pageHidden) refresh();
+    };
+    media.addEventListener?.('change', sync);
     window.addEventListener('pagehide', () => {
-      observer.disconnect();
+      pageHidden = true;
+      sync();
       toolbarObserver?.disconnect();
-    }, { once: true });
-    refresh();
+      toolbarObserver = null;
+    });
+    window.addEventListener('pageshow', () => { pageHidden = false; sync(); });
+    sync();
   }
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

@@ -1214,6 +1214,17 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
 }
 
 /* Interactive bot tags on chat pages */
+/* Native group speaker selection: opt-in wrapping, preserve native buttons and handlers. */
+html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] div:has(> [data-testid="GroupChatCharacterSelector-NextButton"]):has(> [data-testid="GroupChatCharacterSelector-MemberButton"]) {
+  flex-wrap: wrap !important;
+  overflow-x: visible !important;
+  max-width: 100%;
+}
+html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] :is([data-testid="GroupChatCharacterSelector-NextButton"],[data-testid="GroupChatCharacterSelector-MemberButton"]) { max-width:100%; min-width:0; }
+/* Recreated tags only; native tag and picker layouts remain untouched. */
+.ds-chat-restored-tags { display:flex; flex-wrap:wrap; justify-content:center; gap:4px; max-width:100%; margin-block:4px; }
+.ds-restored-chat-tag { color:inherit; font:inherit; font-size:0.85rem; background:rgba(128,128,128,.18); border:0; border-radius:999px; padding:0 10px; min-height:32px; max-width:100%; overflow-wrap:anywhere; }
+.ds-restored-chat-tag:not(.ds-chat-tag-link) { cursor:default; }
 .ds-chat-tag-link {
   cursor: pointer !important;
 }
@@ -2410,3 +2421,7 @@ article[data-rulebook-id] :has(> .ds-rulebook-save-button) {
   flex:0 0 auto; max-width:100%;
 }
 [data-testid="ReplyActionRow-Trailing"]:has(.ds-qol-swipe-jump) {min-width:0;max-width:100%;}
+
+.ds-bot-rating-score { font-size: 11px; line-height: 1.3; color: inherit; opacity: .85; overflow-wrap: anywhere; flex: 0 0 auto; }
+
+.ds-card-rating-body { height: auto !important; min-height: 180px !important; overflow: visible !important; }

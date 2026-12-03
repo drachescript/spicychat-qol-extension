@@ -898,6 +898,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         slowStepThrottle.clear();
         await DS.featureLifecycle?.reconcileSettings?.(Object.keys(DS.state.settings || {}),DS.state.settings);
         if (!DS.foregroundWorkCurrent(token)) return;
+        DS.setForegroundChecksSuspended?.(false);
         DS.bumpDomRevision?.();
         checkRouteChange();
         scheduleSavedOpenedLane("android-foreground-restored", 40);
@@ -910,6 +911,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   DS.androidLifecycle?.subscribe((next,previous,reason) => {
     if (!DS.canStartForegroundWork()) {
+      DS.setForegroundChecksSuspended?.(true);
       clearTimeout(laneState.slowTimer);laneState.slowTimer=null;laneState.slowScheduledAt=0;
       cancelIdleHandle();
       clearTimeout(androidRefreshTimer);androidRefreshTimer=null;
@@ -1107,6 +1109,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    DS.setForegroundChecksSuspended?.(false);
+    DS.startForegroundChecks?.();
     DS.installOpenedClickTracker?.();
     installChatMenuGuards();
     installRefreshTrackers();

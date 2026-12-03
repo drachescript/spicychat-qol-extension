@@ -19,13 +19,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const source = value && typeof value === "object" ? value : {};
     const allowed = {
       visibility: new Set(["all", "public", "unlisted", "private", "unknown"]),
+      rating: new Set(["all", "known", "unknown", "zero", "at-least-0.5", "at-least-0.9", "below-0.5"]),
       messages: new Set(["all", "0", "1-9", "10-49", "50-99", "100-499", "500-999", "1000+", "unknown"]),
       lorebook: new Set(["all", "has", "missing"]),
       definition: new Set(["all", "visible", "hidden", "unknown"]),
       tokens: new Set(["all", "0-999", "1000-1999", "2000-2399", "2400+", "unknown"]),
       recent: new Set(["all", "24h", "7d", "30d", "seen", "unseen"]),
       workflow: new Set(["all", "attention", "audit", "needs-work", "testing", "finished", "no-status"]),
-      sort: new Set(["native", "recent", "messages-desc", "messages-asc", "tokens-desc", "tokens-asc", "name"])
+      sort: new Set(["native", "recent", "messages-desc", "messages-asc", "rating-desc", "rating-asc", "tokens-desc", "tokens-asc", "name"])
     };
 
     const out = {};

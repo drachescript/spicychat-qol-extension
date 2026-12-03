@@ -798,7 +798,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function repairNewestQuickActions() {
     quickActionRepairTimer = 0;
     const settings = DS.state?.settings || {};
-    if (document.hidden || !settings.enabled || !DS.isSingleChatPage?.() || !(hasAnyQuickActionEnabled(settings) || (settings.enableContextKeeper && settings.contextKeeperMessageButtons))) return;
+    if (document.hidden || DS.canStartForegroundWork?.() === false || !settings.enabled || !DS.isSingleChatPage?.() || !(hasAnyQuickActionEnabled(settings) || (settings.enableContextKeeper && settings.contextKeeperMessageButtons))) return;
     if (DS.state?.chatExportLock?.active) return;
     const quietUntil = Math.max(
       Number(DS.state?.chatStartupQuietUntil || 0),
@@ -817,6 +817,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : DS.qsa("button[aria-label='message-dropdown']").slice(-12);
 
     let repaired = 0;
+    const inspectedRoots = new Set();
     for (const button of buttons) {
       if (button.closest("#ds-qol-panel") || DS.isMessageEditPending?.(button.closest("div[id^='message-']"))) continue;
       if (hasAnyQuickActionEnabled(settings) && !quickActionRevisionStateHealthy(button, signature) && !quickActionBarHealthy(button, signature)) {
@@ -827,7 +828,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Keep may have been removed by a toolbar-only React remount even if
       // the quick-action bar is already healthy.
       repairContextKeeperForDropdown(button);
+      const root = getMessageRoot(button);
+      if (root) inspectedRoots.add(root);
     }
+    // Context Keeper uses this same fallback when present. Preserve its
+    // pending/visible root coverage without a second independent watchdog.
+    DS.runContextKeeperToolbarRepair?.(inspectedRoots);
     if (repaired) {
       const counters = DS.state?.runtimePerformance || (DS.state.runtimePerformance = {});
       counters.messageQuickActionSelfRepairs = Number(counters.messageQuickActionSelfRepairs || 0) + repaired;
@@ -875,42 +881,46 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // bodies on every token while the AI is streaming.
   let remountTimer = 0;
   const remountRoots = new Set();
-  const toolbarRemountObserver = new MutationObserver(mutations => {
+  DS.handleMessageToolbarMutations = function (mutations) {
     const settings = DS.state?.settings || {};
-    if (document.hidden || !settings.enabled || !DS.isSingleChatPage?.()) return;
+    if (document.hidden || DS.canStartForegroundWork?.() === false || !settings.enabled || !DS.isSingleChatPage?.()) return;
     if (!(hasAnyQuickActionEnabled(settings) || (settings.enableContextKeeper && settings.contextKeeperMessageButtons))) return;
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes || []) {
         if (!(node instanceof Element) || node.closest?.(".ds-message-quick-actions")) continue;
-        if (!node.matches?.("button[aria-label='message-dropdown']") && !node.querySelector?.("button[aria-label='message-dropdown']")) continue;
-        const root = node.closest?.("div[id^='message-']") || node.querySelector?.("button[aria-label='message-dropdown']")?.closest?.("div[id^='message-']");
-        if (root) remountRoots.add(root);
+        const dropdown = node.matches?.("button[aria-label='message-dropdown']") ? node : node.querySelector?.("button[aria-label='message-dropdown']");
+        if (!dropdown) continue;
+        const root = dropdown.closest?.("div[id^='message-']");
+        if (root) {
+          if (remountRoots.size >= 32 && !remountRoots.has(root)) remountRoots.delete(remountRoots.values().next().value);
+          remountRoots.add(root);
+        }
       }
     }
     if (!remountRoots.size || remountTimer) return;
+    const route = location.href;
     remountTimer = window.setTimeout(() => {
       remountTimer = 0;
       const roots = [...remountRoots];
       remountRoots.clear();
-      for (const root of roots.slice(0, 32)) DS.repairMessageToolbarForRoot?.(root);
+      if (route !== location.href || document.hidden || DS.canStartForegroundWork?.() === false ||
+          !DS.state?.settings?.enabled || !DS.isSingleChatPage?.()) return;
+      for (const root of roots) DS.repairMessageToolbarForRoot?.(root);
     }, 180);
-  });
-  const beginToolbarObserver = () => {
-    if (document.body) toolbarRemountObserver.observe(document.body, { childList: true, subtree: true });
   };
-  if (document.body) beginToolbarObserver();
-  else document.addEventListener("DOMContentLoaded", beginToolbarObserver, { once: true });
 
-  window.setInterval(() => {
-    const settings = DS.state?.settings || {};
-    if (document.hidden || !settings.enabled || !DS.isSingleChatPage?.()) return;
-    if (!hasAnyQuickActionEnabled(settings) && !(settings.enableContextKeeper && settings.contextKeeperMessageButtons)) return;
-    scheduleQuickActionRepair(0);
-  }, 7000);
-  window.addEventListener("pageshow", () => scheduleQuickActionRepair(450), true);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) scheduleQuickActionRepair(450);
-  }, true);
+  DS.sharedMessageToolbarWatchdog = typeof DS.registerForegroundCheck === "function";
+  DS.registerForegroundCheck?.("message-toolbar-repair", {
+    wanted: () => {
+      const settings = DS.state?.settings || {};
+      return !!DS.isSingleChatPage?.() && (hasAnyQuickActionEnabled(settings) ||
+        !!(settings.enableContextKeeper && settings.contextKeeperMessageButtons));
+    },
+    initialDelay: 450, interval: 7000,
+    run: () => scheduleQuickActionRepair(0),
+    onStop: () => { clearTimeout(quickActionRepairTimer); quickActionRepairTimer = 0;
+      clearTimeout(remountTimer); remountTimer = 0; remountRoots.clear(); }
+  });
 
 })();
 

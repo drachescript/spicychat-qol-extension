@@ -620,6 +620,25 @@ html[data-ds-chat-export-native-loading="1"] div[id^="message-"] {
   opacity: .28;
   transition: opacity .15s ease;
 }
+/* Coexistence with SC Creators. Its overlay owns the bottom of the image.
+   Keep our controls in a separate row, including late-mounted overlays. */
+html[data-ds-sc-creators-compat="1"] .ds-card-density-target:has(.sc-ext-overlay) > .ds-card-workflow-actions {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  opacity: 1;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 4px 0;
+  backdrop-filter: none;
+}
+#ds-quick-bot-preview .ds-preview-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+#ds-quick-bot-preview .ds-preview-section { border-top: 1px solid #555; padding-top: 10px; }
+#ds-quick-bot-preview .ds-preview-section h3 { margin: 0 0 6px; font-size: 14px; }
+#ds-quick-bot-preview .ds-preview-section p { margin: 0; }
+#ds-quick-bot-preview .ds-preview-private { opacity: .8; font-size: 12px; }
 .ds-card-density-target:hover > .ds-card-workflow-actions,
 .ds-card-workflow-actions:focus-within { opacity: 1; }
 
