@@ -603,5 +603,44 @@ class ManifestEarlyDeduplicationTests(unittest.TestCase):
         self.assertEqual(sync.sync_manifest_early_once_scripts(self.manifest), [])
 
 
+class ReviewedSettingsKeysTests(unittest.TestCase):
+    def setUp(self):
+        self.contract = {'id': 'sidebar', 'settingsKeys': ['oldKey'], 'browserVerified': False}
+        self.contracts = {'sidebar': (None, self.contract)}
+        self.source = '// comment\nwindow.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({\n"sidebar": [\n"oldKey", "confirmSidebarSignOut"\n],\n"other": ["otherKey"],\n});\n'
+
+    def test_multiline_explicit_owner_and_idempotence(self):
+        owners = sync.parse_setting_owners(self.source)
+        sync.sync_reviewed_settings_keys(self.contracts, owners)
+        self.assertEqual(self.contract['settingsKeys'], ['oldKey', 'confirmSidebarSignOut'])
+        sync.sync_reviewed_settings_keys(self.contracts, owners)
+        self.assertEqual(self.contract['settingsKeys'], ['oldKey', 'confirmSidebarSignOut'])
+        self.assertFalse(self.contract['browserVerified'])
+
+    def test_preserves_legacy_keys(self):
+        sync.sync_reviewed_settings_keys(self.contracts, {'sidebar': ['newKey']})
+        self.assertEqual(self.contract['settingsKeys'], ['oldKey', 'newKey'])
+
+    def test_rejects_ambiguous_ownership(self):
+        with self.assertRaisesRegex(ValueError, 'Conflicting Settings ownership'):
+            sync.sync_reviewed_settings_keys(self.contracts, {'sidebar': ['newKey'], 'other': ['newKey']})
+        self.contracts['other'] = (None, {'id': 'other', 'settingsKeys': ['newKey']})
+        with self.assertRaisesRegex(ValueError, 'Conflicting Settings ownership'):
+            sync.sync_reviewed_settings_keys(self.contracts, {'sidebar': ['newKey']})
+        self.assertEqual(self.contract['settingsKeys'], ['oldKey'])
+
+    def test_missing_owner_or_contract_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Missing explicit Settings owner'):
+            sync.sync_reviewed_settings_keys(self.contracts, {})
+        with self.assertRaisesRegex(ValueError, 'Missing reviewed Settings contract'):
+            sync.sync_reviewed_settings_keys({}, {'sidebar': ['newKey']})
+
+    def test_rejects_nonliteral_or_duplicate_map(self):
+        for body in ('{"sidebar": getKeys()}', '{"sidebar":["a"],"sidebar":["b"]}',
+                     '{"sidebar":["a","a"]}', '{"sidebar":[42]}'):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                sync.parse_setting_owners('window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze(' + body + ');')
+
+
 if __name__ == "__main__":
     unittest.main()

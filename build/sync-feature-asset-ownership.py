@@ -9,6 +9,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+from settings_ownership import parse_setting_owners, reviewed_setting_keys
 from background_imports import parse_background_imports
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -503,9 +504,38 @@ def sync_shared_options_assets(modules, shared_helpers=()):
     return added
 
 
+# Only contracts whose runtime Settings ownership has been reviewed for this
+# synchronization are updated. Other owners may share keys or use legacy IDs.
+REVIEWED_SETTINGS_KEY_OWNERS = ('sidebar',)
+
+
+def sync_reviewed_settings_keys(contracts, owners):
+    for owner in REVIEWED_SETTINGS_KEY_OWNERS:
+        if owner not in contracts:
+            raise ValueError(f'Missing reviewed Settings contract: {owner}')
+        contract = contracts[owner][1]
+        if contract.get('id') != owner:
+            raise ValueError(f'Invalid reviewed Settings contract: {owner}')
+        keys = contract.get('settingsKeys', [])
+        if not isinstance(keys, list) or any(not isinstance(key, str) for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError(f'Invalid contract Settings keys: {owner}')
+        new = [key for key in reviewed_setting_keys(owners, owner) if key not in keys]
+        for key in new:
+            conflicts = {other for other, values in owners.items() if other != owner and key in values}
+            conflicts.update(other for other, (_, c) in contracts.items()
+                             if other != owner and key in c.get('settingsKeys', []))
+            if conflicts:
+                raise ValueError(f'Conflicting Settings ownership: {key}: {sorted(conflicts)}')
+        # Preserve legacy keys and their order; never infer omit-safety.
+        if new:
+            contract['settingsKeys'] = keys + new
+
+
 def scan(write=True):
     contracts = {p.stem: (p, json.loads(p.read_text(encoding='utf-8')))
                  for p in (ROOT / 'build/features').glob('*.json')}
+    setting_owners = parse_setting_owners((ROOT / 'settings/feature-setting-owners.js').read_text(encoding='utf-8'))
+    sync_reviewed_settings_keys(contracts, setting_owners)
     claimed = {}
     changed = []
     for file in sorted((ROOT / 'settings/feature-panels').glob('*.js')):

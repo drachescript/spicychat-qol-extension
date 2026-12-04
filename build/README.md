@@ -52,3 +52,7 @@ Full background inclusion follows the literal `importScripts` statements in `bac
 ### Manifest formatting
 
 All main, PR and release build checkouts normalize the manifest before validation. `python3 scripts/normalize_manifest.py` converts valid JSON to UTF-8 without BOM, two-space indentation and LF with one final newline; `--check` verifies formatting. Duplicate keys, malformed JSON and invalid encodings fail rather than being guessed. Field values, object key order and array order are preserved; version/changelog and runtime checks still apply. The existing ownership audit persists the formatting repair on main, using a narrow direct commit for format-only changes or its audited PR for combined repairs, then dispatches the normal validated build. Custom and legacy branches are not rewritten.
+
+### Reviewed Settings ownership
+
+The sidebar contract automatically imports missing keys explicitly assigned to `sidebar` in the static `settings/feature-setting-owners.js` map. Existing keys are retained, and the verifier accepts multiline literal ownership declarations. Ambiguous new owners, duplicate keys or nonliteral declarations fail. Other feature contracts are not automatically changed; shared keys and legacy feature IDs require review. No isolation or browser verification status is inferred.
