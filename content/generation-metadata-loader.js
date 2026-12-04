@@ -138,6 +138,7 @@ if (!(() => { try {
 
   function metadataRequested(settings) {
     return !!(
+      settings?.dailyMessageLimitTrackerEnabled === true ||
       settings?.showGenerationMetadata ||
       settings?.showMessageTimestamps ||
       settings?.showGenerationModel ||

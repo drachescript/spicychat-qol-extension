@@ -1,3 +1,38 @@
+## 0.3.14
+- Fixed Lorebook entry expansion on the new native entry layout.
+- Prefer native generation presets where available, with a safe JSON export for older QoL profiles. Native formatting keys, placeholder buttons and excluded-tag grouping no longer need duplicate QoL controls.
+- Native chat colors and appearance previews take priority by default. Advanced QoL bubble styling and optional custom color overrides remain available, and saved appearance settings are preserved.
+- Improved native Memory selection compatibility and highlight incorrectly rated Memories for manual review without changing or deleting them.
+- Recognize visible native Story Clocks and Story Moments in chat tools and exports. Local trackers remain independent, and the context meter can use the displayed native capacity without claiming exact usage.
+- Added a manual JSON snapshot of native creator performance, including available chart rows and reporting-range evidence. Private creator metrics remain separate from Your Stats and are not uploaded.
+- Generation and model details are collected when the usage tracker is enabled, even with message badges hidden. Tabs now save individual metadata updates without replacing another tab's records.
+- Your Stats can recover popular tags, creators, languages, Memory creation dates and retained response branches from exports. More model-bearing records are kept locally; unknown or conflicting models are not guessed.
+- Organize loaded native Memories into local folders, and create custom Context Keeper folders independently.
+- Added narrative perspective presets in Reply Instructions, optional native sidebar sign-out confirmation, and safe shortcuts for pinned chat tools.
+- Command Palette can export loaded Performance Metrics tables, compare retained response branches and save or restore a position on the same loaded listing.
+- Added an option to hide the NSFW switch status in the extension popup and moved Community & Feedback above Open settings.
+- Reorganized Your Stats into seven sections, with shared account and date controls and clearer import coverage.
+- Reimports and scans now enrich saved statistics without replacing newer histories or counting the same observation twice. Normal Research Export again includes retained generation and action observations, plus locally available message metadata when it matches the conversation, message and timestamp.
+- Fixed statistics scans rejecting larger-than-requested native history pages; history identity and completion checks remain in place.
+- Your Stats now includes imported model comparisons in aggregate downloads, shows unknown models separately, counts explicit OOC instructions correctly, and summarizes Memory, story and character information from full Research Exports.
+- Fresh Speed exports no longer clear the historical character information saved by full Research Export.
+- Added optional community feedback reminders, honest review links and the community survey, with local-only preferences and a permanent Help section.
+- Normal Research Export now delivers verified part and completion diagnostics reliably through the same critical delivery path as Speed.
+- Fresh Research Export preserves account-matched verified character snapshots for historical fallback if a live refresh fails.
+- Fixed Context Keeper save issues on localized chat pages and when another tab updates the same conversation. Unsaved chats now explain why Keep is unavailable instead of repeatedly attempting to save.
+- Added six focused OOC presets for continuity, corrections, character knowledge, repetition, independent characters and natural pacing. Add missing defaults without replacing your own presets.
+- Clarified that Context Keeper is a free local alternative and can be used independently of native Memory Manager tools, or alongside them.
+- Context Keeper no longer skips distinct facts just because they use similar words, and keeps pinned facts when automatic notes reach their limit.
+- Keep selected Memories now carries verified pins into Context Keeper. Long Memories that exceed the native import limit are clearly marked instead of blocking other selected Memories.
+- Explicit OOC and /cmd instructions are no longer treated as automatic story facts.
+- Full Research Export now includes locally saved generation, model and action observations when available. Your Stats shows imported observations separately from live tracking; Speed Export remains messages-only.
+- Fixed chatbot folder controls appearing on app download pages.
+- Fixed Your Stats imports stopping when their connected SpicyChat tab disconnects. Reconnect safely without losing saved statistics.
+- Improved Research Export timing reports to distinguish slow downloads from waiting between requests. Existing download and history checks are unchanged.
+- Clarified when SpicyChat returns an empty character record rather than a failed connection. Earlier saved character information is kept when available.
+- Improved support reports to distinguish tabs that do not respond from connection errors and timeouts.
+- Improved Token Optimizer handling of conflicting Lorebook dates and unverified entry IDs, so uncertain data does not produce misleading token comparisons.
+
 ## 0.3.13
 - Added optional automatic Persona selection for new chats using SpicyChat's Persona picker. Existing chats and manual choices are left alone.
 - Choose Personas based on bot tags, names, titles, descriptions or IDs. Combine rules, add exceptions and preview which Persona would be chosen.

@@ -286,12 +286,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (ids.size !== 1) throw Error("Conflicting native identity aliases; review the input.");
     return [...ids][0];
   }
-  function contextTimestamp(row, keys) {
+  function contextTimestampEvidence(row, keys) {
     const values = keys.map(k => row?.[k]).filter(v => v != null && v !== "");
-    // Retain original values when unambiguous, not a synthesized timestamp.
-    if (!values.length) return null;
-    if (!values.every(v => (typeof v === "string" && v.length <= 128 || typeof v === "number" && Number.isFinite(v)) && v === values[0])) throw Error("Conflicting or invalid native timestamp aliases; review the input.");
-    return values[0];
+    // Conflicting aliases within one observation are unresolved, not a fatal
+    // allocation error. Never resolve them from another row, modification time or position.
+    if (!values.length) return {value:null,ambiguous:false};
+    if (!values.every(v => (typeof v === "string" && v.length <= 128 || typeof v === "number" && Number.isFinite(v)) && v === values[0])) return {value:null,ambiguous:true};
+    return {value:values[0],ambiguous:false};
+  }
+  function contextTimestamp(row, keys) { return contextTimestampEvidence(row,keys).value; }
+  function contextEvidence() {
+    // Attributed research, not a runtime trace. Return fresh metadata, not user data.
+    return {
+      source:"Kevin Karl, technical findings supplied by project owner",
+      reported:["simultaneous Persona and Chatbot Lorebook activation","same keyword matching, wildcard, placeholder and duration mechanics"],
+      provisional:["shared token allocation","creation-order precedence","source-identifying separators","same Lorebook/entry identity activates once"],
+      unknown:["older/newer precedence direction","global or per-book ordering","edit/import/replacement effects","ties and overflow selection","exact allocation and separator formatting/token cost"],
+      estimateContract:{nativeVerifiedTokens:null,sharedBudgetDefault:null,separatorOverheadDefault:null,precedenceDefault:"unknown",identityDeduplicationDefault:"provisional-enabled-configurable",deduplicateBy:["lorebookId","entryId"],originBuckets:["personaOnly","chatbotOnly","bothOrigins"],independentIdenticalTextDeduplicated:false}
+    };
   }
   function comparableTime(value) {
     if (typeof value !== "string") return null;
@@ -319,7 +331,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const rawParent = contextIdentity(row,["lorebookId","lorebook_id"]);
     const rawEntry = contextIdentity(row,["id","entryId","entry_id"]);
     if (book && rawParent && book !== rawParent) throw Error("Entry parent ID differs from the supplied attachment ID.");
-    if ((!e && !a) || (!a && e?.entryIdSource==="caller-supplied-unverified" && e?.lorebookIdSource==="caller-supplied-unverified")) return {lorebookId:book||rawParent,entryId:rawEntry,createdAt:contextTimestamp(row,["createdAt","created_at"]),updatedAt:contextTimestamp(row,["updatedAt","updated_at"]),entryIdSource:"caller-supplied-unverified",lorebookIdSource:"caller-supplied-unverified",createdAtSource:"caller-supplied-unverified",updatedAtSource:"caller-supplied-unverified"};
+    if ((!e && !a) || (!a && e?.entryIdSource==="caller-supplied-unverified" && e?.lorebookIdSource==="caller-supplied-unverified")) {
+      const creation=contextTimestampEvidence(row,["createdAt","created_at"]), modification=contextTimestampEvidence(row,["updatedAt","updated_at"]);
+      const createdConflict=creation.ambiguous||e?.createdAtSource==="conflicting-aliases", updatedConflict=modification.ambiguous||e?.updatedAtSource==="conflicting-aliases";
+      return {lorebookId:book||rawParent,entryId:rawEntry,createdAt:createdConflict?null:creation.value,updatedAt:updatedConflict?null:modification.value,entryIdSource:"caller-supplied-unverified",lorebookIdSource:"caller-supplied-unverified",createdAtSource:createdConflict?"conflicting-aliases":"caller-supplied-unverified",updatedAtSource:updatedConflict?"conflicting-aliases":"caller-supplied-unverified"};
+    }
     const nativeSources=["native-response","native-entry-parent","native-response-parent","native-editor-route"];
     const known=(obj,key,source)=>nativeSources.includes(obj?.[source])?contextIdentity(obj,[key]):null;
     const parent=known(e,"lorebookId","lorebookIdSource"), attach=known(a,"lorebookId","lorebookIdSource");
@@ -346,6 +362,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if (!row || typeof row !== "object" || Array.isArray(row)) throw Error("Invalid candidate entry.");
         const evidence=contextNativeEvidence(row,book,attachment);
         const nativeBook=evidence.lorebookId,nativeEntry=evidence.entryId;
+        const identityReliable=!!(nativeBook&&nativeEntry&&row.identityReliable!==false&&attachment.identityReliable!==false&&
+          (evidence.entryIdSource==="native-response"||row.identityReliable===true&&evidence.entryIdSource==="caller-supplied-unverified"));
         const raw = typeof row.content === "string" ? row.content : null;
         const resolved = typeof row.resolvedContent === "string" ? row.resolvedContent : null;
         totalChars += (raw?.length||0)+(resolved?.length||0);
@@ -358,7 +376,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const unresolvedPlaceholders = typeof row.unresolvedPlaceholders === "boolean" ? row.unresolvedPlaceholders : resolved === null && (raw === null || /\{\{[^{}\n]{1,120}\}\}|\{(?:user|char)\}/i.test(raw));
         const localEntryId=[row.localEntryId,row.id].find(v=>typeof v==="string" && /^(?:editor|index):[0-9]{1,6}$/.test(v)) ?? null;
         const nativeVersion=typeof (row.nativeVersion??row.version)==="number" && Number.isFinite(row.nativeVersion??row.version) || typeof (row.nativeVersion??row.version)==="string" && (row.nativeVersion??row.version).length<=64 && (row.nativeVersion??row.version)!=="" ? row.nativeVersion??row.version : null;
-        const item = {index:items.length,localEntryId,nativeVersion,lorebookId:nativeBook,entryId:nativeEntry,createdAt,updatedAt,tokens,origins:new Set([origin]),raw,resolved,source,unresolvedPlaceholders,nativeEvidence:evidence,observations:[{origin,...contextObservation(row)}]};
+        const item = {index:items.length,localEntryId,nativeVersion,identityReliable,lorebookId:nativeBook,entryId:nativeEntry,createdAt,updatedAt,tokens,origins:new Set([origin]),raw,resolved,source,unresolvedPlaceholders,nativeEvidence:evidence,observations:[{origin,...contextObservation(row)}]};
         items.push(item);
       }
     }
@@ -372,13 +390,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     for(const sourceItem of items) {
       const item={...sourceItem,index:entries.length,origins:new Set(sourceItem.origins),nativeEvidence:{...sourceItem.nativeEvidence},observations:[...sourceItem.observations]};
       const {lorebookId:nativeBook,entryId:nativeEntry,tokens,source,unresolvedPlaceholders}=item;
-      const key=nativeBook&&nativeEntry?`${nativeBook}/${nativeEntry}`:null;
+      const key=item.identityReliable?`${nativeBook}/${nativeEntry}`:null;
         if (identityDedup && key && byId.has(key)) {
           const previous=byId.get(key);
           if (previous.tokens !== tokens || ["raw","resolved","createdAt","updatedAt","nativeVersion"].some(k=>previous[k]!==null && item[k]!==null && previous[k]!==item[k])) throw Error("Conflicting observations of the same native entry. Use consistent snapshots or compare without identity deduplication.");
-          for(const k of ["raw","resolved","createdAt","updatedAt","nativeVersion"]) if(previous[k]===null) {
-            previous[k]=item[k];
-            if(k==="createdAt"||k==="updatedAt"){previous.nativeEvidence[k]=item[k];previous.nativeEvidence[k+"Source"]=item.nativeEvidence[k+"Source"];}
+          for(const k of ["raw","resolved","createdAt","updatedAt","nativeVersion"]) {
+            const stamp=k==="createdAt"||k==="updatedAt";
+            if(stamp&&(previous.nativeEvidence[k+"Source"]==="conflicting-aliases"||item.nativeEvidence[k+"Source"]==="conflicting-aliases")) {
+              previous[k]=null;previous.nativeEvidence[k]=null;previous.nativeEvidence[k+"Source"]="conflicting-aliases";continue;
+            }
+            if(previous[k]===null){previous[k]=item[k];if(stamp){previous.nativeEvidence[k]=item[k];previous.nativeEvidence[k+"Source"]=item.nativeEvidence[k+"Source"];}}
           }
           for(const origin of item.origins) previous.origins.add(origin); previous.observations.push(...item.observations); previous.unresolvedPlaceholders ||= unresolvedPlaceholders;
           if(previous.source!==source) previous.source="mixed-estimate";
@@ -412,7 +433,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       scenarios[precedence]={selectionStatus,selectedEntries:selected===null?null:selected.length,selectedPayloadTokens:selected===null?null:selected.reduce((n,e)=>n+e.tokens,0),selectedOriginPayloadTokens:selected===null?null:contribution(selected),selectedEntryIndexes:selected===null?null:selected.map(e=>e.index)};
     }
     return {status:"provisional-estimate",nativeVerifiedTokens:null,budget,separatorOverhead,overflowPolicy,identityDeduplicationAssumed:identityDedup,
-      matchedEntries:entries.length,identityDuplicatesRemoved:duplicates,entriesWithoutIdentity:entries.filter(e=>!e.lorebookId||!e.entryId).length,
+      matchedEntries:entries.length,identityDuplicatesRemoved:duplicates,entriesWithoutIdentity:entries.filter(e=>!e.identityReliable).length,
       missingOrIncomparableCreationTimes:missingTimes,tiedCreationTimes:tiedTimes,unresolvedPlaceholderEntries:entries.filter(e=>e.unresolvedPlaceholders).length,
       entryPayloadTokens:payload,estimatedTotalTokens:separatorOverhead===null?null:payload+separatorOverhead,originPayloadTokens:contribution(entries),
       overflowLowerBound:budget===null?null:Math.max(0,payload-budget),scenarios,
@@ -438,7 +459,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     let deduplicationStatus="no-observed-conflict";
     try { estimateContextItems(items,{identityDedup:true}); } catch { deduplicationStatus="conflicting-observations"; }
     return {schema:"dsq-lorebook-context-candidates",version:1,candidateSource,nativeActivationVerified:false,nativeVerifiedTokens:null,deduplicationStatus,contentEvidence:"not-exported",
-      attachments:["persona","chatbot"].filter(origin=>attachments.some(a=>a.origin===origin)).map(origin=>({origin,entries:r.entries.filter(e=>e.origins[0]===origin).map(e=>({id:e.entryId,entryId:e.entryId,localEntryId:e.localEntryId,nativeVersion:e.nativeVersion,lorebookId:e.lorebookId,estimatedTokens:e.tokens,createdAt:e.createdAt,updatedAt:e.updatedAt,estimateSource:e.source,unresolvedPlaceholders:e.unresolvedPlaceholders,nativeEvidence:e.nativeEvidence,observation:e.observations[0]}))}))};
+      attachments:["persona","chatbot"].filter(origin=>attachments.some(a=>a.origin===origin)).map(origin=>({origin,entries:r.entries.filter(e=>e.origins[0]===origin).map(e=>({id:e.entryId,entryId:e.entryId,localEntryId:e.localEntryId,nativeVersion:e.nativeVersion,identityReliable:e.identityReliable,lorebookId:e.lorebookId,estimatedTokens:e.tokens,createdAt:e.createdAt,updatedAt:e.updatedAt,estimateSource:e.source,unresolvedPlaceholders:e.unresolvedPlaceholders,nativeEvidence:e.nativeEvidence,observation:e.observations[0]}))}))};
   }
   function contextComparison(attachments,options={}) {
     if(options.identityDedup!==undefined&&typeof options.identityDedup!=="boolean")throw Error("Invalid allocation scenario.");
@@ -491,8 +512,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       try{const parsed=await readFile(file);const rows=Array.isArray(parsed)?parsed:parsed?.attachments;if(parsed?.schema==="dsq-lorebook-context-candidates" && (parsed.version!==1 || parsed.deduplicationStatus==="conflicting-observations"))throw Error("Candidate result has conflicting observations or unsupported version; use original sources.");if(serial!==matchedSerial)return;if(!Array.isArray(rows))throw Error("Expected an attachments array.");const preview=combinedContextEstimate(rows,{identityDedup:false});preMatched=rows;preMatchedSource=parsed?.candidateSource==="manual-selection"?"manual-selection":"caller-supplied";matchedStatus.textContent=`${preview.matchedEntries} candidate observations loaded. Candidate selection and matching are supplied by the caller. Native activation is not verified.`;}
       catch(e){if(serial===matchedSerial)matchedStatus.textContent=`Not loaded: ${e instanceof SyntaxError?"Invalid JSON":String(e.message).slice(0,180)}`;}
     });
-    const format=el("details");format.append(el("summary","Candidate JSON format (synthetic example)"),el("pre",JSON.stringify({attachments:[{origin:"persona",lorebookId:"11111111-1111-4111-8111-111111111111",entries:[{id:"22222222-2222-4222-8222-222222222222",createdAt:"2026-01-01T00:00:00Z",updatedAt:"2026-01-02T00:00:00Z",resolvedContent:"Already matched and resolved text."}]}]},null,2)));format.querySelector("pre").style.whiteSpace="pre-wrap";
-    matched.append(candidateFile.wrapper,btn("Clear candidates",()=>{matchedSerial++;preMatched=null;matchedStatus.textContent="No candidate file loaded.";invalidate();}),matchedStatus,el("p","Supply entries already matched by your existing matcher/duration logic, with resolvedContent or estimatedTokens. Raw content is accepted as an unresolved estimate. No new matcher or placeholder substitution is performed here.","ds-cto-muted"),format);
+    const format=el("details");format.append(el("summary","Candidate JSON format (synthetic example)"),el("pre",JSON.stringify({attachments:[{origin:"persona",lorebookId:"11111111-1111-4111-8111-111111111111",entries:[{id:"22222222-2222-4222-8222-222222222222",identityReliable:true,createdAt:"2026-01-01T00:00:00Z",updatedAt:"2026-01-02T00:00:00Z",resolvedContent:"Already matched and resolved text."}]}]},null,2)));format.querySelector("pre").style.whiteSpace="pre-wrap";
+    matched.append(candidateFile.wrapper,btn("Clear candidates",()=>{matchedSerial++;preMatched=null;matchedStatus.textContent="No candidate file loaded.";invalidate();}),matchedStatus,el("p","Supply entries already matched by your existing matcher/duration logic, with resolvedContent or estimatedTokens. Raw content is accepted as an unresolved estimate. Set identityReliable to true only for confirmed source IDs; unverified UUIDs and editor fallback IDs are not deduplicated. No new matcher or placeholder substitution is performed here.","ds-cto-muted"),format);
     method.addEventListener("change",()=>{backup.hidden=method.value!=="backup";matched.hidden=method.value!=="matched";invalidate();});
     const numberInput=(name)=>{const label=el("label",name+" "),input=el("input");input.type="number";input.min="0";input.max="1000000000";input.step="1";input.placeholder="Unknown";input.style.maxWidth="130px";input.addEventListener("input",invalidate);label.append(input);return {label,input};};
     const budget=numberInput("Assumed shared budget"), overhead=numberInput("Assumed total separator overhead");
@@ -694,5 +715,5 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     mountedTarget = target;
   };
   DS.removeCharacterTokenOptimizer = cleanup;
-  DS.characterTokenOptimizer = Object.freeze({ estimate, findSuggestions, collectFields, applyToEditor, validateGuide, localGuideSignals, combinedContextEstimate, contextBackupAttachment, contextCandidateResult, contextComparison });
+  DS.characterTokenOptimizer = Object.freeze({ estimate, findSuggestions, collectFields, applyToEditor, validateGuide, localGuideSignals, combinedContextEstimate, contextBackupAttachment, contextCandidateResult, contextComparison, contextEvidence });
 })();

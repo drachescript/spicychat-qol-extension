@@ -1918,7 +1918,8 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
   if (!items.length) {
     items = [
       { id: DS.DEFAULT_OOC_TEMPLATE_ID, name: "Roleplay quality", text: DS.DEFAULT_OOC_TEMPLATE, builtIn: true },
-      { id: DS.HARD_OOC_TEMPLATE_ID, name: "Hard no-control + formatting", text: DS.HARD_OOC_TEMPLATE, builtIn: true }
+      { id: DS.HARD_OOC_TEMPLATE_ID, name: "Hard no-control + formatting", text: DS.HARD_OOC_TEMPLATE, builtIn: true },
+      ...DS.ISSUE_OOC_TEMPLATES.map(item => ({ ...item }))
     ];
   }
 

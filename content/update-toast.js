@@ -6,6 +6,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const KEY = "lastSeenQolVersion";
   const LEGACY_VERSION_KEY = "dsLastSeenReleaseVersion";
   const ID = "ds-update-toast";
+  // Community reminder usage evidence: only a trusted foreground interaction,
+  // at most one accepted signal per UTC day in this document. No event details.
+  let feedbackActivityDay = -1, feedbackActivityPending = false;
+  function noteFeedbackActivity(event) {
+    const day = Math.floor(Date.now()/86400000);
+    if (!event.isTrusted || document.hidden || !document.hasFocus() ||
+        feedbackActivityDay === day || feedbackActivityPending ||
+        DS.state?.settings?.enabled !== true || window.__DSQ_TAB_GATE__?.paused ||
+        globalThis.DSQAndroidLifecycle?.managed || /dsQol|ds-research-export|dsQuick/i.test(location.search)) return;
+    feedbackActivityPending = true;
+    const finish = () => { feedbackActivityDay=day; feedbackActivityPending=false; };
+    try {
+      const pending=chrome.runtime.sendMessage({type:"DSQ_COMMUNITY_FEEDBACK",action:"activity"},()=>{void chrome.runtime.lastError;finish();});
+      if(pending?.then)pending.then(finish,finish);
+    }catch{finish();}
+  }
+  document.addEventListener("pointerup",noteFeedbackActivity,{passive:true,capture:true});
+  document.addEventListener("keydown",noteFeedbackActivity,{passive:true,capture:true});
 
   DS.maybeShowUpdateToast = async function maybeShowUpdateToast() {
     const version = chrome.runtime?.getManifest?.().version || "";

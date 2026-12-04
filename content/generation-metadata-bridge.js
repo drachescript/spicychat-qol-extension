@@ -80,6 +80,7 @@
   }
 
   function numeric(value) {
+    if (value == null || value === "" || typeof value === "boolean") return null;
     const number = Number(value);
     return Number.isFinite(number) && number >= 0 ? number : null;
   }
@@ -159,10 +160,11 @@
     return {
       id: String(message.id),
       role: String(message.role || fallbackRole || ""),
+      conversationId: message.conversation_id || message.conversationId || null,
       createdAt: message.createdAt || message.created_at || null,
       // `inference_model` is SpicyChat's configured model field. A plain
       // `model` may be server-selected or an alias, so keep it unverified.
-      inferenceModel: message.inference_model || null,
+      inferenceModel: modelIdentifier(message.inference_model),
       serverModel: modelIdentifier(message.model),
       actualModel: explicitActualModel(message, message.metadata, message.generation_metadata, message.generationMetadata),
       responseEngine: modelIdentifier(message.engine),
@@ -230,7 +232,7 @@
     const parsed = parseJson(body) || {};
     return {
       conversationId: parsed.conversation_id || parsed.chat_id || null,
-      requestedModel: parsed.inference_model || null,
+      requestedModel: modelIdentifier(parsed.inference_model),
       settings: parsed.inference_settings || null,
       contextLimit: contextLimitFrom(parsed, parsed.inference_settings),
       continued: parsed.continue_chat === true,
@@ -262,7 +264,7 @@
       ...message,
       conversationId: message.conversationId || request?.conversationId || data?.conversation_id || data?.chat_id || null,
       requestedModel,
-      responseEngine,
+      responseEngine: modelIdentifier(responseEngine),
       actualModel,
       serverModel,
       modelResponseObserved: true,
@@ -450,9 +452,9 @@
     window.fetch = function (...args) {
       if ((!enabled && !quotaEnabled && !androidActivity && !openedTracking) || args[1]?.[Symbol.for("dsq.ownedHistoryRead")] === true) return originalFetch.apply(this, args);
       const input=args[0],init=args[1]||{},url=urlText(input),method=String(init.method||input?.method||'GET').toUpperCase(),body=init.body;
-      const gen=isGenerationRequest(method,url,body),generationRequest=enabled&&gen?requestDetails(body):null,opened=openedScope(method,url,body,gen);
+      const gen=isGenerationRequest(method,url,body),generationRequest=enabled&&approvedQuotaUrl(url)&&gen?requestDetails(body):null,opened=openedScope(method,url,body,gen);
       let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
-      const accountRead=quotaAccountRequest(method,url), history=enabled&&isMessagesRequest(method,url), quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
+      const accountRead=quotaAccountRequest(method,url), history=enabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url), quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
       const stats=statsAction(method,url);let scope=Promise.resolve(null);
       if(quota||accountRead||quotaHistory||stats)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
       quotaBindRequest(quota,scope);
@@ -473,7 +475,7 @@
         const exposed=accessibleFetchHeaders(response), get=n=>exposed.get(n), type=String(get('content-type')||'');
         const stream=/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type);
         if(!response?.clone||stream){if(!stream)finishActivity();quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
-        const readMetadata=enabled&&(history||generationRequest);
+        const readMetadata=enabled&&response.ok&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
         if(!readMetadata&&!readQuota){if(opened&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>openedResponse(opened,response.status,data)).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
         response.clone().json().then(data=>{
@@ -504,7 +506,7 @@
   XMLHttpRequest.prototype.send = function (body) {
     if(!enabled&&!quotaEnabled&&!androidActivity&&!openedTracking)return originalSend.call(this,body);
     const method=this.__dsqMetadataMethod||'GET',url=this.__dsqMetadataUrl||'',gen=isGenerationRequest(method,url,body),opened=openedScope(method,url,body,gen);
-    const generationRequest=enabled&&gen?requestDetails(body):null,history=enabled&&isMessagesRequest(method,url),accountRead=quotaAccountRequest(method,url),quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
+    const generationRequest=enabled&&approvedQuotaUrl(url)&&gen?requestDetails(body):null,history=enabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url),accountRead=quotaAccountRequest(method,url),quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
     let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
     const finishActivity=generationActivity(method,url,gen);
     if(gen&&androidActivity)this.addEventListener("loadend",finishActivity,{once:true});

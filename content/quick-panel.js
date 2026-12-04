@@ -1244,7 +1244,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       nativeVoiceAvailable ? 1 : 0,
       onSingleChatPage && settings.quickPanelShowImageGenerator ? (document.querySelector('[data-testid="ImageGenerationButton"]') ? 1 : 0) : 0,
       `${sound.playing ? 1 : 0}:${sound.activeId || ""}:${(sound.scenes || []).map(scene => `${scene.id}:${scene.name}`).join(",")}`,
-      `${story.code || ""}:${story.pending || 0}`,
+      `${story.code || ""}:${story.pending || 0}:${wantsStory ? DS.getMountedNativeStoryClock?.()?.label || '' : ''}`,
       `${rpState.count || 0}:${rpState.pending || 0}:${(rpState.items || []).map(item => `${item.id || item.key}:${item.updatedAt || 0}:${item.includeInContext === false ? 0 : 1}`).join(",")}`,
       `${refill.running ? 1 : 0}:${refill.stopping ? 1 : 0}:${refill.visible || 0}:${refill.hidden || 0}:${refill.pagesLoaded || 0}:${refill.lastError || ""}`,
       visibleChats,
@@ -1706,8 +1706,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const storyDayButton = document.getElementById("ds-qol-story-day");
     if (storyDayButton) {
       const snap = DS.getStoryDaySnapshot?.();
-      setText(storyDayButton, snap ? `Storydate ${snap.code}` : "Storydate");
-      storyDayButton.title = snap ? `Day ${snap.day}${snap.phase && snap.phase !== "unknown" ? ` · ${snap.phase}` : ""}${snap.pending ? ` · ${snap.pending} suggestion${snap.pending === 1 ? "" : "s"}` : ""}` : "Open Internal Day Tracker";
+      const nativeClock = DS.getMountedNativeStoryClock?.();
+      setText(storyDayButton, nativeClock ? `Native: ${nativeClock.label}` : snap ? `Storydate ${snap.code}` : "Storydate");
+      storyDayButton.title = nativeClock ? "Mounted native Story Clock. Click to open the independent local tracker." : snap ? `Day ${snap.day}${snap.phase && snap.phase !== "unknown" ? ` · ${snap.phase}` : ""}${snap.pending ? ` · ${snap.pending} suggestion${snap.pending === 1 ? "" : "s"}` : ""}` : "Open Internal Day Tracker";
     }
     setShown(document.getElementById("ds-qol-story-day-row"), showStoryDay, "flex");
 

@@ -361,6 +361,7 @@ async function load() {
 
 
 
+  setChecked("popupShowNsfwStatus", settings.popupShowNsfwStatus !== false);
   setChecked("popupShowOpenedCount", !!settings.popupShowOpenedCount);
   setChecked("popupShowBlockedCount", !!settings.popupShowBlockedCount);
   setChecked("popupShowStorageDetails", !!settings.popupShowStorageDetails);

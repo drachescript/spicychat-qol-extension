@@ -225,6 +225,7 @@ const FEATURE_CHANGE_MARKERS = {
   autoPairAsterisks: { version: "0.1.8.68", label: "New" },
   quickPanelShowAutoAsterisk: { version: "0.1.8.68", label: "New" },
   showLaterBotButtons: { version: "0.1.8.68", label: "Updated" },
+  popupShowNsfwStatus: { version: "0.3.14", label: "New" },
   popupShowStorageDetails: { version: "0.1.8.69", label: "New" },
   quickPanelShowFeatureSummary: { version: "0.1.8.69", label: "New" },
   enableSoundscapes: { version: "0.1.9.41", label: "New" },

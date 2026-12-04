@@ -1487,7 +1487,7 @@ if (!(() => { try {
         // example, a page with additional message records). Speed must retain
         // all rows, not truncate them at the requested pagination hint.
         // Keep the existing 16 MiB response bound and a separate row safety cap.
-        const historyRowCap=speed?10000:100;
+        const historyRowCap=10000;
         if(!Array.isArray(data?.messages)||data.messages.length>historyRowCap){
           const structure=Array.isArray(data)?'top-level-array':Array.isArray(data?.data?.messages)?'nested-messages-array':Array.isArray(data?.messages)?'messages-array':data==null?'null':typeof data!=='object'?'non-object':!Object.hasOwn(data,'messages')?'messages-missing':data.messages===null?'messages-null':'messages-not-array';
           throw statsReadError(Array.isArray(data?.messages)?'page-too-large':'unexpected-structure','Unexpected native history page.',lastReadStatus,structure,Array.isArray(data?.messages)?data.messages.length:null);

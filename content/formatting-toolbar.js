@@ -165,10 +165,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       !!document.querySelector('[data-testid="ChatV2MessageBox-Controls"] :is(button[data-testid="chat-quick-bar-folded-button"], .chatV2QuickBar-folded, .chatV2QuickBar-expanded)');
     const definitions = [];
     if (!nativeQuickBar && settings.formatToolbarAsterisk !== false) definitions.push(["asterisk", "*", "Wrap in *asterisks*", "*", "*"]);
-    if (settings.formatToolbarBold !== false) definitions.push(["bold", "**", "Wrap in **bold**", "**", "**"]);
+    if (!nativeQuickBar && settings.formatToolbarBold !== false) definitions.push(["bold", "**", "Wrap in **bold**", "**", "**"]);
     if (settings.formatToolbarBoldItalic) definitions.push(["boldItalic", "***", "Wrap in ***bold italic***", "***", "***"]);
     if (settings.formatToolbarStrike) definitions.push(["strike", "~~", "Wrap in ~~strikethrough~~", "~~", "~~"]);
-    if (settings.formatToolbarParens !== false) definitions.push(["parens", "( )", "Wrap in parentheses", "(", ")"]);
+    if (!nativeQuickBar && settings.formatToolbarParens !== false) definitions.push(["parens", "( )", "Wrap in parentheses", "(", ")"]);
     if (!nativeQuickBar && settings.formatToolbarQuotes !== false) definitions.push(["quotes", '" "', "Wrap in quotes", '"', '"']);
     if (settings.formatToolbarBackticks) definitions.push(["backticks", "` `", "Wrap in backticks / alternate dialogue", "`", "`"]);
     if (settings.formatToolbarBrackets) definitions.push(["brackets", "[ ]", "Wrap in square brackets", "[", "]"]);

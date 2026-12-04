@@ -290,7 +290,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Native V2 selection changes each card from role=group to role=checkbox.
   // Do not run QoL selection/destructive actions over that separate mode.
   function nativeMemorySelectionActive(manager = getManager()) {
-    return !!manager?.querySelector('[data-testid="MemoryManagerV2-SelectBar"]');
+    return !!manager?.querySelector('[data-testid="MemoryManagerV2-SelectBar"], [data-testid="MemoryManagerV2-SelectCancel"], [data-testid="MemoryManagerV2-DeleteSelected"], [data-testid^="MemoryManagerCard-Checkbox-"]');
   }
 
   function nativeMemoryEditActive(manager = getManager()) {
@@ -1613,12 +1613,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       setStatus("Context Keeper is not ready yet.", "error");
       return;
     }
-    const details = selectedMemoryRows().map(item => item.rawText || item.text);
+    const expectedChatId = DS.getCurrentChatScope?.()?.key || "";
+    if (!/^conversation:[0-9a-f-]{36}$/i.test(expectedChatId)) {
+      setStatus("Open a saved conversation before keeping Memories.", "error");
+      return;
+    }
+    const details = selectedMemoryRows().map(item => ({
+      text: item.rawText || item.text,
+      pinned: rowPinnedHint(item) === true
+    }));
     if (!details.length) return;
-    const result = await DS.addContextKeeperDetails(details, { source: "memory" });
+    const result = await DS.addContextKeeperDetails(details, { source: "memory", expectedChatId });
     const added = Number(result?.added || 0);
     const skipped = Number(result?.skipped || 0);
-    setStatus(`Kept ${added} ${added === 1 ? "memory" : "memories"}${skipped ? `; ${skipped} already saved/similar` : ""}.`, "ok");
+    setStatus(`Kept ${added} ${added === 1 ? "memory" : "memories"}${skipped ? `; ${skipped} already saved` : ""}.`, "ok");
   }
 
   function memoryRouteMeta() {
@@ -2323,7 +2331,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? "Choose which memories to add. Exact duplicates are unchecked by default. If this brand-new chat has not been created by SpicyChat yet, QoL will tell you exactly what to do instead of failing with a generic Add Memory error."
       : "Choose which memories to add to this chat. Exact duplicates are unchecked by default. Source chat IDs are never reused.";
     note.textContent += " Imported memories become manually added SpicyChat memories, even if they were Auto memories in the source chat.";
-    if (detectMemoryManagerVersion(manager) === "v2") note.textContent += " Clear any native memory search and filters before starting, so QoL can see and confirm the new memories.";
+    const v2 = detectMemoryManagerVersion(manager) === "v2";
+    if (v2) {
+      note.textContent += " Clear any native memory search and filters before starting, so QoL can see and confirm the new memories.";
+      const over = memories.filter(memory => cleanText(memory.text).length > 250).length;
+      if (over) note.textContent += ` ${over} memories exceed the 250-character limit and cannot be selected. Their original text is preserved below and in your file; shorten or split them in a separate copy before importing.`;
+    }
     const list = document.createElement("div");
     list.className = "ds-memory-import-list";
     memories.forEach((memory, index) => {
@@ -2333,12 +2346,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       label.dataset.duplicate = duplicate ? "1" : "0";
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = !duplicate;
+      const oversized = v2 && cleanText(memory.text).length > 250;
+      label.dataset.oversized = oversized ? "1" : "0";
+      box.checked = !duplicate && !oversized;
+      box.disabled = oversized;
       box.dataset.index = String(index);
       const text = document.createElement("span");
       text.textContent = memory.text;
       const meta = document.createElement("small");
-      meta.textContent = duplicate ? "Duplicate — skipped by default" : (memory.pinned ? "Pinned in source" : "Ready to import");
+      meta.textContent = oversized ? `Too long for native import (${cleanText(memory.text).length}/250 characters)` : duplicate ? "Duplicate — skipped by default" : (memory.pinned ? "Pinned in source" : "Ready to import");
       label.append(box, text, meta);
       list.appendChild(label);
     });
@@ -2348,11 +2364,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const selectNew = document.createElement("button");
     selectNew.type = "button";
     selectNew.textContent = "Select non-duplicates";
-    selectNew.addEventListener("click", () => list.querySelectorAll(".ds-memory-import-row").forEach(row => { row.querySelector("input").checked = row.dataset.duplicate !== "1"; }));
+    selectNew.addEventListener("click", () => list.querySelectorAll(".ds-memory-import-row").forEach(row => { row.querySelector("input").checked = row.dataset.duplicate !== "1" && row.dataset.oversized !== "1"; }));
     const selectAll = document.createElement("button");
     selectAll.type = "button";
     selectAll.textContent = "Select all";
-    selectAll.addEventListener("click", () => list.querySelectorAll("input[type='checkbox']").forEach(box => { box.checked = true; }));
+    selectAll.addEventListener("click", () => list.querySelectorAll("input[type='checkbox']:not(:disabled)").forEach(box => { box.checked = true; }));
     const duplicateLabel = document.createElement("label");
     duplicateLabel.className = "ds-memory-import-duplicates";
     const duplicateToggle = document.createElement("input");
@@ -2373,7 +2389,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     apply.addEventListener("click", async () => {
       if (settled) return closeMemoryImportPreview();
       if (started) return;
-      const chosen = [...list.querySelectorAll("input[type='checkbox']:checked")]
+      const chosen = [...list.querySelectorAll("input[type='checkbox']:checked:not(:disabled)")]
         .map(box => memories[Number(box.dataset.index)])
         .filter(Boolean);
       if (!chosen.length) {
@@ -2396,7 +2412,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       close.textContent = result.ok ? "Done" : "Close";
       if (result.retry) {
         started = false;
-        controls.forEach(control => { control.disabled = false; });
+        controls.forEach(control => { control.disabled = control.closest?.("[data-oversized='1']") != null; });
         apply.textContent = "Import selected";
       } else {
         settled = true;
@@ -2467,17 +2483,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       [/\b(?:alive|survived)\b/i, /\b(?:dead|died|killed)\b/i],
       [/\b(?:married|spouse)\b/i, /\b(?:divorced|separated)\b/i]
     ];
-    const values = rows.map(row => ({ text: cleanText(row.rawText || row.text), key: normalized(row.rawText || row.text) }));
+    function rating(row) {
+      if (!row.nativeCard) return null;
+      const selected = [...row.row.querySelectorAll('button[data-testid^="MemoryManagerCard-Rating-"][aria-pressed="true"]')];
+      if (selected.length !== 1) return null;
+      const label = cleanText(selected[0].getAttribute('aria-label')).toLowerCase();
+      return label === 'accurate' ? 'accurate' : label === 'not right' ? 'not-right' : null;
+    }
+    const values = rows.map(row => ({ text: cleanText(row.rawText || row.text), key: normalized(row.rawText || row.text), rating: rating(row), pinned: rowPinnedHint(row) === true }));
     const groups = [
       { label: "Possible overlaps (review before merging)", records: [] },
       { label: "Possible changed facts (may be chronology, not a conflict)", records: [] },
-      { label: "Scene-like details (may still matter)", records: [] }
+      { label: "Scene-like details (may still matter)", records: [] },
+      { label: "Native Not right ratings (review only)", records: [] }
     ];
     const seen = new Map();
     values.forEach((item, index) => {
       if (seen.has(item.key)) groups[0].records.push([seen.get(item.key), index]);
       else seen.set(item.key, index);
-      if (transientCue.test(item.text) && !persistentCue.test(item.text)) groups[2].records.push([index]);
+      if (!item.pinned && item.rating !== 'accurate' && transientCue.test(item.text) && !persistentCue.test(item.text)) groups[2].records.push([index]);
+      if (item.rating === 'not-right') groups[3].records.push([index]);
     });
     // Human-triggered and limited comparisons only; avoid heavy work on a
     // large or virtualized native list, and never combine merely similar text.
@@ -2512,7 +2537,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       section.appendChild(title);
       for (const indices of group.records.slice(0, 12)) {
         const line = document.createElement("p");
-        line.textContent = indices.map(i => values[i].text).join("  ⇄  ");
+        line.textContent = indices.map(i => (values[i].pinned ? '[Pinned] ' : '') + (values[i].rating === 'accurate' ? '[Accurate] ' : '') + values[i].text).join("  ⇄  ");
         section.appendChild(line);
       }
       panel.appendChild(section);
@@ -2522,6 +2547,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       limit.textContent = "Pair comparisons are limited to the first 500 loaded Memories for responsiveness.";
       panel.appendChild(limit);
     }
+  }
+
+  function openNativeMemoryFolders(manager, panel) {
+    const scope=DS.getCurrentChatScope?.();
+    const id=scope?.persisted&&String(scope.key||"").match(/^conversation:([0-9a-f-]{36})$/i)?.[1];
+    panel.hidden=false;panel.replaceChildren();
+    const note=document.createElement("p");note.textContent="Local folders for loaded V2 Memories. Organizing does not change native Memory activation, pins or retrieval.";panel.append(note);
+    if(!id||detectMemoryManagerVersion(manager)!=="v2"){note.textContent="Open a saved chat with the new Memory Manager to organize verified Memory cards.";return;}
+    const current=()=>manager.isConnected&&panel.isConnected&&DS.getCurrentChatScope?.()?.key===scope.key;
+    const call=(action,extra={})=>new Promise(resolve=>{try{chrome.runtime.sendMessage({type:"DSQ_NATIVE_MEMORY_FOLDERS",conversationId:id,action,...extra},r=>{if(chrome.runtime.lastError)resolve(null);else resolve(r);});}catch{resolve(null);}});
+    const search=document.createElement("input");search.type="search";search.placeholder="Search loaded Memories";search.setAttribute("aria-label","Search Memories");
+    const filter=document.createElement("select");filter.setAttribute("aria-label","Memory folder");
+    const assign=document.createElement("button");assign.type="button";assign.textContent="Move selected to folder…";
+    const select=document.createElement("button");select.type="button";select.textContent="Select matching";
+    const list=document.createElement("div"),status=document.createElement("p");status.setAttribute("role","status");panel.append(search,filter,select,assign,status,list);
+    let folders={},ready=false,folderSaving=false;const rows=()=>getNewMemoryCardRows(manager).filter(r=>/^MemoryManagerCard-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i.test(r.nativeId));
+    const blocked=()=>!ready||folderSaving||!current()||deleting||checkingPins||pinningSelected||loadingMoreMemories||scanningPinnedOrder||applyingPinnedOrder||importingMemories;
+    list.style.cssText="max-height:240px;overflow:auto;overflow-wrap:anywhere";
+    const matches=()=>rows().filter(r=>(!search.value.trim()||r.rawText.toLowerCase().includes(search.value.trim().toLowerCase()))&&(filter.value==="all"||filter.value==="none"&&!folders[r.nativeId]||filter.value==="folder:"+folders[r.nativeId]));
+    function render(){if(!current())return;const old=filter.value;filter.replaceChildren(new Option("All folders","all"),new Option("Uncategorized","none"),...[...new Set(Object.values(folders))].filter(v=>typeof v==="string"&&v).sort().map(v=>new Option(v,"folder:"+v)));if([...filter.options].some(o=>o.value===old))filter.value=old;const found=matches();list.replaceChildren();for(const r of found.slice(0,50)){const p=document.createElement("p");p.textContent=(folders[r.nativeId]||"Uncategorized")+" — "+r.rawText;list.append(p);}status.textContent=found.length+" matching loaded Memories"+(found.length>50?" · first 50 previewed":"");}
+    search.oninput=render;filter.onchange=render;select.onclick=()=>{if(blocked())return;selectedMemories=new Set(matches().map(memoryKey));updateToolbar(manager);};
+    assign.onclick=async()=>{if(blocked())return;const ids=rows().filter(r=>selectedMemories.has(memoryKey(r))).map(r=>r.nativeId);if(!ids.length){status.textContent="Select verified Memory cards first.";return;}const name=window.prompt("Folder name (empty removes the folder)","");if(name===null||!current())return;assign.disabled=true;folderSaving=true;const reply=await call("assign",{ids,folder:name});folderSaving=false;if(!current())return;assign.disabled=false;if(!reply?.ok){status.textContent=reply?.error||"Could not confirm folder save.";return;}folders=reply.folders||{};render();};
+    assign.disabled=true;select.disabled=true;void call("read").then(reply=>{if(!current())return;if(!reply?.ok){status.textContent="Local folder storage unavailable.";return;}folders=reply.folders||{};ready=true;assign.disabled=false;select.disabled=false;render();});
   }
 
   function makeToolbar(manager) {
@@ -2544,6 +2592,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         <button type="button" class="ds-memory-keep-selected" disabled>Keep selected</button>
         <button type="button" class="ds-memory-load-all">Load all memories</button>
         <button type="button" class="ds-memory-export-all">Export all</button>
+        <button type="button" class="ds-memory-folders">Folders & search</button>
         <button type="button" class="ds-memory-quality-review" aria-expanded="false">Review quality</button>
         <button type="button" class="ds-memory-message-drafts">Memories from messages</button>
         <button type="button" class="ds-memory-consolidate" disabled>Consolidate selected</button>
@@ -2556,11 +2605,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ${DS.state.settings?.enableMemoryVault ? `<button type="button" class="ds-memory-vault-archive" disabled>Archive selected</button>` : ""}
       </div>
       <small class="ds-memory-native-lifecycle" hidden>SpicyChat starts automatic memories when a chat outgrows its context, then reviews them about every 15 exchanges. Pinned and manually added memories are kept.</small>
+      <div class="ds-memory-folder-panel" hidden></div>
       <div class="ds-memory-quality-panel" hidden aria-live="polite"></div>
       <div class="ds-memory-pinned-order" hidden></div>
       ${DS.state.settings?.enableMemoryVault ? `<div id="ds-memory-vault-panel" class="ds-memory-vault-panel"></div>` : ""}
     `);
 
+    toolbar.querySelector(".ds-memory-folders")?.addEventListener("click",()=>{const panel=toolbar.querySelector(".ds-memory-folder-panel");if(!panel.hidden){panel.hidden=true;return;}openNativeMemoryFolders(getManager()||manager,panel);});
     toolbar.querySelector(".ds-memory-tools-toggle")?.addEventListener("click", () => {
       memoryToolsCollapsed = !(memoryToolsCollapsed ?? defaultMemoryToolsCollapsed());
       memoryToolsChoiceChanged = true;

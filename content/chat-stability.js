@@ -36,6 +36,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return /^\/chat\/[^/]+/i.test(location.pathname || "");
   }
 
+  function modernAppearance() {
+    return !!document.querySelector('[data-testid="ChatAppearanceScope"][data-chat-appearance-vars="true"]');
+  }
+
   function normalizeHex(value) {
     const raw = String(value || "").trim();
     if (/^#[0-9a-f]{6}$/i.test(raw)) return raw.toLowerCase();
@@ -156,7 +160,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function captureAppearancePanel(panel, source = "native") {
-    if (!(panel instanceof Element) || !settings().persistSpicyChatUserAppearance) return;
+    if (!(panel instanceof Element) || modernAppearance() || !settings().persistSpicyChatUserAppearance) return;
     const background = controlForLabel(panel, "background color", 'input[type="color"]');
     const normalTextColor = controlForLabel(panel, "normal text color", 'input[type="color"]');
     const normalTextMode = controlForLabel(panel, "normal text", "select");
@@ -183,7 +187,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function bindAppearanceCapture() {
-    if (!settings().persistSpicyChatUserAppearance) return;
+    if (modernAppearance() || !settings().persistSpicyChatUserAppearance) return;
     const panel = findAppearancePanel();
     if (!panel || state.captureBound.has(panel)) return;
     state.captureBound.add(panel);
@@ -215,7 +219,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function applyAppearanceToMessages() {
-    if (!settings().persistSpicyChatUserAppearance || !onChatRoute()) {
+    if (modernAppearance() || !settings().enabled || !settings().persistSpicyChatUserAppearance || !onChatRoute()) {
+      document.getElementById(STYLE_ID)?.remove();
       document.querySelectorAll(`[${USER_BUBBLE_ATTR}]`).forEach(node => {
         node.removeAttribute(USER_BUBBLE_ATTR);
         node.querySelectorAll("[data-ds-native-normal-text]").forEach(child => child.removeAttribute("data-ds-native-normal-text"));

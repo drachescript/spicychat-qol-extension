@@ -1319,7 +1319,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return legacyDiagNetworkEnd?.(token, result) || false;
   };
 
-  const criticalExportEvents = new Set(["speed-part-verified", "speed-resource-cleanup", "speed-terminal-completion"]);
+  const criticalExportEvents = new Set(["speed-part-verified", "speed-resource-cleanup", "speed-terminal-completion", "normal-part-verified", "normal-resource-cleanup", "normal-terminal-completion"]);
   function deliverCriticalExport(row) {
     if (!v2State.recording || traceLevelRank(v2State.traceLevel) < 1) return false;
     if (active()) {

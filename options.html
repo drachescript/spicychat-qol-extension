@@ -133,6 +133,14 @@
 <h2>Extension</h2>
 <label class="row"><input id="enabled" type="checkbox"/><span>Enable QoL features on SpicyChat</span></label>
 </section>
+<div class="card" id="communityFeedbackReminder" hidden role="region" aria-labelledby="communityFeedbackTitle">
+<h2 id="communityFeedbackTitle">Help improve SpicyChat QoL</h2>
+<p>Have you been using SpicyChat QoL for a while?</p>
+<p data-community-rate-copy hidden>Leaving an honest review helps other users discover QoL and decide whether it's right for them.</p>
+<p>You can also participate in the community survey to help shape future QoL features and potential native SpicyChat improvements.</p>
+<div class="button-row"><button type="button" data-community-rate hidden>Rate SpicyChat QoL</button><a data-community-survey href="https://forms.gle/CbtA8BFHSc24MSxk9" target="_blank" rel="noopener noreferrer">Community Survey</a><button type="button" data-community-action="later">Remind me later</button><button type="button" data-community-action="dismiss">Don't show again</button></div>
+<p class="hint" data-community-reminder-status role="status"></p>
+</div>
 <section class="card" id="spicyChatBetaAccessCard">
 <h2>SpicyChat beta / experimental access</h2>
 <p class="hint">QoL checks which SpicyChat features this account can actually see. It can't give you beta access.</p>
@@ -239,6 +247,7 @@
 <div class="tab-page" data-page="browser"><p class="page-intro">Browser-level helpers such as Auto-AFK, duplicate-tab protection, tab sessions, popup contents, and notifications.</p><section class="card">
 <h2>Extension popup</h2>
 <p class="hint">Choose what the small browser-extension popup shows.</p>
+<label class="row"><input id="popupShowNsfwStatus" type="checkbox" checked/><span>Show NSFW toggle status</span></label>
 <label class="row"><input id="popupShowOpenedCount" type="checkbox"/><span>Show opened chat count</span></label>
 <label class="row"><input id="popupShowBlockedCount" type="checkbox"/><span>Show blocked bot count</span></label>
 <label class="row"><input id="popupShowStorageDetails" type="checkbox"/><span>Show extra saved-list and storage details</span></label>
@@ -1163,6 +1172,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 <p class="hint">Give each preset a short name. When there is only one preset, compact/mobile controls insert it directly; with multiple presets, the names are used in the chooser.</p>
 </div>
 <button id="addOocTemplate" type="button">+ Add OOC</button>
+<button id="addDefaultOocTemplates" type="button">Add missing default OOCs</button>
 </div>
 <div class="ooc-template-list" id="oocTemplateList"></div>
 </div>
@@ -1170,6 +1180,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 </section></div>
 <div class="tab-page" data-page="personas-memory"><p class="page-intro">Persona backups and switching, SpicyChat Memory helpers, and Context Keeper.</p><section class="card">
 <h2>Native Memory Manager tools</h2>
+<p class="hint">Works independently of Context Keeper. Use these tools to manage native Memories if your account has access; Context Keeper is optional.</p>
 <label class="row"><input id="enableBulkMemoryManager" type="checkbox"/><span>Enable native Memory Manager tools (including V2)</span></label>
 <label class="row"><input id="enableMemoryVault" type="checkbox"/><span>Enable reversible Memory Vault (archive native memories and restore later)</span></label>
 <p class="hint">Requires Memory Manager. Saves and verifies a local archive before native deletion; archived memories remain available for restore or export. SpicyChat may later regenerate an automatically managed fact; restored or imported memories are manually added.</p>
@@ -2125,6 +2136,17 @@ step sister" spellcheck="false"></textarea></label>
 <a class="help-link" href="https://spicychat.ai/creator/dragongraf1312" rel="noopener noreferrer" target="_blank"><span><strong>DragonGRaf's public SpicyChat bots</strong><small>Open my public creator profile on SpicyChat.</small></span><span class="help-arrow">&gt;</span></a>
 
 </section>
+<section class="card help-card" id="communityFeedbackCard"><h2>Community &amp; Feedback</h2>
+<p class="hint">Honest reviews and voluntary survey feedback help shape QoL. The reminder uses only local device usage dates and preferences. No centralized usage tracking.</p>
+<button type="button" data-community-rate hidden>Rate SpicyChat QoL</button>
+<a class="help-link" href="https://forms.gle/CbtA8BFHSc24MSxk9" target="_blank" rel="noopener noreferrer"><span><strong>Community Survey</strong><small>Share which features you use and what you would like improved.</small></span></a>
+<a class="help-link" href="https://github.com/drachescript/spicychat-qol-extension/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer"><span><strong>Privacy Policy</strong><small>How QoL handles your data.</small></span></a>
+<a class="help-link" href="https://github.com/drachescript/spicychat-qol-extension/blob/main/PERMISSIONS.md" target="_blank" rel="noopener noreferrer"><span><strong>Permission explanations</strong><small>Why the extension needs its browser permissions.</small></span></a>
+<p class="hint">Discord and source links are in About above; bug reports and feature suggestions are in Need help below.</p>
+<label class="row"><input id="communityFeedbackAutomatic" type="checkbox" checked disabled/><span>Enable automatic community feedback reminders (this device only)</span></label>
+<div class="button-row"><button id="communityFeedbackOpen" type="button">Open feedback card</button><button id="communityFeedbackReset" type="button" disabled>Reset reminder preferences</button></div>
+<p class="hint" id="communityFeedbackStatus" role="status"></p>
+</section>
 <section class="card help-card" id="simpleFeatureGuideCard">
 <h2>Simple feature guide</h2>
 <p>Not sure what a setting does? Here’s the short version. The full Features tab has more detail.</p>
@@ -2358,5 +2380,6 @@ step sister" spellcheck="false"></textarea></label>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-reading-layout.js"></script>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-list.js"></script>
 <script src="settings/options-runtime-state.js"></script><script src="settings/options-feature-presets.js"></script><script src="settings/options-bot-metadata.js"></script><script src="settings/options-saved-managers-state.js"></script><script src="settings/options-chat-bubble-config.js"></script><script src="settings/options-backup-schema.js"></script><script src="settings/options-ui-config.js"></script><script src="settings/options-preference-tools.js"></script><script src="shared/protected-conversations.js"></script><script src="settings/options-protected-conversations.js"></script><script src="options.js"></script><script src="settings/report-links-card.js"></script><script src="settings/options-guidance.js"></script><script src="background/bot-status-storage-cleanup.js"></script><script src="shared/storage-metrics.js"></script>
+<script src="settings/community-feedback.js"></script>
 </body>
 </html>

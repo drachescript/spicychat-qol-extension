@@ -150,6 +150,7 @@ function readSettingsFromPage() {
 
 
 
+    popupShowNsfwStatus: checked("popupShowNsfwStatus", true),
     popupShowOpenedCount: checked("popupShowOpenedCount", false),
     popupShowBlockedCount: checked("popupShowBlockedCount", false),
     popupShowStorageDetails: checked("popupShowStorageDetails"),
@@ -677,6 +678,7 @@ function readSingleSettingFromPage(settingKey) {
 
 
 
+    case "popupShowNsfwStatus": return checked("popupShowNsfwStatus", true);
     case "popupShowOpenedCount": return (checked("popupShowOpenedCount", false));
     case "popupShowBlockedCount": return (checked("popupShowBlockedCount", false));
     case "popupShowStorageDetails": return (checked("popupShowStorageDetails"));
@@ -1271,7 +1273,7 @@ function setupSettingsAutosave() {
   document.addEventListener("click", event => {
     const button = event.target instanceof Element ? event.target.closest?.("button") : null;
     if (!button) return;
-    if (button.id === "addOocTemplate" || button.classList.contains("ooc-template-remove") || button.classList.contains("ooc-template-append-hard")) {
+    if (button.id === "addOocTemplate" || button.id === "addDefaultOocTemplates" || button.classList.contains("ooc-template-remove") || button.classList.contains("ooc-template-append-hard")) {
       setTimeout(() => queueAuxiliaryOptionsSave("ooc", 80), 0);
     }
     if (button.matches?.("[data-chat-bubble-preset], [data-context-keeper-preset], .settings-card-reset")) {

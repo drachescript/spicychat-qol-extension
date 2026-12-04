@@ -470,7 +470,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
-    const currentSignature = signature(buttons);
     const fields = [...document.querySelectorAll("textarea, [contenteditable='true']")]
       .filter(isRelevantField);
 
@@ -489,11 +488,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const anchor = field.closest('.markdownFormField,[data-testid$="-MarkdownField"]') ||
         field.closest('.markdownFormField-box,.chatV2MarkdownTextarea') ||
         field.closest('[data-field-name]') || field;
+      const nativeInsert = /^CharacterForm-.+Input$/.test(field.dataset.testid || '') &&
+        anchor.querySelector(`[data-testid="${CSS.escape(field.dataset.testid)}-Insert"]`);
+      // Keep custom snippets even if they contain placeholders; only remove
+      // the two equivalent standalone buttons when native insertion exists.
+      const fieldButtons = nativeInsert ? buttons.filter(b => !(b.label === b.text && ['{{char}}','{{user}}'].includes(b.text) && b.title === `Insert ${b.text}`)) : buttons;
+      const currentSignature = signature(fieldButtons);
       const existing = toolbarsByField.get(field);
+      if (!fieldButtons.length) { existing?.remove(); toolbarsByField.delete(field); delete field.dataset.dsBotEditorSnippetTarget; return; }
       if (existing?.isConnected && existing.parentElement === anchor.parentElement && existing.dataset.dsSignature === currentSignature) return;
       existing?.remove();
       if (!anchor.parentElement) return;
-      const toolbar = createToolbar(field, buttons);
+      const toolbar = createToolbar(field, fieldButtons);
       anchor.insertAdjacentElement('beforebegin', toolbar);
       toolbarsByField.set(field, toolbar);
       field.dataset.dsBotEditorSnippetTarget = '1';

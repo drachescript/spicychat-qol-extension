@@ -127,10 +127,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Keep the existing post-request minimum delay. A dedicated worker timer
   // avoids page-timer clamping where the browser permits; frozen documents
   // still cannot run. No concurrency increase, rate-limit override or busy loop.
-  async function paceDelay(ms) {
+  async function paceDelay(ms, speedTiming = null) {
     ensureNotCancelled();
     const started=performance.now();
     addPhase('nativePacingRequested',ms);
+    if(speedTiming)addPhase(`${speedTiming}Requested`,ms);
     try {
       if(document.hidden && !archiveWorkerDisabled) {
         try { await callArchiveWorker('pace-delay',{ms}); }
@@ -140,7 +141,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(remaining>0)await sleep(remaining);
       ensureNotCancelled();
     } finally {
-      addPhase('nativePacingActual',performance.now()-started);
+      const elapsed=performance.now()-started;
+      addPhase('nativePacingActual',elapsed);
+      if(speedTiming)addPhase(`${speedTiming}Actual`,elapsed);
       if(cancelled)addPhase('nativePacingInterrupted',0);
     }
   }
@@ -220,7 +223,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }, { critical: outcome === 'failed' || durationMs >= 2000 });
   }
   function researchPhaseMetrics(){
-    return Object.fromEntries(Object.entries(phaseMs).map(([name,ms])=>[name,{wallMs:Math.round(ms),count:phaseCount[name]||0,maxWallMs:Math.round(phaseMaxMs[name]||0)}]));
+    // The diagnostic protocol bounds object keys to 60. Keep the comparable
+    // export timings first, not the incidental order in which they occurred.
+    const priority=[
+      'historyReadTotal','speedRetrievalLoopWall','discovery','speedHistoryAttempts','speedHistoryAccepted','speedHistoryRetries',
+      'speedHistoryNativeFetchBody','speedHistoryNativeSlow1s','speedHistoryNativeSlow5s','speedHistoryBridgeRoundTrip','speedHistoryBridgeNonFetchWall',
+      'speedHistoryPagePacingRequested','speedHistoryPagePacingActual','speedHistoryRetryPacingRequested','speedHistoryRetryPacingActual',
+      'speedHistoryGapPacingRequested','speedHistoryGapPacingActual','speedHistoryPostReadWork',
+      'speedHistoryEndEmpty','speedHistoryEndShort','speedHistoryEndRoot','speedHistoryCountDiscrepancies',
+      'nativePacingRequested','nativePacingActual','retrieval.nativePacingRequested','retrieval.nativePacingActual',
+      'discovery.nativePacingRequested','discovery.nativePacingActual','retrieval.speedNativeFetchBody','retrieval.speedBridgeRoundTrip',
+      'retrieval.speedBridgeNonFetchWall','retrieval.speedBridgeTimingReceived','speedBridgeTimingUnavailable','speedBridgeTimingReceived',
+      'speedNativeRequests','speedAccountRequests','retrieval.speedNativeRequests','retrieval.speedAccountRequests',
+      'retrieval.checkpointRead','retrieval.checkpointWrite','retrieval.checkpointDispatchSync','checkpointRead','checkpointWrite',
+      'zipBuildAndDownloadTotal','zipAssemblyTotal','downloadVerification','downloadDispatchSync',
+      'discovery.speedNativeFetchBody','discovery.speedBridgeRoundTrip','speedNativeFetchBody','speedBridgeRoundTrip','speedBridgeNonFetchWall'
+    ];
+    const keys=[...new Set([...priority,...Object.keys(phaseMs)])].filter(name=>Object.hasOwn(phaseMs,name)).slice(0,60);
+    return Object.fromEntries(keys.map(name=>[name,{wallMs:Math.round(phaseMs[name]),count:phaseCount[name]||0,maxWallMs:Math.round(phaseMaxMs[name]||0)}]));
   }
   function phaseTimingsSummary() {
     // Explicit wall time: API phases include network pacing, not just CPU.
@@ -548,15 +568,40 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(wallMs>=500)phaseAttribution('checkpointWrite',wallMs);
     }
   }
-  async function clearResearchCheckpoints() {
+  const VERIFIED_CHARACTER_PREFIX='__verified_character_v1_';
+  // Only snapshots fetched live under the run's verified account may seed the
+  // historical store; legacy working checkpoints have no proven account scope.
+  const liveVerifiedCharacterScopes=new WeakMap();
+  function verifiedCharacterKey(scope,botId){
+    return /^[a-f0-9]{64}$/.test(scope||'')&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(botId||'') ? VERIFIED_CHARACTER_PREFIX+scope+'_'+botId : null;
+  }
+  async function retainVerifiedCharacters(scope,rows) {
+    if(!scope||!rows.length)return;
+    const db=await openDb();
+    try{await new Promise((resolve,reject)=>{
+      const tx=db.transaction('conversations','readwrite'),store=tx.objectStore('conversations');
+      for(const record of rows){
+        const key=verifiedCharacterKey(scope,record?.botId);
+        if(key&&liveVerifiedCharacterScopes.get(record)===scope&&record.schema==='ds-research-character-v1'&&record.fetchStatus==='present'&&!record.lastRefreshError)
+          store.put({conversationId:key,scope,record,verifiedAt:Date.now()});
+      }
+      tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Historical character checkpoint failed'));
+    });}finally{if(db!==exportDb)db.close();}
+  }
+  async function clearResearchCheckpoints(preserveVerifiedCharacters=false) {
     // Only this research pilot's own IndexedDB records are cleared.
     // Existing downloaded ZIP files and all other QoL data are untouched.
     const db = await openDb();
     try {
       await new Promise((resolve, reject) => {
         const tx = db.transaction('conversations', 'readwrite');
-        const request = tx.objectStore('conversations').clear();
-        request.onerror = () => reject(request.error || Error('Could not reset research checkpoints'));
+        const store=tx.objectStore('conversations');
+        // Retain verified character snapshots separately; reset every mutable
+        // conversation, selection, and character checkpoint as before.
+        if(preserveVerifiedCharacters){
+          store.delete(IDBKeyRange.upperBound(VERIFIED_CHARACTER_PREFIX,true));
+          store.delete(IDBKeyRange.lowerBound(VERIFIED_CHARACTER_PREFIX+'\uffff'));
+        }else store.clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || Error('Could not reset research checkpoints'));
         tx.onabort = () => reject(tx.error || Error('Research checkpoint reset was cancelled'));
@@ -601,12 +646,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       window.addEventListener(event,on);
       try{window.dispatchEvent(new CustomEvent('ds-qol-your-stats-request-v1',{detail:JSON.stringify({requestId,action,researchSpeed:true,accountId:speedAccountId,...fields})}));}
       catch(e){finish(e);}
-    }).catch(error=>{addPhase('speedBridgeTimingUnavailable',0);throw error;}).finally(()=>{speedBridgePending--;addPhase('speedBridgeRoundTrip',performance.now()-requestStarted);});
+    }).catch(error=>{addPhase('speedBridgeTimingUnavailable',0);throw error;}).finally(()=>{speedBridgePending--;const elapsed=performance.now()-requestStarted;addPhase('speedBridgeRoundTrip',elapsed);if(action==='history')addPhase('speedHistoryBridgeRoundTrip',elapsed);});
     const t=result?.timing;
     if(t&&t.version===1){
       const valid=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=120000;
       for(const [field,label] of [['fetchBodyMs','speedNativeFetchBody'],['decodeMs','speedNativeDecode'],['handlerMs','speedBridgeHandler'],['serializeMs','speedResponseSerialize']])if(valid(t[field]))addPhase(label,t[field]);
-      if(valid(t.handlerMs)&&valid(t.fetchBodyMs))addPhase('speedBridgeNonFetchWall',Math.max(0,t.handlerMs-t.fetchBodyMs));
+      if(valid(t.handlerMs)&&valid(t.fetchBodyMs)){
+        const nonFetch=Math.max(0,t.handlerMs-t.fetchBodyMs);addPhase('speedBridgeNonFetchWall',nonFetch);
+        if(action==='history')addPhase('speedHistoryBridgeNonFetchWall',nonFetch);
+      }
+      if(action==='history'&&valid(t.fetchBodyMs)){
+        addPhase('speedHistoryNativeFetchBody',t.fetchBodyMs);
+        if(t.fetchBodyMs>=1000)addPhase('speedHistoryNativeSlow1s',0);
+        if(t.fetchBodyMs>=5000)addPhase('speedHistoryNativeSlow5s',0);
+      }
       if(Number.isInteger(t.nativeRequests)&&t.nativeRequests>=0&&t.nativeRequests<=2)for(let i=0;i<t.nativeRequests;i++)addPhase('speedNativeRequests',0);
       if(Number.isInteger(t.accountRequests)&&t.accountRequests>=0&&t.accountRequests<=1)for(let i=0;i<t.accountRequests;i++)addPhase('speedAccountRequests',0);
       addPhase('speedBridgeTimingReceived',0);
@@ -708,7 +761,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           if(!retryable){error.speedEvidence=evidence;throw error;}
           addPhase('speedHistoryRetries',0);
           update(`Speed history page ${pages+1}: ${evidence.failureClass}; retry ${attempt+1}/2…`);
-          await paceDelay(attempt===0?1000:2500);
+          await paceDelay(attempt===0?1000:2500,'speedHistoryRetryPacing');
         }
       }
       if(!accepted)throw speedPageError('unclassified','History page was not accepted.');
@@ -717,11 +770,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       pages++;addPhase('speedHistoryAccepted',0);previousOldest=accepted.oldest;
       if(accepted.end){terminalEvidence=accepted.end;break;}
       seenCursors.add(accepted.next);lastId=accepted.next;
-      await paceDelay(260);
+      await paceDelay(260,'speedHistoryPagePacing');
     }
     if(!terminalEvidence)throw speedPageError('page-limit','History exceeded safe page limit; checkpoint retained.');
     const messages=[...byId.values()].reverse();
     const countWarning=expected!==null&&expected!==messages.length?`Listed ${expected}; API returned ${messages.length}`:null;
+    addPhase(terminalEvidence==='empty-page'?'speedHistoryEndEmpty':terminalEvidence==='short-page'?'speedHistoryEndShort':'speedHistoryEndRoot',0);
+    if(countWarning)addPhase('speedHistoryCountDiscrepancies',0);
     // Completion refers to the observed pagination, not proof that the
     // native count or every historical revision agrees with it.
     return {messages,header,pages,expected,complete:true,countWarning,terminalEvidence,
@@ -1537,6 +1592,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // never mistake a conversation title for the character's public title.
     return [[seed?.row?.character, 'conversation-list-character'], [seed?.row, 'conversation-list']];
   }
+  function characterFailureKind(status, httpStatus, reason) {
+    if(status==='present'&&!reason)return null;
+    if(Number(httpStatus)===200&&reason==='character-api-empty-record')return 'empty-record';
+    if(status==='restricted'||[401,403].includes(Number(httpStatus)))return 'restricted';
+    if(Number(httpStatus)>=400)return 'http-error';
+    if(Number(httpStatus)>=200&&Number(httpStatus)<300)return 'unexpected-record';
+    return 'transport-or-reader-unavailable';
+  }
   function makeCharacterSnapshot(seed, api) {
     const at = new Date().toISOString();
     const record = api?.ok ? safeRaw(api.record) : null;
@@ -1564,6 +1627,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       fetchedAt:at,source:api?.ok ? String(api.source || 'character-api') : 'conversation-list-only',
       fetchStatus:api?.ok ? 'present' : unavailable,httpStatus:api?.httpStatus || null,
       fetchError:api?.ok ? null : String(api?.reason || 'Character API unavailable').slice(0,260),
+      fetchFailureKind:api?.ok ? null : characterFailureKind(api?.status,api?.httpStatus,api?.reason),
       fields,officialTagsRaw:tags,linkedLorebookIds:lorebookIds,linkedRulebookIds:rulebookIds,
       linkedLorebooks:[],linkedRulebooks:[],
       // The API response is from the currently authenticated user. All
@@ -1693,7 +1757,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const statuses={};
     for (const field of Object.values(record.fields)) statuses[field.status]=(statuses[field.status]||0)+1;
     const errors=[];
-    if (record.fetchError) errors.push({scope:'character',status:record.fetchStatus,reason:record.fetchError});
+    if (record.fetchError) errors.push({scope:'character',status:record.fetchStatus,reason:record.fetchError,httpStatus:record.httpStatus??null,failureKind:characterFailureKind(record.fetchStatus,record.httpStatus,record.fetchError)});
     for (const book of record.linkedLorebooks||[]) if (book.error)
       errors.push({scope:'lorebook',id:book.id,status:book.status,reason:book.error});
     record.completeness={fieldStatuses:statuses,fieldCount:CHARACTER_FIELD_NAMES.length,
@@ -1709,9 +1773,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(record&&typeof record==='object')researchCharacterCheckpointVersions.set(record,Number(at)||0);
     return record;
   }
-  async function readCharacter(seed, mode, emptyFreshStore=false) {
+  async function readCharacter(seed, mode, fresh=false, scope=null) {
     const key=`__character_${seed.botId}`;
-    const cached=emptyFreshStore?undefined:await withStore('get',key);
+    const cached=fresh?undefined:await withStore('get',key);
+    // Historical fallback is never used to skip a live refresh. Older
+    // unscoped cache entries cannot establish account ownership.
+    const historicalKey=verifiedCharacterKey(scope,seed.botId);
+    if(fresh)mode='refresh';
     const age=Date.now()-Number(cached?.at||0);
     const valid=cached?.record?.schema==='ds-research-character-v1';
     if (valid && repairCachedCharacterFields(cached.record)) {
@@ -1763,10 +1831,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const record=makeCharacterSnapshot(seed,api);
     // Preserve a previously successful snapshot if a refresh hits an outage.
     // The new failure is still recorded, never disguised as a fresh result.
-    if (!api.ok && valid && cached.record.fetchStatus==='present') {
-      const preserved=safeRaw(cached.record);
+    const historical=!api.ok&&historicalKey&&!(valid&&cached.record.fetchStatus==='present')?await withStore('get',historicalKey):null;
+    const verifiedHistorical=historical?.scope===scope&&historical.record?.botId===seed.botId&&historical.record?.schema==='ds-research-character-v1'&&historical.record?.fetchStatus==='present'?historical:null;
+    const fallback=(valid&&cached.record.fetchStatus==='present')?cached.record:verifiedHistorical?.record;
+    if (!api.ok && fallback) {
+      const preserved=safeRaw(fallback);
+      if(verifiedHistorical&&fallback===verifiedHistorical.record){preserved.historicalFallback={status:'previously-verified-not-current',verifiedAt:new Date(verifiedHistorical.verifiedAt).toISOString()};}
       preserved.lastRefreshError={status:api.status||'fetch_failed',httpStatus:api.httpStatus||null,
-        reason:String(api.reason||'API refresh failed').slice(0,240),attemptedAt:new Date().toISOString()};
+        reason:String(api.reason||'API refresh failed').slice(0,240),failureKind:characterFailureKind(api.status,api.httpStatus,api.reason),attemptedAt:new Date().toISOString()};
       const version=Date.now();
       await withStore('put',{conversationId:key,record:preserved,at:version,state:'stale-retained'});
       return rememberResearchCharacterVersion(preserved,version);
@@ -1791,6 +1863,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     finishCharacterCompleteness(record);
     const version=Date.now();
     await withStore('put',{conversationId:key,record,at:version,state:'complete'});
+    if(api.ok&&scope)liveVerifiedCharacterScopes.set(record,scope);
     return rememberResearchCharacterVersion(record,version);
   }
 
@@ -2251,6 +2324,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       sync:{mode:'unchanged',checkedAt:Date.now(),fetchedPages:0,added:0,updated:0,anchorFound:true}};
     return mayReuseVerifiedArchive(checkpoint,entry,history,characterMode);
   }
+  async function readLocalResearchPage(account,scope,collection,until,cursor){
+    return new Promise((resolve,reject)=>{let done=false;const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);error?reject(Error(error)):resolve(value);};const timer=setTimeout(()=>finish('local-evidence-timeout'),30000);
+      try{chrome.runtime.sendMessage({type:'DSQ_STATS_ACTION',action:'research-page',mode:'normal',nativeId:account,resumeScope:scope,collection,until,cursor},r=>{const err=chrome.runtime.lastError;if(err||!r?.ok||!Array.isArray(r.rows)||r.rows.length>500)return finish('local-evidence-unavailable');finish(null,r);});}catch{finish('local-evidence-unavailable');}
+    });
+  }
+  async function collectLocalResearchEvidence(account,scope,append){
+    const until=Date.now(),coverage={format:'dsq-research-local-observations-v1',capturedThrough:until,scope:account&&scope?'verified-account-wide-local-observations':'unverified-account-no-observations',consistency:'paged-local-read-not-atomic',nativeHistoryModels:'not-inferred',collections:{}};
+    for(const collection of ['generations','actions']){
+      const c={status:'unavailable',rows:0,pages:0};coverage.collections[collection]=c;
+      if(!account||!scope){c.reason='native-account-not-verified';continue;}
+      let cursor=null;
+      for(;;){
+        ensureNotCancelled();let result;
+        try{result=await readLocalResearchPage(account,scope,collection,until,cursor);if(result.next&&JSON.stringify(result.next)===JSON.stringify(cursor))throw Error('local-evidence-cursor-stalled');}catch{ensureNotCancelled();c.status=c.pages?'partial':'unavailable';c.reason='local-evidence-read-unavailable';break;}
+        ensureNotCancelled();
+        if(result.rows.length){const page=c.pages+1;await append(await zippedEntry(`local-observations/${collection}-${String(page).padStart(6,'0')}.json`,{format:'dsq-research-local-observation-page-v1',collection,page,capturedThrough:until,rows:result.rows}));c.pages=page;c.rows+=result.rows.length;}
+        cursor=result.next;if(!cursor){c.status='complete';break;}await yieldLocal();
+      }
+    }
+    await append(await zippedEntry('local-observations/coverage.json',coverage));return coverage;
+  }
+
+  function researchMessageEvidence(conversationId,messages,cache){
+    const rows=[],idRe=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    const model=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(v)?v:null;
+    const date=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)?Date.parse(v):Number.isSafeInteger(v)?v:NaN;
+    for(const m of messages){
+      if(m?.role!=='bot'||!idRe.test(m.id||'')||m.conversation_id!==conversationId)continue;
+      const q=cache?.[m.id],at=date(m.createdAt);
+      if(!q||q.id!==m.id||q.conversationId!==conversationId||q.role!=='bot'||!Number.isFinite(at)||date(q.createdAt)!==at||(q.previousId&&q.previousId!==m.prev_id))continue;
+      const row={id:m.id,conversationId,createdAt:at,requestedModel:model(q.requestedModel),actualModel:model(q.actualModel),responseEngine:model(q.responseEngine),serverModel:model(q.serverModel),modelResponseObserved:q.modelResponseObserved===true,conflictingModel:q.conflictingModel===true};
+      for(const k of ['elapsedMs','estimatedTokens','promptTokens','contextLimit'])if(Number.isFinite(q[k])&&q[k]>0&&q[k]<=100000000)row[k]=q[k];
+      const settings={};for(const k of ['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'])if(typeof q.settings?.[k]==='number'&&Number.isFinite(q.settings[k])&&Math.abs(q.settings[k])<=1000000)settings[k]=q.settings[k];
+      if(Object.keys(settings).length)row.settings=settings;
+      if(row.requestedModel||row.actualModel||row.responseEngine||row.serverModel||row.modelResponseObserved||row.conflictingModel||Object.keys(settings).length||['elapsedMs','promptTokens','contextLimit','estimatedTokens'].some(k=>Object.hasOwn(row,k)))rows.push(row);
+    }
+    return rows;
+  }
+  function normalCritical(event,counts={}){
+    try{DS.traceEvent?.('research-export',event,{mode:'normal',...counts},{critical:true});}catch{}
+  }
   async function run(limit, fresh = false, launchWaitMs = 0, verifyAll = false, exclusive = false) {
     const startupAt = performance.now();
     runId = crypto.randomUUID().replaceAll('-', ''); // Fresh filenames on each export, even in the same helper tab.
@@ -2278,11 +2392,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           typeof DS.researchReadConversationMemories !== 'function') throw Error('Required shared chat or Memory reader is unavailable.');
       update('Checking Downloads permission (a browser permission prompt can make this wait; it is not ZIP CPU time)...');
       if (!await measure('downloadPermission',()=>DS.requestDownloadPermission?.())) throw Error('Downloads permission is needed to verify that ZIP parts actually saved.');
-      let resumeScope=null;
-      if(exclusive){try{resumeScope=await normalResumeScope();}catch(e){ensureNotCancelled();if(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1)throw Error('Verify the native account before resuming the interrupted export. '+String(e.message||e));}}
+      let resumeScope=null,observationAccount=null;
+      if(exclusive){try{const account=await speedNativeRequest('account');resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1)throw Error('Verify the native account before resuming the interrupted export. '+String(e.message||e));}}
       if (fresh) {
         update('Starting a fresh download of chat history, native Memories and character metadata...');
-        await clearResearchCheckpoints();
+        await clearResearchCheckpoints(true);
       }
       // The last DB connection opens here and is kept only for this manual
       // run. This avoids a fresh open/close on every chat checkpoint while
@@ -2391,6 +2505,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             coverage:'Only data returned by existing conversation/history APIs and explicit user OOC lines; missing private state is not inferred'},
           characterFilesInThisPart:staged.filter(x=>x.kind==='character').map(x=>x.entry.name),
           characterCompleteness:{uniqueBotsCollected:characterByBot.size,fetchStatuses:{...characterStatusCounts},
+            historicalFallbackRecords:[...characterByBot.values()].filter(c=>c.historicalFallback?.status==='previously-verified-not-current').length,
             linkedLorebooksRead:[...characterByBot.values()].reduce((n,c)=>n+(c.linkedLorebooks||[]).filter(b=>
               (b.status==='present'||b.status==='empty') && b.paginationComplete===true).length,0),
             fieldStatuses:[...characterByBot.values()].reduce((sum,c)=>{for(const [key,count] of Object.entries(c.completeness?.fieldStatuses||{}))sum[key]=(sum[key]||0)+count;return sum;},{}),
@@ -2398,7 +2513,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             issueBreakdown:characterErrors.reduce((counts,error)=>{
               const key=error.scope==='lorebook' && /pagination incomplete/i.test(String(error.reason||''))
                 ? 'lorebook-pagination-incomplete'
-                : error.scope==='character' && error.status==='fetch_failed'
+                : (error.scope==='character'||error.scope==='refresh')&&error.failureKind==='empty-record'
+                  ? (error.scope==='refresh'?'character-refresh-empty-record-retained':'character-api-empty-record')
+                  : error.scope==='character' && error.status==='fetch_failed'
                   ? 'character-metadata-fetch-failed'
                   : `${String(error.scope||'other')}:${String(error.status||'unknown')}`;
               counts[key]=(counts[key]||0)+1;return counts;
@@ -2414,6 +2531,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(resumeScope&&await normalResumeScope()!==resumeScope)throw Error('Native account changed; export stopped before saving this part.');
         const info=await measure('zipBuildAndDownloadTotal',()=>downloadPart(staged.map(x=>x.entry),partNumber,report,resumeScope));
         renderPhaseTimings();
+
         const ready=[];
         for(const [id,count] of stagedConversationCounts){
           const remaining=(remainingFiles.get(id)||0)-count;
@@ -2437,9 +2555,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         await saveIndex();
         boundary('verified-checkpoints-complete',{partNumber,conversations:ready.length,finalizationReason,compressedBytes:info.bytes,messagesRead:totalMessages});
-        saved++;staged.length=0;partNumber++;
+        saved++;
+        normalCritical('normal-part-verified',{partNumber,finalizationReason,compressedBytes:info.bytes,conversations:stagedConversationCounts.size,verifiedParts:saved,messagesRead:totalMessages,memoriesRead:totalMemories});
+        // Historical retention is additional local evidence, not a condition
+        // for a successfully verified archive or its existing checkpoints.
+        if(resumeScope){
+          const rows=[...characterPartByBot].filter(([,name])=>name===info.filename).map(([id])=>characterByBot.get(id)).filter(Boolean);
+          try{for(let i=0;i<rows.length;i+=32)await retainVerifiedCharacters(resumeScope,rows.slice(i,i+32));}
+          catch{addPhase('historicalCharacterRetentionFailed',0);}
+        }
+        staged.length=0;partNumber++;
         if (!terminal) boundary('retrieval-resumed',{conversations:completed.size,verifiedParts:saved});
       };
+      let messageEvidenceCache={},messageEvidenceStatus='unavailable',messageEvidenceCount=0;
+      if(observationAccount&&resumeScope){try{const result=await DS.storageGet('messageGenerationMetadata');const raw=result?.messageGenerationMetadata;if(raw&&typeof raw==='object'&&!Array.isArray(raw)){messageEvidenceCache=raw;messageEvidenceStatus=Object.keys(raw).length?'available':'empty-or-not-recorded';}else messageEvidenceStatus='empty-or-not-recorded';}catch{}}
       let partSize=0;
       for (let index=0;index<selected.length;index++) {
         ensureNotCancelled();
@@ -2596,12 +2725,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // Each conversation points to its file; a later part may reference an
         // earlier part, so also record which ZIP contains the character JSON.
         if (!characterByBot.has(entry.botId)) {
-          const character=await measure('characterReadTotal',()=>readCharacter(entry,characterRetryInput?.value||'reuse',freshExclusive));
+          const character=await measure('characterReadTotal',()=>readCharacter(entry,characterRetryInput?.value||'reuse',fresh,resumeScope));
           lastRetrievalStepAt=Date.now();
           characterByBot.set(entry.botId,character);
           characterStatusCounts[character.fetchStatus]=(characterStatusCounts[character.fetchStatus]||0)+1;
-          for (const err of character.completeness?.errors||[]) characterErrors.push({botId:entry.botId,...err});
-          if (character.lastRefreshError) characterErrors.push({botId:entry.botId,scope:'refresh',...character.lastRefreshError});
+          for (const err of character.completeness?.errors||[]) characterErrors.push({botId:entry.botId,...err,...(err.scope==='character'?{httpStatus:err.httpStatus??character.httpStatus??null,failureKind:characterFailureKind(err.status,err.httpStatus??character.httpStatus,err.reason)}:{})});
+          if (character.lastRefreshError) characterErrors.push({botId:entry.botId,scope:'refresh',...character.lastRefreshError,failureKind:characterFailureKind(character.lastRefreshError.status,character.lastRefreshError.httpStatus,character.lastRefreshError.reason)});
           const file=await zippedEntry(characterFile(entry.botId),character);
           const projected=archiveProjectedBytes(file);
           if (projected>PART_TARGET) throw Error('A character file exceeds the archive size limit');
@@ -2645,6 +2774,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           source:'spicychat-native-memories',status:memory.status,reason:memory.reason||null,httpStatus:memory.httpStatus||null,
           paginationComplete:!memoryNeedsResume(memory),checkedAt:memory.checkedAt||null,pages:memory.pages|| (Array.isArray(memory.items)&&memory.items.length ? 1 : 0),
           memories:memory.items}));
+        const messageEvidence=researchMessageEvidence(entry.conversationId,history.messages,messageEvidenceCache);
+        if(messageEvidence.length){fileList.push(await zippedEntry(`conversations/${entry.conversationId}/generation-metadata.json`,{schema:'dsq-research-message-evidence-v1',conversationId:entry.conversationId,source:'local-cache-matched-message-conversation-date',rows:messageEvidence}));messageEvidenceCount+=messageEvidence.length;}
         let chunkIndex=1;
         // Bound each worker handoff to 150 messages (or less). The worker
         // serializes each message once, and can split earlier for 2 MB chunks.
@@ -2694,6 +2825,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(index+1<selected.length)await paceDelay(350);
       }
       boundary('retrieval-loop-complete',{conversations:completed.size});
+      update('Collecting locally retained generation, model and action observations…');
+      const localEvidence=await collectLocalResearchEvidence(observationAccount,resumeScope,async file=>{
+        const projected=archiveProjectedBytes(file),reason=archivePartReason(partSize,staged.length,projected,1);
+        if(staged.length&&reason){await flush(false,reason);partSize=0;}
+        if(projected>PART_TARGET)throw Error('A local observation file exceeds the archive size limit');
+        staged.push({kind:'local-observations',entry:file});partSize+=projected;
+      });
       // All archive-entry calls above are individually awaited. This marker
       // reports the observed queue size; it does not infer worker completion.
       boundary('worker-entry-drain-observed',{entries:staged.length});
@@ -2704,27 +2842,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       progressFinish();
       renderPhaseTimings();
       const failedCharacters=characterStatusCounts.fetch_failed||0;
+      const emptyCharacters=characterErrors.filter(error=>error.scope==='character'&&error.failureKind==='empty-record').length;
+      const retainedEmptyRefreshes=characterErrors.filter(error=>error.scope==='refresh'&&error.failureKind==='empty-record').length;
       const incompleteLorebooks=characterErrors.filter(error=>error.scope==='lorebook' &&
         /pagination incomplete/i.test(String(error.reason||''))).length;
-      const exportSummary = `Export finished (${selection.discovery.scannedBots} bots, ${catalog.length} saved conversations, ${selected.length} checked, ${workplan.excluded} already backed up and deferred): ${skippedUnchanged} unchanged local chats reused (${skippedGithubFast} skipped without history requests), ${skippedGithubRemoteOnly} verified only on GitHub, ${totalMessages} messages checked in this run, ${totalMemories} native Memories checked, ${characterByBot.size} updated character records, ${saved} new ZIP parts. ${failedCharacters} character fetch failures, ${incompleteLorebooks} incomplete Lorebooks, ${characterErrors.length} metadata issues; ${failed} Memory reads unavailable, ${historyFailed} history reads failed.` +
+      const exportSummary = `Export finished (${selection.discovery.scannedBots} bots, ${catalog.length} saved conversations, ${selected.length} checked, ${workplan.excluded} already backed up and deferred): ${skippedUnchanged} unchanged local chats reused (${skippedGithubFast} skipped without history requests), ${skippedGithubRemoteOnly} verified only on GitHub, ${totalMessages} messages checked in this run, ${totalMemories} native Memories checked, ${characterByBot.size} updated character records, ${saved} new ZIP parts. ${emptyCharacters} empty character API records (HTTP 200), ${Math.max(0,failedCharacters-emptyCharacters)} other character fetch failures, ${retainedEmptyRefreshes} empty refreshes with earlier character data retained, ${incompleteLorebooks} incomplete Lorebooks, ${characterErrors.length} metadata issues; ${failed} Memory reads unavailable, ${historyFailed} history reads failed.` +
         (skippedUnchanged || skippedGithubRemoteOnly ? ' Keep older ZIP parts and any GitHub Research backups for reused chats; Fresh creates a complete standalone archive.' : '');
-      update(exportSummary);
+      const evidenceSummary=` Local evidence: ${localEvidence.collections.generations.rows} generation observations, ${localEvidence.collections.actions.rows} action observations, ${messageEvidenceCount} matched message metadata records (cache: ${messageEvidenceStatus}).`;
+      update(exportSummary+evidenceSummary);
       // Stage only changed Research records. The browser's GitHub backup
       // service then uploads them when authorized; download verification and
       // saved ZIPs do not depend on GitHub availability.
       try {
         if (!selected.length) {
-          update(`${exportSummary}\n\nNo changed Research records to stage; existing GitHub and ZIP backups are unchanged.`);
+          update(`${exportSummary}${evidenceSummary}\n\nNo changed Research records to stage; existing GitHub and ZIP backups are unchanged.`);
         } else {
         boundary('github-staging-start',{conversations:selected.length});
         const github=await measure('githubStagingTotal',()=>stageVerifiedResearchGithub(selected,characterByBot,runId));
         boundary('github-staging-complete',{configured:!!github?.configured});
-        if(github?.configured)update(`${exportSummary}\n\nGitHub research ${github.queued?'upload queued':'staged but not queued'}: ${github.staged} changed records, ${github.reused} already staged, ${github.skipped} skipped. Check GitHub Backup for upload status. Keep earlier ZIP parts for unchanged chats.`);
-        else update(`${exportSummary}\n\nGitHub research backup isn't configured here. ZIP exports are local; enable the Research category in GitHub Backup to send verified records.`);
+        if(github?.configured)update(`${exportSummary}${evidenceSummary}\n\nGitHub research ${github.queued?'upload queued':'staged but not queued'}: ${github.staged} changed records, ${github.reused} already staged, ${github.skipped} skipped. Check GitHub Backup for upload status. Keep earlier ZIP parts for unchanged chats.`);
+        else update(`${exportSummary}${evidenceSummary}\n\nGitHub research backup isn't configured here. ZIP exports are local; enable the Research category in GitHub Backup to send verified records.`);
         }
       } catch(error) {
         boundary('github-staging-incomplete',{outcome:error?.message==='cancelled'?'cancelled':'failed'});
-        update(`${exportSummary}\n\nZIP downloads are verified, but GitHub staging needs attention: ${error?.message||error}. Your saved exports are safe.`);
+        update(`${exportSummary}${evidenceSummary}\n\nZIP downloads are verified, but GitHub staging needs attention: ${error?.message||error}. Your saved exports are safe.`);
       }
     } catch (error) {
       exportOutcome = error?.message === 'cancelled' ? 'cancelled' : 'failed';
@@ -2754,6 +2895,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const finishedDb=exportDb;
       exportDb=null;
       try { finishedDb?.close(); } catch {}
+      normalCritical('normal-resource-cleanup',{outcome:exportOutcome,verifiedParts:saved,outstandingWorkerJobs:workerRequests.size,linkedLorebookCacheSize:linkedLorebookRunCache.size,databaseReleased:exportDb===null});
+      normalCritical('normal-terminal-completion',{outcome:exportOutcome,verifiedParts:saved,conversations:completed.size,selected: selected.length,phases:researchPhaseMetrics(),historicalRetentionFailures:phaseCount.historicalCharacterRetentionFailed||0});
       running=false;startButton.disabled=false;freshButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;cancelButton.disabled=true;if(githubButton)githubButton.disabled=false;setLimitDisabled(false);
     }
   }
@@ -2793,7 +2936,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     document.addEventListener('visibilitychange',exportVisibilityChanged);boundary('speed-startup');
     let verifiedParts=0,outcome='failed',retained=null;
     let entries=[],pendingIds=[],size=0,queued=0,pendingMessages=0,pendingWarnings=0,pendingLegacy=0;
-    let retainedState=null,selectionReused=null,liveHistories=0,reusedHistories=0;
+    let retainedState=null,selectionReused=null,liveHistories=0,reusedHistories=0,retrievalStartedAt=null;
     try {
       if(!DS.state?.settings?.enabled||!DS.state?.settings?.showBulkChatResearchExport)throw Error('Enable Research Export in QoL Settings first.');
       if(!await measure('downloadPermission',()=>DS.requestDownloadPermission?.()))throw Error('Downloads permission is needed to verify saved ZIP parts.');
@@ -2808,7 +2951,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       let state=await withStore('get',stateKey);retainedState=state;
       const resumed=!!state&&!state.complete;
       if(!resumed){
-        await clearResearchCheckpoints();
+        // Speed Fresh resets working checkpoints, not verified historical character snapshots.
+        await clearResearchCheckpoints(true);
         state={conversationId:stateKey,sessionId:crypto.randomUUID(),next:0,parts:0,messages:0,complete:false};
       }
       // Legacy parts may have a different runId after each restart. Whole-chat
@@ -2867,6 +3011,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(state.parts&&!Object.hasOwn(state,'priorLegacyPartCoverageUnknown')){state={...state,priorLegacyPartCoverageUnknown:true};await withStore('put',state);}
       else if(!state.parts&&!Object.hasOwn(state,'priorLegacyPartCoverageUnknown'))state.priorLegacyPartCoverageUnknown=false;
       speedTrace('speed-retrieval-start',{conversations:catalog.length-state.next,...retained});boundary('retrieval-start',{conversations:catalog.length-state.next,...retained});
+      retrievalStartedAt=performance.now();
       for(let i=state.next;i<catalog.length;i++){
         ensureNotCancelled();const entry=catalog[i];
         const key='__speed_history_'+entry.conversationId;
@@ -2914,8 +3059,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         progressTick(i+1,catalog.length,`${i+1}/${catalog.length} read · ${state.next} verified · ${state.messages+pendingMessages} messages`);
         // Packing and verified downloads count toward the existing minimum
         // post-history request spacing, rather than adding a redundant wait.
-        if(readLive&&i+1<catalog.length){const remaining=350-(performance.now()-historyReadyAt);if(remaining>0)await paceDelay(remaining);}
+        if(readLive){
+          const postReadMs=performance.now()-historyReadyAt;
+          addPhase('speedHistoryPostReadWork',postReadMs);
+          if(i+1<catalog.length){const remaining=350-(performance.now()-historyReadyAt);if(remaining>0)await paceDelay(remaining,'speedHistoryGapPacing');}
+        }
       }
+      addPhase('speedRetrievalLoopWall',performance.now()-retrievalStartedAt);retrievalStartedAt=null;
       boundary('retrieval-loop-complete',{conversations:catalog.length});
       await flush('terminal-completion');outcome='completed';progressFinish();
       boundary('speed-complete',retained);
@@ -2927,6 +3077,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const detail=failure?` (${failure.failureClass}; history page ${failure.pageIndex}; ${failure.retryCount} retries; HTTP ${failure.responseStatus||'unavailable'}${failure.observedRows!=null?'; '+failure.observedRows+' rows':''}${failure.requestedPageLimit!=null?'; requested '+failure.requestedPageLimit:''})`:'';
       update(`Speed export ${outcome==='cancelled'?'cancelled': 'stopped: '+String(error?.message||error)+detail}. ${verifiedParts} parts verified this attempt; ${retained?.verifiedConversations||0} conversations already verified in ZIPs, ${retained?.stagedConversations||0} staged this attempt. Use Speed / Resume or Start / Resume saved mode to keep verified parts and reuse completed local histories from the unfinished batch.`);
     }finally{
+      if(retrievalStartedAt!==null)addPhase('speedRetrievalLoopWall',performance.now()-retrievalStartedAt);
       const before=speedResourceSnapshot(),temporaryEntries=entries.length,projectedTemporaryBytes=size;
       // Only temporary archive buffers are discarded. Histories and pending
       // download receipts remain durable; never clear checkpoints on cancellation.
@@ -2964,7 +3115,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (limit==='all' && action==='scan-full' && !window.confirm('Full scan will recheck ALL bots and conversations, potentially taking hours. Continue?')) return;
     if (limit==='all' && (action==='export' || action==='fresh') && !window.confirm('Export all saved conversations? This may take a long time and create many ZIP parts. Continue?')) return;
     if(action==='verify-all' && !window.confirm('Verify all saved chat histories, including older messages? This may take hours. Previous checkpoints and ZIP files are preserved. Continue?'))return;
-    if (fresh && !window.confirm('Download all selected conversations, native Memories and character metadata again? This clears only the research exporter’s local checkpoints. Previously downloaded ZIP files are not removed.')) return;
+    if (fresh && !window.confirm('Download all selected conversations, native Memories and character metadata again? This resets working research checkpoints but keeps account-matched verified character snapshots as historical fallbacks. Previously downloaded ZIP files are not removed.')) return;
     const requestAt=performance.now();
     const job=async(exclusive=false)=>{
       if(action==='export'&&!fresh&&exclusive){

@@ -21,7 +21,44 @@
   const avatar=v=>{try{const u=new URL(v);return u.protocol==='https:'&&['cdn.nd-api.com','cms.cdn.nd-api.com'].includes(u.hostname)?u.href.slice(0,1000):'';}catch{return '';}};
   const fields=['records','user','ai','other','alternatives','explicitNonAlternatives','unknownAlternative','userWords','aiWords','imageReferences','audioReferences','missingText','missingTimestamp'];
   function empty(){return Object.fromEntries(fields.map(k=>[k,0]));}
-  function createHistoryAccumulator(meta,{archiveAt,attribution}={}){
+  const evidenceNumbers=['elapsedMs','estimatedTokens','promptTokens','contextLimit'];
+  const evidenceModels=['requestedModel','actualModel','responseEngine','serverModel'];
+  const evidenceSettings=['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'];
+  const evidenceModel=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(v)?v:null;
+  function cleanMessageEvidence(v,conversationId){
+    if(!v||!uuid(v.id)||uuid(v.conversationId)!==conversationId||!stamp(v.createdAt))return null;
+    const out={id:uuid(v.id),conversationId,createdAt:stamp(v.createdAt),modelResponseObserved:v.modelResponseObserved===true};
+    for(const k of evidenceModels){const m=evidenceModel(v[k]);if(m)out[k]=m;}
+    for(const k of evidenceNumbers)if(typeof v[k]==='number'&&Number.isFinite(v[k])&&v[k]>0&&v[k]<=100000000)out[k]=v[k];
+    const settings={};for(const k of evidenceSettings)if(typeof v.settings?.[k]==='number'&&Number.isFinite(v.settings[k])&&Math.abs(v.settings[k])<=1000000)settings[k]=v.settings[k];if(Object.keys(settings).length)out.settings=settings;
+    if(v.conflictingModel===true)out.conflictingModel=true;
+    return out.modelResponseObserved||out.conflictingModel||evidenceModels.some(k=>out[k])||evidenceNumbers.some(k=>out[k])||out.settings?out:null;
+  }
+  const evidenceKey=v=>v.id+':'+v.createdAt;
+  function mergeMessageEvidence(prior,incoming,conversationId){
+    const map=new Map();for(const raw of [...(Array.isArray(prior)?prior:[]),...(Array.isArray(incoming)?incoming:[])]){
+      const v=cleanMessageEvidence(raw,conversationId);if(!v)continue;const k=evidenceKey(v),old=map.get(k);
+      if(!old){map.set(k,v);continue;}
+      const out={...old};for(const field of [...evidenceModels,...evidenceNumbers]){if(out[field]===undefined&&v[field]!==undefined)out[field]=v[field];else if(evidenceModels.includes(field)&&v[field]!==undefined&&out[field]!==v[field])out.conflictingModel=true;}
+      out.modelResponseObserved ||= v.modelResponseObserved;if(v.conflictingModel)out.conflictingModel=true;
+      if(v.settings)out.settings={...v.settings,...(old.settings||{})};map.set(k,out);
+    }
+    requireValue(map.size<=20000,'Matched message metadata limit exceeded; existing evidence retained');
+    return [...map.values()].sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
+  }
+  function messageEvidenceCandidates(cache,conversationId){
+    if(!cache||typeof cache!=='object'||Array.isArray(cache))return [];
+    return Object.values(cache).filter(v=>v?.role==='bot'&&uuid(v.conversationId)===conversationId).map(v=>({record:cleanMessageEvidence(v,conversationId),previousId:uuid(v.previousId)})).filter(v=>v.record);
+  }
+  function summarizeMessageEvidence(rows){
+    const groups=new Map();let total=0,actual=0,requested=0,engine=0,server=0,unknown=0,conflicting=0,withSettings=0,withPrompt=0,withContext=0,withTiming=0;
+    for(const v of rows){total++;if(v.settings)withSettings++;if(v.promptTokens)withPrompt++;if(v.contextLimit)withContext++;if(v.elapsedMs)withTiming++;
+      const type=v.conflictingModel?'conflicting':v.actualModel?'actual':v.requestedModel?'requested':v.responseEngine?'engine':v.serverModel?'server-hint':'unknown';const model=type==='actual'?v.actualModel:type==='requested'?v.requestedModel:type==='engine'?v.responseEngine:type==='server-hint'?v.serverModel:type==='conflicting'?'Conflicting evidence':'Unknown model';if(type==='actual')actual++;else if(type==='requested')requested++;else if(type==='engine')engine++;else if(type==='server-hint')server++;else if(type==='conflicting')conflicting++;else unknown++;
+      const key=type+':'+model,g=groups.get(key)||{type,model,records:0,elapsedMs:0,elapsedSamples:0,estimatedTokens:0,estimatedSamples:0,promptTokens:0,promptSamples:0};g.records++;if(v.elapsedMs){g.elapsedMs+=v.elapsedMs;g.elapsedSamples++;}if(v.estimatedTokens){g.estimatedTokens+=v.estimatedTokens;g.estimatedSamples++;}if(v.promptTokens){g.promptTokens+=v.promptTokens;g.promptSamples++;}groups.set(key,g);
+    }
+    return {total,actual,requested,engine,server,unknown,conflicting,withSettings,withPrompt,withContext,withTiming,models:[...groups.values()].sort((a,b)=>b.records-a.records||a.model.localeCompare(b.model))};
+  }
+  function createHistoryAccumulator(meta,{archiveAt,attribution,messageEvidence=[]}={}){
     requireValue(attribution==='explicit-import'||attribution==='verified-native','Account attribution required');
     const c=meta?.conversation,h=meta?.history,r=c?.row;
     const id=uuid(c?.conversationId),bot=uuid(c?.botId);
@@ -29,6 +66,8 @@
     const capturedAt=stamp(h.sync?.checkedAt)||stamp(archiveAt);
     requireValue(capturedAt,'Missing capture timestamp');
     const expected=count(h.expected),reported=count(h.retrieved);
+    const candidates=new Map(),matched=[];for(const item of messageEvidence){const v=cleanMessageEvidence(item.record||item,id);if(v){const k=evidenceKey(v),list=candidates.get(k)||[];list.push({record:v,previousId:item.previousId||null});candidates.set(k,list);}}
+
     const totals=empty(),daily=new Map(),seen=new Set();const detail=(globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null))?.accumulator();let oldest=null,newest=null,finished=false,chunkCount=0,duplicates=0;
     function add(chunk){
       requireValue(!finished&&uuid(chunk?.conversationId)===id&&Array.isArray(chunk.messages),'Invalid history chunk');
@@ -38,10 +77,12 @@
         const mid=uuid(m?.id);requireValue(mid&&uuid(m?.conversation_id)===id,'Invalid message identity');
         if(seen.has(mid)){duplicates++;continue;}seen.add(mid);
         const t=stamp(m.createdAt),role=m.role==='user'?'user':m.role==='bot'?'ai':'other';
+        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===uuid(m.prev_id))matched.push(candidate.record);}}
+
         const row=empty();row.records=1;row[role]=1;
         if(role==='ai')row[m.is_alternative===true?'alternatives':m.is_alternative===false?'explicitNonAlternatives':'unknownAlternative']=1;
         if(typeof m.content==='string'){if(role==='user'||role==='ai')row[role+'Words']=words(m.content);}else row.missingText=1;
-        detail?.add(role,m.content,row[role+'Words']||0,t,m.is_alternative);
+        detail?.add(role,m.content,row[role+'Words']||0,t,m.is_alternative,mid,uuid(m.prev_id));
         if(typeof m.image_url==='string'&&m.image_url)row.imageReferences=1;
         if((typeof m.audio_url==='string'&&m.audio_url)||(typeof m.greeting_audio_url==='string'&&m.greeting_audio_url))row.audioReferences=1;
         if(t===null)row.missingTimestamp=1;
@@ -57,7 +98,7 @@
       const retrieved=attribution==='verified-native'&&nativeResult?count(nativeResult.reportedRetrieved):reported;
       const complete=sourceComplete&&!h.error&&retrieved===totals.records&&duplicates===0;
       const value={schemaVersion:1,conversationId:id,botId:bot,personaId:uuid(h.apiMetadata?.userPersona?.id)||uuid(r.user_persona_id),createdAt:stamp(r.createdAt),capturedAt,attribution,evidence:'recovered',botName:name(c.botName||r.botName),botTitle:name(c.botTitle||r.botTitle),botAvatar:avatar(c.botAvatar||r.botAvatar),personaName:name(h.apiMetadata?.userPersona?.name),complete,sourceComplete,listExpected:expected,listMessageCount:count(r.message_count),listNumMessages:count(r.num_messages),reportedRetrieved:retrieved,duplicateRecords:duplicates,oldest,newest,totals:{...totals},days:[...daily].sort((a,b)=>a[0].localeCompare(b[0]))};
-      if(detail)value.details=detail.finish();seen.clear();daily.clear();return value;
+      if(detail)value.details=detail.finish();if(matched.length)value.messageEvidence=mergeMessageEvidence([],matched,id);seen.clear();daily.clear();return value;
     }
     return Object.freeze({add,finish});
   }
@@ -72,22 +113,44 @@
     const reported=count(s.reportedRetrieved),duplicates=count(s.duplicateRecords);requireValue(duplicates!==null,'Invalid duplicate count');
     const complete=s.complete===true&&s.sourceComplete===true&&reported===totals.records&&duplicates===0;
     const oldest=stamp(s.oldest),newest=stamp(s.newest);requireValue(sum.records===0?oldest===null&&newest===null:oldest!==null&&newest!==null&&oldest<=newest,'Invalid history dates');
-    return {schemaVersion:1,conversationId:uuid(s.conversationId),botId:uuid(s.botId),personaId:uuid(s.personaId),createdAt:stamp(s.createdAt),capturedAt:stamp(s.capturedAt),attribution:s.attribution,evidence:'recovered',botName:name(s.botName),botTitle:name(s.botTitle),botAvatar:avatar(s.botAvatar),personaName:name(s.personaName),complete,sourceComplete:s.sourceComplete===true,listExpected:count(s.listExpected),listMessageCount:count(s.listMessageCount),listNumMessages:count(s.listNumMessages),reportedRetrieved:reported,duplicateRecords:duplicates,oldest,newest,totals,days,...(s.details?{details:(globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null)).clean(s.details)}:{}),...(typeof s.scanMarker==='string'&&s.scanMarker.length<=180?{scanMarker:s.scanMarker}:{})};
+    return {schemaVersion:1,conversationId:uuid(s.conversationId),botId:uuid(s.botId),personaId:uuid(s.personaId),createdAt:stamp(s.createdAt),capturedAt:stamp(s.capturedAt),attribution:s.attribution,evidence:'recovered',botName:name(s.botName),botTitle:name(s.botTitle),botAvatar:avatar(s.botAvatar),personaName:name(s.personaName),complete,sourceComplete:s.sourceComplete===true,listExpected:count(s.listExpected),listMessageCount:count(s.listMessageCount),listNumMessages:count(s.listNumMessages),reportedRetrieved:reported,duplicateRecords:duplicates,oldest,newest,totals,days,...(s.details?{details:(globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null)).clean(s.details)}:{}),...(typeof s.scanMarker==='string'&&s.scanMarker.length<=180?{scanMarker:s.scanMarker}:{}),...(typeof s.metadataMarker==='string'&&/^[a-f0-9]{64}$/.test(s.metadataMarker)?{metadataMarker:s.metadataMarker}:{}),...(Array.isArray(s.messageEvidence)?{messageEvidence:mergeMessageEvidence([],s.messageEvidence,uuid(s.conversationId))}:{})};
   }
-  function merge(old,s){
+  function merge(old,input){
+    const {messageEvidence=[],...s}=input;
     if(old&&(old.complete?.botId||old.partial?.botId)!==s.botId)return {status:'conflict',record:old};
-    const key=s.complete?'complete':'partial',prior=old?.[key];
-    if(prior&&prior.capturedAt>s.capturedAt)return {status:'older',record:old};
+    const retained=mergeMessageEvidence(old?.messageEvidence,messageEvidence,s.conversationId),evidenceChanged=JSON.stringify(old?.messageEvidence||[])!==JSON.stringify(retained);
+    const base={complete:old?.complete||null,partial:old?.partial||null,...(retained.length?{messageEvidence:retained}:{})};
+    const enrichMetadata=(prior,incoming,{same=false}={})=>{
+      if(!prior)return prior;const v={...prior};for(const field of ['botName','botTitle','botAvatar'])if(incoming[field]&&(same||!v[field]))v[field]=incoming[field];
+      if(same&&!v.personaId&&incoming.personaId)v.personaId=incoming.personaId;
+      if(v.personaId&&v.personaId===incoming.personaId&&incoming.personaName&&(same||!v.personaName))v.personaName=incoming.personaName;
+      return v;
+    };
+    const result=(status,record)=>({status,record});
+    const key=s.complete?'complete':'partial',prior=base[key];
     if(prior&&prior.capturedAt===s.capturedAt){
-      const comparable=x=>{const {botName,botTitle,botAvatar,personaName,details,...rest}=x;return rest;};
-      if(JSON.stringify(comparable(prior))!==JSON.stringify(comparable(s)))return {status:'conflict',record:old};
-      const enriched={...prior,...(!prior.details&&s.details?{details:s.details}:{}),botName:s.botName||prior.botName||'',botTitle:s.botTitle||prior.botTitle||'',botAvatar:s.botAvatar||prior.botAvatar||'',personaName:s.personaName||prior.personaName||''};
-      return JSON.stringify(prior)===JSON.stringify(enriched)?{status:'duplicate',record:old}:{status:'stored',record:{...old,[key]:enriched}};
+      // Only metadata and schema enrichments may change a same-capture snapshot.
+      // The core evidence (counts/dates/identity/completeness) must still agree.
+      const comparable=x=>{const {botName,botTitle,botAvatar,personaName,personaId,details,scanMarker,metadataMarker,attribution,...rest}=x;return rest;};
+      if(JSON.stringify(comparable(prior))!==JSON.stringify(comparable(s))||(prior.personaId&&s.personaId&&prior.personaId!==s.personaId))return result('conflict',old);
+      const enriched=enrichMetadata(prior,s,{same:true});
+      if(s.details&&(!prior.details||s.details.version>prior.details.version))enriched.details=s.details;
+      if(!enriched.scanMarker&&s.scanMarker)enriched.scanMarker=s.scanMarker;
+      if(s.metadataMarker)enriched.metadataMarker=s.metadataMarker;
+      base[key]=enriched;
+      return evidenceChanged||JSON.stringify(prior)!==JSON.stringify(enriched)?result('enriched',base):result('duplicate',old);
     }
-    if(!s.complete&&old?.complete&&old.complete.capturedAt>=s.capturedAt)return {status:'older',record:old};
-    const known=old?.complete||old?.partial||{};const record={complete:old?.complete||null,partial:old?.partial||null,[key]:{...s,botName:s.botName||known.botName||'',botTitle:s.botTitle||known.botTitle||'',botAvatar:s.botAvatar||known.botAvatar||'',personaName:s.personaName||(s.personaId===known.personaId?known.personaName:'')||''}};
-    if(s.complete&&record.partial?.capturedAt<=s.capturedAt)record.partial=null;
-    return {status:'stored',record};
+    if(prior&&prior.capturedAt>s.capturedAt||!s.complete&&base.complete&&base.complete.capturedAt>=s.capturedAt){
+      // Older archives may fill missing identity labels and retain matched
+      // message evidence, never replace newer history totals or writing metrics.
+      for(const k of ['complete','partial'])base[k]=enrichMetadata(base[k],s);
+      const changed=evidenceChanged||['complete','partial'].some(k=>JSON.stringify(base[k])!==JSON.stringify(old?.[k]||null));
+      return changed?result('enriched',base):result('older',old);
+    }
+    const known=base.complete||base.partial||{};
+    base[key]=enrichMetadata(s,known);
+    if(s.complete&&base.partial?.capturedAt<=s.capturedAt)base.partial=null;
+    return result('stored',base);
   }
   const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error('Statistics request failed'));});
   const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Statistics transaction aborted'));tx.onerror=()=>reject(tx.error||Error('Statistics transaction failed'));});
@@ -112,7 +175,7 @@
     async function putBatch(input){
       requireValue(Array.isArray(input)&&input.length<=MAX_BATCH,'Statistics batch limit exceeded');const snapshots=input.map(cleanSnapshot);
       const {tx,store,finished}=transaction('readwrite');const result=[];
-      try{for(const s of snapshots){const prior=await req(store.get([accountKey,s.conversationId]));const next=merge(prior,s);if(next.status==='stored')await req(store.put({accountKey,conversationId:s.conversationId,...next.record}));result.push({conversationId:s.conversationId,status:next.status});}await finished;return result;}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+      try{for(const s of snapshots){const prior=await req(store.get([accountKey,s.conversationId]));const next=merge(prior,s);if(next.status==='stored'||next.status==='enriched')await req(store.put({accountKey,conversationId:s.conversationId,...next.record}));result.push({conversationId:s.conversationId,status:next.status});}await finished;return result;}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
     }
     async function page({after=null,limit=50}={}){
       requireValue((after===null||uuid(after)===after)&&Number.isInteger(limit)&&limit>=1&&limit<=MAX_BATCH,'Invalid statistics page');
@@ -132,6 +195,6 @@
       await new Promise((resolve,reject)=>{const cursor=tx.objectStore(STORE).openKeyCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const k=c.primaryKey?.[0];if(typeof k==='string'&&/^[a-f0-9]{64}$/.test(k))counts[k]=(counts[k]||0)+1;c.continue();};});await finished;return counts;
     }finally{db.close();}
   }
-  const api=Object.freeze({schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts});
+  const api=Object.freeze({schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

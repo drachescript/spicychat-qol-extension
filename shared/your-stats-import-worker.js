@@ -5,7 +5,7 @@ const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 self.onmessage=async({data})=>{
   if(data?.type==='cancel'){cancelled=true;return;}
   if(data?.type!=='start'||running)return;
-  running=true;cancelled=false;let store;const counts={processed:0,stored:0,duplicate:0,older:0,conflict:0,complete:0,partial:0,failed:0};let current='';
+  running=true;cancelled=false;let store;const counts={processed:0,stored:0,enriched:0,duplicate:0,older:0,conflict:0,complete:0,partial:0,failed:0};let current='';
   const check=()=>{if(cancelled)throw Error('Import cancelled');};
   const report=(type,extra={})=>self.postMessage({type,counts:{...counts},...extra});
   try{
@@ -19,21 +19,28 @@ self.onmessage=async({data})=>{
       archives.push(archive);await pause();
     }
     const runs=await DSQYourStatsResearch.planArchives(archives,check,pause);
-    const total=runs.reduce((n,r)=>n+r.groups.length,0);if(!total)throw Error('No conversation histories in the selected ZIP parts');
+    report('progress',{file:current,stage:'Checking archived local generation and action evidence'});
+    const local=await DSQYourStatsResearch.readLocalObservations(archives,scope,check,pause);
+    for(const message of local.warnings)report('warning',{file:current,conversationId:'Local observations',message});
+    report('progress',{file:current,stage:'Checking Memory, Rulebook, Story Moment and character coverage'});
+    const inventory=await DSQYourStatsResearch.readResearchInventory(archives,check,pause);
+    for(const message of inventory.warnings)report('warning',{file:current,conversationId:'Archive inventory',message});
+    const total=runs.reduce((n,r)=>n+r.groups.length,0);if(!total&&!local.snapshot)throw Error('No conversation histories or verified local observations in the selected ZIP parts');
     store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});
-    let batch=[],done=0;
+    const cacheByConversation=new Map();for(const item of Array.isArray(data.messageEvidence)?data.messageEvidence.slice(0,15000):[]){const id=item?.record?.conversationId;if(typeof id!=='string')continue;const v=DSQYourStatsStorage.cleanMessageEvidence(item.record,id);if(!v)continue;const list=cacheByConversation.get(id)||[];list.push({record:v,previousId:item.previousId||null});cacheByConversation.set(id,list);}
+    let batch=[],done=0,matchedMetadata=0;
     const progress=()=>report('progress',{file:current,done,total,stage:'Importing reconstructed histories'});
     async function flush(){if(!batch.length)return;check();const saved=await store.putBatch(batch);for(let j=0;j<saved.length;j++){counts[saved[j].status]++;counts[batch[j].complete?'complete':'partial']++;counts.processed++;}done+=batch.length;batch=[];progress();await pause();}
     for(const run of runs){for(const group of run.groups){
       check();current=group.filename;let snap;
-      try{snap=await DSQYourStatsResearch.snapshot(group,DSQYourStatsStorage,check,run.metadata,pause);}catch(e){if(cancelled)throw e;counts.failed++;done++;report('warning',{file:current,conversationId:group.id,message:String(e.message||e).slice(0,400)});progress();await pause();continue;}
-      batch.push(snap);if(batch.length>=16)await flush();else await pause();
+      try{snap=await DSQYourStatsResearch.snapshot(group,DSQYourStatsStorage,check,run.metadata,pause,cacheByConversation.get(group.id)||[]);}catch(e){if(cancelled)throw e;counts.failed++;done++;report('warning',{file:current,conversationId:group.id,message:String(e.message||e).slice(0,400)});progress();await pause();continue;}
+      if(group.evidenceProblem)report('warning',{file:current,conversationId:group.id,message:group.evidenceProblem});matchedMetadata+=snap.messageEvidence?.length||0;batch.push(snap);if(batch.length>=16)await flush();else await pause();
     }}
     await flush();check();progress();
     const persisted=await store.countRows();store.close();store=null;
     store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});
     if(await store.countRows()!==persisted)throw Error('Saved history count changed after reopening storage');
-    report('finished',{cancelled:false,persisted,accountKey:key});
+    report('finished',{cancelled:false,persisted,accountKey:key,localObservations:local.snapshot,localWarnings:local.warnings.length,inventory:inventory.snapshot,inventoryWarnings:inventory.warnings.length,matchedMetadata});
   }catch(e){report(cancelled?'finished':'error',{cancelled,message:String(e.message||e).slice(0,500),file:current});}
   finally{store?.close();running=false;}
 };

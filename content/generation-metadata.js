@@ -12,7 +12,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const STORAGE_KEY = "messageGenerationMetadata";
   const SOURCE = "spicychat-qol-generation-metadata";
   const BUFFER_KEY = "__DSQ_GENERATION_METADATA_BUFFER__";
-  const MAX_RECORDS = 3000;
+  const MAX_RECORDS = 15000;
+  const pendingRecords = new Map();
+  let saving = false;
 
   let records = {};
   let loadPromise = null;
@@ -27,6 +29,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function numberOrNull(value) {
+    if (value == null || value === "" || typeof value === "boolean") return null;
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
   }
@@ -58,6 +61,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       actualModel: clean(value.actualModel).slice(0, 160),
       serverModel: clean(value.serverModel).slice(0, 160),
       modelResponseObserved: value.modelResponseObserved === true,
+      conflictingModel: value.conflictingModel === true,
       settings: normalizeSettings(value.settings || value.inferenceSettings),
       elapsedMs: numberOrNull(value.elapsedMs),
       estimatedTokens: numberOrNull(value.estimatedTokens),
@@ -92,30 +96,61 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .forEach(([id]) => delete records[id]);
   }
 
+  function sendPatch(rows) {
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>resolve(null),15000);
+      const done=value=>{clearTimeout(timer);resolve(value);};
+      try { chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows},reply=>{if(chrome.runtime.lastError)done(null);else done(reply);}); }
+      catch { done(null); }
+    });
+  }
   function scheduleSave() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      compactRecords();
-      await DS.storageSet({ [STORAGE_KEY]: records });
-    }, 350);
+    saveTimer = setTimeout(flushPending,350);
+  }
+  async function flushPending() {
+    if(saving||!pendingRecords.size)return;
+    saving=true;
+    try{
+      const batch=[...pendingRecords.values()].slice(0,200);
+      const result=await sendPatch(batch);
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+      if(result?.ok){
+        for(const row of batch)if(pendingRecords.get(row.id)===row)pendingRecords.delete(row.id);
+        perf.generationMetadataAccepted=Number(perf.generationMetadataAccepted||0)+Number(result.accepted||0);
+        perf.generationMetadataModelBearing=Number(result.modelBearing||0);
+        perf.generationMetadataEvicted=Number(result.evicted||0);
+        compactRecords();
+        if(pendingRecords.size)scheduleSave();
+      }else{
+        // No stale whole-cache fallback. Retry on a future observed event only.
+        perf.generationMetadataSaveFailures=Number(perf.generationMetadataSaveFailures||0)+1;
+      }
+    }finally{saving=false;}
   }
 
   function mergeRecord(value) {
     const incoming = normalizeRecord(value);
     if (!incoming) return;
 
-    const previous = records[incoming.id] || {};
+    const time=v=>typeof v==="number"?v:Date.parse(v);
+    if(!incoming.conversationId||!Number.isFinite(time(incoming.createdAt)))return;
+    const existing = records[incoming.id];
+    if(existing?.conversationId&&existing.conversationId!==incoming.conversationId)return;
+    if(existing&&time(existing.createdAt)>time(incoming.createdAt))return;
+    const previous = existing?.conversationId===incoming.conversationId && time(existing.createdAt)===time(incoming.createdAt) && existing.role===incoming.role ? existing : {};
     // A new generation may reuse an ID. Never inherit a previously resolved
     // model into a new reply whose server response omitted that field.
     const newResponse = incoming.modelResponseObserved;
     records[incoming.id] = {
       ...previous,
       ...incoming,
-      settings: incoming.settings || previous.settings || null,
-      requestedModel: newResponse ? incoming.requestedModel : incoming.requestedModel || previous.requestedModel || "",
-      responseEngine: newResponse ? incoming.responseEngine : incoming.responseEngine || previous.responseEngine || "",
-      actualModel: newResponse ? incoming.actualModel : incoming.actualModel || previous.actualModel || "",
-      serverModel: newResponse ? incoming.serverModel : incoming.serverModel || previous.serverModel || "",
+      settings: {...(previous.settings||{}),...Object.fromEntries(Object.entries(incoming.settings||{}).filter(([,v])=>v!==null))},
+      conflictingModel: previous.conflictingModel===true||incoming.conflictingModel===true||["requestedModel","actualModel","responseEngine","serverModel"].some(k=>previous[k]&&incoming[k]&&previous[k]!==incoming[k]),
+      requestedModel: previous.requestedModel || incoming.requestedModel || "",
+      responseEngine: previous.responseEngine || incoming.responseEngine || "",
+      actualModel: previous.actualModel || incoming.actualModel || "",
+      serverModel: previous.serverModel || incoming.serverModel || "",
       modelResponseObserved: newResponse || previous.modelResponseObserved === true,
       elapsedMs: incoming.elapsedMs ?? previous.elapsedMs ?? null,
       estimatedTokens: incoming.estimatedTokens ?? previous.estimatedTokens ?? null,
@@ -126,6 +161,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       conversationId: incoming.conversationId || previous.conversationId || null,
       updatedAt: Date.now()
     };
+    pendingRecords.set(incoming.id, records[incoming.id]);
+    while(pendingRecords.size>2000){const ordinary=[...pendingRecords].find(([,v])=>!v.modelResponseObserved&&!v.requestedModel&&!v.actualModel&&!v.responseEngine&&!v.serverModel);pendingRecords.delete(ordinary?.[0]||pendingRecords.keys().next().value);}
     dirtyRecordIds.add(incoming.id);
   }
 
@@ -160,20 +197,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const conversationId = message.payload?.conversationId || null;
       const ids = [];
       for (const item of message.payload?.messages || []) {
-        mergeRecord({ ...item, conversationId });
+        mergeRecord({ ...item, conversationId: item.conversationId || conversationId });
         if (item?.id) ids.push(String(item.id));
       }
       scheduleSave();
-      DS.scheduleRun?.();
-      retryLoadedMetadata(ids);
+      if(metadataFeatureRequested(DS.state?.settings||{})){DS.scheduleRun?.(); retryLoadedMetadata(ids);}else dirtyRecordIds.clear();
       return;
     }
 
     if (message.type === "DSQ_NEW_GENERATION") {
       mergeRecord(message.payload || {});
-      scheduleSave();
-      DS.scheduleRun?.();
-      retryLoadedMetadata([String(message.payload?.id || "")]);
+      void flushPending();
+      if(metadataFeatureRequested(DS.state?.settings||{})){DS.scheduleRun?.(); retryLoadedMetadata([String(message.payload?.id || "")]);}else dirtyRecordIds.clear();
     }
   }
 
@@ -205,11 +240,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function hasModelEvidence(record) {
     return !!(record && (record.requestedModel || record.responseEngine || record.actualModel ||
-      record.serverModel || record.modelResponseObserved));
+      record.serverModel || record.modelResponseObserved || record.conflictingModel));
   }
 
   function actualModelStatusText(record) {
     if (!hasModelEvidence(record)) return "";
+    if(record.conflictingModel)return "Actual model: conflicting evidence";
     return record.actualModel ? `Actual model: ${clean(record.actualModel)}` : "Actual model: Not reported";
   }
 
@@ -364,20 +400,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { visible, pool, conversationId };
   }
 
+  // The native label describes displayed model/tier capacity, not consumed context.
+  // Never retain this value after the panel closes or across conversations.
+  function mountedNativeContextLimit() {
+    const panel = document.querySelector('[data-testid="ModalGenerationSettings-Panel"]');
+    const label = panel?.querySelector('[data-translate-key="chat:modal.generationSettings.contextMemory.description"]');
+    if (!label || !label.getClientRects().length || getComputedStyle(label).visibility !== 'visible') return 0;
+    const match = String(label.textContent || '').trim().match(/^Your current tier and model choice gives you access to ([\d,]+) tokens of memory[.!]?$/i);
+    const value = match ? Number(match[1].replace(/,/g, '')) : 0;
+    return Number.isSafeInteger(value) && value >= 512 ? value : 0;
+  }
+
   function contextUsage(settings) {
     const { visible, pool } = currentChatRecords();
     const ordered = [...pool].sort((a, b) => Number(a?.updatedAt || 0) - Number(b?.updatedAt || 0));
     const latest = [...ordered].reverse().find(Boolean) || [...visible].reverse().find(Boolean) || null;
     const manualLimit = Math.max(0, Number(settings.contextWarningManualLimit) || 0);
     const autoLimit = Math.max(0, Number(latest?.contextLimit) || 0);
-    const limit = autoLimit >= 512 ? autoLimit : (manualLimit >= 512 ? manualLimit : 0);
+    const nativeLimit = mountedNativeContextLimit();
+    const limit = nativeLimit || (autoLimit >= 512 ? autoLimit : (manualLimit >= 512 ? manualLimit : 0));
+    const limitSource = nativeLimit ? "native-display" : autoLimit >= 512 ? "generation-evidence" : "manual";
     if (!limit) return { limit: 0, used: 0, percent: 0, source: "unknown" };
 
     const exactPrompt = Math.max(0, Number(latest?.promptTokens) || 0);
-    if (exactPrompt) {
+    if (exactPrompt && !nativeLimit) {
       const outputReserve = Math.max(0, Number(latest?.settings?.maxTokens) || 0);
       const used = Math.min(limit, exactPrompt + Math.min(outputReserve, Math.max(0, limit - exactPrompt)));
-      return { limit, used, percent: Math.min(100, (used / limit) * 100), source: "api", promptTokens: exactPrompt, outputReserve };
+      return { limit, used, percent: Math.min(100, (used / limit) * 100), source: "api", limitSource, promptTokens: exactPrompt, outputReserve };
     }
 
     let estimated = ordered.reduce((sum, record) => sum + Math.max(0, Number(record?.estimatedTokens) || 0), 0);
@@ -392,7 +441,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // is not represented by chat-message text. A small safety margin intentionally
     // warns early instead of promising model-specific tokenizer precision.
     const used = Math.min(limit, Math.round(estimated * 1.12));
-    return { limit, used, percent: Math.min(100, (used / limit) * 100), source: "estimate" };
+    return { limit, used, percent: Math.min(100, (used / limit) * 100), source: "estimate", limitSource };
   }
 
   function removeContextWarning() {
@@ -461,7 +510,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const approx = info.source === "estimate" ? "~" : "";
     const detail = `${approx}${Math.round(info.used).toLocaleString()} / ${Math.round(info.limit).toLocaleString()} tokens`;
     const isEstimate=info.source==='estimate';
-    const sourceText=isEstimate?'local estimate':'captured prompt usage + output reserve';
+    const sourceText=(isEstimate?'local estimate':'captured prompt usage + output reserve')+(info.limitSource==='native-display'?'; native displayed capacity':'');
     const caution='An exact message cutoff cannot be calculated from token usage alone; bot definitions, Memories and Lorebooks also use context.';
     text.textContent=meterOnly?`Context ${Math.round(info.percent)}% (${detail}; ${sourceText}).`:
       `Context ${Math.round(info.percent)}% full (${detail}; ${sourceText}). Older RP messages may start dropping from the model context.`;
@@ -469,7 +518,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     bar.dataset.meterOnly=meterOnly?'1':'0';
     bar.dataset.source = info.source;
     bar.dataset.percent = String(info.percent);
-    if (!meterOnly) sendContextBrowserNotification(info);
+    if (!meterOnly && info.limitSource !== "native-display") sendContextBrowserNotification(info);
   }
 
   function displayLines(record, root, settings) {
@@ -674,6 +723,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     handleBridgeMessage(event.data);
   });
 
+  window.addEventListener("pagehide",()=>{void flushPending();});
   window.__DSQ_GENERATION_METADATA_READY__ = true;
   const buffered = Array.isArray(window[BUFFER_KEY]) ? window[BUFFER_KEY].splice(0) : [];
   buffered.forEach(handleBridgeMessage);

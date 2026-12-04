@@ -1110,11 +1110,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       coverage: 'currently-mounted-chat-only',
       complete: false,
       mountedMessages: messageRoots.length,
+      nativeStoryClock: DS.getMountedNativeStoryClock?.() || null,
+      nativeJournals: DS.getMountedNativeJournals?.() || [],
       events
     };
   }
 
-  function plainRulebookState(state) {
+  function plainRulebookState(state, opts = {}) {
     const lines = [
       'Source: Rulebook status updates visible in currently mounted chat messages',
       'Coverage: mounted chat only; API-fetched older messages do not contain these divider events',
@@ -1126,6 +1128,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const event of events) {
       const position = event.messageNumber ? ` #${event.messageNumber}` : '';
       lines.push(`Message${position} [${event.messageId || 'unknown'}] (${event.type}): ${event.text}`);
+    }
+    if (state?.nativeStoryClock) lines.push(`Native Story Clock (mounted): ${state.nativeStoryClock.label}`);
+    for (const journal of opts.censored ? [] : (state?.nativeJournals || [])) {
+      lines.push(`Native journal (mounted only, not complete): ${journal.label || journal.meterId || 'unknown'} · ${journal.reportedCountLabel || 'count unknown'}`);
+      for (const entry of journal.entries || []) lines.push(`[${entry.when || 'time unknown'}] ${entry.label}`);
     }
     return lines.join('\n');
   }
@@ -1174,20 +1181,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return lines.join("\n").trim();
   }
 
-  function plainRulebook(rulebook) {
-    return [rulebook.name ? `Name: ${rulebook.name}` : "Name: not exposed by visible HUD",
+  function plainRulebook(rulebook, opts = {}) {
+    const lines = [rulebook.name ? `Name: ${rulebook.name}` : "Name: not exposed by visible HUD",
       ...(rulebook.id ? [`ID: ${rulebook.id}`] : []),
       ...(rulebook.status ? [`Status: ${rulebook.status}`] : []),
       `Captured: ${rulebook.capturedAt}`,
-      ...rulebook.meters.map(m => `${m.label}: ${m.value ?? "unknown"}`)].join("\n");
+      ...rulebook.meters.map(m => `${m.label}: ${m.value ?? "unknown"}`)];
+    if (!opts.includeRulebookState) {
+      if (rulebook.storyClock) lines.push(`Native Story Clock (mounted): ${rulebook.storyClock.label}`);
+      for (const journal of opts.censored ? [] : (rulebook.journals || [])) {
+        lines.push(`Native journal (mounted only, not complete): ${journal.label || journal.meterId || 'unknown'}`);
+        for (const entry of journal.entries || []) lines.push(`[${entry.when || 'time unknown'}] ${entry.label}`);
+      }
+    }
+    return lines.join("\n");
   }
 
   function makePlainText(data, opts) {
     const parts = [`SpicyChat Export`, `Exported: ${new Date(data.exportedAt).toLocaleString()}`, `Chat: ${data.chatUrl}`];
     if (data.captureStatus?.source === "api" && !data.captureStatus.complete) parts.push(`History completeness: unverified (${data.captureStatus.reason || "API capture"}; ${data.captureStatus.rawUniqueCount ?? data.messages.length} unique API rows; ${data.captureStatus.expectedCount || "unknown"} reported).`);
     if (opts.includeBotInfo) parts.push(`BOT INFO\n${plainBotInfo(data.botInfo)}`);
-    if (opts.includeRulebook && data.rulebook) parts.push(`RULEBOOK SNAPSHOT (at export, not message history)\n${plainRulebook(data.rulebook)}`);
-    if (opts.includeRulebookState && data.rulebookState) parts.push(`RULEBOOK STATE UPDATES (mounted messages only)\n${plainRulebookState(data.rulebookState)}`);
+    if (opts.includeRulebook && data.rulebook) parts.push(`RULEBOOK SNAPSHOT (at export, not message history)\n${plainRulebook(data.rulebook, opts)}`);
+    if (opts.includeRulebookState && data.rulebookState) parts.push(`RULEBOOK STATE UPDATES (mounted messages only)\n${plainRulebookState(data.rulebookState, opts)}`);
     const messages = data.messages.map((message, index) => {
       const number = opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : "";
       const meta = opts.includeGenerationDetails ? metadataLines(message.metadata) : [];
@@ -1222,8 +1237,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (value) parts.push(`### ${label}\n\n${value}`);
       }
     }
-    if (opts.includeRulebook && data.rulebook) parts.push(`## Rulebook snapshot (at export)\n\n${escapeMd(plainRulebook(data.rulebook))}`);
-    if (opts.includeRulebookState && data.rulebookState) parts.push(`## Rulebook state updates (mounted messages only)\n\n${escapeMd(plainRulebookState(data.rulebookState))}`);
+    if (opts.includeRulebook && data.rulebook) parts.push(`## Rulebook snapshot (at export)\n\n${escapeMd(plainRulebook(data.rulebook, opts))}`);
+    if (opts.includeRulebookState && data.rulebookState) parts.push(`## Rulebook state updates (mounted messages only)\n\n${escapeMd(plainRulebookState(data.rulebookState, opts))}`);
     parts.push("## Messages");
     const messageStart = parts.length;
     data.messages.forEach((message, index) => {
@@ -1256,6 +1271,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function jsonData(data, opts) {
+    const snapshot = data.rulebook ? {...data.rulebook} : undefined;
+    const state = data.rulebookState ? {...data.rulebookState} : undefined;
+    if (snapshot && opts.includeRulebookState && state) { delete snapshot.journals; delete snapshot.storyClock; }
+    if (opts.censored) { if (snapshot) delete snapshot.journals; if (state) delete state.nativeJournals; }
     return JSON.stringify({
       format: "SpicyChat QoL chat export",
       version: 2,
@@ -1264,8 +1283,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       chatUrl: data.chatUrl,
       bot: opts.includeBotInfo ? data.botInfo : undefined,
       activePersonaAtExport: opts.includeBotInfo && !opts.censored && data.activePersonaAtExport ? { name: data.activePersonaAtExport.name, source: data.activePersonaAtExport.source, avatar: opts.includeAvatars ? data.activePersonaAtExport.avatar || undefined : undefined } : undefined,
-      rulebookSnapshot: opts.includeRulebook ? (data.rulebook || undefined) : undefined,
-      rulebookState: opts.includeRulebookState ? (data.rulebookState || undefined) : undefined,
+      rulebookSnapshot: opts.includeRulebook ? snapshot : undefined,
+      rulebookState: opts.includeRulebookState ? state : undefined,
       history: data.captureStatus ? {
         source: data.captureStatus.source || undefined,
         requestedSource: data.captureStatus.requestedSource || undefined,
@@ -1396,8 +1415,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ${bot.tags?.length ? `<div class="tags">${bot.tags.map(tag => `<span>${escapeHtmlText(tag)}</span>`).join("")}</div>` : ""}
         ${[["Description", bot.description], ["Personality", bot.personality], ["Scenario", bot.scenario], ["Lorebook", bot.lorebook], ["Definition", bot.definition]].filter(([,v]) => v).map(([label,v]) => `<details><summary>${label}</summary><div>${richTextHtml(v)}</div></details>`).join("")}
       </section>` : "";
-    const rulebookBlock = opts.includeRulebook && data.rulebook ? `<section class="bot-info"><h2>Rulebook snapshot (at export)</h2><pre>${escapeHtmlText(plainRulebook(data.rulebook))}</pre></section>` : "";
-    const rulebookStateBlock = opts.includeRulebookState && data.rulebookState ? `<section class="bot-info"><h2>Rulebook state updates (mounted messages only)</h2><pre>${escapeHtmlText(plainRulebookState(data.rulebookState))}</pre></section>` : "";
+    const rulebookBlock = opts.includeRulebook && data.rulebook ? `<section class="bot-info"><h2>Rulebook snapshot (at export)</h2><pre>${escapeHtmlText(plainRulebook(data.rulebook, opts))}</pre></section>` : "";
+    const rulebookStateBlock = opts.includeRulebookState && data.rulebookState ? `<section class="bot-info"><h2>Rulebook state updates (mounted messages only)</h2><pre>${escapeHtmlText(plainRulebookState(data.rulebookState, opts))}</pre></section>` : "";
     const messages = data.messages.map((message, index) => {
       const meta = opts.includeGenerationDetails ? metadataLines(message.metadata) : [];
       const role = ["user", "human"].includes(String(message.role || "").toLowerCase()) ? "user" : "bot";

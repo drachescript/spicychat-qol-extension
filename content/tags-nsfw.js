@@ -241,6 +241,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.removeExcludedTagGrouping();
       return;
     }
+    // Native handles its own excluded-tag collapse; do not rearrange or
+    // hide rows inside that capability gate. Preserve the legacy preference.
+    if (document.querySelector('[data-testid="TagsCapabilityGate"] [data-testid="TagsCapabilityGate-ExcludedGroup-Toggle"]')) {
+      if (group) DS.removeExcludedTagGrouping();
+      return;
+    }
     const revision = Number(DS.state.domRevision || 0);
     const url = location.href;
     if (lastProbeRevision === revision && lastProbeUrl === url && (!group || (group.list.isConnected && group.tools.isConnected && group.search.isConnected))) {

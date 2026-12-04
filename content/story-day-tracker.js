@@ -419,7 +419,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function contextLine(options = {}) {
     const settings = DS.state?.settings || {};
-    if (!settings.enableStoryDayTracker || settings.storyDayTrackerIncludeInContext === false) return "";
+    if (!settings.enableStoryDayTracker || settings.storyDayTrackerIncludeInContext === false || DS.getMountedNativeStoryClock?.()) return "";
     const snap = getSnapshot();
     if (!snap) return "";
     const yesterday = snap.day - 1;

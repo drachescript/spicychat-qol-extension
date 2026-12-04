@@ -11,6 +11,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.HARD_OOC_TEMPLATE =
     "[OOC: Never control {user} or the user in any way. Do not speak for {user}. Do not describe what {user} thinks, feels, wants, notices, decides, remembers, assumes, understands, intends, or how {user} reacts. Do not describe {user}'s facial expressions, body language, physical reactions, involuntary reactions, attention, focus, attraction, arousal, fear, embarrassment, surprise, discomfort, pleasure, or any other internal or external response unless the user explicitly wrote it first. Do not move {user} forward in the scene. Do not make {user} walk, sit, stand, turn, look, nod, shake their head, smile, laugh, sigh, blush, tense, relax, freeze, tremble, touch someone, pull away, approach, leave, eat, drink, sleep, wake, or perform any other action unless the user explicitly wrote that action first. If the user begins an action, do not continue, complete, alter, or finish that action for them. Characters may touch, speak to, approach, flirt with, question, or interact with {user}, but only describe the character's actions and stop before describing {user}'s response. NPCs may form opinions or assumptions about {user}, but those assumptions must remain clearly the NPC's perspective and must never be treated as confirmed narration or fact. Never use narration such as {user} can't help but, {user} finds themselves, {user} realizes, {user} notices, {user} feels, {user} wants, {user} knows, despite themselves, or before {user} can react unless the user explicitly established it. Do not move or control {user} during time skips. You may control only your character, NPCs, side characters, enemies, animals, crowds, and the environment. For formatting, write all narration, actions, environmental description, and nonverbal behavior in italics. Write dialogue in the format Character Name: dialogue. Do not use quotation marks around dialogue. Do not bold character names. Do not put narration in parentheses. Use a new paragraph when the speaker changes. Keep replies medium-length, cohesive, concrete, and story-focused. Avoid repetitive exposition, artificial cliffhangers, and cutting scenes short just to force continuation. End every response in a way that leaves {user} completely free to respond.]";
 
+DS.ISSUE_OOC_TEMPLATES = [
+  {
+    "id": "builtin-scene-continuity",
+    "name": "Scene continuity",
+    "text": "[OOC: Keep the established scene consistent. Track who is present, absent, unconscious, missing or deceased, their locations, injuries, possessions, and the current time. Do not bring absent characters into the scene or undo established events without a justified new development. If a detail is uncertain, leave it uncertain.]",
+    "builtIn": true
+  },
+  {
+    "id": "builtin-correct-mistakes",
+    "name": "Correct mistakes",
+    "text": "[OOC: Treat the player’s explicit corrections as authoritative for their character and established story facts. Replace the mistaken assumption rather than defending or repeating it. Do not invent an explanation to preserve the error. Continue naturally from the corrected situation without acknowledging this instruction in character.]",
+    "builtIn": true
+  },
+  {
+    "id": "builtin-character-knowledge",
+    "name": "Character knowledge",
+    "text": "[OOC: Distinguish what each character knows from what the narrator or player knows. Characters cannot read thoughts, know private conversations or discover hidden identities without evidence. Keep suspicions separate from confirmed facts, and allow characters to remain mistaken or unaware.]",
+    "builtIn": true
+  },
+  {
+    "id": "builtin-stop-repetition",
+    "name": "Stop repetition",
+    "text": "[OOC: Move beyond repeated dialogue, gestures, internal monologues and emotional revelations. Do not paraphrase the player’s message or restate resolved conflicts. Give a direct, character-appropriate response and introduce a meaningful new reaction or development when appropriate.]",
+    "builtIn": true
+  },
+  {
+    "id": "builtin-character-independence",
+    "name": "Character independence",
+    "text": "[OOC: Keep NPCs consistent with their own personalities, abilities, motives and relationships. Allow believable disagreement, ordinary conversation and independent choices. Do not make characters automatically agree, become helpless, or treat every neutral interaction as emotionally significant. Leave the player’s choices and reactions to them.]",
+    "builtIn": true
+  },
+  {
+    "id": "builtin-natural-pacing",
+    "name": "Natural pacing",
+    "text": "[OOC: Let the current scene develop at a believable pace. Do not force romance, sudden conflict, emotional escalation or time skips. Respect established boundaries and agreements. Allow quiet moments and resolve straightforward exchanges without dragging them out. Leave the player free to respond.]",
+    "builtIn": true
+  }
+];
+
   DS.DEFAULT_SETTINGS = {
     enabled: true,
     enableReportLinkCollector: false,
@@ -487,6 +526,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     quickPanelShowLoadedMessageCount: false,
     quickPanelStatusShowOpened: false,
     quickPanelStatusShowBlocked: false,
+    popupShowNsfwStatus: true,
     popupShowOpenedCount: false,
     popupShowBlockedCount: false,
     popupShowStorageDetails: false,
@@ -578,7 +618,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     showOocTools: false,
     oocTemplates: [
       { id: DS.DEFAULT_OOC_TEMPLATE_ID, name: "Roleplay quality", text: DS.DEFAULT_OOC_TEMPLATE, builtIn: true },
-      { id: DS.HARD_OOC_TEMPLATE_ID, name: "Hard no-control + formatting", text: DS.HARD_OOC_TEMPLATE, builtIn: true }
+      { id: DS.HARD_OOC_TEMPLATE_ID, name: "Hard no-control + formatting", text: DS.HARD_OOC_TEMPLATE, builtIn: true },
+      ...DS.ISSUE_OOC_TEMPLATES.map(item => ({ ...item }))
     ],
 
     enableReplyInstructions: false,
@@ -659,6 +700,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     chatBackgroundFit: "cover",
     chatBackgroundPosition: "center",
     enableChatBubbleCustomization: false,
+    chatBubblePreferNativeColors: true,
     persistSpicyChatUserAppearance: false,
     chatBubbleAiBackground: "#27282d",
     chatBubbleAiTextMode: "custom",
@@ -756,6 +798,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     showUpdateNotifications: true,
     enableCommandPalette: false,
     commandPaletteShortcut: "ctrl-k",
+    commandPalettePinnedShortcuts: false,
     commandPaletteShowSavedItems: true,
 
     androidAppControlsMode: "auto",
@@ -834,6 +877,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     hideSidebarAppDownloadGeneric: false,
     hideSidebarWebVersion: false,
     hideSidebarSignOut: false,
+    confirmSidebarSignOut: false,
     enableMainFooterManagement: false,
     hideMainFooterEntirely: false,
     hideMainFooterCompany: false,

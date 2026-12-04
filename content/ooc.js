@@ -100,7 +100,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return [
       { id: DS.DEFAULT_OOC_TEMPLATE_ID || "builtin-strict-no-control", name: "Roleplay quality", text: DS.DEFAULT_OOC_TEMPLATE, builtIn: true },
-      { id: DS.HARD_OOC_TEMPLATE_ID || "builtin-hard-no-control", name: "Hard no-control + formatting", text: DS.HARD_OOC_TEMPLATE, builtIn: true }
+      { id: DS.HARD_OOC_TEMPLATE_ID || "builtin-hard-no-control", name: "Hard no-control + formatting", text: DS.HARD_OOC_TEMPLATE, builtIn: true },
+      ...DS.ISSUE_OOC_TEMPLATES.map(item => ({ ...item }))
     ];
   };
 

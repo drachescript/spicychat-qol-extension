@@ -452,13 +452,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
     }
 
+    const povRoute=location.href;
+    const pov=document.createElement("select");pov.setAttribute("aria-label","Narrative perspective preset");pov.style.cssText="width:100%;margin-top:8px;color:inherit;background:#18191d;";
+    const presets={"Narrator — third person":"Narrate in third person from an external narrator perspective. Keep the player’s thoughts, speech and choices under the player’s control.","Character — first person":"Write from the responding character’s first-person perspective. Only describe what that character can reasonably know or perceive.","Character — third person":"Use third-person limited narration centered on the responding character. Do not invent the player’s thoughts or decisions.","Player-centered narrator":"Describe the scene through what the player can observe, without narrating their unchosen actions, thoughts or speech."};
+    pov.append(new Option("Narrative POV preset…",""),...Object.keys(presets).map(k=>new Option(k,k)));
+    pov.addEventListener("change",()=>{const text=presets[pov.value];if(!text||location.href!==povRoute)return;const composer=findComposer();if(!composer||composer.disabled)return;const draft=String(composer.value||""),directive=buildDirective(text),next=draft+(draft.trim()?"\n\n":"")+directive;if(next.length>(Number(composer.getAttribute("maxlength"))||10000)){showToast("Perspective instruction would exceed the message limit.");return;}if(!draft.includes(directive)&&setTextareaValue(composer,next)){showToast("Perspective instruction added to draft; review before sending.");closePopover();}pov.value="";});
     const note = document.createElement("div");
     note.style.marginTop = "9px";
     note.style.opacity = ".68";
     note.style.lineHeight = "1.35";
     note.textContent = "QoL sends this as normal message text/OOC guidance. SpicyChat does not currently expose a permanent hidden system-instruction slot to QoL.";
 
-    pop.append(title, status, actions, note);
+    pop.append(title, status, actions, pov, note);
     document.body.appendChild(pop);
 
     const rect = button.getBoundingClientRect();

@@ -681,7 +681,7 @@ function applySettingsSectionDefault(settings = {}) {
     translationAutoAi: "writing", translationAutoUser: "writing",
     botOrganizerExplorerFolders: "saved", enableBotOrganizer: "saved",
     botEditorShowCharButton: "bot-tools", botEditorShowCustomSnippets: "bot-tools",
-    enableChatBubbleCustomization: "appearance", chatBubbleAiBackground: "appearance",
+    enableChatBubbleCustomization: "appearance", chatBubblePreferNativeColors: "appearance", chatBubbleAiBackground: "appearance",
     chatBubbleUserBackground: "appearance", chatBubbleAiText: "appearance",
     chatBubbleUserText: "appearance", showQuickPanel: "appearance",
     quickPanelPlacement: "appearance", showGenerationModel: "writing",
