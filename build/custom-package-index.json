@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.13",
+  "sourceVersion": "0.3.14",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -2455,7 +2455,8 @@
         "hideSidebarSignOut",
         "hideSidebarSocialLinks",
         "hideSidebarFooterLinks",
-        "hideSidebarAppDownload"
+        "hideSidebarAppDownload",
+        "confirmSidebarSignOut"
       ],
       "fullyIndependent": false
     },

@@ -409,7 +409,8 @@
         "background/features/background-idle-scan.js",
         "shared/your-stats-actions.js",
         "background/features/background-stats-actions.js",
-        "background/features/background-opened-lifecycle.js"
+        "background/features/background-opened-lifecycle.js",
+        "background/features/background-community-feedback.js"
       ],
       "services": {
         "background/background-auto-afk.js": {
@@ -479,7 +480,8 @@
         "background/features/background-idle-scan.js",
         "shared/your-stats-actions.js",
         "background/features/background-stats-actions.js",
-        "background/features/background-opened-lifecycle.js"
+        "background/features/background-opened-lifecycle.js",
+        "background/features/background-community-feedback.js"
       ],
       "eventModules": [
         "background/events/runtime-messages.js",
@@ -644,7 +646,8 @@
         "background/bot-status-storage-cleanup.js",
         "shared/storage-metrics.js",
         "platform-capabilities.css",
-        "settings/report-links-card.js"
+        "settings/report-links-card.js",
+        "settings/community-feedback.js"
       ]
     },
     "styles": {
