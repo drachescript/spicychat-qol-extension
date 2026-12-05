@@ -7,7 +7,7 @@ function performancePageFamily(path) {
   if (/^\/creator\//.test(value)) return "creator";
   if (/^\/my-creations\//.test(value)) return "my-creations";
   if (/^\/chats/.test(value)) return "chat-list";
-  if (value === "/" || /^\/(?:recommended-bots|favorite-bots)/.test(value)) return "listing";
+  if (value === "/" || /^\/(?:recommended-bots|favorite-bots|discover|search-chatbot)/.test(value)) return "listing";
   return "other";
 }
 
@@ -75,6 +75,21 @@ function performanceSnapshotFromContext(context) {
         .map(([key, sample]) => [key, Number(sample.maxMs || 0)]))
     }
   };
+}
+
+async function showFeaturePerformanceBreakdown() {
+  const host=$("controlFeaturePerformance"), button=$("controlReadFeaturePerformance");
+  if(!host||!button)return;button.disabled=true;host.textContent="Reading existing local measurements…";
+  try{
+    const ctx=await runtimeMessageWithTimeout({type:"DS_GET_DIAGNOSTIC_CONTEXT"},supportDiagnosticRuntimeTimeoutMs());
+    const rows=ctx?.pageDiagnostics?.performance;
+    if(!ctx?.runtimeAvailable||!Array.isArray(rows)||!rows.length){host.textContent="No measured feature steps available. Enable Performance Diagnostics, reproduce the lag in a SpicyChat tab, then read again.";return;}
+    const ordered=rows.slice().sort((a,b)=>Number(b.initialSyncTotalMs||0)-Number(a.initialSyncTotalMs||0)||Number(b.totalMs||0)-Number(a.totalMs||0)).slice(0,30);
+    const table=document.createElement('table');table.style.width='100%';const head=document.createElement('thead'),tr=document.createElement('tr');
+    for(const name of ['Feature step','Calls','Initial sync total (ms)','Initial sync max (ms)','Wall max (ms)']){const th=document.createElement('th');th.textContent=name;tr.append(th);}head.append(tr);table.append(head);const body=document.createElement('tbody');
+    for(const row of ordered){const tr=document.createElement('tr');for(const value of [String(row.name||'Unknown'),row.calls,row.initialSyncTotalMs,row.initialSyncMaxMs,row.maxMs]){const td=document.createElement('td');td.textContent=typeof value==='number'&&Number.isFinite(value)?String(Math.round(value*10)/10):typeof value==='string'?value:'—';tr.append(td);}body.append(tr);}table.append(body);
+    const note=document.createElement('p');note.className='hint';note.textContent='Highest initial synchronous cost first. Initial call timing excludes later async continuations; wall time includes waiting and yielding. Steps may overlap; do not add them as exclusive CPU time. This is a current-document sample, not proof of causation.';const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.append(table);host.replaceChildren(note,wrap);
+  }catch(e){host.textContent='Could not read measurements: '+String(e?.message||e);}finally{button.disabled=false;}
 }
 
 async function savePerformanceBaseline() {
@@ -194,6 +209,7 @@ function setupControlCenterControls() {
   $("openDataTools")?.addEventListener("click", () => setActiveTab("data"));
   $("runFullDataHealth")?.addEventListener("click", runFullDataHealth);
   $("runMigrationDryRun")?.addEventListener("click", runMigrationDryRun);
+  $("controlReadFeaturePerformance")?.addEventListener("click", showFeaturePerformanceBreakdown);
   $("savePerformanceBaseline")?.addEventListener("click", savePerformanceBaseline);
   $("comparePerformanceBaseline")?.addEventListener("click", () => comparePerformanceBaseline());
   $("controlCopySupport")?.addEventListener("click", async () => {

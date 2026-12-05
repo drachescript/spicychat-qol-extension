@@ -59,14 +59,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function saveStore(next = store()) {
-    const normalized = normalizeStore(next);
-    if (typeof DS.saveChatOrganization === "function") {
-      if (await DS.saveChatOrganization(normalized) === false) throw new Error("Could not save conversation folders. Please try again.");
-    } else {
-      const previous = DS.state.chatOrganization;
-      if (await DS.storageSet?.({ [DS.CHAT_ORGANIZER_KEY || "chatOrganization"]: normalized }) !== true) throw new Error("Could not save conversation folders. Please try again.");
-      if (DS.state.chatOrganization === previous) DS.state.chatOrganization = normalized;
-    }
+    const original = store(), wanted = normalizeStore(next);
+    const key = DS.CHAT_ORGANIZER_KEY || "chatOrganization";
+    const changed = [...new Set([...Object.keys(original.meta), ...Object.keys(wanted.meta)])].filter(k => JSON.stringify(original.meta[k]||null)!==JSON.stringify(wanted.meta[k]||null));
+    if (!changed.length) return;
+    const ownership=DS.foregroundWorkToken?.();
+    const commit=async()=>{
+      if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.()) throw Error('Conversation list changed; reopen the folder controls.');
+      const current=normalizeStore((await DS.storageGet([key]))[key]);
+      for(const id of changed) if(JSON.stringify(current.meta[id]||null)!==JSON.stringify(original.meta[id]||null)) throw Error('A selected conversation folder changed in another tab. Reopen the folder controls and retry.');
+      for(const id of changed){if(wanted.meta[id]) current.meta[id]=wanted.meta[id];else delete current.meta[id];}
+      if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.()) throw Error('Conversation list changed; nothing saved.');
+      if(typeof DS.saveChatOrganization==='function') {if(await DS.saveChatOrganization(current)!==true)throw Error('Folder save was not confirmed.');}
+      else if(await DS.storageSet?.({[key]:current})!==true)throw Error('Folder save was not confirmed.');
+    };
+    // Origin-local Web Locks coordinate QoL's chat tabs. Android and external
+    // backup/sync writers may not share the lock: retain optimistic checks.
+    if(navigator.locks?.request) await navigator.locks.request('dsq-chat-organization-v1',commit);else await commit();
   }
 
   function manualFolders() {return unique(String(DS.state.settings?.chatCollections || '').split(/[\n,]+/g));}
@@ -244,6 +253,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const byKey = new Map(collectEntries().map(item => [item.key, item]));
     const next = normalizeStore(store());
+    let assigned=0;
     for (const key of selectedKeys) {
       const entry = byKey.get(key);
       if(!entry || exactFolderKey(entry.href)!==key)continue;
@@ -257,9 +267,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         smartExcluded: (previous.smartExcluded||[]).filter(name=>name!==folder),
         updatedAt: Date.now()
       };
+      assigned++;
     }
     await saveStore(next);
-    DS.setQuickStatus?.(`Added ${selectedKeys.size} chat${selectedKeys.size === 1 ? "" : "s"} to ${folder}.`);
+    DS.setQuickStatus?.(`Assigned ${assigned} loaded chat${assigned === 1 ? "" : "s"} to ${folder}. Unloaded selections were skipped.`);
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-add-selected" });
   }
 

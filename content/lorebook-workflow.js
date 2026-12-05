@@ -263,7 +263,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement;
     if (!root) return [];
 
-    return [...root.querySelectorAll("button[type='button'].w-full.items-start.justify-between:not([data-testid])")]
+    const native=[...root.querySelectorAll("button[data-testid='EntryListItem'],[data-testid='EntryListItem'][role='button']")];
+    return (native.length?native:[...root.querySelectorAll("button[type='button'].w-full.items-start.justify-between:not([data-testid])")])
       .filter(button => button.offsetParent !== null)
       .filter(button => {
         if (button.closest(`#${TOOLBAR_ID},.ds-lb-row-tools,.ds-lorebook-entry-toggle-wrap`)) return false;
@@ -272,9 +273,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Do not use content length as an entry detector: it made valid rows
         // disappear from the crawler and produced “No Lorebook entries…” in
         // Firefox/Opera even while the rows were visibly loaded.
-        const nativeShape = button.classList.contains("w-full") &&
+        const nativeShape = button.getAttribute("data-testid")==="EntryListItem" || (button.classList.contains("w-full") &&
           button.classList.contains("items-start") &&
-          button.classList.contains("justify-between");
+          button.classList.contains("justify-between"));
         if (!nativeShape) return false;
 
         const nameNode = button.querySelector(
@@ -454,6 +455,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ["lorebookBulkClear", "Clear", () => document.querySelectorAll(".ds-lb-row-tools input[data-ds-lb-select]").forEach(i => i.checked = false), true],
       ["lorebookBulkAnalyze", "Analyze entries", analyzeLoadedEntries, false],
       ["lorebookBulkAnalyze", "Review loaded keyword overlaps", reviewLoadedKeywordOverlaps, false],
+      ["lorebookBulkAnalyze", "Search / sort loaded entries", showLoadedEntryOrganizer, false],
       ["lorebookMultiEntryWorkspace", "Open selected", () => openRowsInWorkspace(selectedRows()), true],
       ["lorebookBulkExportSelected", "Export selected", () => exportRows(selectedRows()), true],
       ["lorebookBulkCopySelected", "Copy selected", () => copyRows(selectedRows()), true],
@@ -945,6 +947,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     analyzedEntries.set(data.name, data);
     await closeModal(parts);
     return data;
+  }
+
+  function showLoadedEntryOrganizer() {
+    const toolbar=document.getElementById(TOOLBAR_ID), route=lorebookRoute();if(!toolbar||!route?.id)return;
+    toolbar.querySelector('[data-ds-lb-organizer-review]')?.remove();
+    const rows=findEntryRows(), entries=rows.map((row,index)=>({row,index,data:readCompleteNativeListRow(row)})).filter(x=>x.data);
+    const panel=document.createElement('details');panel.dataset.dsLbOrganizerReview='1';panel.open=true;
+    const summary=document.createElement('summary');summary.textContent='Search and sort loaded entries (read-only)';
+    const note=document.createElement('p');note.textContent=`${entries.length}/${rows.length} complete loaded entries. Search and sorting affect only this review, never native entry priority. Clipped/incomplete entries are excluded.`;
+    const input=document.createElement('input');input.type='search';input.placeholder='Name, keyword or content';input.setAttribute('aria-label','Search loaded Lorebook entries');
+    const order=document.createElement('select');order.setAttribute('aria-label','Review sort');for(const [v,n] of [['native','Native order'],['name','Name A–Z'],['cost','Estimated tokens, highest first'],['keywords','Most keywords']])order.append(new Option(n,v));
+    const count=document.createElement('p'), list=document.createElement('div');list.style.cssText='max-height:360px;overflow:auto';
+    const makeButton=(label,fn)=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',fn);return button;};
+    const more=makeButton('Show 50 more',()=>{limit+=50;render();});let limit=50;
+    function render(){if(!transferRouteIsCurrent(route)){list.replaceChildren();count.textContent='Lorebook changed. Reopen the review.';more.hidden=true;return;}const query=input.value.normalize('NFKC').toLowerCase().trim();const matching=entries.filter(x=>x.row.isConnected&&(!query||[x.data.name,x.data.content,...x.data.keywords].some(v=>String(v).normalize('NFKC').toLowerCase().includes(query))));if(order.value==='name')matching.sort((a,b)=>a.data.name.localeCompare(b.data.name));if(order.value==='cost')matching.sort((a,b)=>approxTokens(b.data.content)-approxTokens(a.data.content));if(order.value==='keywords')matching.sort((a,b)=>b.data.keywords.length-a.data.keywords.length);list.replaceChildren();count.textContent=`${matching.length} matching entries · showing ${Math.min(limit,matching.length)}`;for(const x of matching.slice(0,limit)){const detail=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p'),content=document.createElement('p');s.textContent=`${x.data.name} (#${x.index+1}) · ~${approxTokens(x.data.content)} tokens`;p.textContent=x.data.keywords.join(', ');content.textContent=x.data.content;detail.append(s,p,content,makeButton('Find native row',()=>{if(transferRouteIsCurrent(route)&&x.row.isConnected&&JSON.stringify(readCompleteNativeListRow(x.row))===JSON.stringify(x.data))x.row.scrollIntoView({block:'center'});else count.textContent='Entry changed; reopen review.';}));list.append(detail);}more.hidden=matching.length<=limit;}
+    input.addEventListener('input',()=>{limit=50;render();});order.addEventListener('change',()=>{limit=50;render();});panel.append(summary,note,input,order,count,list,more);toolbar.append(panel);render();
   }
 
   function reviewLoadedKeywordOverlaps() {

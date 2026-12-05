@@ -1205,7 +1205,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  async function mainWorldConversationListRequest({ limit = 25, lastId = "", botId = "" } = {}) {
+  async function mainWorldConversationListRequest({ limit = 25, lastId = "", botId = "", expectedAccountId = "" } = {}) {
     const scopedBot = String(botId || "").trim().toLowerCase();
     if (scopedBot && (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(scopedBot) ||
         location.pathname !== '/chats' ||
@@ -1274,6 +1274,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               requestId,
               lastId: String(lastId || "").trim().toLowerCase(),
               botId: scopedBot,
+              expectedAccountId: String(expectedAccountId || ""),
               limit: Math.max(1, Math.min(100, Number(limit) || 25)),
               authToken: isolatedToken,
               guestUserId: auth?.guest || "",
@@ -1289,7 +1290,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     let response = await requestOnce(false);
     const firstIsolatedToken = String(response?.__isolatedToken || "");
-    if (!response?.ok && Number(response?.httpStatus || 0) === 401) {
+    if (!expectedAccountId && !response?.ok && Number(response?.httpStatus || 0) === 401) {
       state.auth = null;
       state.authCheckedAt = 0;
       response = await requestOnce(true, firstIsolatedToken);

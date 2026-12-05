@@ -531,6 +531,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(!attachments?.length)throw Error("Load candidate JSON or at least one local backup first.");
         const comparison=contextComparison(attachments,{budget:amount(budget.input,"budget"),separatorOverhead:amount(overhead.input,"separator overhead"),identityDedup:dedup.checked,overflowPolicy:policy.value,separateBudgets:{persona:amount(personaBudget.input,"Persona budget"),chatbot:amount(chatbotBudget.input,"Chatbot budget")},separateSeparatorOverheads:{persona:amount(personaOverhead.input,"Persona separator overhead"),chatbot:amount(chatbotOverhead.input,"Chatbot separator overhead")}});
         const r=comparison.shared ?? comparison.occurrences;
+        if(method.value==='backup'){
+          const groups=new Map(),payloads=new Map();let accessible=0;
+          for(const a of attachments)for(const [i,row] of a.entries.entries()){
+            if(!row||typeof row.content!=='string')continue;accessible++;
+            const label=`${a.origin}: ${String(row.name||row.title||'Entry '+(i+1)).slice(0,100)}`;
+            const keys=[...new Set((Array.isArray(row.keywords)?row.keywords:[]).filter(k=>typeof k==='string').map(k=>k.normalize('NFKC').trim().toLowerCase()).filter(Boolean))].slice(0,50);
+            for(const k of keys){const list=groups.get(k)||[];list.push({origin:a.origin,label});groups.set(k,list);}
+            const payload=JSON.stringify([keys.slice().sort(),row.content]);const list=payloads.get(payload)||[];list.push({origin:a.origin,label});payloads.set(payload,list);
+          }
+          const cross=map=>[...map.entries()].filter(([,items])=>new Set(items.map(x=>x.origin)).size>1);
+          const shared=cross(groups),duplicates=cross(payloads);const review=el('details');review.append(el('summary',`Selected backup overlap review (${accessible} accessible entries)`),el('p',`${shared.length} exact shared keyword labels; ${duplicates.length} identical keyword/content groups across Persona and Chatbot sources. Identical content does not prove identical native identity or activation. Review only.`));
+          for(const [key,items] of shared.slice(0,30))review.append(el('p',`${key}: ${items.slice(0,8).map(x=>x.label).join(' · ')}${items.length>8?' …':''}`));
+          for(const [,items] of duplicates.slice(0,15))review.append(el('p','Identical payload: '+items.slice(0,8).map(x=>x.label).join(' · ')));
+          result.append(review);
+        }
         if(!comparison.shared) result.append(el("p","Deduplicated allocation unavailable because identity observations conflict. Showing occurrence-based allocation instead.","ds-cto-muted"));
         status.textContent="Calculated locally. Native verified token allocation: unknown.";
         const origins=new Set(attachments.map(a=>a.origin));

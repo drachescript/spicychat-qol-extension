@@ -11,7 +11,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const MAX_ENTRIES = 200;
   const clamp = (v, limit) => String(v || '').trim().slice(0, limit);
   const chatId = () => DS.getCurrentChatScope?.()?.key || ''; // distinct saved conversations, not the shared bot ID
-  function storageGet() { return new Promise(resolve => chrome.storage.local.get([KEY], data => resolve(data?.[KEY] || {}))); }
+  function storageGet() { return new Promise((resolve,reject) => chrome.storage.local.get([KEY], data => chrome.runtime.lastError?reject(Error(chrome.runtime.lastError.message)):resolve(data?.[KEY] || {}))); }
   // All local Lorebook writes use one serialized background transaction across
   // tabs. Reading a snapshot then calling storage.local.set here is not safe.
   function mutate(op, chatId, details={}) {
@@ -102,6 +102,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const selectedLabel = $('label');selectedLabel.textContent='Saved entries for this conversation';
     const selected = $('select');selected.setAttribute('aria-label','Saved local lorebook entries');
     selectedLabel.append(selected);storedEntries.append(selectedLabel);
+    const organizer=$('details','ds-lb-attach-help');organizer.append($('summary','','Local entry organization'));
+    const search=field(organizer,'Search names, keywords, content, folders, tags or notes','input','',200);
+    const order=$('select');order.setAttribute('aria-label','Sort local entries');for(const [v,n] of [['saved','Saved order'],['pinned','Pinned first'],['name','Name A–Z'],['folder','Folder then name'],['cost','Estimated tokens, highest first']])order.append(new Option(n,v));organizer.append(order);
+    const folder=field(organizer,'Folder / category (selected entry)','input','',48),tags=field(organizer,'Personal tags (comma-separated)','input','',240),notes=field(organizer,'Private notes (local only)','textarea','',500);
+    organizer.append($('p','ds-lb-description','These fields organize local drafts only. They do not change native Lorebook priority or keyword recall. Explicitly load and save the selected entry organization.'));
+    storedEntries.append(organizer);
     const entryActions=$('div','ds-lb-draft-actions');
     const localStatus=$('p','ds-lb-draft-status');localStatus.setAttribute('role','status');
     storedEntries.append(entryActions,localStatus);dialog.append(storedEntries);
@@ -126,9 +132,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const available=new Map();
       const placeholder=$('option','','Select a saved entry');placeholder.value='';
       const options=[placeholder];
-      list.forEach((entry,index)=>{
+      const query=search.value.normalize('NFKC').toLowerCase().trim();
+      const visible=list.map((entry,index)=>({entry,index})).filter(({entry})=>!query||[entry.name,entry.content,...(entry.keywords||[]),entry.organization?.folder,...(Array.isArray(entry.organization?.tags)?entry.organization.tags:[]),entry.organization?.notes].some(v=>String(v||'').normalize('NFKC').toLowerCase().includes(query)));
+      const byName=(a,b)=>String(a.entry.name||'').localeCompare(String(b.entry.name||''));
+      if(order.value==='pinned')visible.sort((a,b)=>Number(b.entry.pinned===true)-Number(a.entry.pinned===true)||byName(a,b));
+      if(order.value==='name')visible.sort(byName);
+      if(order.value==='folder')visible.sort((a,b)=>String(a.entry.organization?.folder||'').localeCompare(String(b.entry.organization?.folder||''))||byName(a,b));
+      if(order.value==='cost')visible.sort((a,b)=>String(b.entry.content||'').length-String(a.entry.content||'').length);
+      visible.forEach(({entry,index})=>{
         const key=entryKey(entry,index);
-        const option=$('option','',`${entry.disabled?'[Inactive] ':''}${entry.name||'Untitled'}${entry.pinned?' ★':''}`);
+        const option=$('option','',`${entry.organization?.folder?'['+entry.organization.folder+'] ':''}${entry.disabled?'[Inactive] ':''}${entry.name||'Untitled'}${entry.pinned?' ★':''} · ~${Math.ceil(String(entry.content||'').length/4)} tokens`);
         option.value=key;options.push(option);
         available.set(key,JSON.stringify(entry));
       });
@@ -136,7 +149,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       entrySnapshots.clear(); for(const [key,value] of available) entrySnapshots.set(key,value);
       const desired=pick ? (pick.startsWith('id:')||pick.startsWith('legacy:')?pick:`id:${pick}`) : oldSelection;
       if(desired&&available.has(desired))selected.value=desired;
-      localStatus.textContent=`${list.length} saved entries in this conversation. Changes remain local until explicitly transferred.`;
+      localStatus.textContent=`${visible.length}/${list.length} saved local entries shown. Changes remain local until explicitly transferred.`;
       return {all,list};
     }
     const takeSelection=async()=>{
@@ -153,6 +166,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return {all,list,index:found.index,record:found.entry,key};
     };
     const addLocalAction=(label,handler)=>{const b=$('button','',label);b.type='button';b.addEventListener('click',()=>Promise.resolve(handler()).catch(error=>localStatus.textContent=String(error?.message||error)));entryActions.append(b);};
+    let organizationKey='',organizationSnapshot='';
+    // Filtering reuses the saved editor snapshot and only reads on explicit action.
+    const filterButton=$('button','','Apply search / sort');filterButton.type='button';filterButton.onclick=()=>refreshSavedEntries().catch(e=>localStatus.textContent=e.message);organizer.append(filterButton);
+    const loadOrganization=$('button','','Load selected organization');loadOrganization.type='button';loadOrganization.onclick=async()=>{try{const data=await takeSelection();if(!data)throw Error('Select an entry.');organizationKey=data.key;organizationSnapshot=JSON.stringify(data.record);folder.value=data.record.organization?.folder||'';tags.value=(Array.isArray(data.record.organization?.tags)?data.record.organization.tags:[]).join(', ');notes.value=data.record.organization?.notes||'';localStatus.textContent='Organization loaded for '+data.record.name;}catch(e){localStatus.textContent=e.message;}};
+    const saveOrganization=$('button','','Save local organization');saveOrganization.type='button';saveOrganization.onclick=async()=>{saveOrganization.disabled=true;try{const data=await takeSelection();if(!data||data.key!==organizationKey||JSON.stringify(data.record)!==organizationSnapshot)throw Error('Load the selected organization again before saving.');const organization={folder:clamp(folder.value,48),tags:[...new Set(tags.value.split(',').map(v=>clamp(v,32)).filter(Boolean))].slice(0,12),notes:clamp(notes.value,500)};const next={...data.record,entryId:data.record.entryId||crypto.randomUUID(),organization};if(chatId()!==id)throw Error('Conversation changed.');await mutate('replace',id,{key:data.key,expected:JSON.stringify(data.record),record:next});organizationKey='id:'+next.entryId;organizationSnapshot=JSON.stringify(next);await refreshSavedEntries(next.entryId);localStatus.textContent='Local organization saved. Native content and recall priority unchanged.';}catch(e){localStatus.textContent=e.message;}finally{saveOrganization.disabled=false;}};organizer.append(loadOrganization,saveOrganization);
     addLocalAction('Load selected',async()=>{
       const data=await takeSelection();if(!data)return;
       const entry=data.record;
@@ -291,12 +309,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         accepted.push(entry.name);used=next;
       }
       matchPreview.textContent=(candidates.length?`Matched ${candidates.length}: ${candidates.map(x=>x.entry.name).join(', ')}.`:'No active local keyword matches.')+
-        ` Would insert ${accepted.length} (${used}/${max} characters including OOC wrapper).`+
+        ` Would insert ${accepted.length} (${accepted.length?used:0}/${max} characters including OOC wrapper; ~${accepted.length?Math.ceil(used/4):0} tokens estimated). Selected: ${accepted.join(', ')||'none'}.`+
         (skippedBudget?` ${skippedBudget} skipped by budget.`:'')+
         (skippedMax?` ${skippedMax} skipped by four-entry limit.`:'')+
         (skippedOutdated?` ${skippedOutdated} outdated/unreviewed linked entries excluded.`:'')+
         (!recallEnabled?' Automatic recall is currently OFF.':'')+
-        ' Preview only; nothing sent or changed on SpicyChat.';
+        ` ${list.length} local entries inspected; ${list.filter(e=>e?.disabled===true).length} inactive. Native Persona/Chatbot Lorebook activation and allocation: unknown. Preview of supplied sample only; nothing sent or changed on SpicyChat.`;
     });
     void refreshSavedEntries().catch(()=>{});
     const book = field(dialog, 'Optional existing lorebook editor URL', 'input', '', 240);
@@ -391,7 +409,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             throw Error('Backup contains an invalid entry. Nothing was imported.');
           return {name:entry.name.trim(),content:entry.content.trim(),keywords:[...new Set(entry.keywords.map(x=>x.trim()).filter(Boolean))],
             schema:1,chatId:id,entryId:crypto.randomUUID(),disabled:true,pinned:entry.pinned===true,
-            source:'import',createdAt:Date.now(),updatedAt:Date.now()};
+            source:'import',createdAt:Date.now(),updatedAt:Date.now(),...(entry.organization&&typeof entry.organization==='object'?{organization:{folder:clamp(entry.organization.folder,48),tags:[...new Set((Array.isArray(entry.organization.tags)?entry.organization.tags:[]).filter(v=>typeof v==='string').map(v=>clamp(v,32)).filter(Boolean))].slice(0,12),notes:clamp(entry.organization.notes,500)}}:{})};
         });
         if(chatId()!==id)throw Error('Conversation changed while reading the backup.');
         const all=await storageGet(),before=Array.isArray(all[id])?all[id]:[];

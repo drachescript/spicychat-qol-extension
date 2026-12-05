@@ -125,7 +125,7 @@
 <label class="setting-inline" style="display:flex;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" data-ds-support-feature-names> Include enabled and inactive setting names in support reports (off by default)</label>
 <div class="button-row"><button id="savePerformanceBaseline" type="button">Save performance baseline</button><button id="comparePerformanceBaseline" type="button">Compare to baseline</button><button id="controlCopySupport" type="button">Copy full support check</button><button id="controlDownloadSupport" type="button">Download full support check</button></div>
 <p class="hint" id="controlSupportStatus"></p>
-<div class="control-performance-diff" id="controlPerformanceDiff"></div>
+<div class="control-performance-diff" id="controlPerformanceDiff"></div><details class="sub-card"><summary>Local feature performance breakdown</summary><p class="hint">Enable Performance Diagnostics and reproduce the issue first. Reads measurements already collected by the shared scheduler; no additional page scanning or uploads.</p><button id="controlReadFeaturePerformance" type="button">Read feature timings</button><div id="controlFeaturePerformance" role="status"></div></details>
 </section>
 </div>
 <div class="tab-page active" data-page="general"><p class="page-intro">Core extension behavior, quick setup, site-wide defaults, and compatibility.</p>

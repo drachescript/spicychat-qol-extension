@@ -1581,6 +1581,12 @@ if (!(() => { try {
 
     try { window.dispatchEvent(new CustomEvent('ds-qol-conversation-list-ack-v1', {detail: JSON.stringify({requestId})})); } catch {}
     const resolved = resolveAuth(detail);
+    const expectedAccountId=detail.expectedAccountId||'';
+    // A manual Smart Folder checkpoint can only use a bearer independently
+    // verified by the existing account reader. Never fall back to an unknown
+    // token or accept a response after the native session changed.
+    const scopedAccountMatches=token=>!expectedAccountId||(statsAccountId(expectedAccountId)&&statsIdentity?.id===expectedAccountId&&statsIdentity.token===token&&capturedToken===token&&isJwt(token));
+    if(!scopedAccountMatches(resolved.token)) {conversationListSend({requestId,ok:false,status:'account-unverified',httpStatus:0});return;}
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
     const started = Date.now();
@@ -1620,7 +1626,7 @@ if (!(() => { try {
       let attempt = await runRequest(resolved);
       let authRefreshes = 0;
 
-      if (attempt.response.status === 401 && attempt.authSource === "captured-main-world") {
+      if (!expectedAccountId && attempt.response.status === 401 && attempt.authSource === "captured-main-world") {
         capturedToken = "";
         capturedAt = 0;
         exposeCapturedAuthState();
@@ -1634,6 +1640,7 @@ if (!(() => { try {
         }
       }
 
+      if(!scopedAccountMatches(attempt.token)) {conversationListSend({requestId,ok:false,status:"account-changed",httpStatus:0});return;}
       const { response, text, headers, authSource } = attempt;
       const elapsedMs = Date.now() - started;
       if (!response.ok) {
@@ -1657,7 +1664,7 @@ if (!(() => { try {
       conversationListSend({
         requestId, ok: true, status: "success", httpStatus: response.status,
         elapsedMs, authSource, authProvided: !!headers.Authorization,
-        limit, authRefreshes, data: rows
+        limit, authRefreshes, accountVerified:!!expectedAccountId, data: rows
       });
     } catch (error) {
       conversationListSend({
