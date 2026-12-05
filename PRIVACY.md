@@ -1,7 +1,7 @@
 # SpicyChat QoL — Privacy Policy
 
 **Effective date:** July 7, 2026  
-**Last updated:** December 1, 2026
+**Last updated:** December 5, 2026
 
 ## 1. Overview and scope
 
@@ -10,6 +10,54 @@ SpicyChat QoL is an independent DragonScript community project that adds user-co
 SpicyChat QoL is not affiliated with, endorsed by, or operated by SpicyChat or NextDay AI.
 
 QoL is **local-first** where practical. Extra features are selected by the user; installing QoL does not by itself authorize a new external integration. Installing it does not automatically upload the user's chats or all locally stored data to DragonScript. Features that contact SpicyChat, a user-selected service, GitHub, or a DragonScript-operated endpoint are explained below. Feature availability and settings can differ between browser builds, Android, and custom/Lite builds.
+
+### 1.1 Feature usage telemetry, optional services and developer access
+
+QoL does not collect centralized feature-usage telemetry: it does not automatically report which features a user enables, disables or actively uses for analytics purposes. Local feature settings, local activity statistics and diagnostic counters are distinct from centralized analytics. The community survey is voluntary and is not populated from extension data.
+
+This does **not** mean that information can never reach DragonScript-operated services. When a user explicitly configures optional QoL Cloud synchronization, selected settings (including feature preferences), supported lists and account/device metadata may be transmitted and retained for synchronization (section 6). Other optional integrations, public Archive contributions, managed Creator Tools connections and voluntarily shared support reports have separate data flows described in this policy. Public catalog and update requests may also disclose ordinary network metadata. Configured workflows may run automatically after authorization, including on a schedule.
+
+The browser's SpicyChat host permissions allow the extension to access the site within the user's browser to deliver its features. They do not by themselves give the developer remote access to the user's device, local extension storage, account or private conversations. The developer has no routine access to data stored only on the user's device, but administrative access to data retained by DragonScript-operated services may be possible. Cloud sync should not be assumed to be inaccessible to the service operator. Ordinary local QoL functionality does not require a DragonScript account or Cloud Sync.
+
+## Privacy FAQ
+
+**Does QoL track which features I use?**
+
+QoL does not collect centralized feature-usage telemetry or automatically report feature usage for analytics. Local feature settings and activity statistics are not the same as analytics sent to the developer.
+
+**Why does the extension need access to spicychat.ai and www.spicychat.ai?**
+
+The extension needs site access to read and modify the SpicyChat interface and use the site's available features. The permission is granted to the extension running in your browser; it does not by itself give the developer remote access to your account, browser, chats or local storage.
+
+**Can QoL read my chats or Memories?**
+
+Enabled features such as chat search, exports and Memory Manager can process accessible private content locally or submit requested operations to SpicyChat. Installing QoL does not automatically upload your private chats or Memories to DragonScript. Optional integrations can transmit selected content to their specified destinations; see the full policy.
+
+**Do I need a QoL account or Cloud Sync?**
+
+No. Ordinary local QoL functionality does not require a DragonScript account or Cloud Sync.
+
+**Can Cloud Sync receive my feature settings?**
+
+Yes. If you enable settings synchronization, the DragonScript-operated service receives and retains the selected settings, which may reveal which features are enabled, as well as selected list data and account/device metadata within the configured scope. This supports synchronization, not feature-usage analytics.
+
+**Can the developer access my data?**
+
+The developer has no routine access to data that stays solely on your device. Administrative access to data stored by DragonScript-operated services may be possible; do not assume synchronized data is inaccessible to the operator. Data you deliberately share in support reports or other integrations may also be received.
+
+**Does local-first mean nothing ever leaves my device?**
+
+No. QoL may communicate with SpicyChat to perform requested or enabled features, fetch public catalogs or update information, and use optional configured services. Network requests can reveal ordinary connection metadata such as IP addresses and request times. Some configured workflows run automatically or on a schedule. The full policy explains destinations and data categories.
+
+**What about GitHub backups and other integrations?**
+
+Optional GitHub backup, DeepL, Discord webhooks, public Archive contribution and managed Creator Tools connections have separate data flows. GitHub backup content is encrypted on-device by default, with explicitly selectable unencrypted exceptions; repository metadata and some indexes are not all encrypted. Review the corresponding policy sections before enabling an integration.
+
+**Can I inspect the source or ask a privacy question?**
+
+Yes. The main browser extension and Android app source are public. The full privacy policy and permission explanations describe the intended data flows. Report concerns through project support; do not share unreviewed private logs, credentials or chat exports.
+
+See the [permission explanations](https://github.com/drachescript/spicychat-qol-extension/blob/main/PERMISSIONS.md) and the detailed sections below for limitations, retention and optional integrations.
 
 ## 2. Information QoL can access or process
 
