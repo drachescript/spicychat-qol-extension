@@ -131,7 +131,9 @@ Examples of optional external data flows:
 
 QoL diagnostics are designed to avoid chat text, memories, Persona text, private notes, API keys, webhook secrets, blocked-word lists, and similar private content. Support reports are generated locally and are not automatically sent to the developer. Review reports before sharing them; diagnostic redaction is best-effort. QoL does not use advertising or behavioral tracking. Private chats and Memories are not automatically uploaded to DragonScript merely by installing QoL.
 
-Read the full policy in [`PRIVACY.md`](PRIVACY.md) and permission explanations in [`PERMISSIONS.md`](PERMISSIONS.md).
+QoL does not collect centralized feature-usage telemetry. Optional Cloud Sync can receive selected feature preferences and other configured data for synchronization; administrative access to service-stored data may be possible. Ordinary local features do not require a QoL account.
+
+Read the [plain-language privacy FAQ](PRIVACY.md#privacy-faq), the full policy in [`PRIVACY.md`](PRIVACY.md) and permission explanations in [`PERMISSIONS.md`](PERMISSIONS.md).
 
 ## Backup and restore
 
