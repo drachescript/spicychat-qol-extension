@@ -23,6 +23,10 @@
   width: min(230px, calc(100vw - 16px));
   max-height: min(70vh, 520px);
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
   padding: 8px;
   border: 1px solid rgba(128,128,128,.45);
   border-radius: 12px;
@@ -30,6 +34,15 @@
   box-shadow: 0 12px 34px rgba(0,0,0,.42);
   color: #f5f5f5;
 }
+.ds-android-qol-ooc-slot, .ds-android-qol-ooc-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+.ds-android-qol-menu > *, .ds-android-qol-ooc-group > * { flex-shrink: 0; }
+.ds-android-qol-menu-item { width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
 .ds-android-qol-menu-item,
 .ds-android-qol-format-button {
   border: 1px solid rgba(128,128,128,.32);

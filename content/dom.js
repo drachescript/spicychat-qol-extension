@@ -295,7 +295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     else if (myCreationsLorebooks || path === "/lorebook") routeType = "lorebook-listing";
     else if (myCreationsRulebooks || path === "/rulebook" || path === "/rulebooks") routeType = "rulebook-listing";
     else if (personaPage) routeType = "persona";
-    else if (home || favoriteBots || publicCreator || /^\/(?:search|discover|recommended(?:-bots)?|trending)(?:\/|$)/i.test(path)) routeType = "listing";
+    else if (home || favoriteBots || publicCreator || /^\/(?:search(?:-chatbot)?|discover|recommended(?:-bots)?|trending)(?:\/|$)/i.test(path)) routeType = "listing";
 
     pageStateCacheHref = href;
     pageStateCache = {

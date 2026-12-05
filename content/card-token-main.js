@@ -550,6 +550,36 @@ if (!(() => { try {
     const returnedBook = String(value?.lorebookId || value?.lorebook_id || attempt.bookId).toLowerCase();
     try { window.dispatchEvent(new CustomEvent('ds-qol-lorebook-import-response-v1', {detail:{attemptId:attempt.attemptId, bookId:attempt.bookId, status:Number(status)||0, entryId:returnedBook===attempt.bookId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id:''}})); } catch {}
   }
+  // Only reuse the character response the native chat already requested. Keep
+  // one route-local projection in memory, never the greeting or definition.
+  let nativePersonaRuleMetadata = null;
+  function nativePersonaRuleBot(input, method) {
+    if (!active || String(method || 'GET').toUpperCase() !== 'GET') return '';
+    const route = location.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i);
+    const url = parseApiUrl(input);
+    const match = url?.origin === 'https://prod.nd-api.com' && url.pathname.match(/^\/v2\/characters\/([0-9a-f-]{36})\/?$/i);
+    return route && match && route[1].toLowerCase() === match[1].toLowerCase() ? match[1].toLowerCase() : '';
+  }
+  function captureNativePersonaRuleMetadata(id, route, data, token, guest) {
+    if (!active || route !== location.pathname || token !== capturedToken || guest !== capturedGuest) return;
+    const value = data?.data?.character || data?.character || data?.data || data;
+    const returned = String(value?.id || value?.character_id || value?.characterId || value?.uuid || '').toLowerCase();
+    if (returned !== id) return;
+    const fields = {characterId:id};
+    const textFields={name:value.name ?? value.character_name ?? value.characterName, title:value.title ?? value.subtitle ?? value.headline, description:value.description ?? value.short_description ?? value.shortDescription ?? value.title};
+    for (const [key,text] of Object.entries(textFields)) if (typeof text === 'string' && text.length <= 16000) fields[key] = text;
+    const tags = value.tags ?? value.tag_names ?? value.tagNames ?? value.categories;
+    if (typeof tags === 'string' && tags.length <= 16000) fields.tags = tags;
+    else if (Array.isArray(tags) && tags.length <= 200 && tags.every(tag => typeof tag === 'string' || typeof (tag?.name ?? tag?.label ?? tag?.title) === 'string')) fields.tags = tags.map(tag => typeof tag === 'string' ? tag : tag.name ?? tag.label ?? tag.title);
+    if (Object.keys(fields).length === 1) return;
+    nativePersonaRuleMetadata = {route, token, guest, fields, capturedAt:Date.now()};
+    window.dispatchEvent(new CustomEvent('ds-qol-native-persona-rule-ready-v1', {detail: id}));
+  }
+  window.addEventListener('ds-qol-native-persona-rule-read-v1', event => {
+    const cached = nativePersonaRuleMetadata;
+    if (!active || !cached || Date.now()-cached.capturedAt > 300000 || cached.route !== location.pathname || cached.token !== capturedToken || cached.guest !== capturedGuest || cached.fields.characterId !== String(event.detail || '').toLowerCase()) return;
+    window.dispatchEvent(new CustomEvent('ds-qol-native-persona-rule-result-v1', {detail:JSON.stringify(cached.fields)}));
+  });
   function observedFetch(input, init) {
     let historySeq = 0;
     let historyStartedAt = 0;
@@ -573,10 +603,16 @@ if (!(() => { try {
     }catch{}
     const favoritesSettings = active && isNativeFavoritesSettingsRead(input, init?.method || (input instanceof Request ? input.method : 'GET'));
     const importAttempt = lorebookImportAttempt(input, init?.method || (input instanceof Request ? input.method : "GET"));
+    const personaBot = nativePersonaRuleBot(input, init?.method || (input instanceof Request ? input.method : 'GET'));
+    const personaRoute = location.pathname, personaToken = capturedToken, personaGuest = capturedGuest;
     const pending = nativeFetch(input, init);
-    if (!historySeq && !favoritesSettings && !importAttempt && !quotaRead) return pending;
+    if (!historySeq && !favoritesSettings && !importAttempt && !quotaRead && !personaBot) return pending;
     return pending.then(
       response => {
+        if (personaBot && response?.ok) try {
+          const size = Number(response.headers?.get('content-length') || 0);
+          if (size <= 2500000) void response.clone().json().then(data => captureNativePersonaRuleMetadata(personaBot, personaRoute, data, personaToken, personaGuest)).catch(()=>{});
+        } catch {}
         if (historySeq) try { noteNativeHistoryResponse(historySeq, response?.status, input, "fetch", historyStartedAt); } catch {}
         if(quotaRead){
           if(response?.ok&&quotaBearer){try{const length=Number(response.headers?.get('content-length')||0),at=Date.now();if(length<=524288)void response.clone().json().then(data=>captureQuotaProfile(data,quotaBearer,at)).catch(()=>{});}catch{}}
@@ -610,12 +646,14 @@ if (!(() => { try {
       this.__dsCardTokenFavoritesSettings = active && isNativeFavoritesSettingsRead(url, method);
       this.__dsCardTokenQuotaProfile=quotaProfileRequest(url,method);
       this.__dsCardTokenQuotaBearer=null;
+      this.__dsCardTokenPersonaBot=nativePersonaRuleBot(url,method);
     } catch {
       this.__dsCardTokenApi = false;
       this.__dsCardTokenUrl = "";
       this.__dsCardTokenHistoryApi = false;
       this.__dsCardTokenFavoritesSettings = false;
       this.__dsCardTokenQuotaProfile=false;
+      this.__dsCardTokenPersonaBot="";
     }
     return nativeOpen.call(this, method, url, ...rest);
   }
@@ -629,6 +667,18 @@ if (!(() => { try {
 
   function observedSend(...args) {
     try {
+      const personaBot = this.__dsCardTokenPersonaBot;
+      if (active && personaBot && typeof this.addEventListener === 'function') {
+        const route = location.pathname, token = capturedToken, guest = capturedGuest;
+        this.addEventListener('loadend', () => {
+          if (this.status < 200 || this.status >= 300) return;
+          try {
+            const raw = this.responseType === 'json' ? null : this.responseText;
+            if (raw && raw.length > 2500000) return;
+            captureNativePersonaRuleMetadata(personaBot,route,this.responseType === 'json' ? this.response : JSON.parse(raw),token,guest);
+          } catch {}
+        }, {once:true});
+      }
       const importAttempt = lorebookImportAttempt(this.__dsCardTokenUrl, this.__dsCardTokenImportMethod);
       if (importAttempt) this.addEventListener('loadend',()=>{
         let data=null;try {data=this.responseType==='json'?this.response:JSON.parse(this.responseText);}catch{}
@@ -691,7 +741,7 @@ if (!(() => { try {
   function setActive(next) {
     active = !!next;
     if (active) installHooks();
-    else {invalidateQuotaProfile();uninstallHooks();}
+    else {nativePersonaRuleMetadata=null;invalidateQuotaProfile();uninstallHooks();}
     try { setRootAttribute("data-ds-card-token-main-active", active ? "1" : "0"); } catch {}
   }
 

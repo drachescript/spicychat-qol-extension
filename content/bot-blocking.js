@@ -172,10 +172,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const ready = await waitForElement(() => {
-      const profile = document.querySelector(`a[aria-label='chatbot-profile'][href*='/chatbot/${CSS.escape(botId)}']`);
-      if (profile) return true;
-      const unavailable = unavailableChatStatus();
-      return unavailable ? true : null;
+      // An unavailable screen may belong to the previous SPA route. Only
+      // an identified target is proof of SPA navigation; otherwise reload.
+      if (document.querySelector(`[data-testid="Chatbot-${CSS.escape(botId)}"]`)) return true;
+      return [...document.querySelectorAll('a[aria-label="chatbot-profile"]')].some(link=>{try{return new URL(link.href,location.origin).pathname.replace(/\/$/,'').toLowerCase().endsWith('/chatbot/'+botId);}catch{return false;}}) || null;
     }, 2600, 140);
 
     return ready
@@ -183,11 +183,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : { ok: false, status: "navigation-timeout", botId };
   }
 
-  async function runQuickDislikeWorker() {
+  async function runQuickDislikeWorker(message = {}) {
     if (!DS.state.quickDislikeWorker) return { ok: false, status: "not-worker" };
     const params = new URLSearchParams(location.search || "");
     const botId = String(params.get("dsQuickBotId") || DS.chatIdFromHref?.(location.href) || "").trim().toLowerCase();
     const jobId = String(params.get("dsQuickJobId") || "").trim();
+    if (!botId || !jobId || params.get("dsQuickDislike")!=="1" || String(message.botId||"").toLowerCase()!==botId || String(message.jobId||"")!==jobId) return {ok:false,status:"worker-identity-mismatch",requestSent:false};
+    const hasTarget = () => {
+      if (String(new URLSearchParams(location.search).get('dsQuickJobId')||'')!==jobId) return false;
+      if (document.querySelector(`[data-testid="Chatbot-${CSS.escape(botId)}"]`)) return true;
+      return [...document.querySelectorAll('a[aria-label="chatbot-profile"]')].some(link=>{try{return new URL(link.href,location.origin).pathname.replace(/\/$/,'').toLowerCase().endsWith('/chatbot/'+botId);}catch{return false;}});
+    };
     const token = DS.diagOperationStart?.("quick-dislike", "helper", { botId, jobId });
     const stages = { controlsMs: 0, submitMs: 0, verifyMs: 0 };
     const controlsStartedAt = Date.now();
@@ -207,7 +213,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const opening = await waitForNativeRatingElement(() => {
       const unavailable = unavailableChatStatus();
       if (unavailable) return { unavailable };
-      const button = nativeRatingOpenButton();
+      const button = hasTarget() ? nativeRatingOpenButton() : null;
       return button ? { button } : null;
     }, 10000);
     if (opening?.unavailable) return finish({ ok: true, status: opening.unavailable });
@@ -225,6 +231,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         reason: `Native rating control not actionable (${evidence}). No rating sent; missing UI does not establish why the control is unavailable.` });
     }
 
+    if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
     try { openButton.click(); } catch { DS.realClick?.(openButton); }
 
     // A visible dialog title does not mean React has finished mounting its
@@ -255,12 +262,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return finish({ ok: true, status: "already-disliked", nativeUiConfirmed: true, requestSent: false });
     }
 
+    if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
     try { dislike.click(); } catch { DS.realClick?.(dislike); }
 
     const done = await waitForNativeRatingElement(() => nativeRatingDoneButton(modal), 3500);
 
     if (!done) return finish({ ok: false, status: "done-button-not-ready", requestSent: false });
 
+    if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
     const submitStartedAt = Date.now();
     try { done.click(); } catch { DS.realClick?.(done); }
     const closed = await waitForNativeRatingElement(() => !ratingModal(), 4000).catch?.(() => null);
@@ -428,6 +437,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.getCardTitle = function getCardTitle(card) {
+    if (card?.matches?.('[data-testid^="DiscoverChatbotCardView-"][role="button"]')) {
+      return String(card.querySelector('[data-testid$="-Art"] p[data-testid^="Chatbot-"]')?.textContent || '').trim();
+    }
+    if (card?.matches?.('a[data-testid^="DiscoverChatCardView-"]')) {
+      return String(card.querySelector('span.font-medium > span.truncate')?.textContent || '').trim();
+    }
     const isUsableTitle = textValue => {
       const text = String(textValue || "").replace(/\s+/g, " ").trim();
       if (!text || text.length > 120 || text.includes("@") || /^\d+$/.test(text)) return false;
@@ -1170,7 +1185,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (message?.type === "DS_QUICK_DISLIKE_RUN") {
-      runQuickDislikeWorker().then(sendResponse);
+      runQuickDislikeWorker(message).then(sendResponse);
       return true;
     }
 

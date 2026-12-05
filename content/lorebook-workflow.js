@@ -360,7 +360,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       label.dataset.dsLbInfo = "1";
       const rename = document.createElement("button"); rename.type = "button"; rename.textContent = "Rename"; rename.dataset.dsLbAction = "rename";
       const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Copy"; copy.dataset.dsLbAction = "copy";
-      const transfer = document.createElement("button"); transfer.type = "button"; transfer.textContent = "Copy for paste"; transfer.dataset.dsLbAction = "transfer";
+      const transfer = document.createElement("button"); transfer.type = "button"; transfer.textContent = "Copy to Lorebook"; transfer.dataset.dsLbAction = "transfer";
       transfer.title = "Copy the full entry name, keywords and content as transferable JSON";
       transfer.addEventListener("click", () => copyTransferRows([row]));
       const duplicate = document.createElement("button"); duplicate.type = "button"; duplicate.textContent = "Duplicate"; duplicate.dataset.dsLbAction = "duplicate";
@@ -453,10 +453,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ["lorebookBulkSelectAll", "Select all", () => document.querySelectorAll(".ds-lb-row-tools input[data-ds-lb-select]").forEach(i => i.checked = true), true],
       ["lorebookBulkClear", "Clear", () => document.querySelectorAll(".ds-lb-row-tools input[data-ds-lb-select]").forEach(i => i.checked = false), true],
       ["lorebookBulkAnalyze", "Analyze entries", analyzeLoadedEntries, false],
+      ["lorebookBulkAnalyze", "Review loaded keyword overlaps", reviewLoadedKeywordOverlaps, false],
       ["lorebookMultiEntryWorkspace", "Open selected", () => openRowsInWorkspace(selectedRows()), true],
       ["lorebookBulkExportSelected", "Export selected", () => exportRows(selectedRows()), true],
       ["lorebookBulkCopySelected", "Copy selected", () => copyRows(selectedRows()), true],
-      ["lorebookBulkCopySelected", "Copy selected for paste", () => copyTransferRows(selectedRows()), true],
+      ["lorebookBulkCopySelected", "Copy selected to another Lorebook", () => copyTransferRows(selectedRows()), true],
       ["lorebookBulkDuplicateSelected", "Duplicate selected", () => duplicateRows(selectedRows()), true],
       ["lorebookBulkAddKeyword", "Add keyword", () => bulkKeyword(true), true],
       ["lorebookBulkRemoveKeyword", "Remove keyword", () => bulkKeyword(false), true],
@@ -937,13 +938,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function captureRow(row) {
     ensureAnalysisForCurrentLorebook();
     const quick = rowInfo(row);
-    if (analyzedEntries.has(quick?.name)) return analyzedEntries.get(quick.name);
+    // Explicit capture must read the selected row, never reuse another entry solely by name.
     const parts = await openRow(row);
     const data = modalData(parts);
     data.tokens = approxTokens(data.content);
     analyzedEntries.set(data.name, data);
     await closeModal(parts);
     return data;
+  }
+
+  function reviewLoadedKeywordOverlaps() {
+    const rows=findEntryRows(); const entries=rows.map(readCompleteNativeListRow).filter(Boolean);
+    const owners=new Map(), identical=new Map(), broad=new Set();
+    for(const [i,entry] of entries.entries()) {
+      const keys=[...new Set(entry.keywords.map(k=>k.normalize('NFKC').toLowerCase().trim()))];
+      for(const key of keys){if(!key)continue;const list=owners.get(key)||[];list.push(i);owners.set(key,list);if(key.length<=2||key==='*')broad.add(key);}
+      const signature=JSON.stringify([keys.slice().sort(),entry.content]);const group=identical.get(signature)||[];group.push(i);identical.set(signature,group);
+    }
+    const overlaps=[...owners].filter(([,ids])=>ids.length>1).sort((a,b)=>b[1].length-a[1].length);
+    const duplicates=[...identical.values()].filter(ids=>ids.length>1);
+    const names=ids=>ids.slice(0,8).map(i=>entries[i].name+' (#'+(i+1)+')').join(', ')+(ids.length>8?' …':'');
+    const lines=[`Complete accessible rows: ${entries.length}/${rows.length}. Incomplete/clipped rows excluded.`,`${overlaps.length} reused keywords; ${duplicates.length} identical keyword/content groups; ${broad.size} short/broad keyword candidates.`,`Estimated total payload (characters ÷ 4): ${entries.reduce((sum,e)=>sum+approxTokens(e.content),0)} tokens. Not native activation or allocation.`,`Shared keywords may be intentional. Nothing is modified.`,...overlaps.slice(0,30).map(([key,ids])=>`${key}: ${names(ids)} · ~${ids.reduce((sum,i)=>sum+approxTokens(entries[i].content),0)} tokens if all included`),...duplicates.slice(0,15).map(ids=>'Identical payload: '+names(ids)),...Array.from(broad).slice(0,30).map(k=>'Review short/broad keyword: '+k)];
+    const toolbar=document.getElementById(TOOLBAR_ID);if(!toolbar)return;
+    toolbar.querySelector('[data-ds-lb-overlap-review]')?.remove();const panel=document.createElement('details');panel.dataset.dsLbOverlapReview='1';panel.open=true;const summary=document.createElement('summary');summary.textContent='Loaded-entry review (local estimates)';const pre=document.createElement('pre');pre.style.cssText='white-space:pre-wrap;overflow:auto;max-height:360px';pre.textContent=lines.join('\n');panel.append(summary,pre);toolbar.append(panel);
   }
 
   async function analyzeLoadedEntries() {
@@ -1301,7 +1318,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!transferRouteIsCurrent(route)) throw new Error("Lorebook changed. Copy stopped.");
       try {
         await navigator.clipboard.writeText(value);
-        setManagerStatus(`Copied ${entries.length} entr${entries.length === 1 ? "y" : "ies"}. Open another Lorebook’s Entries tab and choose Paste entries.`);
+        setManagerStatus(`Copied ${entries.length} entr${entries.length === 1 ? "y" : "ies"}. Open your destination Lorebook’s Entries tab → Paste entries → Read clipboard → Review entries. Source remains unchanged.`);
       } catch {
         showTransferPanel(value);
         setManagerStatus("Clipboard access was denied. Select and copy the JSON in the transfer box manually.");

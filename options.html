@@ -192,6 +192,15 @@
 </div>
 <p class="hint">Creator setup includes editor, Persona, local backup and My Creations tools. It does not agree to guidelines, publish creations or connect external services. Managed SCT setup is available below for dedicated installations.</p>
 <div class="button-row"><label>More additive presets <select id="settingsExtraPreset"><option value="managed-sct">Creator Tools — Managed Installation</option><option value="performance">Performance</option><option value="mobile">Mobile</option><option value="archive">Archive &amp; Recovery</option><option value="research">Research</option><option value="roleplay">Roleplay</option><option value="privacy">Privacy / local controls</option></select></label><button id="settingsPreviewPreset" type="button">Preview preset</button></div>
+<details class="sub-card"><summary>Choose what you want to do with QoL</summary><p class="hint">Select several goals, then review additions. No automatic settings changes, external services, or experimental scans.</p><div id="settingsGoalChoices">
+<label class="row"><input type="checkbox" data-ds-goal="organize"/> Organize conversations</label>
+<label class="row"><input type="checkbox" data-ds-goal="discovery"/> Find and review chatbots</label>
+<label class="row"><input type="checkbox" data-ds-goal="roleplay"/> Improve roleplay tools</label>
+<label class="row"><input type="checkbox" data-ds-goal="creatorBasics"/> Manage creations and Lorebooks</label>
+<label class="row"><input type="checkbox" data-ds-goal="modelDetails"/> See generation details</label>
+<label class="row"><input type="checkbox" data-ds-goal="performance"/> Reduce lag</label>
+<label class="row"><input type="checkbox" data-ds-goal="accessibility"/> Improve reading and navigation</label>
+</div><button type="button" id="settingsPreviewGoals">Review recommended additions</button></details>
 <details id="settingsPresetReview" class="sub-card" hidden><summary>Review changes</summary><p class="hint" id="settingsPresetReviewSummary"></p><ul id="settingsPresetReviewList"></ul><button id="settingsPresetConfirm" type="button">Add these settings</button></details>
 <p class="hint" id="presetStatus" role="status"></p>
 </section>
@@ -424,7 +433,7 @@
 <label>Conversation folders<textarea id="chatCollections" placeholder="Favorites
 Long chats
 Testing"></textarea></label>
-<p class="hint">Organize individual chats into local folders, including several at once. SpicyChat conversations stay unchanged.</p>
+<p class="hint">Organize individual chats manually on Chats → Add to folder, or use Select chats → Folder… for multiple conversations. Create a folder first. Smart Folders are optional and do not replace manual organization. SpicyChat conversations stay unchanged.</p>
 <label class="row"><input id="showSavedChatQuickActions" type="checkbox"/><span>Show Change Title, Clone, and Remove quick actions on saved conversations</span></label>
 <label>
           Default chat sort
@@ -1230,7 +1239,7 @@ Testing" spellcheck="false"></textarea></label>
 </section><div id="ds-feature-panel-character-qol-profiles" data-dsq-feature-panel="character-qol-profiles"></div><section class="card" id="reportLinkCollectorSettingsCard">
 <h2>Report link collector</h2>
 <label class="row"><input id="enableReportLinkCollector" type="checkbox"/><span>Show a small + button on bot pictures to collect report links</span></label>
-<p class="hint">Optional, OFF by default. Available on Home, Recommendations and public creator pages. The extension popup and this card share the same saved links. Turning this off hides the buttons without deleting your saved links. QoL never submits reports automatically.</p><details id="advancedReportLinks"><summary>Collected report links <span id="advancedReportCount"></span></summary><textarea id="advancedReportList" readonly rows="6" style="width:100%" aria-label="Collected report links"></textarea><div class="row"><button type="button" id="advancedReportCopy" disabled>Copy links</button><button type="button" id="advancedReportClear" disabled>Clear links</button><button type="button" id="advancedReportRefresh">Refresh</button></div><p class="hint" id="advancedReportStatus" role="status"></p></details>
+<p class="hint">Optional, OFF by default. Available on Home, Discovery, Search, Recommendations and public creator pages. Android APK uses this card and native local storage; the browser extension popup shares the desktop list. Turning this off hides the buttons without deleting your saved links. QoL never submits reports automatically.</p><details id="advancedReportLinks"><summary>Collected report links <span id="advancedReportCount"></span></summary><textarea id="advancedReportList" readonly rows="6" style="width:100%" aria-label="Collected report links"></textarea><div class="row"><button type="button" id="advancedReportCopy" disabled>Copy links</button><button type="button" id="advancedReportClear" disabled>Clear links</button><button type="button" id="advancedReportRefresh">Refresh</button></div><p class="hint" id="advancedReportStatus" role="status"></p></details>
 </section><section class="card">
 <h2>Debug</h2>
 <label class="row"><input id="debug" type="checkbox"/><span>Debug badges for dimmed cards</span></label>
@@ -1536,7 +1545,8 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="expandLongCardDescriptions" type="checkbox"/><span>Show full bot descriptions on cards (no hover)</span></label>
 <label class="row"><input id="showCardGreetingTokenInfo" type="checkbox"/><span>Show token counts on bot cards</span></label>
 <label class="row"><input id="showExactMessageCounts" type="checkbox"/><span>Show exact message counts on bot cards</span></label>
-<label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores as percentages</span></label>
+<label class="row"><input id="showBotRatingScores" type="checkbox" disabled/><span>Show bot rating scores as percentages (temporarily inactive)</span></label>
+<p class="hint">SpicyChat displays native rating percentages again. QoL’s duplicate rating display is paused; your saved preference is retained for future compatibility.</p>
 <label class="row"><input id="showBotCreationDates" type="checkbox"/><span>Show bot creation dates on bot cards and profiles</span></label>
 <label class="row"><input id="showNewBotBadge" type="checkbox"/><span>Mark bots created in the last 7 days as New (when a real date is available)</span></label>
 <label class="row"><input id="expandBotNamesOnHover" type="checkbox"/><span>Expand cut-off bot names horizontally on hover / tap</span></label>
@@ -1701,7 +1711,7 @@ step sister" spellcheck="false"></textarea></label>
 <button id="blockedBotApplyBulk" type="button">Apply</button>
 </div>
 <p class="hint ds-bulk-selection-hint">Selections stay active after Apply so you can run another bulk action on the same bots. Use Clear selection when you are finished.</p>
-<p class="hint">Desktop only. Dislike and Stop recommending share one background helper but keep separate histories. Successful feedback is remembered; failures can be retried.</p>
+<p class="hint">Desktop only. Dislike uses a reusable native chat helper; Stop recommending uses its own recommendation helper. Completion counts are independent. Confirmed unavailability can be shared; a native Dislike does not count as Stop recommending. Successful feedback is remembered; uncertain writes are not automatically repeated.</p>
 <div class="bot-manager-list" id="blockedBotManager"></div>
 <div class="bot-manager-pager">
 <button id="blockedBotShowMore" type="button">Show 10 more</button>
@@ -1826,7 +1836,7 @@ step sister" spellcheck="false"></textarea></label>
 <option value="off">Off on this device</option><option value="two-way">Upload and download (merge)</option><option value="upload-only">Upload only</option><option value="download-only">Download only</option><option value="manual">Manual only</option>
 </select></label>
 <p class="hint">Use the filter below to choose individual settings. Existing device-only settings stay local.</p>
-<label class="row"><input id="accountSyncLimitSettings" type="checkbox"/><span>Only sync selected settings</span></label>
+<div class="button-row" id="accountSyncTextGroups"><button type="button" data-sync-text-group="writing">Add text rules &amp; writing presets</button><button type="button" data-sync-text-group="persona">Add automatic Persona settings</button></div><p id="accountSyncTextGroupStatus" class="hint" role="status">Select these groups for existing settings sync. Text rules and instructions can contain private preferences. Review the selected keys and direction before saving. Manual Negative Rules workbench files remain local.</p><label class="row"><input id="accountSyncLimitSettings" type="checkbox"/><span>Only sync selected settings</span></label>
 <details id="accountSyncSettingChoices" class="sub-card account-sync-setting-choices"><summary>Choose individual settings (expand to search and edit)</summary><div id="accountSyncSettingSelection" hidden><input id="accountSyncSearchSetting" placeholder="Find a setting by name" type="search"/><div id="accountSyncSettingsChecklist" class="account-sync-selectable-settings"></div></div></details>
 <h4>Saved lists (ID-only)</h4>
 <p class="hint">Sync bot IDs and blocked names, not messages, images, detailed backups or SpicyChat Favorites. Unblocks also sync.</p>

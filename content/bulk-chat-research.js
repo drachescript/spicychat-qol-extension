@@ -2352,13 +2352,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const date=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)?Date.parse(v):Number.isSafeInteger(v)?v:NaN;
     for(const m of messages){
       if(m?.role!=='bot'||!idRe.test(m.id||'')||m.conversation_id!==conversationId)continue;
-      const q=cache?.[m.id],at=date(m.createdAt);
+      const at=date(m.createdAt),q=cache?.[m.id+':'+at]||cache?.[m.id];
       if(!q||q.id!==m.id||q.conversationId!==conversationId||q.role!=='bot'||!Number.isFinite(at)||date(q.createdAt)!==at||(q.previousId&&q.previousId!==m.prev_id))continue;
       const row={id:m.id,conversationId,createdAt:at,requestedModel:model(q.requestedModel),actualModel:model(q.actualModel),responseEngine:model(q.responseEngine),serverModel:model(q.serverModel),modelResponseObserved:q.modelResponseObserved===true,conflictingModel:q.conflictingModel===true};
+      if(typeof q.toolkitModel==='string'&&q.toolkitModel.split(/\s*→\s*/).length<=2&&q.toolkitModel.split(/\s*→\s*/).every(model))row.toolkitModel=q.toolkitModel;
       for(const k of ['elapsedMs','estimatedTokens','promptTokens','contextLimit'])if(Number.isFinite(q[k])&&q[k]>0&&q[k]<=100000000)row[k]=q[k];
       const settings={};for(const k of ['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'])if(typeof q.settings?.[k]==='number'&&Number.isFinite(q.settings[k])&&Math.abs(q.settings[k])<=1000000)settings[k]=q.settings[k];
       if(Object.keys(settings).length)row.settings=settings;
-      if(row.requestedModel||row.actualModel||row.responseEngine||row.serverModel||row.modelResponseObserved||row.conflictingModel||Object.keys(settings).length||['elapsedMs','promptTokens','contextLimit','estimatedTokens'].some(k=>Object.hasOwn(row,k)))rows.push(row);
+      if(row.toolkitModel||row.requestedModel||row.actualModel||row.responseEngine||row.serverModel||row.modelResponseObserved||row.conflictingModel||Object.keys(settings).length||['elapsedMs','promptTokens','contextLimit','estimatedTokens'].some(k=>Object.hasOwn(row,k)))rows.push(row);
     }
     return rows;
   }
@@ -2569,6 +2570,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       };
       let messageEvidenceCache={},messageEvidenceStatus='unavailable',messageEvidenceCount=0;
       if(observationAccount&&resumeScope){try{const result=await DS.storageGet('messageGenerationMetadata');const raw=result?.messageGenerationMetadata;if(raw&&typeof raw==='object'&&!Array.isArray(raw)){messageEvidenceCache=raw;messageEvidenceStatus=Object.keys(raw).length?'available':'empty-or-not-recorded';}else messageEvidenceStatus='empty-or-not-recorded';}catch{}}
+      if(observationAccount&&resumeScope){
+        // Same account-scoped durable evidence used by Your Stats; local reads
+        // only. Preserve distinct message versions, including transferred ones.
+        const until=Date.now();let cursor=null,pages=0,complete=false;
+        try{do{ensureNotCancelled();const result=await readLocalResearchPage(observationAccount,resumeScope,'models',until,cursor);if(result.next&&JSON.stringify(result.next)===JSON.stringify(cursor))throw Error('model-evidence-cursor-stalled');
+          for(const row of result.rows){const key=row.id+':'+row.createdAt,prior=messageEvidenceCache[key]||{};const merged={...prior,...row,role:'bot'};for(const f of ['requestedModel','actualModel','responseEngine','serverModel','toolkitModel']){if(prior[f]&&row[f]&&prior[f]!==row[f])merged.conflictingModel=true;merged[f]=prior[f]||row[f];}merged.conflictingModel=merged.conflictingModel===true||prior.conflictingModel===true;messageEvidenceCache[key]=merged;}
+          pages++;cursor=result.next;if(!cursor){complete=true;break;}await yieldLocal();
+        }while(pages<400);messageEvidenceStatus+=(complete?'; durable-models-read':'; durable-models-partial');}catch{ensureNotCancelled();messageEvidenceStatus+='; durable-models-unavailable-or-partial';}
+      }
       let partSize=0;
       for (let index=0;index<selected.length;index++) {
         ensureNotCancelled();

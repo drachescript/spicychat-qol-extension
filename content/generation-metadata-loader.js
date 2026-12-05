@@ -62,8 +62,55 @@ if (!(() => { try {
 
   window[BUFFER_KEY] = Array.isArray(window[BUFFER_KEY]) ? window[BUFFER_KEY] : [];
 
+  // Persist the same event that drives the message display, before any cosmetic
+  // scheduling or Toolkit compatibility can suppress rendering. No extra API reads.
+  const storageMeasurements = window.__DSQ_MODEL_STORAGE_METRICS__ = Object.create(null);
+  window.__DSQ_REPORT_MODEL_STORAGE__ = function(reply) {
+    const m=storageMeasurements,add=(k,n=1)=>{if(Number.isSafeInteger(n)&&n>=0)m[k]=(m[k]||0)+n;};
+    add('generationMetadataWriteAttempts');
+    if(Number.isFinite(reply?.writeDurationMs)&&reply.writeDurationMs>=0){const ms=Math.round(reply.writeDurationMs);add('generationMetadataWriteDurationMs',ms);add('generationMetadataWriteSamples');m.generationMetadataLastWriteMs=ms;m.generationMetadataMaxWriteMs=Math.max(m.generationMetadataMaxWriteMs||0,ms);}
+    if(!reply?.ok){add('generationMetadataSaveFailures');return;}
+    add('generationMetadataAccepted',reply.accepted??0);add('generationMetadataEvicted',reply.evicted??0);add('generationMetadataLedgerSaved',reply.ledgerSaved??0);
+    if(Number.isSafeInteger(reply.modelBearing)&&reply.modelBearing>=0)m.generationMetadataModelBearing=reply.modelBearing;
+    if(reply.ledgerError)add('generationMetadataLedgerFailures');
+  };
+  const liveWrites = new Map();
+  const modelFields = ["requestedModel", "responseEngine", "actualModel", "serverModel"];
+  const numberFields = ["elapsedMs", "estimatedTokens", "promptTokens", "contextLimit"];
+  const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  function nativeGenerationPatch(value) {
+    if (!value || value.role !== "bot" || value.modelResponseObserved !== true || !idPattern.test(value.id || "") || !idPattern.test(value.conversationId || "")) return null;
+    const at = typeof value.createdAt === "number" ? value.createdAt : Date.parse(value.createdAt);
+    if (!Number.isSafeInteger(at) || at <= 0) return null;
+    const row = {id:value.id,conversationId:value.conversationId,role:"bot",createdAt:at,modelResponseObserved:true,previousId:value.previousId,continued:value.continued===true,isAlternative:value.isAlternative===true};
+    if (/^[a-f0-9]{64}$/.test(value.accountScope || "")) row.accountScope=value.accountScope;
+    for (const k of modelFields) if (typeof value[k] === "string") row[k]=value[k];
+    for (const k of numberFields) if (typeof value[k] === "number" && Number.isFinite(value[k])) row[k]=value[k];
+    const settings=value.settings||value.inferenceSettings||{};
+    const mapping={maxTokens:["max_new_tokens","max_tokens","maxTokens"],temperature:["temperature"],topP:["top_p","topP"],topK:["top_k","topK"],repetitionPenalty:["repetition_penalty","repetitionPenalty"],presencePenalty:["presence_penalty","presencePenalty"],frequencyPenalty:["frequency_penalty","frequencyPenalty"]};
+    row.settings={};for(const [key,aliases] of Object.entries(mapping)){const v=aliases.map(k=>settings[k]).find(v=>typeof v==="number"&&Number.isFinite(v));if(v!==undefined)row.settings[key]=v;}
+    return row;
+  }
+  function persistNativeGeneration(value) {
+    if (!enabled || window.__DSQ_TAB_GATE__?.paused) return;
+    const row=nativeGenerationPatch(value);if(!row)return;
+    const key=row.id+":"+row.createdAt;if(liveWrites.has(key))return;
+    if(liveWrites.size>=64)liveWrites.delete(liveWrites.keys().next().value);
+    const job={attempts:0};liveWrites.set(key,job);
+    function attempt(){
+      if(liveWrites.get(key)!==job||!enabled||window.__DSQ_TAB_GATE__?.paused){liveWrites.delete(key);return;}
+      job.attempts++;
+      let settled=false;const timer=setTimeout(()=>finish(null),15000);
+      function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply);
+        if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?reply.ledgerSaved===1:reply.retained===1)){liveWrites.delete(key);const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+        if(job.attempts<3)setTimeout(attempt,job.attempts*1500);else{liveWrites.delete(key);const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);}}
+      try{chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows:[row]},reply=>finish(chrome.runtime.lastError?null:reply));}catch{finish(null);}
+    }attempt();
+  }
+  window.addEventListener("ds-qol-native-model-v1",event=>{try{persistNativeGeneration(JSON.parse(event.detail));}catch{}});
   window.addEventListener("message", event => {
     if (event.source !== window || event.data?.source !== SOURCE) return;
+
 
     if (window.__DSQ_GENERATION_METADATA_READY__) return;
     const buffer = window[BUFFER_KEY];

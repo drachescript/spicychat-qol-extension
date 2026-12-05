@@ -242,7 +242,7 @@
     };
   }
 
-  function emitGenerationResponse(data, request) {
+  function emitGenerationResponse(data, request, scope) {
     const responseMessage = data?.message || data?.data?.message || data?.result?.message || data?.response?.message;
     const message = normalizeMessage(responseMessage, "bot");
     if (!message) return;
@@ -260,7 +260,7 @@
     );
     const serverModel = responseModelHint(data) || message.serverModel || null;
 
-    emit("DSQ_NEW_GENERATION", {
+    const payload = {
       ...message,
       conversationId: message.conversationId || request?.conversationId || data?.conversation_id || data?.chat_id || null,
       requestedModel,
@@ -274,7 +274,10 @@
       elapsedMs: request ? Math.max(0, Math.round(performance.now() - request.startedPerf)) : null,
       continued: !!request?.continued,
       alternativeMessageId: request?.alternativeMessageId || null
-    });
+    };
+    // The account scope is a local bearer-derived hash, never a token or user ID.
+    emit("DSQ_NEW_GENERATION",payload);
+    void Promise.resolve(scope).then(key=>{if(enabled)window.dispatchEvent(new CustomEvent("ds-qol-native-model-v1",{detail:JSON.stringify({...payload,accountScope:key||null})}));},()=>{if(enabled)window.dispatchEvent(new CustomEvent("ds-qol-native-model-v1",{detail:JSON.stringify(payload)}));});
   }
 
   // Quota research observes the existing network operation only. Never read
@@ -368,7 +371,7 @@
     const validMessage=!!(message&&typeof message==='object'&&typeof message.id==='string'&&message.id&&(!role||['bot','assistant','character','ai'].includes(role)));
     const ok=status>=200&&status<300;
     const outcome=!status?'unconfirmed':!ok||code||data?.error||data?.success===false?'failed':validMessage?'success':'unconfirmed';
-    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:explicitActualModel(message,message?.metadata,message?.generation_metadata),responseWords:validMessage&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(!status?'network-failure':unconfirmedReason||'unrecognized-response'):null};
+    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:explicitActualModel(message,message?.metadata,message?.generation_metadata,data,data?.data,data?.result,data?.response),responseEngine:validMessage?modelIdentifier(data?.engine||data?.data?.engine||data?.result?.engine||data?.response?.engine||message?.engine):null,responseWords:validMessage&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(!status?'network-failure':unconfirmedReason||'unrecognized-response'):null};
     window.postMessage({source:QUOTA_SOURCE,type:'generation',payload},'*');
     // Keep the original network accounting; private correlation keys contain no raw IDs.
     void Promise.all([req.scope||Promise.resolve(null),req.identity||Promise.resolve([]),req.pending]).then(async ([key,[conversationKey,requestKey]])=>{const responseKey=await quotaHash('response',req.conversation,quotaUuid(message?.id),String(quotaTimestamp(message)||''));if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'generation',key,payload:{...payload,conversationKey,requestKey,responseKey}});}).catch(()=>{});
@@ -456,7 +459,7 @@
       let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
       const accountRead=quotaAccountRequest(method,url), history=enabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url), quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
       const stats=statsAction(method,url);let scope=Promise.resolve(null);
-      if(quota||accountRead||quotaHistory||stats)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
+      if(generationRequest||quota||accountRead||quotaHistory||stats)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
       quotaBindRequest(quota,scope);
       const finishActivity=generationActivity(method,url,gen);
       let result;try{result=originalFetch.apply(this,args);}catch(error){finishActivity();throw error;}
@@ -482,7 +485,7 @@
           if(opened)try{openedResponse(opened,response.status,data);}catch{}
           if(enabled&&history)try{emitLoadedMessages(data);}catch{}
           if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
-          if(enabled&&generationRequest)try{emitGenerationResponse(data,generationRequest);}catch{}
+          if(enabled&&generationRequest)try{emitGenerationResponse(data,generationRequest,scope);}catch{}
           if(readQuota){if(accountRead&&response.status>=200&&response.status<300)void quotaAccountObserved(data,scope);quotaResponse(quota,response.status,data,get);}
           else quotaResponse(quota,response.status,null,get,'body-not-observed');
         },()=>quotaResponse(quota,response.status,null,get,'unrecognized-response')).finally(finishActivity);
@@ -494,7 +497,7 @@
   const originalSend = XMLHttpRequest.prototype.send;
   const originalSetHeader=XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.setRequestHeader=function(name,value){
-    if(quotaEnabled&&String(name).toLowerCase()==='authorization'&&approvedQuotaUrl(this.__dsqMetadataUrl))this.__dsqQuotaScope=quotaScope(value);
+    if((enabled||quotaEnabled)&&String(name).toLowerCase()==='authorization'&&approvedQuotaUrl(this.__dsqMetadataUrl))this.__dsqQuotaScope=quotaScope(value);
     return originalSetHeader.call(this,name,value);
   };
   XMLHttpRequest.prototype.open = function (method,url,...rest) {
@@ -519,7 +522,7 @@
         let data=null;
         if(readMetadata||readQuota||opened&&status>=200&&status<300&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length')))try{const raw=this.responseType==='json'?null:this.responseText;if(readMetadata||readQuota||raw===null||raw.length<=524288)data=this.responseType==='json'?this.response:JSON.parse(raw);}catch{}
         if(data&&opened)openedResponse(opened,status,data);
-        if(data&&readMetadata){if(history)emitLoadedMessages(data);if(generationRequest)emitGenerationResponse(data,generationRequest);}
+        if(data&&readMetadata){if(history)emitLoadedMessages(data);if(generationRequest)emitGenerationResponse(data,generationRequest,scope);}
         if(data&&quotaHistory&&status>=200&&status<300)quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);
         if(data&&readQuota&&accountRead&&status>=200&&status<300)void quotaAccountObserved(data,scope);
         quotaResponse(quota,status,readQuota?data:null,get,data?'':'body-not-observed');

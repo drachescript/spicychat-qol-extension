@@ -3099,6 +3099,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clone.textContent = "Create private copy (.json)";
     clone.title = "Create a new Lorebook from JSON; review name, tags, cover and visibility in SpicyChat before saving";
     clone.addEventListener("click", () => cloneInput.click());
+    const cloneCurrent = document.createElement('button');cloneCurrent.type='button';cloneCurrent.textContent='Duplicate this Lorebook privately';
+    cloneCurrent.title='Read a verified current copy of your own Lorebook and reuse the existing private-copy workflow';
+    cloneCurrent.addEventListener('click',async()=>{
+      const source=routeInfo(); if(!source?.id||source.id!==info.id||DS.state?.lorebookImportActive||DS.activeLorebookEntryImport||manualFullSaveRunning)return setStatus('Finish the current Lorebook operation first.');
+      if(!confirm('Read a complete current backup of this owned Lorebook to prepare a private duplicate? No copy will be created until you review and confirm. Only supported backup fields are copied; native entry priority and unsupported metadata are not restored.'))return;
+      cloneCurrent.disabled=true;
+      try {
+        if(!(await ensureLiveLorebookReader()))throw Error('Owned Lorebook reader unavailable.');
+        const full=await DS.getCurrentOwnLorebookBackupData(source.id,{persistCapture:true,progress:setStatus});
+        if(routeInfo()?.id!==source.id||full?.lorebook?.id?.toLowerCase()!==source.id.toLowerCase()||full?.completeness?.details!==true||full?.completeness?.entries!==true||full?.completeness?.entryCountVerified!==true||!Array.isArray(full.entries))throw Error('Complete owned source could not be verified. No copy created.');
+        const expected=Number(full.lorebook.entryCount);
+        const displayed=routeInfo()?.page==='entries'?nativeLorebookEntryCount():null;
+        if((Number.isSafeInteger(expected)&&expected>=0&&expected!==full.entries.length)||(Number.isSafeInteger(displayed)&&displayed>=0&&displayed!==full.entries.length))throw Error('Entry count mismatch. No copy created.');
+        const name=prompt('Name for the new private copy (max 25 characters):',String(full.lorebook.name||'Lorebook').slice(0,20)+' copy');
+        if(name===null)return; if(!name.trim()||name.trim().length>25)throw Error('Choose a nonempty name of up to 25 characters.');
+        if(routeInfo()?.id!==source.id||DS.state?.lorebookImportActive||DS.activeLorebookEntryImport)throw Error('Source editor changed. No copy created.');
+        const backup={format:'spicychat-qol-lorebook-backup',version:2,completeness:full.completeness,lorebook:{...full.lorebook,name:name.trim(),entries:full.entries}};
+        // Existing importer verifies the user-approved write grant and private destination.
+        // Unsupported priority metadata is not applied; source entries are never changed.
+        await startPrivateCloneFromJson(new File([JSON.stringify(backup)],'lorebook-copy.json',{type:'application/json'}));
+      }catch(e){setStatus('Private duplicate: '+String(e?.message||e));}finally{cloneCurrent.disabled=false;}
+    });
     const captures = document.createElement("details");
     const captureLabel = document.createElement("summary");
     captureLabel.textContent="Saved capture";
@@ -3124,7 +3146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
     downloadCapture.addEventListener("click",()=>void captureAction(false));clearCapture.addEventListener("click",()=>void captureAction(true));
     captures.append(captureLabel,downloadCapture,clearCapture);
-    actions.append(save, exp, saved, captures, imp, merge, clone, history);
+    actions.append(save, exp, saved, captures, imp, merge, clone, cloneCurrent, history);
     panel.append(copy, actions, importInput, cloneInput, mergeInput);
 
     const route = routeInfo();

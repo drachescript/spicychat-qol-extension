@@ -209,6 +209,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, true);
   }
 
+  const speakerMarker = "data-ds-last-group-speaker";
+  let markedSpeaker = null;
+  function clearSpeaker() {
+    markedSpeaker?.removeAttribute(speakerMarker);
+    markedSpeaker = null;
+  }
+  DS.applyGroupLastSpeakerPriority = function applyGroupLastSpeakerPriority() {
+    const s = settings();
+    if (!s.enabled || !s.groupLastSpeakerFirst || !DS.isSingleChatPage?.()) {
+      clearSpeaker(); DS.state.groupLastSpeakerWasActive = false; return;
+    }
+    DS.state.groupLastSpeakerWasActive = true;
+    const list = document.querySelector('[data-testid="ChatMessageList"]');
+    // The existing manual progression picker has a NextButton alongside MemberButtons.
+    // No reparenting, synthetic clicks, or assumptions about group names.
+    const next = list?.querySelector('[data-testid="GroupChatCharacterSelector-NextButton"]');
+    const parent = next?.parentElement;
+    const members = [...(parent?.children || [])].filter(el => el.matches('[data-testid="GroupChatCharacterSelector-MemberButton"]'));
+    if (members.length < 2 || !/^(inline-)?(flex|grid)$/.test(getComputedStyle(parent).display)) { clearSpeaker(); return; }
+    const rows = list.querySelectorAll('[data-testid="ChatMessageItem"]');
+    let header = null;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const bot = rows[i].querySelector('[data-testid="ChatBubble-Column"][data-chat-bubble-side="bot"]');
+      if (bot) { header = bot.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]'); break; }
+    }
+    const name = cleanTag(header?.querySelector('p.chatHeaderName')?.textContent);
+    const link = header?.querySelector('a[href*="/chatbot/"]');
+    const id = link?.origin === location.origin && link.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i)?.[1];
+    // Prefer exact native member UUID when exposed; otherwise require an unambiguous exact name.
+    const byId = id ? members.filter(el => {
+      const a = el.querySelector('a[href*="/chatbot/"]');
+      return a?.origin === location.origin && a.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i)?.[1] === id;
+    }) : [];
+    const byName = name ? members.filter(el => [el.querySelector('img')?.alt, el.textContent].some(v => cleanTag(v) === name)) : [];
+    const match = byId.length === 1 ? byId[0] : !byId.length && byName.length === 1 ? byName[0] : null;
+    if (match !== markedSpeaker) { clearSpeaker(); markedSpeaker = match; }
+    if (match && !match.hasAttribute(speakerMarker)) match.setAttribute(speakerMarker, "1");
+  };
+
   DS.applyChatTagTools = function applyChatTagTools() {
     const token = DS.diagOperationStart?.("chat-tags", "scan");
     let scanned = 0;
@@ -217,6 +256,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ensureEvents();
 
     const s = settings();
+    DS.applyGroupLastSpeakerPriority();
     document.documentElement.toggleAttribute('data-ds-wrap-group-picker', !!s.enabled && !!DS.isSingleChatPage?.() && !!s.wrapGroupChatPicker);
     const active = !!s.enabled && DS.isSingleChatPage?.() && (s.showChatTags || s.showChatTagLinks || s.showChatTagAddButtons);
 

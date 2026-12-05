@@ -671,6 +671,7 @@ function applySettingsSectionDefault(settings = {}) {
     autoPersonaRules: "personas-memory",
     rememberLastPersonaPerBot: "personas-memory",
     chatTagsSettingsCard: "chat-ui",
+    groupLastSpeakerFirst: "chat-ui",
     dailyMessageLimitTrackerEnabled: "writing",
     dailyMessageLimitShowDetailed: "writing",
     dailyMessageLimitSettingsCard: "writing",

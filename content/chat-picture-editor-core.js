@@ -5,11 +5,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const DS = window.DragonScriptQoL;
   const kit = DS?.customPictureKit;
   if (!kit) return;
-  async function storePicture(kind, item) {
+  async function storePicture(kind, item, expectedKey = kit.chatKey()) {
     const key = kit.chatKey();
+    if (key !== expectedKey) throw new Error("Conversation changed. Open Custom Pictures again.");
     if (!key) throw new Error("Open a conversation first.");
     const field = kind === "character" ? "portraits" : "personaPictures";
     const state = await kit.loadStore();
+    if (kit.chatKey() !== key) throw new Error("Conversation changed. Open Custom Pictures again.");
     const records = { ...state[field] };
     if (item) records[key] = item;
     else delete records[key];
@@ -18,7 +20,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   async function buildEditor(section, kind, label) {
     const state = kit.getStore();
-    const item = (kind === "character" ? state.portraits : state.personaPictures)?.[kit.chatKey()];
+    const key = kit.chatKey();
+    const item = (kind === "character" ? state.portraits : state.personaPictures)?.[key];
     const heading = document.createElement("h3"); heading.textContent = label;
     const hint = document.createElement("p"); hint.textContent = "Per-chat visual override only. It doesn't change the bot/persona profile or native image-generation reference.";
     section.append(heading, hint);
@@ -31,17 +34,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const controls = document.createElement("div"); controls.className = "ds-chat-background-actions";
     kit.appendButton(controls, "Choose picture", async () => {
       const image = await kit.choosePictureFile();
-      if (image) { await storePicture(kind, image); await kit.reopen(kind); }
+      if (image) { await storePicture(kind, image, key); await kit.reopen(kind); }
     });
     kit.appendButton(controls, "Use image URL", async () => {
       const entered = window.prompt("Public HTTPS image URL");
       if (entered === null) return;
       const url = kit.safeBackgroundUrl(entered);
       if (!url) throw new Error("Enter a valid public HTTPS image URL.");
-      await storePicture(kind, { url, sourceUrl:url, sourceMode:"link", name:"Linked picture", updatedAt:Date.now() });
+      await storePicture(kind, { url, sourceUrl:url, sourceMode:"link", name:"Linked picture", updatedAt:Date.now() }, key);
       await kit.reopen(kind);
     });
-    kit.appendButton(controls, "Clear override", async () => { await storePicture(kind, null); await kit.reopen(kind); });
+    kit.appendButton(controls, "Clear override", async () => { await storePicture(kind, null, key); await kit.reopen(kind); });
     if (kit.availableTabs().some(tab => tab.id === "library") && typeof DS.saveToPictureLibrary === "function") {
       kit.appendButton(controls, "Save to library", async () => {
         if (!item) throw new Error("Choose a picture first.");
@@ -55,7 +58,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     appearance.append(area); section.append(appearance);
     kit.appendButton(section, "Save appearance note", async () => {
       if (!item) throw new Error("Choose a picture before saving notes.");
-      await storePicture(kind, { ...item, note:area.value.slice(0,1200) }); await kit.reopen(kind);
+      await storePicture(kind, { ...item, note:area.value.slice(0,1200) }, key); await kit.reopen(kind);
     });
     if (kind === "character") kit.appendButton(section, "Use latest chat image as current look", async () => {
       const imgs = [...document.querySelectorAll("div[id^='message-'] img")].filter(img => {
@@ -63,7 +66,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       const url = kit.safeBackgroundUrl(imgs.at(-1)?.currentSrc || imgs.at(-1)?.src || "");
       if (!url) throw new Error("No suitable generated image is loaded; save and upload it instead.");
-      await storePicture(kind, { url, sourceUrl:url, sourceMode:"link", name:"Latest chat image", updatedAt:Date.now() });
+      await storePicture(kind, { url, sourceUrl:url, sourceMode:"link", name:"Latest chat image", updatedAt:Date.now() }, key);
       await kit.reopen(kind);
     });
   }

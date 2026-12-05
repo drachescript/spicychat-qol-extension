@@ -187,7 +187,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       if (!listing && DS.removeReportLinkCollector) DS.removeReportLinkCollector();
       if (listing) {
-        if (settings.enableReportLinkCollector === true && /^\/(?:[a-z]{2}(?:\/|$))?(?:recommended-bots\/?|creator(?:\/[^/]+)?\/?)?$/i.test(DS.normalizedRoutePath?.() || location.pathname)) {
+        if (settings.enableReportLinkCollector === true && /^\/(?:[a-z]{2}(?:-[a-z]{2})?(?:\/|$))?(?:(?:recommended-bots|discover|search-chatbot)\/?|creator(?:\/[^/]+)?\/?)?$/i.test(DS.normalizedRoutePath?.() || location.pathname)) {
           await runFeatureStep("report link collector", true, () => DS.applyReportLinkCollector?.());
         } else {
           DS.removeReportLinkCollector?.();

@@ -274,3 +274,14 @@ html[data-ds-chat-bubble-user-shape="cloud"] div[id^="message-"] :is([data-chat-
 }
 html[data-ds-chat-bubble-user-shape="cloud"] div[id^="message-"] :is([data-chat-bubble-side="user"][class*="!max-w-[650px]"], [data-chat-bubble-side="user"] [class*="!max-w-[650px]"])::before { left: 28px; box-shadow: 28px 2px 0 -3px var(--ds-chat-bubble-user-decoration); }
 html[data-ds-chat-bubble-user-shape="cloud"] div[id^="message-"] :is([data-chat-bubble-side="user"][class*="!max-w-[650px]"], [data-chat-bubble-side="user"] [class*="!max-w-[650px]"])::after { right: 35px; box-shadow: -26px 3px 0 -4px var(--ds-chat-bubble-user-decoration); }
+
+/* Explicit QoL opacity with native Appearance colors. Use the sampled native
+   background only; text, avatars and controls keep their native opacity. */
+html[data-ds-chat-bubbles="1"][data-ds-sai-bubble-colors="1"][data-ds-native-bubble-opacity~="ai"]
+  [data-testid="ChatMessageItem"] [data-testid="ChatBubble-Column"][data-chat-bubble-side="bot"] {
+  background-color: color-mix(in srgb, var(--ds-native-bubble-ai-color) var(--ds-native-bubble-ai-alpha), transparent) !important;
+}
+html[data-ds-chat-bubbles="1"][data-ds-sai-bubble-colors="1"][data-ds-native-bubble-opacity~="user"]
+  [data-testid="ChatMessageItem"] [data-testid="ChatBubble-Column"][data-chat-bubble-side="user"] {
+  background-color: color-mix(in srgb, var(--ds-native-bubble-user-color) var(--ds-native-bubble-user-alpha), transparent) !important;
+}

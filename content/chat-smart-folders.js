@@ -11,8 +11,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const clean = x => String(x ?? '').replace(/\s+/g, ' ').trim();
   const lower = x => clean(x).toLocaleLowerCase();
   const cfg = () => DS.state?.settings || {};
-  const enabled = () => !!cfg().enabled && !!cfg().enableChatOrganizer && !!cfg().enableChatSmartFolders && !DS.isQolPausedForTab?.() && /^\/chats\/?$/i.test(location.pathname);
+  const enabled = () => !!cfg().enabled && !!cfg().enableChatOrganizer && !!cfg().enableChatSmartFolders && !DS.isQolPausedForTab?.() && /^\/chats\/?$/i.test(DS.normalizedRoutePath?.() || location.pathname);
   const empty = () => ({ assignments:{}, lastScanAt:0, lastAppliedRules:'', known:[], botTags:{} });
+  let resumeCursor='',resumeRules=''; // session only; never resume on another tab or after reload
   let state = empty(), loaded = false, loadPromise = null, run = null, pending = null, autoChecked = false;
   function storeGet() { return new Promise(resolve => chrome.storage.local.get(KEY, data => resolve(chrome.runtime.lastError ? {} : (data || {})))); }
   function storeSet(data) { return new Promise((resolve,reject) => chrome.storage.local.set({[KEY]:data}, () => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve())); }
@@ -101,32 +102,34 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return tags;
     } catch { return []; }
   }
-  async function scan({daily=false}={}) {
+  async function scan({daily=false,resume=false}={}) {
     if(run || !enabled()) return;
     const list=rules();
     if(!list.length) { status('Add a persona or tag rule in QoL Settings first.'); return; }
     if(typeof DS.fetchConversationListPage!=='function') {status('The authenticated conversation-list reader is unavailable.');return;}
     await ensure();
+    if(run || !enabled()) return;
     const active={cancelled:false,daily}; run=active; pending=null;
     const currentRules=signature(list);
     if(daily && (!state.lastAppliedRules || state.lastAppliedRules !== currentRules)) {run=null;return;}
+    if(resume && (resumeRules!==currentRules || !resumeCursor)){run=null;resumeCursor='';updateButtons();status('Rules changed or no saved cursor. Start a fresh preview.');return;}
     const assignments={};const seen=new Set();const eligibleKeys=[];const cache={...state.botTags}; const known=new Set(state.known);
     const budget={value:daily?2:12};
     const maxPages=daily?4:80;
-    let cursor='',read=0,matched=0,unknownPersona=0,unknownTags=0,pages=0,stopReason='end of history';
+    let cursor=!daily && resume && resumeRules===currentRules ? resumeCursor : '',read=0,matched=0,unknownPersona=0,unknownTags=0,pages=0,stopReason='page limit ('+maxPages+')';
     try {
       for(let page=0;page<maxPages;page++) {
-        if(active.cancelled || !enabled() || !location.pathname.match(/^\/chats\/?$/i)) throw new Error('Scan cancelled.');
+        if(active.cancelled || !enabled() ) throw new Error('Scan cancelled.');
         // A hidden tab must not keep up a long background scan.
-        while(document.hidden && !active.cancelled) {status(`Paused (tab hidden) · ${read} scanned`);await sleep(800);}
-        if(active.cancelled) throw new Error('Scan cancelled.');
+        while(document.hidden && !active.cancelled && enabled()) {status(`Paused (tab hidden) · ${read} scanned`);await sleep(800);}
+        if(active.cancelled || !enabled()) throw new Error('Scan cancelled.');
         const result=await DS.fetchConversationListPage({limit:25,lastId:cursor});
         if(!result?.ok || !Array.isArray(result.data)) throw new Error('SpicyChat conversation metadata unavailable.');
         pages++;
-        if(!result.data.length) break;
+        if(!result.data.length){stopReason='end of history';break;}
         let newCount=0,oldCount=0;
         for(const item of result.data) {
-          if(active.cancelled) throw new Error('Scan cancelled.');
+          if(active.cancelled || !enabled()) throw new Error('Scan cancelled.');
           const id=identity(item);if(!id || seen.has(id.convo))continue;
           seen.add(id.convo);read++;
           if(!known.has(id.convo))newCount++; else oldCount++;
@@ -142,14 +145,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         const last=result.data[result.data.length-1];const id=identity(last);
         status(`Scanning metadata: ${read} chats · ${matched} matches · page ${pages}/${maxPages}`);
-        if(result.data.length<25) break;
+        if(result.data.length<25){stopReason='end of history';break;}
         if(!id || cursor===id.convo) {stopReason='cursor could not advance';break;}
         cursor=id.convo;
         if(daily && !newCount && oldCount) {stopReason='reached previously scanned conversations';break;}
         await sleep(450);
       }
-      if(pages===maxPages)stopReason=`page limit (${maxPages})`;
-      const result={assignments,cache,seen:[...seen],eligibleKeys,read,matched,unknownPersona,unknownTags,pages,stopReason,rules:currentRules,daily};
+      if(active.cancelled || !enabled())throw new Error('Scan cancelled.');
+      const result={assignments,cache,seen:[...seen],eligibleKeys,read,matched,unknownPersona,unknownTags,pages,stopReason,rules:currentRules,daily,resumeCursor:stopReason.startsWith('page limit')?cursor:''};
       if (daily) await apply(result);
       else {pending=result;status(`Preview ready: ${matched}/${read} chats matched. ${unknownPersona} without persona metadata, ${unknownTags} without tags. Open preview below before applying.`);renderPreview();}
     } catch(error) {status(`Smart Folder scan stopped: ${clean(error?.message||error)}`);}
@@ -162,12 +165,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const updated={...state.assignments};
     // Missing metadata is unknown, NOT evidence that an old assignment should be deleted.
     for(const key of result.eligibleKeys) delete updated[key];
-    Object.assign(updated,result.assignments);
+    // Partially known rows can add a positive match, but cannot disprove an older match.
+    for(const [key,folders] of Object.entries(result.assignments)) updated[key]=[...new Set([...(updated[key]||[]),...folders])];
     const next=unpack({...state,assignments:updated,botTags:result.cache,
       known:[...new Set([...result.seen,...state.known])].slice(0,6000),lastScanAt:Date.now(),lastAppliedRules:result.rules});
+    if(!enabled())throw new Error('Chat list changed. No folder changes applied.');
+    if(signature(rules())!==result.rules) throw new Error('Rules changed. Scan again before applying.');
     await storeSet(next);state=next;pending=null;
+    if(!result.daily){resumeCursor=result.resumeCursor||'';resumeRules=result.rules;}
     status(`${result.matched} conversation matches applied. Manual folders were preserved. Scanned ${result.read} chats (${result.stopReason}).`);
-    renderPreview();DS.scheduleRun?.({priority:'slow',source:'smart-chat-folder-applied'});
+    renderPreview();updateButtons();DS.scheduleRun?.({priority:'slow',source:'smart-chat-folder-applied'});
   }
   function renderPreview() {
     const box=document.querySelector('#ds-chat-smart-folders-preview');if(!box)return;
@@ -175,13 +182,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(!pending)return;
     const summary=document.createElement('p');summary.textContent=`${pending.matched} matches in ${pending.read} chats. Only confirmed persona IDs/names and supplied bot tags count. ${pending.unknownPersona} lack persona metadata; ${pending.unknownTags} lack tag metadata. ${pending.stopReason}.`;box.append(summary);
     const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';pre.style.maxHeight='150px';pre.style.overflow='auto';
-    pre.textContent=Object.entries(pending.assignments).slice(0,12).map(([key,folders])=>`${key} → ${folders.join(', ')}`).join('\n') || 'No matches found. No folders will be changed.';box.append(pre);
+    pre.textContent=Object.entries(pending.assignments).slice(0,12).map(([key,folders])=>`${key} → ${folders.join(', ')}`).join('\n') || 'No new matches. Fully evaluated conversations may lose stale automatic assignments; manual folders remain unchanged.';box.append(pre);
     const applyButton=document.createElement('button');applyButton.type='button';applyButton.textContent='Apply previewed folders';applyButton.addEventListener('click',()=>apply().catch(e=>status(String(e?.message||e))));box.append(applyButton);
     const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Discard preview';cancel.addEventListener('click',()=>{pending=null;renderPreview();status('Preview discarded. No folders changed.');});box.append(cancel);
   }
   function updateButtons() {
     const begin=document.querySelector('#ds-chat-smart-scan');if(begin){begin.disabled=!!run;begin.textContent=run?'Scanning…':'Scan & preview';}
     const cancel=document.querySelector('#ds-chat-smart-cancel');if(cancel)cancel.disabled=!run;
+    const resume=document.querySelector('#ds-chat-smart-resume');if(resume){resume.disabled=!!run||!resumeCursor;resume.hidden=!resumeCursor;}
   }
   function mount(toolbar) {
     if(!enabled()) {document.querySelector('#ds-chat-smart-folders-tools')?.remove();return;}
@@ -194,7 +202,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const stop=document.createElement('button');stop.id='ds-chat-smart-cancel';stop.type='button';stop.textContent='Cancel scan';stop.addEventListener('click',()=>{if(run)run.cancelled=true;});
       const st=document.createElement('span');st.id='ds-chat-smart-folders-status';st.setAttribute('role','status');st.textContent='Smart Folders: metadata scan only, no chat messages.';
       const preview=document.createElement('div');preview.id='ds-chat-smart-folders-preview';
-      box.append(btn,stop,st,preview);
+      const more=document.createElement('button');more.id='ds-chat-smart-resume';more.type='button';more.textContent='Scan next batch';more.hidden=true;more.addEventListener('click',()=>scan({resume:true}).catch(e=>status(e.message)));
+      box.append(btn,more,stop,st,preview);
     }
     if(box.parentElement!==toolbar)toolbar.append(box);
     updateButtons();

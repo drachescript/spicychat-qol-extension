@@ -21,8 +21,9 @@
     if(mode==='exact')return text===value;
     if(mode==='contains')return text.includes(value);
     const escaped=value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Unicode letters, numbers and combining marks are word characters. Punctuation, including underscore, separates labels.
-    return new RegExp('(?:^|[^\\p{L}\\p{N}\\p{M}])'+escaped+'(?=$|[^\\p{L}\\p{N}\\p{M}])','u').test(text);
+    // Unicode letters, numbers and combining marks are word characters. Other punctuation separates labels; GL/BL also treat underscores as word characters.
+    const wordChars='\\p{L}\\p{N}\\p{M}'+(/^(gl|bl)$/.test(value)?'_':'');
+    return new RegExp('(?:^|[^'+wordChars+'])'+escaped+'(?=$|[^'+wordChars+'])','u').test(text);
   }
   const limits=Object.freeze({characters:256000,rules:2000});
   let cachedText=null,cachedRules=null,cachedValid=false;
@@ -64,6 +65,101 @@
   const isValid=text=>{parse(text);return cachedValid;};
   const serialize=r=>[r.persona,...r.conditions.flatMap(c=>[c.field,c.value])].join(' | ');
   function merge(current,incoming){const a=validate(current),b=validate(incoming);if(!a.ok)return a;if(!b.ok)return b;const combined=validate([...a.rules,...b.rules].map(serialize).join('\n'));return combined.ok?{...combined,text:combined.rules.map(serialize).join('\n'),added:combined.rules.length-a.rules.length}:combined;}
-  const api=Object.freeze({parse,validate,isValid,resolve,match,merge,normalize,uuid,limits,officialTags,isKnownTag});
+  // Archive classification v1, pinned to rules blob 43ab4d98594d81bcaa97aa384ab0ef17f5883b27.
+  // Lexical candidates only; never used by resolve() or native switching.
+  const classificationContract='archive-public-classification-v1';
+  const classLabels={wlw:["WLW","GL","Lesbian","Yuri","Girls Love","Girls' Love","Girl's Love","Girl Love","Women Loving Women"],mlm:["MLM","BL","Gay","Yaoi","Boys Love","Boys' Love","Boy's Love","Boy Love","Men Loving Men"],
+    'female-pov':['FemalePOV','Female POV','Female-POV','FemPOV','Fem POV'],'male-pov':['MalePOV','Male POV','Male-POV'], 'any-pov':['AnyPOV','Any POV','Any-POV'],
+    fantasy:['Fantasy'],supernatural:['Supernatural'],mythical:['Mythical','Mythological','Mythic'],vampire:['Vampire','Vampires'],werewolf:['Werewolf','Werewolves'],dragon:['Dragon','Dragons'],demon:['Demon','Demons'],elf:['Elf','Elves'],fairy:['Fairy','Fairies','Fae'],romantic:['Romantic','Romance'],friend:['Friend','Friends'],roommate:['Roommate','Roommates'],partner:['Partner','Married Partner'],rpg:['RPG','Roleplay','Role Play'],'multi-character':['Multiple Characters','Multi Character','Multi-Character','MultiCharacter','Group Chat'],'single-character':['Single Character','Single-Character','SingleCharacter']};
+  const exclusiveGroups=[['female-pov','male-pov','any-pov'],['single-character','multi-character']];
+  const labelNormalize=v=>normalize(v).replace(/’/g,"'").replace(/\s+/gu,' ');
+  const compiledLabels=Object.entries(classLabels).map(([category,labels])=>[category,labels.map(label=>[label,labelNormalize(label),new RegExp('(?:^|[^\\p{L}\\p{N}_])'+labelNormalize(label).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?=$|[^\\p{L}\\p{N}_])','u')])]);
+  function classify(fields={}){
+    const categories={};
+    for(const [category,labels] of compiledLabels){const evidence=[];
+      for(const tag of Array.isArray(fields.tags)?fields.tags:[])if(typeof tag==='string'&&labels.some(([,n])=>labelNormalize(tag)===n))evidence.push({field:'tags',label:tag,kind:'native-tag'});
+      for(const field of ['name','title'])if(typeof fields[field]==='string'){const n=labelNormalize(fields[field]);for(const [label,,pattern] of labels)if(pattern.test(n))evidence.push({field,label,kind:'explicit-text-label-candidate'});}
+      if(evidence.length)categories[category]=evidence;
+    }
+    return {contract:classificationContract,categories,potentialConflicts:exclusiveGroups.filter(g=>g.filter(c=>categories[c]).length>1)};
+  }
+  const topicWords=['WLW','GL','Lesbian','Yuri','MLM','BL','Gay','Yaoi','FemalePOV','MalePOV'];
+  function suggestionCandidates(personas, rows=[], archive={}, localMetadata={}) {
+    const known=new Map((Array.isArray(personas)?personas:[]).filter(p=>uuid.test(p?.id||'')&&typeof p.name==='string').map(p=>[normalize(p.id),p]));
+    const candidates=new Map(), byBot=new Map();
+    const add=(p,field,value,source,botId='',review=false,provenance=null)=>{
+      const key=[p.id,field,normalize(value)].join('|');
+      if(!candidates.has(key))candidates.set(key,{persona:p.name,personaId:normalize(p.id),field,value,rule:[normalize(p.id),field,value].join(' | '),sources:new Set(),bots:new Set(),review:false,provenance:[]});
+      const c=candidates.get(key);c.sources.add(source);if(botId)c.bots.add(botId);c.review ||= review;if(provenance&&c.provenance.length<8&&!c.provenance.some(x=>JSON.stringify(x)===JSON.stringify(provenance)))c.provenance.push(provenance);
+    };
+    for(const p of known.values()){
+      const txt=normalize(String(p.description||p.highlights||'').slice(0,8000));
+      // Literal fictional-character labels, not a classification of the account owner.
+      for(const topic of topicWords){if(!textHit(txt,normalize(topic),'word'))continue;
+        if(isKnownTag(topic))add(p,'tag',topic,'Captured Persona text');
+        if(['GL','Lesbian','Yuri','BL','Gay','Yaoi'].includes(topic)){
+          for(const field of ['name-word','title-word'])add(p,field,topic,'Captured Persona text');
+          add(p,'tag',['GL','Lesbian','Yuri'].includes(topic)?'WLW':'MLM','Related tag suggestion from Persona text');
+        }
+      }
+    }
+    for(const row of rows)for(const s of (row?.complete||row?.partial?[row.complete,row.partial]:[row])){
+      if(!uuid.test(s?.botId||'')||!(s.totals?.user>0))continue;
+      const bot=normalize(s.botId),id=uuid.test(s.personaId||'')?normalize(s.personaId):'';
+      if(!byBot.has(bot))byBot.set(bot,{ids:new Set(),rows:[]});const r=byBot.get(bot);r.ids.add(id);r.rows.push(s);
+    }
+    for(const [bot,data] of byBot){
+      // Mixed or missing Persona attribution cannot establish a bot-specific preference.
+      // Retain the distinct observed assignments and mark them mixed for review.
+      const mixed=data.ids.size!==1||data.ids.has('');
+      for(const id of data.ids){const p=known.get(id);if(!p)continue;
+        const addEvidence=(a,source,allowTags,extraConflict=false)=>{
+          const result=classify(a),review=mixed||extraConflict||result.potentialConflicts.length>0;
+          const suffix=(mixed?' (mixed/unknown attribution)':'')+(extraConflict||result.potentialConflicts.length?' (contradictory classification)':'');
+          const provenance=field=>a.provenance?.[field]?{field,...a.provenance[field]}:null;
+          if(allowTags)for(const tag of a.tags||[])if(isKnownTag(tag))add(p,'tag',tag,source+' tags'+suffix,bot,review,provenance('tags'));
+          for(const evidence of Object.values(result.categories).flat())if(evidence.kind==='explicit-text-label-candidate'){
+            // Only propose a rule the existing runtime word matcher can actually recognize.
+            if(!textHit(normalize(a[evidence.field]),normalize(evidence.label),'word'))continue;
+            add(p,evidence.field+'-word',evidence.label,source+' '+evidence.field+suffix,bot,true,provenance(evidence.field));
+          }
+        };
+        const local=localMetadata[bot],arch=archive[bot];
+        // Compare distinct observations without merging native fields or treating history as current.
+        const seenCategories=new Set([local,arch,...data.rows.map(s=>({name:s.botName,title:s.botTitle}))].filter(Boolean).flatMap(a=>Object.keys(classify(a).categories)));
+        const crossConflict=exclusiveGroups.some(g=>g.filter(c=>seenCategories.has(c)).length>1);
+        for(const s of data.rows.filter(s=>normalize(s.personaId)===id))addEvidence({name:s.botName,title:s.botTitle},'Recovered conversation bot',false,crossConflict);
+        if(local)addEvidence(local,'Local Bot Status snapshot',true,crossConflict);
+        if(arch)addEvidence(arch,'Archive historical',true,crossConflict);
+      }
+    }
+    const groups=new Map();for(const c of candidates.values()){const k=c.field+'|'+normalize(c.value);if(!groups.has(k))groups.set(k,new Set());groups.get(k).add(c.personaId);}
+    return [...candidates.values()].map(c=>({...c,sources:[...c.sources],bots:c.bots.size,conflict:groups.get(c.field+'|'+normalize(c.value)).size>1})).sort((a,b)=>Number(a.conflict)-Number(b.conflict)||b.bots-a.bots||a.persona.localeCompare(b.persona)||a.value.localeCompare(b.value));
+  }
+  function archiveSuggestionFields(body,id){
+    if(body?.schemaVersion!==1||body.contract!=='archive-reference-metadata-v1'||body.result!=='found'||body.resource?.creationType!=='chatbot'||normalize(body.resource.id)!==normalize(id))return null;
+    const output={provenance:{},availability:body.availability?.lastObservedStatus||'unknown',lastObservedAt:body.availability?.lastObservedAt||null};
+    for(const key of ['name','title','tags','description']){const f=body.metadata?.[key];if(f?.state!=='observed'||f.historical!==true||!['archive-public-crawler','archive-public-catalog'].includes(f.source))continue;
+      if(key==='tags'&&Array.isArray(f.value)&&f.value.every(v=>typeof v==='string'))output.tags=f.value.slice(0,100);
+      else if(key!=='tags'&&typeof f.value==='string')output[key]=f.value.slice(0,key==='description'?8000:400);
+      if(output[key]!==undefined){output[key+'ObservedAt']=typeof f.observedAt==='string'?f.observedAt:null;output.provenance[key]={source:f.source,nativeSource:f.nativeSource||null,observedAt:output[key+'ObservedAt'],historical:true};}
+    }return Object.keys(output.provenance).length?output:null;
+  }
+  const compactContract='archive-compact-public-metadata-v1';
+  const publicSources=new Set(['typesense','typesense:latest','typesense:explore','typesense:popular','typesense:trending','typesense:top-rated','character-api']);
+  const dated=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v));
+  function shardFor(id){const text=normalize(id);if(!uuid.test(text))return null;let h=2166136261;for(const c of text)h=Math.imul(h^c.charCodeAt(0),16777619);return (h&63).toString(16).padStart(2,'0');}
+  function compactFields(row){const p=Array.isArray(row)?row[6]:null;if(p?.contract!==compactContract||p.historical!==true||p.currentVerified!=='unknown')return null;
+    const out={provenance:{},lastObservedPublicAt:dated(p.lastObservedPublicAt)?p.lastObservedPublicAt:null,history:[],historyTruncated:p.historyTruncated===true};
+    if(!out.lastObservedPublicAt)return null;
+    const checked=(key,f)=>{if(!publicSources.has(f?.nativeSource)||!dated(f.observedAt))return null;const v=f.value;if(key==='tags'?!(Array.isArray(v)&&v.length<=80&&v.every(t=>typeof t==='string'&&t.length<=120)):!(typeof v==='string'&&v.trim()&&v.length<=240))return null;return {value:v,observedAt:f.observedAt,nativeSource:f.nativeSource};};
+    for(const key of ['name','title','tags']){const f=checked(key,p.fields?.[key]);if(!f)continue;out[key]=f.value;out[key+'ObservedAt']=f.observedAt;out.provenance[key]={source:compactContract,nativeSource:f.nativeSource,observedAt:f.observedAt,historical:true};}
+    for(const h of Array.isArray(p.history)?p.history.slice(-4):[])if(['name','title','tags'].includes(h?.field)){const f=checked(h.field,h);if(f)out.history.push({field:h.field,...f});}
+    return Object.keys(out.provenance).length?out:null;
+  }
+  function readCompactShard(body,bucket){if(body?.schemaVersion!==3||!body.bots||typeof body.bots!=='object'||Array.isArray(body.bots)||!/^([0-3][0-9a-f])$/.test(bucket))throw Error('Unsupported Archive shard');
+    const records=Object.create(null);let total=0;for(const [id,row] of Object.entries(body.bots)){if(!uuid.test(id)||id!==normalize(id)||shardFor(id)!==bucket)continue;total++;const f=compactFields(row);if(f)records[id]=f;}return {records,total,projected:Object.keys(records).length};
+  }
+  const api=Object.freeze({parse,validate,isValid,resolve,match,merge,normalize,uuid,limits,officialTags,isKnownTag,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard});
   if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQPersonaRules=api;
 })();

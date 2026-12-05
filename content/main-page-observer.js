@@ -214,6 +214,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const counters = runtimeCounters();
       counters.observerBatches = Number(counters.observerBatches || 0) + 1;
       counters.mutations += mutations.length;
+      DS.scheduleAutomaticPersonaAssignment?.();
       if (checkRouteChange()) {
         stopEmptyWatch();
         stopVisibilityWatch();

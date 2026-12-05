@@ -1202,6 +1202,12 @@ html.ds-chat-custom-background #root {
   position: relative;
   z-index: 1;
 }
+/* Only while QoL owns the picture, clear the native scroll surface and its
+   verified ancestor path. Native theme variables and bubble colors stay intact. */
+html.ds-chat-custom-background body [data-ds-chat-background-surface="1"] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
 html.ds-chat-custom-background [data-testid="ChatPage"],
 html.ds-chat-custom-background div.flex.grow.flex-col.top-0.left-0.w-full.h-full.bg-gray-2.relative {
   background-color: transparent !important;

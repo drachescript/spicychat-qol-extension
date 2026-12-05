@@ -18,6 +18,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function elementMayBelongToCardArea(element) {
     const node = element instanceof Element ? element : element?.parentElement;
     if (!node) return false;
+    if (DS.isDiscoveryListing?.()) return !!node.closest?.(DS.discoveryCardSelector || '[data-testid="DiscoverRowCards"]');
     if (node.closest?.("a[href*='/chat/'], a[href*='/chatbot/']")) return true;
     // Only inspect ancestors that are themselves card shells. The old version
     // queried every ancestor for descendant links and could mark a *whole grid*
@@ -41,7 +42,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function nodeHasCardLink(node, cache) {
     if (!(node instanceof Element)) return false;
     if (cache.nodeMatches.has(node)) return cache.nodeMatches.get(node);
-    const matches = !!(node.matches?.(cardLinkSelector) || node.querySelector?.(cardLinkSelector));
+    const selector = DS.isDiscoveryListing?.() ? `${DS.discoveryCardSelector},[data-testid="DiscoverRowSlot"],[data-testid="Discover"]` : cardLinkSelector;
+    const matches = !!(node.matches?.(selector) || node.querySelector?.(selector));
     cache.nodeMatches.set(node, matches);
     return matches;
   }

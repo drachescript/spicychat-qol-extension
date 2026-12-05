@@ -96,7 +96,7 @@
     }
     return result;
   }
-  async function snapshot(group,storage,check=()=>{},metadata=new Map(),pause=async()=>{},localCandidates=[]){
+  async function snapshot(group,storage,check=()=>{},metadata=new Map(),pause=async()=>{},localCandidates=[],toolkitByBot=null){
     check();fail(!group.problem,group.problem);fail(group.meta&&group.chunks.size,'Missing conversation metadata or message chunks; select all parts from the original export run');
     for(let i=1;i<=group.chunks.size;i++)fail(group.chunks.has(i),'Missing message chunk; select all parts from the original export run');
     const {archive,path}=group.meta,meta=await archive.json(path);
@@ -109,7 +109,7 @@
     // Keep cache previous-ID checks; do not use a candidate to overwrite
     // stronger archived evidence on the same message version.
     const archivedKeys=new Set(candidates.map(v=>v.id+':'+v.createdAt));
-    const acc=storage.createHistoryAccumulator(meta,{archiveAt:archive.generatedAt,attribution:'explicit-import',messageEvidence:[...candidates,...localCandidates.filter(v=>v?.record)]});
+    const acc=storage.createHistoryAccumulator(meta,{archiveAt:archive.generatedAt,attribution:'explicit-import',messageEvidence:[...candidates,...localCandidates.filter(v=>v?.record)],toolkitEvidence:toolkitByBot?.get(meta.conversation.botId?.toLowerCase())});
     let records=0;
     for(let i=1;i<=group.chunks.size;i++){
       check();const ref=group.chunks.get(i),chunk=await ref.archive.json(ref.path);fail(chunk?.order==='oldest-first'&&Array.isArray(chunk.messages),'Invalid message chunk order or records');
@@ -124,11 +124,12 @@
 
   // Independent account-scoped archival evidence. Never add it to the live quota ledger.
   const retainedObservationCap=50000;
+  const modelAttribution=v=>(globalThis.DSQYourStatsStorage||(typeof require==='function'?require('./your-stats-storage.js'):null)).modelAttribution(v);
   const validObservationModel=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(v)?v:null;
   function compactObservation(r,collection){
     const out={id:r.id.toLowerCase(),at:r.at,kind:r.kind};if(collection==='actions')return out;
     out.outcome=['success','failed','unconfirmed'].includes(r.outcome)?r.outcome:'other';
-    out.actualModel=validObservationModel(r.actualModel);out.requestedModel=validObservationModel(r.requestedModel);
+    out.actualModel=validObservationModel(r.actualModel);out.requestedModel=validObservationModel(r.requestedModel);out.responseEngine=validObservationModel(r.responseEngine);if(r.conflictingModel===true)out.conflictingModel=true;
     if(r.source==='history-recovered')out.historyRecovered=true;
     if(r.source==='network'&&Number.isSafeInteger(r.startedAt)&&r.at>=r.startedAt&&r.at-r.startedAt<=3600000)out.elapsedMs=r.at-r.startedAt;
     if(Number.isSafeInteger(r.responseWords)&&r.responseWords>=0&&r.responseWords<=1000000)out.responseWords=r.responseWords;
@@ -139,8 +140,8 @@
     const generation={success:0,failed:0,unconfirmed:0,other:0,regeneration:0,continuation:0,normal:0,unknownModel:0,historyRecovered:0},models=new Map();
     for(const r of rows){const outcome=r.outcome;generation[outcome]++;if(outcome==='other')continue;
       if(outcome==='success'){if(['regeneration','continuation','normal'].includes(r.kind))generation[r.kind]++;if(r.historyRecovered)generation.historyRecovered++;}
-      const type=r.actualModel?'actual':r.requestedModel?'requested':'unknown',model=r.actualModel||r.requestedModel||'Unknown model',key=type+':'+model;
-      const v=models.get(key)||{model,type,success:0,failed:0,unconfirmed:0,regeneration:0,durationMs:0,durationSamples:0,words:0,wordSamples:0};v[outcome]++;
+      const {type,model,attribution,key}=modelAttribution(r);if(type==='unknown')generation.unknownModel++;
+      const v=models.get(key)||{model,type,attribution,success:0,failed:0,unconfirmed:0,regeneration:0,durationMs:0,durationSamples:0,words:0,wordSamples:0};v[outcome]++;
       if(outcome==='success'){if(r.kind==='regeneration')v.regeneration++;if(Number.isSafeInteger(r.elapsedMs)){v.durationMs+=r.elapsedMs;v.durationSamples++;}if(Number.isSafeInteger(r.responseWords)){v.words+=r.responseWords;v.wordSamples++;}}models.set(key,v);
     }
     return {generation,models:[...models.values()].sort((a,b)=>b.success-a.success||a.model.localeCompare(b.model))};
@@ -164,7 +165,8 @@
           // the merge rather than create a fabricated success/failure count.
           if(['success','failed'].includes(p.outcome)&&['success','failed'].includes(v.outcome)&&p.outcome!==v.outcome)throw Error('Conflicting archived generation outcome; previous evidence retained');
           const later=newAt>=oldAt?v:p,earlier=later===v?p:v,merged={...earlier,...later};
-          for(const k of ['actualModel','requestedModel','elapsedMs','responseWords'])if(later[k]==null&&earlier[k]!=null)merged[k]=earlier[k];
+          for(const k of ['actualModel','requestedModel','responseEngine','elapsedMs','responseWords'])if(later[k]==null&&earlier[k]!=null)merged[k]=earlier[k];
+          if(p.conflictingModel||v.conflictingModel||['actualModel','requestedModel','responseEngine'].some(k=>p[k]&&v[k]&&p[k]!==v[k]))merged.conflictingModel=true;
           if(['success','failed'].includes(earlier.outcome)&&!['success','failed'].includes(later.outcome))merged.outcome=earlier.outcome;
           if(p.historyRecovered||v.historyRecovered)merged.historyRecovered=true;map.set(v.id,merged);
         }
@@ -203,9 +205,8 @@
               if(collection==='actions'){fail(['conversation-clear','conversation-update','lorebook-entry-create','lorebook-entry-delete','character-update','rulebook-create','rulebook-attach'].includes(r.kind),'Unknown action observation');actions[r.kind]=(actions[r.kind]||0)+1;continue;}
               const outcome=['success','failed','unconfirmed'].includes(r.outcome)?r.outcome:'other';generation[outcome]++;if(outcome==='other')continue;
               if(outcome==='success'){if(['regeneration','continuation','normal'].includes(r.kind))generation[r.kind]++;if(r.source==='history-recovered')generation.historyRecovered++;}
-              const actual=validObservationModel(r.actualModel),model=actual||validObservationModel(r.requestedModel);
-              if(!model)generation.unknownModel++;const type=actual?'actual':model?'requested':'unknown',label=model||'Unknown model',key=type+':'+label;if(!models.has(key)&&models.size>=1000&&type!=='unknown')throw Error('Too many distinct archived model labels');
-              const v=models.get(key)||{model:label,type,success:0,failed:0,unconfirmed:0,regeneration:0,durationMs:0,durationSamples:0,words:0,wordSamples:0};v[outcome]++;
+              const {type,model,attribution,key}=modelAttribution(r);if(type==='unknown')generation.unknownModel++;const label=model;if(!models.has(key)&&models.size>=1000&&type!=='unknown')throw Error('Too many distinct archived model labels');
+              const v=models.get(key)||{model:label,type,attribution,success:0,failed:0,unconfirmed:0,regeneration:0,durationMs:0,durationSamples:0,words:0,wordSamples:0};v[outcome]++;
               if(outcome==='success'){if(r.kind==='regeneration')v.regeneration++;if(r.source==='network'&&Number.isSafeInteger(r.startedAt)&&r.at>=r.startedAt&&r.at-r.startedAt<=3600000){v.durationMs+=r.at-r.startedAt;v.durationSamples++;}if(Number.isSafeInteger(r.responseWords)&&r.responseWords>=0&&r.responseWords<=1000000){v.words+=r.responseWords;v.wordSamples++;}}models.set(key,v);
             }
             await pause();

@@ -11,7 +11,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     savedSet: null, savedStateDirty: false, running: false, scheduled: false,
     generation: 0
   };
-  const LATER_CARD_SELECTOR = "div.relative.group.rounded-xl, div[class*='rounded-xl'][class*='group'], .ds-card-density-target";
+  const LATER_CARD_SELECTOR = "div.relative.group.rounded-xl, div[class*='rounded-xl'][class*='group'], .ds-card-density-target, [data-testid^='DiscoverChatbotCardView-'][role='button']";
   const waitForNextTask = () => new Promise(resolve => setTimeout(resolve, 0));
   function laterEnabled() {
     const settings = DS.state?.settings || {};
@@ -473,6 +473,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // A listing typically has multiple native links per card. Select
           // actual card roots once, rather than finding each link's card in
           // the hot path. Preserve the legacy fallback for unfamiliar layouts.
+          if (DS.isDiscoveryListing?.()) return (DS.collectCards?.() || []).filter(e=>e.card.matches('[data-testid^="DiscoverChatbotCardView-"][role="button"]'));
           const cards = [...document.querySelectorAll(LATER_CARD_SELECTOR)]
             .filter(card => DS.isRecommendationCardRoot?.(card));
           return cards.length ? cards.map(card => ({
@@ -480,8 +481,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           })) : [...document.querySelectorAll("a[href*='/chat/'], a[href*='/chatbot/']")]
             .map(anchor => ({ card: null, anchor }));
         })() : [...laterWork.dirty].filter(card => card?.isConnected).map(card => ({
-          card, anchor: laterWork.byCard.get(card)?.anchor ||
-            card.querySelector("a[href*='/chat/'], a[href*='/chatbot/']")
+          card, anchor: DS.getDiscoveryCardEntry?.(card)?.anchor || (laterWork.byCard.get(card)?.anchor?.isConnected ? laterWork.byCard.get(card).anchor :
+            card.querySelector("a[href*='/chat/'], a[href*='/chatbot/']"))
         }));
         laterWork.needsFullScan = false;
         laterWork.dirty.clear();

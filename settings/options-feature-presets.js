@@ -283,6 +283,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "showTagTemplateButton",
   "groupExcludedTags",
   "wrapGroupChatPicker",
+  "groupLastSpeakerFirst",
   "showChatTags",
   "showChatTagLinks",
   "showChatTagAddButtons",

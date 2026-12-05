@@ -84,6 +84,10 @@ function formatSyncTime(value) {
   catch { return "Unknown"; }
 }
 
+const TEXT_SYNC_SETTING_GROUPS = Object.freeze({
+  writing: key => /^(?:chatTextReplacement|chatWordCensor|replyInstruction)/.test(key) || ["enableChatTextReplacements","enableChatWordCensor","enableReplyInstructions","oocTemplates"].includes(key),
+  persona: key => ["enableAutoPersonaAssignment","autoPersonaRules","rememberLastPersonaPerBot","autoAcceptPersonaChange"].includes(key)
+});
 const ACCOUNT_SYNC_LIST_NAMES = ["blockedBots", "favoriteBots", "laterBots", "notInterestedBots", "openedChats"];
 let accountSyncSelectedPrefs = null;
 let accountSyncUserEditing = false;
@@ -137,7 +141,7 @@ function renderSyncDevicePrefs(prefs) {
   if (limited) limited.checked = Array.isArray(prefs.allowedKeys);
   const selection = $("accountSyncSettingSelection");
   if (selection) selection.hidden = !Array.isArray(prefs.allowedKeys);
-  if (Array.isArray(prefs.allowedKeys) && prefs.allowedKeys.length && prefs.mode !== "off") setupSyncSettingsChecklist(prefs);
+  if (Array.isArray(prefs.allowedKeys) && prefs.mode !== "off") setupSyncSettingsChecklist(prefs);
   else $("accountSyncSettingsChecklist")?.replaceChildren();
   for (const name of ACCOUNT_SYNC_LIST_NAMES) {
     const element = document.querySelector(`[data-sync-list="${name}"]`);
@@ -748,6 +752,28 @@ function setupAccountSyncFoundation() {
       }
     }
     accountSyncUserEditing = true;
+  });
+  $("accountSyncTextGroups")?.addEventListener("click", event => {
+    const name = event.target?.closest?.("button[data-sync-text-group]")?.dataset.syncTextGroup;
+    const matches = TEXT_SYNC_SETTING_GROUPS[name];
+    if (!matches) return;
+    const limited = $("accountSyncLimitSettings"), checklist = $("accountSyncSettingsChecklist");
+    const details = $("accountSyncSettingChoices"), selection = $("accountSyncSettingSelection");
+    if (!limited || !checklist || !details || !selection) return;
+    // All-settings already includes these keys. Do not convert it into a
+    // narrow selection or silently change upload/download directions.
+    if (!limited.checked && $("accountSyncSettingsMode")?.value !== "off") {
+      $("accountSyncTextGroupStatus").textContent = "All-settings mode already includes these preferences. Enable selected-settings mode to choose a smaller subset.";
+      return;
+    }
+    if (!limited.checked || !checklist.children.length) {
+      setupSyncSettingsChecklist({allowedKeys: limited.checked ? (accountSyncSelectedPrefs?.allowedKeys || []) : []});
+    }
+    limited.checked = true; selection.hidden = false; details.open = true;
+    for (const input of checklist.querySelectorAll("input[data-setting-key]")) if (matches(input.dataset.settingKey)) input.checked = true;
+    const search = $("accountSyncSearchSetting"); if(search){search.value="";search.dispatchEvent(new Event("input",{bubbles:true}));}
+    accountSyncUserEditing = true;
+    $("accountSyncTextGroupStatus").textContent = "Added to the selection. Review the checked settings and save device sync choices. Choose a sync direction if settings sync is off.";
   });
   $("accountSyncSearchSetting")?.addEventListener("input", event => {
     const term = String(event.target.value || "").toLowerCase();

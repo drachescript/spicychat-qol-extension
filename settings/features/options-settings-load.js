@@ -127,10 +127,11 @@ async function load() {
       ...migrationPayload
     });
   }
-  loadedSettingsSnapshot = { ...settings };
   settings.oocTemplates = normalizeOocTemplates(
-    Array.isArray(result[OOC_TEMPLATES_KEY]) ? result[OOC_TEMPLATES_KEY] : settings.oocTemplates
+    granularSettingsIndexCache.has("oocTemplates") && Array.isArray(rawSettings.oocTemplates)
+      ? rawSettings.oocTemplates : Array.isArray(result[OOC_TEMPLATES_KEY]) ? result[OOC_TEMPLATES_KEY] : settings.oocTemplates
   );
+  loadedSettingsSnapshot = { ...settings };
 
   if (result.oocHardPresetMigrationV022 !== true) {
     const templates = normalizeOocTemplates(settings.oocTemplates);

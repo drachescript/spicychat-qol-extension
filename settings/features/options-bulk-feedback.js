@@ -774,7 +774,7 @@ async function runQuickLessLikeWithBackoff(payload, label = "", pacing = null, s
 function applyQuickLessLikeResponseToLocalHistory(id, name, response) {
   const botId = String(id || "").trim();
   if (!botId || !response?.ok) return "";
-  if (response.crossHandledBy === "native-dislike") return "native-dislike-skip";
+  if (response.crossHandledBy === "native-dislike") return ""; // Older worker response is not recommendation completion evidence.
   const status = response.status === "already-handled" ? String(response.rememberedStatus || "") : String(response.status || "");
   if (!["less-liked", "unavailable"].includes(status)) return "";
   quickLessLikeHistoryState.bots[botId] = {

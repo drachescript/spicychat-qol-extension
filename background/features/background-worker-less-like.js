@@ -11,6 +11,7 @@ const quickLessLikePausedBulkRuns = new Map();
 // Once SPA navigation fails in a bulk run, use a normal tab navigation for the
 // remaining bots rather than spending the same wait on each one.
 const quickDislikeSpaFallbackBulkRuns = new Set();
+const quickDislikeRequireReloadTabs = new Set();
 // One duplicate-helper sweep per active run is enough during steady-state
 // reuse. Recovery still forces a fresh sweep, and release always scans tabs.
 const quickDislikeBulkDuplicateCheckedRuns = new Set();
@@ -280,19 +281,20 @@ async function findQuickDislikeWorkersForBulkRun(runId) {
   return tabs.filter(tab => quickDislikeWorkerUrlInfo(tab?.url || tab?.pendingUrl || "")?.bulkRunId === id);
 }
 
-async function findPersistentQuickDislikeWorker(sessionId = "") {
+async function findPersistentQuickDislikeWorker(sessionId = "", runId = "") {
+  const owned = info => !!info?.persistent && !!sessionId && info.sessionId === sessionId && (!info.bulkRunId || info.bulkRunId === runId);
   const mapped = Number(quickDislikePersistentWorkerTabId);
   if (Number.isFinite(mapped)) {
     const tab = await tabsGet(mapped);
     const info = tab ? quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "") : null;
-    if (tab && info?.persistent && (!sessionId || !info.sessionId || info.sessionId === sessionId)) return tab;
+    if (tab && owned(info)) return tab;
     quickDislikePersistentWorkerTabId = null;
   }
 
   const tabs = await quickDislikeWorkerTabs();
   const candidates = tabs.filter(tab => {
     const info = quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "");
-    return !!info?.persistent && (!sessionId || !info.sessionId || info.sessionId === sessionId);
+    return owned(info);
   });
   candidates.sort((a, b) => Number(b.lastAccessed || 0) - Number(a.lastAccessed || 0));
   const tab = candidates[0] || null;
@@ -344,16 +346,24 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
 
   if (runId) {
     const mappedId = Number(quickDislikeBulkWorkerTabs.get(runId));
-    if (Number.isFinite(mappedId)) existing = await tabsGet(mappedId);
+    if (Number.isFinite(mappedId) && mappedId > 0) {
+      const candidate = await tabsGet(mappedId);
+      const owner = quickDislikeWorkerUrlInfo(candidate?.url || candidate?.pendingUrl || "");
+      if (owner?.bulkRunId === runId && owner.persistent && owner.sessionId === runtimeSession.id) existing = candidate;
+      else quickDislikeBulkWorkerTabs.delete(runId);
+    }
     if (!existing) {
-      const runTabs = await findQuickDislikeWorkersForBulkRun(runId);
+      const runTabs = (await findQuickDislikeWorkersForBulkRun(runId)).filter(tab => {
+        const owner = quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "");
+        return owner?.persistent && owner.sessionId === runtimeSession.id;
+      });
       runTabs.sort((a, b) => Number(b.lastAccessed || 0) - Number(a.lastAccessed || 0));
       existing = runTabs[0] || null;
       recovered = !!existing;
     }
   }
 
-  if (!existing) existing = await findPersistentQuickDislikeWorker(runtimeSession.id);
+  if (!existing) existing = await findPersistentQuickDislikeWorker(runtimeSession.id, runId);
 
   if (existing?.id) {
     const existingId = Number(existing.id);
@@ -361,7 +371,7 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
     let reusedWithoutReload = false;
     // First failure proves this route cannot be reused reliably during the
     // current bulk run. Avoid repeating the failed SPA attempt for every bot.
-    if (!runId || !quickDislikeSpaFallbackBulkRuns.has(runId)) {
+    if (!quickDislikeRequireReloadTabs.has(existingId) && (!runId || !quickDislikeSpaFallbackBulkRuns.has(runId))) {
       try {
         reusedWithoutReload = await navigateQuickDislikeWorkerTab(existingId, target, botId, jobId);
       } catch {}
@@ -370,6 +380,7 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
 
     if (!reusedWithoutReload) {
       const updated = await tabsUpdate(existingId, { url: target.href, active: false });
+      if (updated?.protected) return {ok:false,tabId:null,reusable:true,error:updated.error||"Worker tab protected"};
       if (!updated?.ok) {
         quickDislikeWorkerTabIds.delete(existingId);
         if (Number(quickDislikePersistentWorkerTabId) === existingId) quickDislikePersistentWorkerTabId = null;
@@ -379,6 +390,7 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
     }
 
     if (existing) {
+      quickDislikeRequireReloadTabs.delete(existingId);
       quickDislikeWorkerTabIds.add(existingId);
       quickDislikePersistentWorkerTabId = existingId;
       if (runId) quickDislikeBulkWorkerTabs.set(runId, existingId);
@@ -924,12 +936,6 @@ async function runQuickLessLikeBot(message) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(botId)) return { ok: false, status: "invalid-bot" };
   if (message?.bulkRunId && isQuickLessLikeBulkRunCanceled(message.bulkRunId)) return { ok: false, status: "bulk-canceled" };
   if (message?.force !== true) {
-    const native = (await getQuickDislikeHistory()).bots[botId];
-    if (native?.nativeUiConfirmed === true && ["disliked", "already-disliked"].includes(native.status)) {
-      return { ok: true, status: "already-handled", rememberedStatus: "less-liked",
-        crossHandledBy: "native-dislike", handledAt: native.handledAt || 0,
-        requestSent: false, networkAttempts: 0 };
-    }
     const history = await getQuickLessLikeHistory(message?.bulkRunId || "");
     const remembered = history.bots[botId];
     if (remembered && !(remembered.status === "unavailable" &&

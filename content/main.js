@@ -273,6 +273,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function runPersonaPickerLowImpact(source = "runtime") {
+    // Automatic assignment must also run before the native picker exists.
+    if (DS.state?.settings?.enableAutoPersonaAssignment) void DS.applyAutomaticPersonaAssignment?.();
     if (!DS.isPersonaPickerOpen?.()) return false;
     const counters = runtimeCounters();
     counters.personaPickerLowImpactRuns = Number(counters.personaPickerLowImpactRuns || 0) + 1;
@@ -901,6 +903,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.setForegroundChecksSuspended?.(false);
         DS.bumpDomRevision?.();
         checkRouteChange();
+        DS.scheduleAutomaticPersonaAssignment?.();
         scheduleSavedOpenedLane("android-foreground-restored", 40);
         DS.scheduleRun({immediate:true,source:'android-foreground-restored',dirty:['all']});
         DS.applyAutoVoice?.();
@@ -977,6 +980,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settingsChanged) {
             await DS.featureLifecycle?.reconcileSettings?.(changedSettingNames(changes), DS.state?.settings);
             DS.syncNativeInputTimingObserver?.();
+            DS.scheduleAutomaticPersonaAssignment?.();
           }
           if (settingsChanged && document.hidden && DS.state?.settings?.autoReadNotifications) {
             setTimeout(() => DS.maybeAutoReadNotifications?.("settings-change"), 0);
@@ -1118,6 +1122,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     applyRuntimePerformancePresentation();
     if (DS.isSingleChatPage?.()) startChatStartupQuietWindow("startup");
     DS.observePage();
+    DS.scheduleAutomaticPersonaAssignment?.();
     if (DS.isSingleChatPage?.()) {
       repairEssentialChatControls("startup");
       // Tiny initial retries cover React's async first render without polling.

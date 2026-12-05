@@ -505,6 +505,9 @@ function rawStorageSet(obj) {
 
 function expandSettingsStoragePayload(obj) {
   const payload = obj && typeof obj === "object" && !Array.isArray(obj) ? { ...obj } : {};
+  if (Array.isArray(payload[OOC_TEMPLATES_KEY])) {
+    payload.settings = {...(payload.settings || {}), oocTemplates: payload[OOC_TEMPLATES_KEY]};
+  }
   const settings = payload.settings;
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) return payload;
   delete payload.settings;
@@ -2590,6 +2593,7 @@ function setupSettingsSearch() {
     showChatTags: { name: "Show bot tags in the chat introduction", aliases: ["bot tags", "tags at start of chat", "greeting tags"] },
     showChatTagLinks: { name: "Make bot tags clickable in chats" },
     showChatTagAddButtons: { name: "Add chat tags to saved filters" },
+    groupLastSpeakerFirst: { name: "Show the last group-chat speaker first" },
     wrapGroupChatPicker: { name: "Wrap group-chat speaker buttons onto multiple rows" },
     enableAutoPersonaAssignment: { name: "Automatic Persona assignment", aliases: ["auto switch persona", "persona rules", "new chat persona"] },
     autoPersonaRules: { name: "Automatic Persona rules", aliases: ["persona matching", "persona rules by tags", "import persona rules"] },

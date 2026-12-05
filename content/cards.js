@@ -82,8 +82,89 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return fallback;
   };
 
+  const discoveryBotSelector = '[data-testid^="DiscoverChatbotCardView-"][role="button"]';
+  const discoveryChatSelector = 'a[data-testid^="DiscoverChatCardView-"]';
+  function discoveryEntry(card) {
+    const testid = card?.getAttribute?.('data-testid') || '';
+    const match = testid.match(/^Discover(Chatbot|Chat)CardView-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
+    if (!match) return null;
+    const anchor = match[1].toLowerCase() === 'chat' ? card : card.querySelector(`:scope > a[data-testid="${testid}-Link"]`);
+    if (!anchor) return null;
+    try {
+      const url = new URL(anchor.href, location.origin);
+      const path = DS.normalizedRoutePath?.(url.pathname) || url.pathname.replace(/^\/[a-z]{2}(?=\/)/i,'').replace(/\/$/,'');
+      const ids = path.split('/');
+      if (url.origin !== location.origin || ids[1] !== 'chat' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(ids[2]||'') || (match[1].toLowerCase()==='chatbot' ? ids.length!==3 || ids[2].toLowerCase()!==match[2].toLowerCase() : ids.length!==4 || ids[3].toLowerCase()!==match[2].toLowerCase())) return null;
+      return {card,anchor,identity:match[2].toLowerCase(),href:url.href};
+    } catch { return null; }
+  }
+  const discoverySelector = `${discoveryBotSelector},${discoveryChatSelector}`;
+  const discoveryRowSelector = '[data-testid="DiscoverRowSlot"]';
+  const discoveryRootSelector = '[data-testid="Discover"]';
+  const isDiscovery = () => /^\/discover(?:\/|$)/i.test(DS.normalizedRoutePath?.() || location.pathname);
+  let discoveryCache = null;
+  const discoveryDirtyRows = new Set();
+  let discoveryRootDirty = false;
+  DS.isDiscoveryListing = isDiscovery;
+  DS.clearDiscoveryCardCache = () => { discoveryCache = null; discoveryDirtyRows.clear(); discoveryRootDirty = false; };
+  DS.discoveryCardSelector = discoverySelector;
+  DS.getDiscoveryCardEntry = discoveryEntry;
+  function discoveryMetric(key, value = 1) {
+    const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+    perf[key] = (Number(perf[key]) || 0) + value;
+  }
+  function collectDiscoveryCards(started, revision, url) {
+    const root = document.querySelector(discoveryRootSelector);
+    const prev = discoveryCache;
+    if (prev && prev.root === root && prev.url === url && prev.revision === revision && !discoveryRootDirty && !discoveryDirtyRows.size && (!prev.cards.length || (prev.cards[0].card.isConnected && prev.cards.at(-1).card.isConnected))) {
+      discoveryMetric('cardCollectionCacheHits'); discoveryMetric('discoveryCardCollectionCacheHits');
+      DS.state.cardCache = prev.cards; DS.state.cardCacheRevision = revision; DS.state.cardCacheUrl = url;
+      return prev.cards;
+    }
+    const canReuse = !!root && prev?.root === root && prev.url === url && !discoveryRootDirty && discoveryDirtyRows.size > 0;
+    const rows = root ? Array.from(root.querySelectorAll(discoveryRowSelector)) : [];
+    const byRow = new Map(), cards = [], fresh = [];
+    const oldByCard = new Map((prev?.url === url ? prev.cards : []).map(e => [e.card,e]));
+    const seen = new Set(); let replacements = 0, reusedRows = 0;
+    const scan = row => Array.from(row.querySelectorAll(discoverySelector)).map(discoveryEntry).filter(Boolean);
+    for (const row of rows) {
+      const old = canReuse && !discoveryDirtyRows.has(row) ? prev.byRow.get(row) : null;
+      const entries = old && old.every(e => e.card.isConnected && e.anchor.isConnected && row.contains(e.card) && e.card.contains(e.anchor)) ? old : scan(row);
+      if (entries === old) reusedRows++;
+      byRow.set(row, entries);
+      for (const entry of entries) {
+        if (seen.has(entry.card)) continue;
+        seen.add(entry.card); cards.push(entry);
+        const before = oldByCard.get(entry.card);
+        if (!before || before.anchor !== entry.anchor || before.identity !== entry.identity || before.href !== entry.href) {
+          fresh.push(entry); if (before) replacements++;
+        }
+      }
+    }
+    // During beta rendering, an incomplete root is not a reason to walk the
+    // entire document. The shared observer will wake us when rows mount.
+    discoveryCache = {root, url, revision, byRow, cards};
+    discoveryDirtyRows.clear(); discoveryRootDirty = false;
+    DS.state.cardCache = cards; DS.state.cardCacheRevision = revision; DS.state.cardCacheUrl = url;
+    discoveryMetric(canReuse ? 'discoveryIncrementalCollections' : 'discoveryFullCollections');
+    discoveryMetric('discoveryRowsReused', reusedRows);
+    discoveryMetric('discoveryCardAdditions', fresh.length - replacements);
+    discoveryMetric('discoveryCardReplacements', replacements);
+    discoveryMetric('discoveryCardRemovals', [...oldByCard.keys()].filter(c=>!seen.has(c)).length);
+    const perf = DS.state.runtimePerformance;
+    perf.discoveryCardInstances = cards.length;
+    const botCards = cards.filter(e=>e.card.matches(discoveryBotSelector));
+    perf.discoveryBotCardInstances = botCards.length;
+    perf.discoveryChatCardInstances = cards.length - botCards.length;
+    perf.discoveryUniqueBots = new Set(botCards.map(e=>e.identity)).size;
+    if (fresh.length) DS.rememberListedBotCards?.(fresh);
+    recordCardPhase(canReuse ? 'collection-incremental' : 'collection', started, cards.length);
+    return cards;
+  }
   DS.getCardFromChatLink = function getCardFromChatLink(anchor) {
     if (DS.isNativePickerSurface?.(anchor)) return null;
+    const discovery = anchor?.closest?.(`${discoveryBotSelector},${discoveryChatSelector}`);
+    if (discovery) return discoveryEntry(discovery)?.card || null;
     return (
       DS.findRecommendationCardRoot(anchor) ||
       DS.findChatHistoryRow(anchor) ||
@@ -93,6 +174,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.getBestHideTarget = function getBestHideTarget(card) {
     if (!card) return null;
+    if (discoveryEntry(card)) return card;
 
     if (DS.isRecommendationCardRoot(card)) {
       const wrapper = card.parentElement;
@@ -348,6 +430,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (handle) addCreator(decodeURIComponent(handle));
       } catch {}
     });
+    // The beta cards expose the creator as plain text, not a creator link.
+    if (card?.matches?.(discoveryBotSelector)) {
+      const art = card.querySelector('[data-testid$="-Art"]');
+      const name = art?.querySelector('p[data-testid^="Chatbot-"]');
+      const handle = String(name?.nextElementSibling?.textContent || '').trim();
+      if (handle.startsWith('@')) addCreator(handle);
+    }
     const pageCreator = String(location.pathname || "").match(/^\/creator\/([^/?#]+)/i)?.[1] || "";
     if (pageCreator) {
       try { addCreator(decodeURIComponent(pageCreator)); } catch { addCreator(pageCreator); }
@@ -355,7 +444,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const creator = creatorCandidates[0] || "";
     const all = fallbackPreparedText || prepare(card?.textContent || "");
     const settings = DS.state?.settings || {};
-    const inspectTags = settings.blockCards && (settings.autoBlockTagMatches || settings.autoBlockWordMatches);
+    const inspectTags = !card?.matches?.(discoveryBotSelector) && settings.blockCards && (settings.autoBlockTagMatches || settings.autoBlockWordMatches);
     // Only trust tag-like UI elements. Native cards also use aria-labels on
     // their Chat/Profile/Follow buttons; interpreting those as tags caused
     // misleading "blocked tag" matches against character names.
@@ -370,9 +459,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         return !!button.closest?.("[data-testid*='tag' i]") || /^tag[:\s]/i.test(label) || /(?:^|[\s_-])(?:tag|chip|pill)(?:$|[\s_-])/i.test(cls);
       }).map(button => String(button.getAttribute("aria-label") || button.textContent || "").trim())
     ] : [];
-    const nativeTagLabels = DS.qsa?.("[data-testid*='tag' i] button, [data-testid*='tag' i] span, a[href*='/tag/'], button[aria-label^='tag:' i]", card)
-      .map(element => element.getAttribute?.("aria-label") || element.textContent || "") || [];
-    const tagValues = new Set([...cardTagLabels, ...nativeTagLabels].map(prepare).filter(Boolean));
+    const discoveryBot = card?.matches?.(discoveryBotSelector);
+    const discoveryTags = discoveryBot ? card.querySelector(`[data-testid="${card.getAttribute('data-testid')}-Tags"]`) : null;
+    const nativeTagLabels = discoveryBot
+      ? Array.from(discoveryTags?.children || []).filter(el => el.tagName === 'SPAN' && !el.hasAttribute('role')).map(el=>el.textContent || '')
+      : DS.qsa?.("[data-testid*='tag' i] button, [data-testid*='tag' i] span, a[href*='/tag/'], button[aria-label^='tag:' i]", card)
+        .map(element => element.getAttribute?.("aria-label") || element.textContent || "") || [];
+    if (discoveryBot) {
+      discoveryMetric('discoveryTagCardReads');
+      discoveryMetric(discoveryTags ? 'discoveryTagContainersFound' : 'discoveryTagContainersMissing');
+      discoveryMetric('discoveryTagLabelsRead', nativeTagLabels.length);
+    }
+    const tagValues = new Set((discoveryBot ? nativeTagLabels : [...cardTagLabels, ...nativeTagLabels]).map(prepare).filter(Boolean));
     const verifiedNameCandidates = [...new Set([title, titleOriginal]
       .filter(value => value && !tagValues.has(value)))];
     if (settings.autoBlockWordMatches) {
@@ -732,6 +830,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.syncPublicPersonalityControl = syncPublicPersonalityControl;
+  function syncDiscoveryFilterControl() {
+    const root = isDiscovery() && document.querySelector(discoveryRootSelector);
+    let control = document.getElementById('ds-discovery-tag-filter');
+    if (!root || !DS.state?.settings?.enabled) { control?.remove(); return; }
+    if (!control || control.parentElement !== root) {
+      control?.remove();
+      control = document.createElement('button'); control.type = 'button';
+      control.id = 'ds-discovery-tag-filter'; control.dataset.dsOwned = '1';
+      control.style.cssText = 'align-self:flex-start;max-width:100%;padding:6px 10px;border:1px solid currentColor;border-radius:8px;font:inherit;cursor:pointer';
+      control.addEventListener('click', () => DS.openOptionsTarget?.('blocking', {search:'Blocked tags'}));
+      root.prepend(control);
+    }
+    const s = DS.state.settings, count = Array.isArray(s.blockedTags) ? s.blockedTags.length : 0;
+    const text = `QoL tag filters: ${s.blockCards ? `${count} excluded` : 'off'} · Edit`;
+    if (control.textContent !== text) control.textContent = text;
+    control.title = 'Edit the existing QoL blocked tags. Existing favorite exceptions and hide/dim behavior still apply.';
+  }
 
   DS.shouldHideCard = function shouldHideCard(card, anchor, context = {}) {
     // The dedicated Less Like helper must be able to see the exact blocked bot
@@ -975,10 +1090,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Chat message DOM often contains dozens of /chat/ and /chatbot/ links.
     // Those are NOT listing cards; walking their ancestors can become an
     // expensive full-chat traversal. Chat-list discovery still works on /chats.
+    if (!isDiscovery()) DS.clearDiscoveryCardCache();
     if (DS.getPageState?.()?.isSingleChatPage) return [];
     const started = cardTimingStart();
     const revision = Number(DS.state?.domRevision || 0);
     const url = location.href;
+    if (isDiscovery()) return collectDiscoveryCards(started, revision, url);
 
     const cached = DS.state?.cardCache;
     // The page observer advances domRevision on native DOM changes. Running an
@@ -1303,6 +1420,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function findDescriptionBlock(card) {
     if (!card) return null;
 
+    const nativeDiscovery = card.matches?.(discoveryBotSelector) && card.querySelector('[data-testid$="-Meta"] > p');
+    if (nativeDiscovery) return nativeDiscovery;
     const exactSelectors = [
       ":scope > div[class*='px-2'][class*='py-3'] > div[class*='line-clamp-3'][class*='group-hover:line-clamp-none']",
       ":scope > div[class*='px-2'][class*='py-3'] > div[class*='line-clamp-2'][class*='group-hover:line-clamp-none']",
@@ -1600,6 +1719,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // placement after a SPA rerender and leave the whole page squeezed into
     // the narrow navigation column.
     for (const parent of parents) {
+      if (parent.closest?.('[data-testid="DiscoverRowTrack-ScrollArea"]')) {
+        parent.classList.remove("ds-grid-dense");
+        continue;
+      }
       if (!DS.classText(parent).includes("grid")) continue;
       if (parent.querySelector?.("nav, [role='navigation']")) {
         if (parent.classList.contains("ds-grid-dense")) parent.classList.remove("ds-grid-dense");
@@ -1700,6 +1823,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       checkLink(card.querySelector("a[aria-label^='chat-with-'][href*='/chat/'], a[href*='/chat/'], a[href*='/chatbot/']"));
     };
+    if (isDiscovery()) {
+      const check = card => { const entry = discoveryEntry(card); if (entry) checkLink(entry.anchor); };
+      for (const mutation of mutations || []) {
+        const target = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
+        if (mutation.type === 'attributes') {
+          if (mutation.attributeName === 'href') check(target?.closest?.(discoverySelector));
+          else if (target?.matches?.(discoverySelector) && ['class','style','data-ds-hidden'].includes(mutation.attributeName)) check(target);
+          continue;
+        }
+        if (mutation.type !== 'childList') continue;
+        for (const node of mutation.addedNodes || []) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches(discoverySelector)) check(node);
+          else if (node.matches('a[href*="/chat/"]')) check(node.closest(discoverySelector));
+          for (const card of node.querySelectorAll(discoverySelector)) check(card);
+        }
+      }
+      if (hidden) { discoveryMetric('blockedCardRemountHides',hidden); DS.diagPerformance?.('blocked-card-remount',{hidden}); }
+      return hidden;
+    }
     for (const mutation of mutations || []) {
       if (mutation.type === "attributes") {
         if (mutation.attributeName === "href" && mutation.target?.matches?.("a[href*='/chat/'], a[href*='/chatbot/']")) {
@@ -1734,6 +1877,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? DS.state.listingDirtyCards
       : (DS.state.listingDirtyCards = new Set());
 
+    if (isDiscovery()) {
+      const mark = card => { if (!card) return; dirty.add(card); preparedMetadataCache.delete(card); };
+      for (const mutation of mutations || []) {
+        const target = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
+        const near = target?.closest?.(discoverySelector);
+        const row = target?.closest?.(discoveryRowSelector);
+        if (row) discoveryDirtyRows.add(row);
+        if (near) mark(near);
+        if (mutation.type !== 'childList') continue;
+        for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
+          if (!(node instanceof Element)) continue;
+          const rows = node.matches(discoveryRowSelector) ? [node] : Array.from(node.querySelectorAll(discoveryRowSelector));
+          for (const changedRow of rows) discoveryDirtyRows.add(changedRow);
+          if (node.matches(discoveryRootSelector) || node.querySelector(discoveryRootSelector)) discoveryRootDirty = true;
+          if (node.matches(discoverySelector)) mark(node);
+          for (const card of node.querySelectorAll(discoverySelector)) mark(card);
+        }
+      }
+      if (!discoveryDirtyRows.size && !discoveryRootDirty) discoveryRootDirty = true;
+      discoveryMetric('discoveryCollectionInvalidations');
+      if (dirty.size > 96 || discoveryRootDirty) {
+        dirty.clear(); DS.state.listingDirtyNeedsFullPass = true;
+        discoveryMetric('listingDirtyOverflowFullPasses');
+      }
+      return dirty.size;
+    }
     const addNode = node => {
       const el = node instanceof Element ? node : node?.parentElement;
       if (!el || !el.isConnected) return;
@@ -1806,6 +1975,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!DS.canStartForegroundWork() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     const ownership = DS.foregroundWorkToken();
     syncPublicPersonalityControl();
+    syncDiscoveryFilterControl();
 
     DS.recoverAccidentalCardPageHide?.();
 
@@ -1850,11 +2020,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (dirty.size) DS.collectCards();
       cards = [...dirty]
         .filter(card => card?.isConnected)
-        .map(card => ({
+        .map(card => isDiscovery() ? discoveryEntry(card) : ({
           card,
-          anchor: card.querySelector("a[href*='/chat/'], a[href*='/chatbot/']")
+          anchor: card.matches?.("a[href*='/chat/'], a[href*='/chatbot/']") ? card : card.querySelector("a[href*='/chat/'], a[href*='/chatbot/']")
         }))
-        .filter(item => item.anchor);
+        .filter(item => item?.anchor);
       dirty.clear();
 
       if (!cards.length) {
@@ -2039,6 +2209,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }
 
+    if (isDiscovery() && filterStarted) {
+      discoveryMetric('discoveryFilterActiveMs', Math.max(0, performance.now()-filterStarted-filterYieldMs));
+      discoveryMetric('discoveryFilterYieldMs', filterYieldMs);
+      discoveryMetric('discoveryFilterCardsProcessed', processed);
+    }
     recordCardPhase("filtering", filterStarted, processed, filterYieldMs);
     if (alreadyBlockedSkips && filterStarted) {
       // One aggregated marker per pass; no per-card telemetry or extra observer.

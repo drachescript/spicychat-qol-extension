@@ -624,7 +624,7 @@ function updateBlockedLessLikeActionState() {
   if (!counts.remaining) {
     button.textContent = `All ${counts.total} blocked bots handled`;
     button.disabled = true;
-    button.title = "Every blocked ID is already negatively rated or is confirmed unavailable; history and availability are counted separately.";
+    button.title = "Every blocked ID has a recorded Stop recommending result or confirmed unavailability; native Dislikes do not count.";
     return;
   }
 

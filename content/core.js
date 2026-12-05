@@ -757,6 +757,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.bumpDomRevision = function bumpDomRevision({ preserveListingCardCache = false } = {}) {
     DS.state.domRevision = Number(DS.state.domRevision || 0) + 1;
+    if (DS.isDiscoveryListing?.() === false) DS.clearDiscoveryCardCache?.();
     if (DS.state.loadedMessageRootsCache) DS.state.loadedMessageRootsCache.revision = -1;
     // Native listing mutations are already recorded as changed card shells by
     // the shared page observer. Keep the old cache just long enough for
@@ -1046,6 +1047,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const settings = payload.settings;
       delete payload.settings;
       appendGranularSettingsPatch(payload, settings, { comparePersisted: true, protectEnabled: true });
+    }
+    if (Array.isArray(payload[DS.OOC_TEMPLATES_KEY])) {
+      appendGranularSettingsPatch(payload, {oocTemplates:payload[DS.OOC_TEMPLATES_KEY]});
     }
     return payload;
   }
@@ -2154,9 +2158,9 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     settings.oocTemplates = DS.normalizeOocTemplates(
-      Array.isArray(result[DS.OOC_TEMPLATES_KEY])
-        ? result[DS.OOC_TEMPLATES_KEY]
-        : settings.oocTemplates
+      DS.state.settingsIndex.has("oocTemplates") && Array.isArray(rawSettings.oocTemplates)
+        ? rawSettings.oocTemplates
+        : Array.isArray(result[DS.OOC_TEMPLATES_KEY]) ? result[DS.OOC_TEMPLATES_KEY] : settings.oocTemplates
     );
 
     // v0.2.2: add the second built-in hard OOC exactly once. Existing OOC
@@ -2392,6 +2396,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.state.settings.oocTemplates = DS.normalizeOocTemplates(
         changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (rawSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
       );
+      DS.state.persistedSettings.oocTemplates = DS.state.settings.oocTemplates;
       rebuildBlockedStateFromCache();
       refreshLookups = true;
       cardFilterStateChanged = true;
@@ -2417,8 +2422,19 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       cardFilterStateChanged = true;
     }
 
-    if (changes[DS.OOC_TEMPLATES_KEY] && !changes.settings) {
-      DS.state.settings.oocTemplates = DS.normalizeOocTemplates(changes[DS.OOC_TEMPLATES_KEY].newValue);
+    const oocChange = changes[DS.settingStorageKey("oocTemplates")];
+    if (oocChange || changes[DS.OOC_TEMPLATES_KEY]) {
+      // A mirrored legacy write must not override a granular sync value.
+      const value = oocChange ? oocChange.newValue : changes[DS.OOC_TEMPLATES_KEY].newValue;
+      if (Array.isArray(value)) {
+        const templates = DS.normalizeOocTemplates(value);
+        DS.state.settings.oocTemplates = templates;
+        if (DS.state.persistedSettings) DS.state.persistedSettings.oocTemplates = templates;
+      }
+    }
+    // Unrelated granular updates must not reset an older legacy-only list.
+    if (!oocChange && !changes[DS.OOC_TEMPLATES_KEY] && !changes.settings && granularSettings.length && DS.state.persistedSettings?.oocTemplates) {
+      DS.state.settings.oocTemplates = DS.state.persistedSettings.oocTemplates;
     }
 
     if (changes[DS.OPENED_KEY]) {

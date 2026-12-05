@@ -89,6 +89,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     groupExcludedTags: false,
     showChatTags: false,
     wrapGroupChatPicker: false,
+    groupLastSpeakerFirst: false,
     showChatTagLinks: false,
     showChatTagAddButtons: false,
 

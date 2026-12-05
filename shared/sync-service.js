@@ -324,10 +324,12 @@
   }
 
   async function currentLocalSettings(prefs = null) {
-    const first = await storageGet([INDEX_KEY, REVISION_KEY]);
+    const includeOoc = !prefs || keyAllowed(prefs, "oocTemplates");
+    const first = await storageGet([INDEX_KEY, REVISION_KEY, ...(includeOoc ? ["oocTemplates"] : [])]);
     const index = [...new Set((Array.isArray(first[INDEX_KEY]) ? first[INDEX_KEY] : [])
       .map(name => String(name || "").trim())
       .filter(Boolean))].sort();
+    if (includeOoc && Array.isArray(first.oocTemplates) && !index.includes("oocTemplates")) index.push("oocTemplates");
     if (!index.length) return { settings: {}, index: [], localRevision: Number(first[REVISION_KEY] || 0) || 0 };
     const keys = index.map(name => `${GRANULAR_PREFIX}${name}`);
     const values = await storageGet(keys);
@@ -336,6 +338,7 @@
       const key = `${GRANULAR_PREFIX}${name}`;
       if (Object.prototype.hasOwnProperty.call(values, key) && (!prefs || keyAllowed(prefs, name))) settings[name] = values[key];
     }
+    if (includeOoc && !Array.isArray(settings.oocTemplates) && Array.isArray(first.oocTemplates)) settings.oocTemplates = first.oocTemplates;
     return { settings, index, localRevision: Number(first[REVISION_KEY] || 0) || 0 };
   }
 
@@ -529,12 +532,14 @@
       const key = `${GRANULAR_PREFIX}${name}`;
       remoteExpectedWrites.set(key, { deleted: false, value });
       setPayload[key] = value;
+      if (name === "oocTemplates" && Array.isArray(value)) setPayload.oocTemplates = value;
       index.add(name);
     }
     for (const name of deletes) {
       const key = `${GRANULAR_PREFIX}${name}`;
       remoteExpectedWrites.set(key, { deleted: true });
       removeKeys.push(key);
+      if (name === "oocTemplates") removeKeys.push("oocTemplates");
       index.delete(name);
     }
     setPayload[INDEX_KEY] = [...index].sort();

@@ -1242,8 +1242,8 @@ async function flushAuxiliaryOptionsSave() {
     payload[CREATOR_BOT_WEBHOOK_KEY] = creatorBotWebhookState;
   }
   if (!Object.keys(payload).length) return true;
-  const ok = await rawStorageSet(payload);
-  if (!ok) setAutosaveStatus("Couldn’t save — press Save now to retry", "error");
+  const ok = await storageSet(payload);
+  if (!ok) { for (const kind of kinds) auxiliaryOptionsSavePending.add(kind); setAutosaveStatus("Couldn’t save — press Save now to retry", "error"); }
   return ok;
 }
 

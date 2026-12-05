@@ -874,7 +874,7 @@ function dsqQuotaSanitize(raw,account,now=Date.now()){
   const restriction=raw.status===429||code==='SC-001-5201'?'yes':'no';
   const outcome=restriction==='yes'?'failed':raw.outcome;
   return {account,id:raw.id.toLowerCase(),at:raw.at,startedAt:raw.startedAt,status:raw.status,outcome,code,restriction,headers,
-    source:'network',requestedModel:dsqStatsModel(raw.requestedModel),actualModel:dsqStatsModel(raw.actualModel),responseWords:Number.isSafeInteger(raw.responseWords)&&raw.responseWords>=0&&raw.responseWords<=1000000?raw.responseWords:null,conversationKey:dsqRecoveryKey(raw.conversationKey),requestKey:dsqRecoveryKey(raw.requestKey),responseKey:dsqRecoveryKey(raw.responseKey),
+    source:'network',requestedModel:dsqStatsModel(raw.requestedModel),actualModel:dsqStatsModel(raw.actualModel),responseEngine:dsqStatsModel(raw.responseEngine),responseWords:Number.isSafeInteger(raw.responseWords)&&raw.responseWords>=0&&raw.responseWords<=1000000?raw.responseWords:null,conversationKey:dsqRecoveryKey(raw.conversationKey),requestKey:dsqRecoveryKey(raw.requestKey),responseKey:dsqRecoveryKey(raw.responseKey),
     kind:['normal','regeneration','continuation','unknown'].includes(raw.kind)?raw.kind:'unknown',
     reason:outcome==='unconfirmed'&&['stream-not-observed','body-not-observed','response-unavailable','unrecognized-response','network-failure'].includes(raw.reason)?raw.reason:null,
     tier:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)?raw.tier:null,
@@ -939,7 +939,7 @@ function dsqRecoveryPending(rows,now){const by=new Map();for(const r of rows||[]
 // These projections deliberately contain no account, conversation, request or response IDs.
 function dsqQuotaNetworkEvidence(row){
  if(row?.source!=='network')return null;
- return {at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,reason:row.reason??null,code:row.code??null,tier:row.tier??null,tierEvidence:row.tierEvidence??null};
+ return {at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,reason:row.reason??null,code:row.code??null,tier:row.tier??null,tierEvidence:row.tierEvidence??null,requestedModel:row.requestedModel??null,actualModel:row.actualModel??null,responseEngine:row.responseEngine??null};
 }
 function dsqQuotaRecoveredRow(account,p,old,exact){
  return {account,id:p.id,startedAt:p.startedAt,at:exact.at,status:0,outcome:'success',restriction:'no',kind:p.kind,source:'history-recovered',reason:null,conversationKey:p.conversationKey,requestKey:p.requestKey,responseKey:exact.responseKey,tier:p.tier||old?.tier||null,tierEvidence:p.tier?'native-header-near-request':old?.tierEvidence||(old?.tier?'legacy-unverified':null),historyEvidence:{at:exact.at,match:'exact-native-request'},networkEvidence:dsqQuotaNetworkEvidence(old),...(old?.previousNetworkEvidence?{previousNetworkEvidence:old.previousNetworkEvidence}:{})};
@@ -951,7 +951,7 @@ function dsqQuotaLateNetwork(prior,row){
  if(!dsqQuotaSameResponse(prior,row)&&!(prior.id===row.id&&prior.startedAt===row.startedAt&&prior.conversationKey===row.conversationKey&&prior.requestKey===row.requestKey&&(!row.responseKey||row.responseKey===prior.responseKey)))return null;
  const evidence=dsqQuotaNetworkEvidence(row);
  if(prior.lateNetworkEvidence?.outcome==='success'||(prior.lateNetworkEvidence&&row.outcome!=='success'))return null;
- return {...prior,historyEvidence:prior.historyEvidence||{at:prior.at,match:'legacy-recovery'},networkEvidence:prior.networkEvidence||prior.lateNetworkEvidence||null,lateNetworkEvidence:evidence};
+ return {...prior,historyEvidence:prior.historyEvidence||{at:prior.at,match:'legacy-recovery'},networkEvidence:prior.networkEvidence||prior.lateNetworkEvidence||null,lateNetworkEvidence:evidence,requestedModel:prior.requestedModel||row.requestedModel||null,actualModel:prior.actualModel||row.actualModel||null,responseEngine:prior.responseEngine||row.responseEngine||null};
 }
 function dsqQuotaMergeAliasEvidence(dest,source){
  const same=dsqQuotaSameResponse(dest,source)||(dest.id===source.id&&dest.startedAt===source.startedAt&&dest.conversationKey===source.conversationKey&&dest.requestKey===source.requestKey&&(!dest.responseKey||!source.responseKey||dest.responseKey===source.responseKey));

@@ -164,7 +164,10 @@ function dsqMergeMessageMetadata(cache, input) {
     if (oldAt && oldAt>createdAt) continue;
     const same = oldAt===createdAt && old?.role===raw.role;
     const prior = same ? old : {};
+    const incomingScope=/^[a-f0-9]{64}$/.test(raw.accountScope||"")?raw.accountScope:null;
+    if(prior.accountScope&&incomingScope&&prior.accountScope!==incomingScope)continue;
     const next = {id, conversationId, createdAt: raw.createdAt, role:raw.role, updatedAt:Date.now(), modelResponseObserved:prior.modelResponseObserved===true || raw.modelResponseObserved===true};
+    if(prior.accountScope||incomingScope)next.accountScope=prior.accountScope||incomingScope;
     for(const k of models){const v=typeof raw[k]==="string" && /^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(raw[k]) ? raw[k] : ""; next[k]=prior[k] || v; if(same&&v&&prior[k]&&v!==prior[k])next.conflictingModel=true;}
     if(prior.conflictingModel===true||raw.conflictingModel===true)next.conflictingModel=true;
     for(const k of numeric){const v=raw[k];if(typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100000000)next[k]=v;else if(typeof prior[k]==="number")next[k]=prior[k];}
@@ -180,21 +183,28 @@ function dsqMergeMessageMetadata(cache, input) {
   const entries=Object.entries(records).sort((a,b)=>Number(b[1]?.updatedAt||0)-Number(a[1]?.updatedAt||0));
   const useful=entries.filter(([,v])=>v?.role==="bot"&&hasEvidence(v)).sort((a,b)=>Number(models.some(k=>!!b[1]?.[k]))-Number(models.some(k=>!!a[1]?.[k])));
   const ordinary=entries.filter(([,v])=>!(v?.role==="bot"&&hasEvidence(v)));
-  return {records:Object.fromEntries([...useful.slice(0,12000),...ordinary.slice(0,3000)]),accepted,modelBearing:useful.filter(([,v])=>models.some(k=>!!v[k])).length,evicted:Math.max(0,useful.length-12000)+Math.max(0,ordinary.length-3000)};
+  return {records:Object.fromEntries([...useful.slice(0,12000),...ordinary.slice(0,3000)]),accepted,modelBearing:useful.slice(0,12000).filter(([,v])=>models.some(k=>!!v[k])).length,evicted:Math.max(0,useful.length-12000)+Math.max(0,ordinary.length-3000)};
 }
 function dsqMessageMetadataPatch(message,sender,respond){
   let permitted=false;try{const u=new URL(sender.url||sender.tab?.url||"");permitted=sender.id===chrome.runtime.id&&sender.frameId===0&&u.protocol==="https:"&&["spicychat.ai","www.spicychat.ai"].includes(u.hostname)&&!/(?:dsQol|ds-research-export|dsQuick)/i.test(u.search);}catch{}
   if(!permitted||!Array.isArray(message.rows)||!message.rows.length||message.rows.length>200){respond({ok:false,error:"Invalid metadata patch"});return false;}
+  let started=0;
   const job=dsqMessageMetaWrites.catch(()=>{}).then(async()=>{
+    started=performance.now();
     const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","nativeMemoryQualityProbe"];
     const state=await dsReportStorageCall("get",[DSQ_MESSAGE_META_KEY,"settings","dsSettingV1:enabled",...keys.map(k=>"dsSettingV1:"+k)]);
     if((state["dsSettingV1:enabled"]??state.settings?.enabled)===false)return {ok:false,error:"QoL is disabled"};
     if(!keys.some((k,i)=>(state["dsSettingV1:"+k]??state.settings?.[k]??(i===0))===true))return {ok:false,error:"Metadata capture is disabled"};
+    // Retain scoped native model versions before the bounded display cache.
+    // Only approved native response rows are eligible here.
+    const groups=new Map();for(const v of message.rows){if(v?.role!=='bot'||v.modelResponseObserved!==true||!(/^[a-f0-9]{64}$/).test(v.accountScope||'')||!DSQYourStatsStorage.modelFieldsPresent(v))continue;const a=groups.get(v.accountScope)||[];a.push(v);groups.set(v.accountScope,a);}
+    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups)try{ledgerSaved+=(await DSQYourStatsStorage.writeModelEvidence(scope,rows)).retained;}catch{ledgerError=true;}
     const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
     if(result.accepted)await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});
-    return {ok:true,accepted:result.accepted,modelBearing:result.modelBearing,evicted:result.evicted};
+    const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
+    return {ok:true,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });
-  dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed"}));return true;
+  dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }
 
 let dsqMemoryFolderWrites=Promise.resolve();

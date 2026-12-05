@@ -10,7 +10,8 @@ self.onmessage=async({data})=>{
   const report=(type,extra={})=>self.postMessage({type,counts:{...counts},...extra});
   try{
     if(!Array.isArray(data.files)||!data.files.length||data.files.length>100||data.confirmed!==true)throw Error('Select up to 100 parts and confirm account attribution');
-    const key=await DSQYourStatsResearch.accountKey(data.nativeId),scope=await DSQYourStatsResearch.resumeScope(data.nativeId);
+    let toolkit=null;if(data.toolkitFile){if(data.toolkitFile.size>80*1024*1024)throw Error("Toolkit file exceeds 80 MiB");toolkit=DSQYourStatsStorage.toolkitCandidates(JSON.parse(await data.toolkitFile.text()));}
+    const key=await DSQYourStatsResearch.accountKey(data.nativeId),scope=await DSQYourStatsResearch.resumeScope(data.nativeId),modelScope=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-account-v1:'+data.nativeId))),x=>x.toString(16).padStart(2,'0')).join('');
     // Check every selected manifest and account before any statistics write.
     const archives=[];for(const [i,file] of data.files.entries()){
       check();current=file.name||`Part ${i+1}`;report('progress',{file:current,fileIndex:i+1,fileCount:data.files.length,stage:'Checking ZIP directory and manifest'});
@@ -27,20 +28,20 @@ self.onmessage=async({data})=>{
     for(const message of inventory.warnings)report('warning',{file:current,conversationId:'Archive inventory',message});
     const total=runs.reduce((n,r)=>n+r.groups.length,0);if(!total&&!local.snapshot)throw Error('No conversation histories or verified local observations in the selected ZIP parts');
     store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});
-    const cacheByConversation=new Map();for(const item of Array.isArray(data.messageEvidence)?data.messageEvidence.slice(0,15000):[]){const id=item?.record?.conversationId;if(typeof id!=='string')continue;const v=DSQYourStatsStorage.cleanMessageEvidence(item.record,id);if(!v)continue;const list=cacheByConversation.get(id)||[];list.push({record:v,previousId:item.previousId||null});cacheByConversation.set(id,list);}
-    let batch=[],done=0,matchedMetadata=0;
+    const cacheByConversation=new Map();for(const item of Array.isArray(data.messageEvidence)?data.messageEvidence.slice(0,200000):[]){const id=item?.record?.conversationId;if(typeof id!=='string')continue;const v=DSQYourStatsStorage.cleanMessageEvidence(item.record,id);if(!v)continue;const list=cacheByConversation.get(id)||[];list.push({record:v,previousId:item.previousId||null});cacheByConversation.set(id,list);}
+    let batch=[],done=0,matchedMetadata=0,modelLedgerWarnings=0;const toolkitMatches=new Set();
     const progress=()=>report('progress',{file:current,done,total,stage:'Importing reconstructed histories'});
-    async function flush(){if(!batch.length)return;check();const saved=await store.putBatch(batch);for(let j=0;j<saved.length;j++){counts[saved[j].status]++;counts[batch[j].complete?'complete':'partial']++;counts.processed++;}done+=batch.length;batch=[];progress();await pause();}
+    async function flush(){if(!batch.length)return;check();const saved=await store.putBatch(batch);for(let j=0;j<saved.length;j++){counts[saved[j].status]++;counts[batch[j].complete?'complete':'partial']++;counts.processed++;}const retained=batch.flatMap((snap,i)=>saved[i].status==='conflict'?[]:(snap.messageEvidence||[]).filter(DSQYourStatsStorage.modelFieldsPresent));try{for(let i=0;i<retained.length;i+=500)await DSQYourStatsStorage.writeModelEvidence(modelScope,retained.slice(i,i+500));}catch{modelLedgerWarnings++;}done+=batch.length;batch=[];progress();await pause();}
     for(const run of runs){for(const group of run.groups){
       check();current=group.filename;let snap;
-      try{snap=await DSQYourStatsResearch.snapshot(group,DSQYourStatsStorage,check,run.metadata,pause,cacheByConversation.get(group.id)||[]);}catch(e){if(cancelled)throw e;counts.failed++;done++;report('warning',{file:current,conversationId:group.id,message:String(e.message||e).slice(0,400)});progress();await pause();continue;}
-      if(group.evidenceProblem)report('warning',{file:current,conversationId:group.id,message:group.evidenceProblem});matchedMetadata+=snap.messageEvidence?.length||0;batch.push(snap);if(batch.length>=16)await flush();else await pause();
+      try{snap=await DSQYourStatsResearch.snapshot(group,DSQYourStatsStorage,check,run.metadata,pause,cacheByConversation.get(group.id)||[],toolkit?.byBot);}catch(e){if(cancelled)throw e;counts.failed++;done++;report('warning',{file:current,conversationId:group.id,message:String(e.message||e).slice(0,400)});progress();await pause();continue;}
+      if(group.evidenceProblem)report('warning',{file:current,conversationId:group.id,message:group.evidenceProblem});matchedMetadata+=snap.messageEvidence?.length||0;for(const v of snap.messageEvidence||[])if(v.toolkitModel)toolkitMatches.add(v.id);batch.push(snap);if(batch.length>=16)await flush();else await pause();
     }}
     await flush();check();progress();
     const persisted=await store.countRows();store.close();store=null;
     store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});
     if(await store.countRows()!==persisted)throw Error('Saved history count changed after reopening storage');
-    report('finished',{cancelled:false,persisted,accountKey:key,localObservations:local.snapshot,localWarnings:local.warnings.length,inventory:inventory.snapshot,inventoryWarnings:inventory.warnings.length,matchedMetadata});
+    report('finished',{cancelled:false,persisted,accountKey:key,localObservations:local.snapshot,localWarnings:local.warnings.length,inventory:inventory.snapshot,inventoryWarnings:inventory.warnings.length,matchedMetadata,modelLedgerWarnings,toolkit:toolkit?{candidates:toolkit.matchedCandidates,matched:toolkitMatches.size,skipped:toolkit.skipped}:null});
   }catch(e){report(cancelled?'finished':'error',{cancelled,message:String(e.message||e).slice(0,500),file:current});}
   finally{store?.close();running=false;}
 };

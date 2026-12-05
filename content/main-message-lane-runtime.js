@@ -190,6 +190,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (settings.showChatSearch || DS.state.chatSearchWasActive) await guardedStep(runStep, "chat search", () => DS.applyChatSearch?.());
       if (DS.isRpFormatRepairEnabledForCurrentCharacter?.() || settings.enableRpFormatRepair || DS.state.rpFormatRepairWasActive) await guardedStep(runStep, "RP format repair", () => DS.applyRpFormatRepair?.());
       if (settings.styleAlternateDialogue || DS.state.alternateDialogueWasActive) await guardedStep(runStep, "alternate dialogue", () => DS.applyAlternateDialogueStyling?.());
+      if (settings.groupLastSpeakerFirst || DS.state.groupLastSpeakerWasActive) await guardedStep(runStep, "group speaker priority", () => DS.applyGroupLastSpeakerPriority?.());
       if (settings.enableChatBubbleCustomization || DS.state.chatBubbleCustomizationWasActive) await guardedStep(runStep, "chat bubbles", () => DS.applyChatBubbleCustomization?.());
       if (settings.enableStoryDayTracker || DS.state.storyDayTrackerWasActive) await guardedStep(runStep, "story day tracker", () => DS.applyStoryDayTracker?.());
       if (settings.enableRpStateTracker || DS.state.rpStateTrackerWasActive) await guardedStep(runStep, "RP state tracker", () => DS.applyRpStateTracker?.());

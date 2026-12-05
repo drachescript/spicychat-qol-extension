@@ -22,9 +22,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function normalizeConversationKey(href) {
     try {
       const url = new URL(href, location.origin);
-      const path = url.pathname.replace(/\/+$/, "") || "/";
-      if (!/^\/chat\/[^/]+/i.test(path)) return "";
-      return path;
+      const path = DS.normalizedRoutePath?.(url.pathname) || url.pathname.replace(/^\/[a-z]{2}(?=\/chat\/)/i, "").replace(/\/+$/, "");
+      if (url.origin !== location.origin || !/^\/chat\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(path)) return "";
+      return path.toLowerCase();
     } catch {
       return "";
     }
@@ -36,17 +36,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const output = {};
 
     for (const [rawKey, raw] of Object.entries(meta)) {
-      const key = clean(rawKey);
+      const key = normalizeConversationKey(rawKey) || clean(rawKey);
       if (!key || !raw || typeof raw !== "object") continue;
-      const collections = unique(raw.collections);
-      if (!collections.length) continue;
+      const collections = unique([...(output[key]?.collections || []), ...(Array.isArray(raw.collections)?raw.collections:[])]);
+      const smartExcluded = unique([...(output[key]?.smartExcluded || []), ...(Array.isArray(raw.smartExcluded)?raw.smartExcluded:[])]).filter(name=>!collections.includes(name));
+      if (!collections.length && !smartExcluded.length) continue;
       output[key] = {
         key,
         title: clean(raw.title),
         url: clean(raw.url),
         botId: clean(raw.botId),
-        collections,
-        updatedAt: Number(raw.updatedAt) || 0
+        collections, smartExcluded,
+        updatedAt: Math.max(Number(raw.updatedAt)||0,Number(output[key]?.updatedAt)||0)
       };
     }
 
@@ -68,8 +69,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  function manualFolders() {return unique(String(DS.state.settings?.chatCollections || '').split(/[\n,]+/g));}
   function configuredFolders() {
-    return unique([...String(DS.state.settings?.chatCollections || "").split(/[\n,]+/g), ...(DS.chatSmartFolders?.folderNames?.() || [])]);
+    return unique([...manualFolders(), ...(DS.chatSmartFolders?.folderNames?.() || [])]);
   }
 
   async function saveConfiguredFolders(folders) {
@@ -113,7 +115,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function assignedFolders(entry, snapshot = store(), configured = new Set(configuredFolders())) {
-    return unique([...(snapshot.meta?.[entry.key]?.collections || []), ...(DS.chatSmartFolders?.foldersFor?.(entry.key) || [])]).filter(name => configured.has(name));
+    const saved=snapshot.meta?.[entry.key]||{}; const excluded=new Set(saved.smartExcluded||[]);
+    return unique([...(saved.collections || []), ...(DS.chatSmartFolders?.foldersFor?.(entry.key) || []).filter(name=>!excluded.has(name))]).filter(name => configured.has(name));
   }
 
   function matchesFolder(entry, snapshot, configured) {
@@ -152,15 +155,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    if (button && button.dataset.dsConversationKey !== entry.key) {button.remove();button=null;}
     if (!button) {
       button = document.createElement("button");
       button.type = "button";
       button.className = "ds-chat-org-select";
+      button.dataset.dsConversationKey=entry.key;
       button.title = "Select this conversation";
       button.setAttribute("aria-label", `Select ${entry.title || "conversation"}`);
       button.addEventListener("click", event => {
         event.preventDefault();
         event.stopPropagation();
+        const live = collectEntries().find(item=>item.row===entry.row);
+        if (!live || live.key!==entry.key) {DS.scheduleRun?.({priority:'slow',source:'chat-folder-row-recycled'});return;}
         if (selectedKeys.has(entry.key)) selectedKeys.delete(entry.key);
         else selectedKeys.add(entry.key);
         applySelectionState(collectEntries());
@@ -191,14 +198,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       window.alert("That chat folder already exists.");
       return;
     }
-    await saveConfiguredFolders([...current, name]);
-    folderFilter = name;
+    await saveConfiguredFolders([...manualFolders(), name]);
+    folderFilter = "all";
+    DS.setQuickStatus?.(`Created ${name}. Use Add to folder on a chat or Select chats for bulk assignment.`);
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-create" });
   }
 
-  function chooseFolder(promptText, folders = configuredFolders()) {
+  async function chooseFolder(promptText, folders = configuredFolders()) {
     if (!folders.length) return "";
     if (folders.length === 1) return folders[0];
+    const dialog = document.createElement('dialog');
+    if (typeof dialog.showModal === 'function') {
+      dialog.className = 'ds-chat-folder-dialog'; dialog.dataset.dsOwned='1';
+      const heading=document.createElement('h2');heading.textContent=promptText;
+      const list=document.createElement('select'); list.setAttribute('aria-label','Choose folder');
+      for (const name of folders) {const option=document.createElement('option');option.value=option.textContent=name;list.append(option);}
+      const actions=document.createElement('div');actions.className='ds-chat-folder-dialog-actions';
+      const value=await new Promise(resolve=>{
+        let done=false; const finish=result=>{if(done)return;done=true;dialog.remove();resolve(result);};
+        actions.append(actionButton('Cancel',()=>finish('')),actionButton('Confirm',()=>finish(list.value),'ds-chat-org-primary'));
+        dialog.addEventListener('cancel',e=>{e.preventDefault();finish('');});dialog.addEventListener('close',()=>finish(''));
+        dialog.append(heading,list,actions);document.body.append(dialog);
+        try {dialog.showModal();} catch {finish('');}
+      });
+      return DS.isChatListPage?.() && configuredFolders().includes(value) ? value : '';
+    }
     const raw = window.prompt(`${promptText}\n\n${folders.join("\n")}`, folders[0]);
     const wanted = clean(raw);
     if (!wanted) return "";
@@ -207,6 +231,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function addSelectedToFolder(entries) {
     if (!selectedKeys.size) return;
+    const guard=DS.makeRouteWorkGuard?.();
     let folders = configuredFolders();
     if (!folders.length) {
       const raw = window.prompt("Create a chat folder first:", "");
@@ -214,13 +239,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!name) return;
       folders = await saveConfiguredFolders([name]);
     }
-    const folder = chooseFolder("Add selected chats to which folder?", folders);
-    if (!folder) return;
+    const folder = await chooseFolder("Add selected chats to which folder?", folders);
+    if (!folder || guard?.active()===false || !bulkMode || !DS.isChatListPage?.() || document.hidden || !DS.state.settings.enableChatOrganizer) return;
 
-    const byKey = new Map(entries.map(item => [item.key, item]));
+    const byKey = new Map(collectEntries().map(item => [item.key, item]));
     const next = normalizeStore(store());
     for (const key of selectedKeys) {
       const entry = byKey.get(key);
+      if(!entry || exactFolderKey(entry.href)!==key)continue;
       const previous = next.meta[key] || {};
       next.meta[key] = {
         key,
@@ -228,6 +254,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         url: entry?.href || previous.url || "",
         botId: entry?.botId || previous.botId || "",
         collections: unique([...(previous.collections || []), folder]),
+        smartExcluded: (previous.smartExcluded||[]).filter(name=>name!==folder),
         updatedAt: Date.now()
       };
     }
@@ -238,21 +265,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function removeSelectedFromFolder(entries) {
     if (!selectedKeys.size) return;
+    const guard=DS.makeRouteWorkGuard?.();
     const folders = configuredFolders();
     const folder = folderFilter !== "all" && folderFilter !== "__unfoldered__"
       ? folderFilter
-      : chooseFolder("Remove selected chats from which folder?", folders);
-    if (!folder) return;
+      : await chooseFolder("Remove selected chats from which folder?", folders);
+    if (!folder || guard?.active()===false || !bulkMode || !DS.isChatListPage?.() || document.hidden || !DS.state.settings.enableChatOrganizer) return;
 
     const next = normalizeStore(store());
+    const byKey=new Map(collectEntries().map(item=>[item.key,item]));
     let changed = 0;
     for (const key of selectedKeys) {
-      const previous = next.meta[key];
-      if (!previous?.collections?.includes(folder)) continue;
-      previous.collections = unique(previous.collections.filter(item => item !== folder));
-      previous.updatedAt = Date.now();
+      const entry=byKey.get(key); if(!entry || exactFolderKey(entry.href)!==key)continue;
+      if (!assignedFolders(entry,next).includes(folder)) continue;
+      folderChanges(next,entry,new Map([[folder,false]]),new Set(configuredFolders()));
       changed += 1;
-      if (!previous.collections.length) delete next.meta[key];
     }
     if (!changed) {
       DS.setQuickStatus?.(`None of the selected chats are in ${folder}.`);
@@ -278,10 +305,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const item of Object.values(next.meta)) {
       if (!(item.collections || []).includes(oldName)) continue;
       item.collections = unique(item.collections.map(name => name === oldName ? nextName : name));
+      item.smartExcluded=(item.smartExcluded||[]).filter(name=>!item.collections.includes(name));
       item.updatedAt = Date.now();
     }
     await saveStore(next);
-    await saveConfiguredFolders(folders.map(name => name === oldName ? nextName : name));
+    await saveConfiguredFolders(manualFolders().map(name => name === oldName ? nextName : name));
     folderFilter = nextName;
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-rename" });
   }
@@ -293,10 +321,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const next = normalizeStore(store());
     for (const [key, item] of Object.entries(next.meta)) {
       item.collections = unique((item.collections || []).filter(name => name !== folder));
-      if (!item.collections.length) delete next.meta[key];
+      // Smart rule names are independent; don't discard their explicit exclusions.
+      if (!item.collections.length && !item.smartExcluded?.length) delete next.meta[key];
     }
     await saveStore(next);
-    await saveConfiguredFolders(configuredFolders().filter(name => name !== folder));
+    await saveConfiguredFolders(manualFolders().filter(name => name !== folder));
     folderFilter = "all";
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-delete" });
   }
@@ -312,7 +341,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function exactFolderKey(href) {
     try {
       const url = new URL(href, location.origin);
-      if (url.origin !== location.origin || !/^\/chat\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(url.pathname)) return "";
+      if (url.origin !== location.origin) return "";
       return normalizeConversationKey(url.href);
     } catch { return ""; }
   }
@@ -334,15 +363,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function folderChanges(next, entry, changes, allowed) {
     if ([...changes.keys()].some(name => !allowed.has(name))) throw new Error("The folder list changed. Close and reopen this dialog.");
     const previous = next.meta[entry.key] || {};
-    const membership = new Set(previous.collections || []);
+    const membership = new Set(previous.collections || []), excluded=new Set(previous.smartExcluded||[]);
+    const auto=new Set(DS.chatSmartFolders?.foldersFor?.(entry.key)||[]);
     for (const [name, add] of changes) {
-      if (add) membership.add(name);
-      else membership.delete(name);
+      if (add) {membership.add(name);excluded.delete(name);}
+      else {membership.delete(name);if(auto.has(name))excluded.add(name);}
     }
-    if (!membership.size) delete next.meta[entry.key];
+    if (!membership.size && !excluded.size) delete next.meta[entry.key];
     else next.meta[entry.key] = {
       key: entry.key, title: entry.title || previous.title || "", url: entry.href || previous.url || "",
-      botId: entry.botId || previous.botId || "", collections: [...membership], updatedAt: Date.now()
+      botId: entry.botId || previous.botId || "", collections: [...membership], smartExcluded:[...excluded], updatedAt: Date.now()
     };
     return next;
   }
@@ -368,10 +398,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const title = document.createElement("p");
     title.textContent = entry.title || "This conversation";
     const note = document.createElement("p");
-    note.textContent = "Choose the local folders for this conversation. Other conversations stay unchanged.";
+    note.textContent = "Choose the local folders for this conversation. Unchecking a Smart Folder excludes this conversation from that folder even after a rescan. Rechecking it adds it manually. Other conversations stay unchanged.";
     const list = document.createElement("div");
     list.className = "ds-chat-folder-dialog-list";
-    const initial = new Set(store().meta[entry.key]?.collections || []);
+    const initial = new Set(assignedFolders(entry));
     const smart = new Set(DS.chatSmartFolders?.foldersFor?.(key) || []);
     const folders = configuredFolders();
     const inputs = new Map();
@@ -381,7 +411,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       input.type = "checkbox";
       input.checked = initial.has(name);
       const text = document.createElement("span");
-      text.textContent = smart.has(name) ? `${name} (also assigned by Smart Folders)` : name;
+      text.textContent = smart.has(name) ? `${name} (Smart Folder match${initial.has(name)?'':', excluded manually'})` : name;
       label.append(input, text);
       list.appendChild(label);
       inputs.set(name, input);

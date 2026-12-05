@@ -20,7 +20,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "bot-editor-snippets": ["botEditorShowCharButton", "botEditorShowUserButton", "botEditorShowContinueButton", "botEditorShowNoControlButton", "botEditorShowCustomSnippets"],
   "my-creations-filters": ["showBlockButtonOnMyCreations", "enableMyCreationsFilters", "rememberMyCreationsView", "autoLoadMyCreations", "myCreationsAutoLoadPages"],
   "bot-organizer": ["enableBotOrganizer", "botOrganizerExplorerFolders", "botOrganizerShowCardMeta", "botOrganizerBulkTools", "botCollections"],
-  "chat-tags": ["wrapGroupChatPicker", "showChatTags", "showChatTagLinks", "showChatTagAddButtons"],
+  "chat-tags": ["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks", "showChatTagAddButtons"],
   "creation-audit": ["enableCreationAudit", "creationAuditQuickStatus"],
   "character-token-optimizer": ["enableCharacterTokenOptimizer"],
   "recommendation-helpers": ["enableRecommendationHelpers", "recommendationHideFavoriteBots", "recommendationHideOwnBots", "recommendationOnlyUnopened", "recommendationOnlyLorebook", "recommendationSessionHideButtons", "recommendationRandomButton", "recommendationHideLaterBots", "recommendationHideNotInterested", "recommendationPreferFavoriteCreators", "recommendationShowReasonBadges", "recommendationPreferredTags", "recommendationAvoidTags", "recommendationAvoidWords"],

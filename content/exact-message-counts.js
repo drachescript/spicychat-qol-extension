@@ -136,7 +136,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {
       enabled: !!settings.enabled,
       counts: !!settings.showExactMessageCounts,
-      ratings: !!settings.showBotRatingScores,
+      // Temporarily suspended: native SpicyChat percentage ratings are back.
+      // Preserve the saved option and implementation for a future fallback.
+      ratings: false,
       dates: !!settings.showBotCreationDates,
       newBadge: !!settings.showNewBotBadge
     };
@@ -466,7 +468,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       pending.delete(id);
 
       let rowChanged = false;
-      if (Object.prototype.hasOwnProperty.call(row, "ratingScore")) {
+      if (featureSettings().ratings && Object.prototype.hasOwnProperty.call(row, "ratingScore")) {
         ratingKnown.add(id);
         if (typeof row.ratingScore === "number" && Number.isFinite(row.ratingScore)) {
           if (ratings.get(id) !== row.ratingScore) { ratings.set(id, row.ratingScore); rowChanged = true; }

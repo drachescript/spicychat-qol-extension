@@ -54,12 +54,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       conversationId: value.conversationId ? String(value.conversationId) : null,
       role: String(value.role || ""),
       createdAt: value.createdAt || null,
-      requestedModel: clean(value.requestedModel || value.inferenceModel || value.model).slice(0, 160),
+      requestedModel: clean(value.requestedModel || value.inferenceModel).slice(0, 160),
       responseEngine: clean(value.responseEngine || value.engine).slice(0, 160),
       // Keep verified server model selection distinct from the requested alias,
       // engine/backend and any unverified generic response `model` field.
       actualModel: clean(value.actualModel).slice(0, 160),
-      serverModel: clean(value.serverModel).slice(0, 160),
+      serverModel: clean(value.serverModel || value.model).slice(0, 160),
       modelResponseObserved: value.modelResponseObserved === true,
       conflictingModel: value.conflictingModel === true,
       settings: normalizeSettings(value.settings || value.inferenceSettings),
@@ -114,17 +114,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try{
       const batch=[...pendingRecords.values()].slice(0,200);
       const result=await sendPatch(batch);
-      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+      window.__DSQ_REPORT_MODEL_STORAGE__?.(result);
       if(result?.ok){
         for(const row of batch)if(pendingRecords.get(row.id)===row)pendingRecords.delete(row.id);
-        perf.generationMetadataAccepted=Number(perf.generationMetadataAccepted||0)+Number(result.accepted||0);
-        perf.generationMetadataModelBearing=Number(result.modelBearing||0);
-        perf.generationMetadataEvicted=Number(result.evicted||0);
         compactRecords();
         if(pendingRecords.size)scheduleSave();
       }else{
         // No stale whole-cache fallback. Retry on a future observed event only.
-        perf.generationMetadataSaveFailures=Number(perf.generationMetadataSaveFailures||0)+1;
       }
     }finally{saving=false;}
   }
@@ -260,7 +256,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (engine && !shown.engine) parts.push(`Engine: ${engine}`);
     // A generic top-level response model may be an alias rather than a
     // resolved backend. Report it honestly, but don't call it "actual".
-    if (!actual && !shown.server && serverModel && serverModel.toLowerCase() !== requested.toLowerCase()) {
+    if (!shown.server && serverModel) {
       parts.push(`Server model (unverified): ${serverModel}`);
     }
     if (!shown.actual) parts.push(actualModelStatusText(record));
@@ -600,7 +596,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const lines = displayLines(record, root, messageSettings);
 
-    if (!lines.length) {
+    const expanded = isAiMessage(root) && !!record && settings.showGenerationMetadata === true && !toolkit;
+    if (!lines.length && !expanded) {
       existing?.remove();
       root.dataset.dsGenerationMetadataReady = "1";
       return;
@@ -609,7 +606,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const host = findMetadataHost(root);
     if (!host) return;
 
-    const signature = JSON.stringify(lines);
+    // Read only retained evidence. Details are available without fabricating missing values.
+    const detailLines = expanded ? [
+      `Requested model: ${record.requestedModel || 'Not captured'}`,
+      `Server-reported engine: ${record.responseEngine || 'Not captured'}`,
+      `Explicit actual model: ${record.conflictingModel?'Conflicting evidence — not resolved':record.actualModel || 'Not reported'}`,
+      `Other server model hint (unverified): ${record.serverModel || 'Not captured'}`,
+      `Observed message timestamp: ${formatTimestamp(record.createdAt,settings)||'Not captured'}`,
+      `Captured generation settings: ${settingsText(record.settings)||'Not captured'}`,
+      `Generation duration: ${record.elapsedMs!=null?formatNumber(record.elapsedMs/1000,1)+' s':'Not captured'}`,
+      `Prompt tokens: ${record.promptTokens??'Not captured'}`,
+      `Estimated message tokens: ${record.estimatedTokens??'Not captured'}`,
+      `Source: ${record.modelResponseObserved?'Captured native response evidence':'Retained local metadata; generation response not established'}`,
+      ...(record.conflictingModel?['Conflicting model evidence — review Your Stats.']:[]),
+      'Different identifiers alone do not establish a fallback. Current settings are never substituted.'
+    ] : [];
+    const signature = JSON.stringify([lines,detailLines]);
     let element = existing;
     if (!element) {
       element = document.createElement("div");
@@ -628,13 +640,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const compact = settings.compactGenerationMetadata !== false;
     const text = compact ? lines.join(" · ") : lines.join("\n");
     const title = lines.join("\n");
-    if (element.dataset.signature === signature && element.classList.contains("compact") === compact && element.textContent === text && element.title === title) {
+    if (element.dataset.signature === signature && element.classList.contains("compact") === compact && element.title === title && (expanded ? !!element.querySelector("details") : element.textContent === text)) {
       root.dataset.dsGenerationMetadataReady = "1";
       return;
     }
     element.classList.toggle("compact", compact);
     element.dataset.signature = signature;
+    const wasOpen = !!element.querySelector('details[open]');
     element.textContent = text;
+    if (expanded) {
+      const details=document.createElement('details');details.open=wasOpen;const summary=document.createElement('summary');summary.textContent='Generation evidence';const pre=document.createElement('div');pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';pre.textContent=detailLines.join('\n');details.append(summary,pre);element.append(details);
+    }
     element.title = title;
     root.dataset.dsGenerationMetadataReady = "1";
   }

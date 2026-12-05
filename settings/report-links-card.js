@@ -8,7 +8,22 @@ const advancedReportStatus = document.getElementById("advancedReportStatus");
 const advancedReportCopy = document.getElementById("advancedReportCopy");
 const advancedReportClear = document.getElementById("advancedReportClear");
 let reportLinks = [];
+let refreshVersion = 0;
 function reportPopupMessage(message) {
+  if (typeof nativeAndroidOptionsStorage === "function" && nativeAndroidOptionsStorage()) {
+    const operation = async () => {
+      const result = await storageGetChecked([reportLinkKey]);
+      if (!result.ok) throw new Error(result.error || "Collector storage unavailable");
+      const value = result.data[reportLinkKey];
+      if (value !== undefined && !Array.isArray(value)) throw new Error("Invalid saved collector list");
+      const links = [...new Set((value || []).map(link => String(link).toLowerCase()).filter(link => /^https:\/\/spicychat\.ai\/chatbot\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(link)))];
+      if (message.type === "DS_REPORT_LINK_GET") return {ok:true,links,count:links.length};
+      if (message.type !== "DS_REPORT_LINK_CLEAR") throw new Error("Unsupported collector action");
+      if (!await storageSetVerified({[reportLinkKey]:[]})) throw new Error("Clear could not be verified");
+      return {ok:true,count:0};
+    };
+    return navigator.locks?.request ? navigator.locks.request("dsq-android-report-links-v1",operation) : operation();
+  }
   return new Promise((resolve, reject) => {
     let done = false;
     let timeout = 0;
@@ -29,9 +44,11 @@ function reportPopupMessage(message) {
   });
 }
 async function refreshReportLinks() {
+  const version = ++refreshVersion;
   try {
     const response = await reportPopupMessage({ type: "DS_REPORT_LINK_GET" });
     if (!response?.ok || !Array.isArray(response.links)) throw new Error("Could not read saved links");
+    if (version !== refreshVersion) return;
     reportLinks = response.links;
     advancedReportCount.textContent = `(${reportLinks.length})`;
     advancedReportList.value = reportLinks.join("\n");
@@ -43,8 +60,14 @@ advancedReportCopy?.addEventListener("click", async () => {
   const text = reportLinks.join("\n");
   try { await navigator.clipboard.writeText(text); advancedReportStatus.textContent = `Copied ${reportLinks.length} links.`; }
   catch {
+    if (typeof nativeAndroidOptionsStorage === "function" && nativeAndroidOptionsStorage() && window.flutter_inappwebview?.callHandler) {
+      try {
+        const result = await window.flutter_inappwebview.callHandler("copyToClipboard",text);
+        if (result?.ok === true) { advancedReportStatus.textContent = `Copied ${reportLinks.length} links.`; return; }
+      } catch {}
+    }
     advancedReportList.focus(); advancedReportList.select();
-    const ok = document.execCommand?.("copy");
+    let ok = false; try { ok = document.execCommand?.("copy") === true; } catch {}
     advancedReportStatus.textContent = ok ? "Links copied." : "Select the list and copy it manually.";
   }
 });

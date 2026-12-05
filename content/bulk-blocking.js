@@ -542,7 +542,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function scheduleQuickDislikeQueue(extraDelay = 0) {
     clearTimeout(state.queueTimer);
     state.queueTimer = null;
-    if (!state.quickDislikeQueue.length || state.queueRunning) return;
+    if (!quickDislikeEnabled() || !state.quickDislikeQueue.length || state.queueRunning) return;
     const wait = Math.max(extraDelay, queueIdleMsRemaining(), 250);
     const perf = counters();
     perf.quickDislikeIdleQueueSize = state.quickDislikeQueue.length;
@@ -588,13 +588,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function processQuickDislikeQueue() {
     state.queueTimer = null;
     if (state.queueRunning || !state.quickDislikeQueue.length) return;
-    if (!quickDislikeEnabled()) {
-      state.quickDislikeQueue.length = 0;
-      state.quickDislikeByBotId.clear();
-      persistQuickDislikeQueue();
-      counters().quickDislikeIdleQueueSize = 0;
-      return;
-    }
+    if (!quickDislikeEnabled()) return; // Pause, do not erase pending work.
     if (state.bulkBlocking || queueIdleMsRemaining() > 0) return scheduleQuickDislikeQueue();
 
     const item = state.quickDislikeQueue.shift();
@@ -616,7 +610,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       state.quickDislikeByBotId.delete(item.botId);
       if(skipped) perf.quickDislikeIdleSkipped = Number(perf.quickDislikeIdleSkipped || 0) + 1;
       else perf.quickDislikeIdleCompleted = Number(perf.quickDislikeIdleCompleted || 0) + 1;
-    } else if (attempt < 3 && quickDislikeEnabled()) {
+    } else if (attempt < 3 && response?.requestSent === false && response?.retryable !== false && !response?.networkAmbiguous) {
       item.attempts = attempt;
       item.queuedAt = Date.now();
       state.quickDislikeQueue.push(item);
@@ -1437,11 +1431,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (area !== "local" || !DS.hasSettingStorageChanges?.(changes)) return;
       setTimeout(() => {
         refreshRouteUi();
-        if (!quickDislikeEnabled() && state.quickDislikeQueue.length) {
-          state.quickDislikeQueue.length = 0;
-          state.quickDislikeByBotId.clear();
-          persistQuickDislikeQueue();
-        }
         scheduleQuickDislikeQueue();
       }, 0);
     });

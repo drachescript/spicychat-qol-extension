@@ -26,7 +26,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const MY_CREATIONS = /^\/(?:[a-z]{2}\/)?my-creations(?:\/|$)/i;
   // The report-link + is a discovery tool, not a general card action.
   // Supported routes: Home, Recommendations and public creator listings.
-  const REPORT_LISTING = /^\/(?:[a-z]{2}(?:\/|$))?(?:recommended-bots\/?|creator(?:\/[^/]+)?\/?)?$/i;
+  const REPORT_LISTING = /^\/(?:[a-z]{2}(?:-[a-z]{2})?(?:\/|$))?(?:(?:recommended-bots|discover|search-chatbot)\/?|creator(?:\/[^/]+)?\/?)?$/i;
   const LOREBOOK_EDITOR = /^\/(?:[a-z]{2}\/)?lorebook\/(?:edit(?:\/|$)|create(?:\/|$))/i;
   const LOREBOOK_PUBLIC = /^\/(?:[a-z]{2}\/)?(?:lorebook\/(?:[0-9a-f-]{20,})|lorebooks)(?:\/|$)/i;
   const LISTING = /^\/(?:[a-z]{2}\/)?(?:favorite-bots|recommended-bots|chatbots|search|my-creations\/chatbots|creator\/[^/]+)(?:\/|$)/i;
@@ -218,7 +218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("premium-notifications", any(s, ["hideNotifications","hideFeatureReleasePopups","hideTabNotificationBadge","autoReadNotifications","hidePremium","hideFloatingPremiumPopups","hideTopBarNotifications"]));
     add("ad-banners", s.hideAdvertBanners === true || jobs.has("ad-banners"));
     add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes"]));
-    add("chat-tags", chat && any(s,["wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
+    add("chat-tags", chat && any(s,["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
     add("native-rating-helpers", s.enableNativeRatingHelpers === true);
     add("formatting-toolbar", chat && s.showFormattingToolbar === true);
     add("alternate-dialogue", chat && s.styleAlternateDialogue === true);
@@ -252,7 +252,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("animation-control", any(settings, ["reduceAnimatedBotImages", "animatedImagesListings",
       "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"]));
     add("exact-message-counts", (LISTING.test(path) || path === "/" || myCreations || PROFILES.test(path)) &&
-      any(settings, ["showBotRatingScores", "showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
+      any(settings, ["showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
     add("previously-chatted-indicator", settings.enablePreviouslyChattedIndicator === true &&
       (chat || CHATS.test(path) || LISTING.test(path) || path === "/" || myCreations));
     add("native-memory-probe", chat && settings.nativeMemoryQualityProbe === true);

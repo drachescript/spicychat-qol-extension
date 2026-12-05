@@ -25,22 +25,40 @@
   const evidenceModels=['requestedModel','actualModel','responseEngine','serverModel'];
   const evidenceSettings=['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'];
   const evidenceModel=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(v)?v:null;
+  const modelFieldsPresent=v=>!!(v?.requestedModel||v?.actualModel||v?.responseEngine||v?.serverModel||v?.toolkitModel||v?.conflictingModel);
+  function toolkitLabel(v){if(typeof v!=='string')return null;const parts=v.split(/\s*→\s*/);return parts.length<=2&&parts.every(x=>evidenceModel(x)&&!/^unknown(?: model)?$|^n\/a$|^null$|^undefined$/i.test(x))?parts.join(' → '):null;}
+  // Toolkit exports a character -> conversation bucket -> message UUID tree.
+  // Its leaves have no verified generation timestamp. Never upgrade these to
+  // native model/engine evidence, or use position-based legacy keys.
+  function toolkitCandidates(payload){
+    let raw=payload?.messageGenerationStats??payload?.stats;if(typeof raw==='string')raw=JSON.parse(raw);
+    requireValue(raw&&typeof raw==='object'&&!Array.isArray(raw),'Toolkit export has no messageGenerationStats / stats object');
+    const byBot=new Map();let matchedCandidates=0,skipped=0,visited=0;
+    for(const [bot,buckets] of Object.entries(raw)){if(!uuid(bot)||!buckets||typeof buckets!=='object'||Array.isArray(buckets)){skipped++;continue;}
+      const byId=new Map();for(const [bucket,leaves] of Object.entries(buckets)){if((bucket!=='_default'&&!uuid(bucket))||!leaves||typeof leaves!=='object'||Array.isArray(leaves)){skipped++;continue;}
+        for(const [id,leaf] of Object.entries(leaves)){requireValue(++visited<=500000,'Toolkit record limit exceeded');const label=toolkitLabel(leaf?.model);if(!uuid(id)||!label||(leaf.role!=null&&leaf.role!=='bot')){skipped++;continue;}
+          const key=uuid(id),old=byId.get(key);if(old){if(old.toolkitModel!==label)old.conflictingModel=true;const scope=bucket==='_default'?null:uuid(bucket);if(old.bucket&&scope&&old.bucket!==scope)old.ambiguous=true;else if(scope)old.bucket=scope;continue;}
+          byId.set(key,{toolkitModel:label,bucket:bucket==='_default'?null:uuid(bucket)});matchedCandidates++;
+        }
+      }byBot.set(uuid(bot),byId);
+    }return {byBot,matchedCandidates,skipped};
+  }
   function cleanMessageEvidence(v,conversationId){
-    if(!v||!uuid(v.id)||uuid(v.conversationId)!==conversationId||!stamp(v.createdAt))return null;
+    if(!v||!uuid(conversationId)||!uuid(v.id)||uuid(v.conversationId)!==conversationId||!stamp(v.createdAt))return null;
     const out={id:uuid(v.id),conversationId,createdAt:stamp(v.createdAt),modelResponseObserved:v.modelResponseObserved===true};
-    for(const k of evidenceModels){const m=evidenceModel(v[k]);if(m)out[k]=m;}
+    for(const k of evidenceModels){const m=evidenceModel(v[k]);if(m)out[k]=m;}const hint=toolkitLabel(v.toolkitModel);if(hint)out.toolkitModel=hint;const prev=uuid(v.previousId);if(prev)out.previousId=prev;
     for(const k of evidenceNumbers)if(typeof v[k]==='number'&&Number.isFinite(v[k])&&v[k]>0&&v[k]<=100000000)out[k]=v[k];
     const settings={};for(const k of evidenceSettings)if(typeof v.settings?.[k]==='number'&&Number.isFinite(v.settings[k])&&Math.abs(v.settings[k])<=1000000)settings[k]=v.settings[k];if(Object.keys(settings).length)out.settings=settings;
     if(v.conflictingModel===true)out.conflictingModel=true;
-    return out.modelResponseObserved||out.conflictingModel||evidenceModels.some(k=>out[k])||evidenceNumbers.some(k=>out[k])||out.settings?out:null;
+    return out.modelResponseObserved||modelFieldsPresent(out)||evidenceNumbers.some(k=>out[k])||out.settings?out:null;
   }
   const evidenceKey=v=>v.id+':'+v.createdAt;
   function mergeMessageEvidence(prior,incoming,conversationId){
     const map=new Map();for(const raw of [...(Array.isArray(prior)?prior:[]),...(Array.isArray(incoming)?incoming:[])]){
       const v=cleanMessageEvidence(raw,conversationId);if(!v)continue;const k=evidenceKey(v),old=map.get(k);
       if(!old){map.set(k,v);continue;}
-      const out={...old};for(const field of [...evidenceModels,...evidenceNumbers]){if(out[field]===undefined&&v[field]!==undefined)out[field]=v[field];else if(evidenceModels.includes(field)&&v[field]!==undefined&&out[field]!==v[field])out.conflictingModel=true;}
-      out.modelResponseObserved ||= v.modelResponseObserved;if(v.conflictingModel)out.conflictingModel=true;
+      const out={...old};for(const field of [...evidenceModels,"toolkitModel",...evidenceNumbers]){if(out[field]===undefined&&v[field]!==undefined)out[field]=v[field];else if((evidenceModels.includes(field)||field==="toolkitModel")&&v[field]!==undefined&&out[field]!==v[field])out.conflictingModel=true;}
+      if(!out.previousId&&v.previousId)out.previousId=v.previousId;else if(out.previousId&&v.previousId&&out.previousId!==v.previousId)out.conflictingModel=true;out.modelResponseObserved ||= v.modelResponseObserved;if(v.conflictingModel)out.conflictingModel=true;
       if(v.settings)out.settings={...v.settings,...(old.settings||{})};map.set(k,out);
     }
     requireValue(map.size<=20000,'Matched message metadata limit exceeded; existing evidence retained');
@@ -50,15 +68,22 @@
     if(!cache||typeof cache!=='object'||Array.isArray(cache))return [];
     return Object.values(cache).filter(v=>v?.role==='bot'&&uuid(v.conversationId)===conversationId).map(v=>({record:cleanMessageEvidence(v,conversationId),previousId:uuid(v.previousId)})).filter(v=>v.record);
   }
-  function summarizeMessageEvidence(rows){
-    const groups=new Map();let total=0,actual=0,requested=0,engine=0,server=0,unknown=0,conflicting=0,withSettings=0,withPrompt=0,withContext=0,withTiming=0;
-    for(const v of rows){total++;if(v.settings)withSettings++;if(v.promptTokens)withPrompt++;if(v.contextLimit)withContext++;if(v.elapsedMs)withTiming++;
-      const type=v.conflictingModel?'conflicting':v.actualModel?'actual':v.requestedModel?'requested':v.responseEngine?'engine':v.serverModel?'server-hint':'unknown';const model=type==='actual'?v.actualModel:type==='requested'?v.requestedModel:type==='engine'?v.responseEngine:type==='server-hint'?v.serverModel:type==='conflicting'?'Conflicting evidence':'Unknown model';if(type==='actual')actual++;else if(type==='requested')requested++;else if(type==='engine')engine++;else if(type==='server-hint')server++;else if(type==='conflicting')conflicting++;else unknown++;
-      const key=type+':'+model,g=groups.get(key)||{type,model,records:0,elapsedMs:0,elapsedSamples:0,estimatedTokens:0,estimatedSamples:0,promptTokens:0,promptSamples:0};g.records++;if(v.elapsedMs){g.elapsedMs+=v.elapsedMs;g.elapsedSamples++;}if(v.estimatedTokens){g.estimatedTokens+=v.estimatedTokens;g.estimatedSamples++;}if(v.promptTokens){g.promptTokens+=v.promptTokens;g.promptSamples++;}groups.set(key,g);
-    }
-    return {total,actual,requested,engine,server,unknown,conflicting,withSettings,withPrompt,withContext,withTiming,models:[...groups.values()].sort((a,b)=>b.records-a.records||a.model.localeCompare(b.model))};
+  function modelAttribution(v){
+    const attribution={requestedModel:evidenceModel(v?.requestedModel),responseEngine:evidenceModel(v?.responseEngine),actualModel:evidenceModel(v?.actualModel),serverModel:evidenceModel(v?.serverModel),toolkitModel:toolkitLabel(v?.toolkitModel)};
+    const type=v?.conflictingModel?'conflicting':attribution.actualModel?'actual':attribution.requestedModel?'requested':attribution.responseEngine?'engine':attribution.serverModel?'server-hint':attribution.toolkitModel?'toolkit-hint':'unknown';
+    const names={requestedModel:'Requested',responseEngine:'Engine',actualModel:'Actual',serverModel:'Server hint',toolkitModel:'Toolkit hint'};
+    const model=type==='conflicting'?'Conflicting model evidence':Object.entries(attribution).filter(([,v])=>v).map(([k,v])=>names[k]+': '+v).join(' | ')||'Unknown model';
+    return {type,model,attribution,key:JSON.stringify([type,...Object.values(attribution)])};
   }
-  function createHistoryAccumulator(meta,{archiveAt,attribution,messageEvidence=[]}={}){
+  function summarizeMessageEvidence(rows){
+    const groups=new Map();let total=0,actual=0,requested=0,engine=0,server=0,toolkit=0,unknown=0,conflicting=0,withSettings=0,withPrompt=0,withContext=0,withTiming=0;const fieldCoverage={requestedModel:0,responseEngine:0,actualModel:0,serverModel:0,toolkitModel:0};
+    for(const v of rows){total++;if(v.settings)withSettings++;if(v.promptTokens)withPrompt++;if(v.contextLimit)withContext++;if(v.elapsedMs)withTiming++;
+      const {type,model,attribution,key}=modelAttribution(v);if(type!=='conflicting')for(const k of Object.keys(fieldCoverage))if(attribution[k])fieldCoverage[k]++;if(type==='actual')actual++;else if(type==='requested')requested++;else if(type==='engine')engine++;else if(type==='server-hint')server++;else if(type==='toolkit-hint')toolkit++;else if(type==='conflicting')conflicting++;else unknown++;
+      const g=groups.get(key)||{type,model,attribution,records:0,elapsedMs:0,elapsedSamples:0,estimatedTokens:0,estimatedSamples:0,promptTokens:0,promptSamples:0};g.records++;if(v.elapsedMs){g.elapsedMs+=v.elapsedMs;g.elapsedSamples++;}if(v.estimatedTokens){g.estimatedTokens+=v.estimatedTokens;g.estimatedSamples++;}if(v.promptTokens){g.promptTokens+=v.promptTokens;g.promptSamples++;}groups.set(key,g);
+    }
+    return {total,actual,requested,engine,server,toolkit,unknown,conflicting,fieldCoverage,withSettings,withPrompt,withContext,withTiming,models:[...groups.values()].sort((a,b)=>b.records-a.records||a.model.localeCompare(b.model))};
+  }
+  function createHistoryAccumulator(meta,{archiveAt,attribution,messageEvidence=[],toolkitEvidence=null}={}){
     requireValue(attribution==='explicit-import'||attribution==='verified-native','Account attribution required');
     const c=meta?.conversation,h=meta?.history,r=c?.row;
     const id=uuid(c?.conversationId),bot=uuid(c?.botId);
@@ -77,7 +102,7 @@
         const mid=uuid(m?.id);requireValue(mid&&uuid(m?.conversation_id)===id,'Invalid message identity');
         if(seen.has(mid)){duplicates++;continue;}seen.add(mid);
         const t=stamp(m.createdAt),role=m.role==='user'?'user':m.role==='bot'?'ai':'other';
-        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===uuid(m.prev_id))matched.push(candidate.record);}}
+        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===uuid(m.prev_id))matched.push(candidate.record);}const hint=toolkitEvidence?.get(mid);if(hint&&!hint.ambiguous&&(!hint.bucket||hint.bucket===id))matched.push({id:mid,conversationId:id,createdAt:t,toolkitModel:hint.toolkitModel,conflictingModel:hint.conflictingModel===true});}
 
         const row=empty();row.records=1;row[role]=1;
         if(role==='ai')row[m.is_alternative===true?'alternatives':m.is_alternative===false?'explicitNonAlternatives':'unknownAlternative']=1;
@@ -195,6 +220,14 @@
       await new Promise((resolve,reject)=>{const cursor=tx.objectStore(STORE).openKeyCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const k=c.primaryKey?.[0];if(typeof k==='string'&&/^[a-f0-9]{64}$/.test(k))counts[k]=(counts[k]||0)+1;c.continue();};});await finished;return counts;
     }finally{db.close();}
   }
-  const api=Object.freeze({schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
+  // Separate durable model ledger. The display cache may be pruned; these
+  // account-scoped message versions are never automatically evicted.
+  async function modelDb(){const q=indexedDB.open('dsq-model-evidence-v1',1);q.onupgradeneeded=()=>q.result.createObjectStore('models',{keyPath:['scope','conversationId','id','createdAt']});const db=await openResult(q);db.onversionchange=()=>db.close();return db;}
+  const modelScope=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+  async function writeModelEvidence(scope,rows){requireValue(modelScope(scope)&&Array.isArray(rows)&&rows.length<=500,'Invalid model evidence batch');const clean=rows.map(v=>cleanMessageEvidence(v,uuid(v?.conversationId))).filter(v=>v&&modelFieldsPresent(v));const db=await modelDb();try{const tx=db.transaction('models','readwrite'),finished=done(tx),store=tx.objectStore('models');let added=0,updated=0;try{for(const v of clean){const old=await req(store.get([scope,v.conversationId,v.id,v.createdAt]));const next=mergeMessageEvidence(old?[old]:[],[v],v.conversationId)[0];if(!old){await req(store.put({...next,scope}));added++;}else{const {scope:_,...prior}=old;if(JSON.stringify(prior)!==JSON.stringify(next)){await req(store.put({...next,scope}));updated++;}}}await finished;return {added,updated,retained:clean.length};}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}}finally{db.close();}}
+  async function readModelEvidence(scopes){requireValue(Array.isArray(scopes)&&scopes.length<=256&&scopes.every(modelScope),'Invalid model scopes');const db=await modelDb();try{const rows=[];for(const scope of new Set(scopes)){const tx=db.transaction('models'),finished=done(tx);const records=await req(tx.objectStore('models').getAll(IDBKeyRange.bound([scope],[scope,'\uffff']),200001-rows.length));await finished;for(const {scope:_,...v} of records)rows.push(v);requireValue(rows.length<=200000,'Model evidence read limit exceeded; no data removed');}return rows;}finally{db.close();}}
+  async function modelEvidencePage(scope,after=null){requireValue(modelScope(scope)&&(!after||Array.isArray(after)&&after.length===3&&uuid(after[0])===after[0]&&uuid(after[1])===after[1]&&stamp(after[2])===after[2]),'Invalid model page cursor');const db=await modelDb();try{const tx=db.transaction('models'),finished=done(tx),all=await req(tx.objectStore('models').getAll(IDBKeyRange.bound(after?[scope,...after]:[scope],[scope,'\uffff'],!!after,false),501));await finished;const rows=all.slice(0,500).map(({scope:_,...v})=>v),last=rows.at(-1);return {rows,next:all.length>500?[last.conversationId,last.id,last.createdAt]:null};}finally{db.close();}}
+  function combineModelEvidence(rows){const byConversation=new Map();for(const v of rows){if(!v||!uuid(v.conversationId)||!modelFieldsPresent(v))continue;const id=uuid(v.conversationId),list=byConversation.get(id)||[];list.push(v);byConversation.set(id,list);}const out=[];for(const [id,list] of byConversation)out.push(...mergeMessageEvidence([],list,id));return out;}
+  const api=Object.freeze({modelAttribution,writeModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

@@ -33,10 +33,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     sidebar: "sha256-5da9ff3689094626",
     core: "sha256-6d3844b3cdbd551c",
     messageOptions: "sha256-31b04492a9aeeeaf",
-    generationMetadata: "sha256-2ea2eeaf12f7cda0",
+    generationMetadata: "sha256-7653f50f301d6c4e",
     exactMessageCounts: "sha256-15fe59ecf8e0f621",
     exactMessageCountsLoader: "sha256-e8f887f052840a62",
-    generationMetadataLoader: "sha256-57fc7a5f0e2088a1",
+    generationMetadataLoader: "sha256-24b1664147e7342f",
     options: "sha256-c99be5a78e74c435",
     botStatusWorkerManager: "sha256-f4d2a2005d6bd60c",
     runtimePlan: "sha256-55adb9a5b251865f",
@@ -857,7 +857,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function selectedRuntimeCounters() {
-    const perf = DS.state?.runtimePerformance || {};
+    const perf = {...(DS.state?.runtimePerformance || {}),...(window.__DSQ_MODEL_STORAGE_METRICS__ || {})};
     const pick = names => Object.fromEntries(names.map(name => [name, Number(perf[name] || 0)]));
     return {
       observer: pick([
@@ -874,7 +874,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       listing: pick([
         "listingNonCardCriticalSkips", "listingScheduleDeferrals", "slowStepThrottleSkips", "throttledStepRuns",
         "cardHidingStablePassSkips", "blockedBotMutationSkips", "blockedBotRefreshDeferrals", "blockedBotRefreshFlushes",
-        "cardTokenBackgroundAuthSkips", "cardTokenHiddenQueuePauses"
+        "cardTokenBackgroundAuthSkips", "cardTokenHiddenQueuePauses",
+        "cardCollectionCacheHits", "discoveryCardCollectionCacheHits", "discoveryFullCollections", "discoveryIncrementalCollections",
+        "discoveryCollectionInvalidations", "discoveryRowsReused", "discoveryCardAdditions", "discoveryCardReplacements", "discoveryCardRemovals",
+        "discoveryCardInstances", "discoveryBotCardInstances", "discoveryChatCardInstances", "discoveryUniqueBots", "discoveryTagCardReads", "discoveryTagContainersFound", "discoveryTagContainersMissing", "discoveryTagLabelsRead",
+        "discoveryFilterActiveMs", "discoveryFilterYieldMs", "discoveryFilterCardsProcessed"
       ]),
       chat: pick([
         "historyBatches", "historyBatchDeferrals", "messageCountIncrementalUpdates", "messageCountIncrementalRoots",
@@ -896,7 +900,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ]),
       storage: pick([
         "storageWriteRequests", "storageWriteBatches", "storageWriteKeys", "storageWriteMergedKeys",
-        "storageWriteImmediateFlushes"
+        "storageWriteImmediateFlushes",
+        "generationMetadataAccepted", "generationMetadataModelBearing", "generationMetadataEvicted",
+        "generationMetadataSaveFailures", "generationMetadataLedgerSaved", "generationMetadataLedgerFailures",
+        "generationMetadataWriteAttempts", "generationMetadataWriteSamples", "generationMetadataWriteDurationMs",
+        "generationMetadataLastWriteMs", "generationMetadataMaxWriteMs"
       ]),
       protocol: {
         operationsStarted: state.operationsStarted,

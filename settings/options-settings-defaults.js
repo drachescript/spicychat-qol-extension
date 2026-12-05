@@ -88,6 +88,7 @@ const DEFAULT_SETTINGS = {
   groupExcludedTags: false,
   showChatTags: false,
     wrapGroupChatPicker: false,
+    groupLastSpeakerFirst: false,
     showChatTagLinks: false,
   showChatTagAddButtons: false,
 

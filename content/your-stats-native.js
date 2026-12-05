@@ -1,8 +1,10 @@
 // Explicit extension dashboard reads only. No background polling or writes.
 (()=>{
   'use strict';
-  if(window.__DSQ_STATS_NATIVE__)return;window.__DSQ_STATS_NATIVE__=true;
+  // A paused or capability-pruned tab may not initialize core.js.
   const DS=window.DragonScriptQoL;
+  if(window.__DSQ_TAB_GATE__?.paused || !DS?.state || window.__DSQ_STATS_NATIVE__)return;
+  window.__DSQ_STATS_NATIVE__=true;
   chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(!['DSQ_YOUR_STATS_NATIVE','DSQ_YOUR_STATS_IDLE_NATIVE'].includes(m?.type))return;
     const idle=m.type==='DSQ_YOUR_STATS_IDLE_NATIVE';
