@@ -33,6 +33,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     try {
       const settings = DS.state?.settings || {};
+      DS.mainPresentationHelpers?.applyRuntimePerformancePresentation?.();
       if(settings.dailyMessageLimitTrackerEnabled || document.getElementById('ds-qol-generation-quota-button')) DS.updateDailyMessageLimitStatus?.();
       if (settings.enabled !== false && DS.nativeMobileChatShellUnavailable?.()) {
         // A SpicyChat-native failure is not a QoL recovery opportunity. Avoid

@@ -105,6 +105,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
   function scheduleSave() {
+    if (!pendingRecords.size) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushPending,350);
   }
@@ -113,8 +114,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     saving=true;
     try{
       const batch=[...pendingRecords.values()].slice(0,200);
+      const sentAt=performance.now();
       const result=await sendPatch(batch);
-      window.__DSQ_REPORT_MODEL_STORAGE__?.(result);
+      window.__DSQ_REPORT_MODEL_STORAGE__?.(result,"display",batch.length,performance.now()-sentAt);
       if(result?.ok){
         for(const row of batch)if(pendingRecords.get(row.id)===row)pendingRecords.delete(row.id);
         compactRecords();
@@ -138,7 +140,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // A new generation may reuse an ID. Never inherit a previously resolved
     // model into a new reply whose server response omitted that field.
     const newResponse = incoming.modelResponseObserved;
-    records[incoming.id] = {
+    const next = {
       ...previous,
       ...incoming,
       settings: {...(previous.settings||{}),...Object.fromEntries(Object.entries(incoming.settings||{}).filter(([,v])=>v!==null))},
@@ -155,11 +157,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       previousId: incoming.previousId || previous.previousId || null,
       createdAt: incoming.createdAt || previous.createdAt || null,
       conversationId: incoming.conversationId || previous.conversationId || null,
+      continued: incoming.continued || previous.continued === true,
+      isAlternative: incoming.isAlternative || previous.isAlternative === true,
       updatedAt: Date.now()
     };
-    pendingRecords.set(incoming.id, records[incoming.id]);
+    // Compare only this exact message version, not the entire metadata cache.
+    // Normalize missing/null fields and timestamps before comparing. Pending
+    // writes still remain queued; live evidence is persisted independently.
+    if (existing && previous === existing) {
+      const comparable = row => {
+        const normalized = normalizeRecord(row);
+        delete normalized.updatedAt;
+        normalized.createdAt = time(normalized.createdAt);
+        return normalized;
+      };
+      if (JSON.stringify(comparable(existing)) === JSON.stringify(comparable(next))) {
+        const metrics=window.__DSQ_MODEL_STORAGE_METRICS__;
+        if(metrics)metrics.generationMetadataDisplayUnchangedSkipped=(metrics.generationMetadataDisplayUnchangedSkipped||0)+1;
+        return;
+      }
+    }
+    records[incoming.id] = next;
+    pendingRecords.set(incoming.id, next);
     while(pendingRecords.size>2000){const ordinary=[...pendingRecords].find(([,v])=>!v.modelResponseObserved&&!v.requestedModel&&!v.actualModel&&!v.responseEngine&&!v.serverModel);pendingRecords.delete(ordinary?.[0]||pendingRecords.keys().next().value);}
     dirtyRecordIds.add(incoming.id);
+    return true;
   }
 
   function retryLoadedMetadata(ids) {
@@ -186,18 +208,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function handleBridgeMessage(message) {
-    if (message?.source !== SOURCE) return;
+    if (message?.source !== SOURCE || !["DSQ_MESSAGES_LOADED","DSQ_NEW_GENERATION"].includes(message.type)) return;
     await ensureLoaded();
 
     if (message.type === "DSQ_MESSAGES_LOADED") {
       const conversationId = message.payload?.conversationId || null;
       const ids = [];
       for (const item of message.payload?.messages || []) {
-        mergeRecord({ ...item, conversationId: item.conversationId || conversationId });
-        if (item?.id) ids.push(String(item.id));
+        if(mergeRecord({ ...item, conversationId: item.conversationId || conversationId })&&item?.id) ids.push(String(item.id));
       }
       scheduleSave();
-      if(metadataFeatureRequested(DS.state?.settings||{})){DS.scheduleRun?.(); retryLoadedMetadata(ids);}else dirtyRecordIds.clear();
+      if(metadataFeatureRequested(DS.state?.settings||{})){
+        if(ids.length){DS.scheduleRun?.();retryLoadedMetadata(ids);}
+        else {const m=DS.state.runtimePerformance||(DS.state.runtimePerformance={});m.generationMetadataUnchangedHistoryWakeSkips=(m.generationMetadataUnchangedHistoryWakeSkips||0)+1;}
+      }else dirtyRecordIds.clear();
       return;
     }
 

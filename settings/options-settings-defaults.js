@@ -798,6 +798,8 @@ const DEFAULT_SETTINGS = {
   chatPerformanceMode: false,
   showChatWindowControls: true,
   runtimePerformanceMode: "adaptive",
+    resourceSavingSystemFonts: false,
+    performanceConversationProfiles: "",
   maximumPerformancePresetInitialized: false,
   maximumPerformanceOptOuts: [],
   desktopAppPerformanceGuard: true,

@@ -21,6 +21,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Coalesce only visible presentation work; background data/tracking lanes
       // and the explicit user-configured hidden-tab pause remain unchanged.
       let visibleWakeTimer = 0;
+      const visibilityHistory=[{at:performance.now(),state:document.visibilityState||"unknown"}];
+      function taskVisibility(start,end){let previous=null;for(let i=visibilityHistory.length-1;i>=0;i--)if(visibilityHistory[i].at<=start){previous=visibilityHistory[i];break;}if(!previous||visibilityHistory.some(x=>x.at>start&&x.at<end))return "Unknown";return previous.state==="visible"?"Visible":previous.state==="hidden"?"Hidden":"Unknown";}
       function scheduleSettledVisibleWake(source) {
         const perf = runtimeCounters();
         perf.tabVisibleWakeRequests = Number(perf.tabVisibleWakeRequests || 0) + 1;
@@ -48,6 +50,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }, { passive: true, capture: true });
 
       document.addEventListener("visibilitychange", () => {
+        visibilityHistory.push({at:performance.now(),state:document.visibilityState||"unknown"});if(visibilityHistory.length>32)visibilityHistory.shift();
         if (DS.androidLifecycle?.managed) return;
         DS.applyPerformanceMode?.();
 
@@ -235,6 +238,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           recentTasks.push({ end: start + ms, ms });
           if (recentTasks.length > 640) recentTasks.shift();
           counters.longTasks = Number(counters.longTasks || 0) + 1;
+          const scope=taskVisibility(start,start+ms),key="longTasks"+scope;
+          counters[key]=(counters[key]||0)+1;
+          counters[key+"Ms"]=Math.round(((counters[key+"Ms"]||0)+ms)*10)/10;
+          if(overlaps.length)counters[key+"QolOverlap"]=(counters[key+"QolOverlap"]||0)+1;
           counters.lastLongTaskMs = rounded;
           counters.maxLongTaskMs = Math.max(Number(counters.maxLongTaskMs || 0), rounded);
           counters.lastLongTaskOverlap = overlaps.join(", ") || "none";

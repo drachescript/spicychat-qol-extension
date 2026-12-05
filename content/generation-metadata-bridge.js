@@ -11,7 +11,12 @@
   const SOURCE = "spicychat-qol-generation-metadata";
   const CONTROL_SOURCE = "spicychat-qol-generation-metadata-control";
 
-  let enabled = false;
+  let enabled = false, measure = false;
+  let lastMeasureAt=-Infinity;
+  const measureTotals=Object.create(null);
+  function measured(name,n=1){if(measure&&Number.isFinite(n)&&n>=0)measureTotals[name]=Math.round(((measureTotals[name]||0)+n)*10)/10;}
+  function publishMeasurements(){if(!measure||performance.now()-lastMeasureAt<30000)return;lastMeasureAt=performance.now();window.postMessage({source:SOURCE,type:"DSQ_METADATA_MEASUREMENTS",payload:{...measureTotals}},"*");}
+
   let quotaEnabled = false, quotaEpoch = 0, androidActivity = false, openedTracking = false;
   function generationActivity(method,url,gen){
     if(!androidActivity||!gen||!approvedQuotaUrl(url))return ()=>{};
@@ -31,6 +36,7 @@
     if (event.source !== window || event.data?.source !== CONTROL_SOURCE) return;
     if (event.data?.type === "DSQ_GENERATION_METADATA_ENABLED") {
       enabled = !!event.data.enabled;
+      measure = event.data.performanceDiagnostics === true;
       androidActivity = event.data.androidActivity === true;
       openedTracking = event.data.openedTracking === true;
       const nextQuota = event.data.quotaEnabled === true;
@@ -218,7 +224,10 @@
   }
 
   function emitLoadedMessages(data) {
+    const started=measure?performance.now():0;
     const messages = messagesArray(data).map(message => normalizeMessage(message)).filter(Boolean);
+    measured("generationObserverHistoryRows",messages.length);
+    if(measure)measured("generationObserverHistoryNormalizeMs",performance.now()-started);
     if (!messages.length) return;
 
     emit("DSQ_MESSAGES_LOADED", {
@@ -481,14 +490,20 @@
         const readMetadata=enabled&&response.ok&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
         if(!readMetadata&&!readQuota){if(opened&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>openedResponse(opened,response.status,data)).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
-        response.clone().json().then(data=>{
+        const measureRead=measure, readAt=measureRead?performance.now():0;
+        const clone=response.clone();
+        if(measureRead&&measure){measured("generationObserverFetchClones");measured("generationObserverCloneSyncMs",performance.now()-readAt);}
+        clone.json().then(data=>{
+          if(measureRead&&measure)measured("generationObserverFetchReadWallMs",performance.now()-readAt);
+          const processingAt=measure?performance.now():0;
           if(opened)try{openedResponse(opened,response.status,data);}catch{}
           if(enabled&&history)try{emitLoadedMessages(data);}catch{}
           if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
           if(enabled&&generationRequest)try{emitGenerationResponse(data,generationRequest,scope);}catch{}
           if(readQuota){if(accountRead&&response.status>=200&&response.status<300)void quotaAccountObserved(data,scope);quotaResponse(quota,response.status,data,get);}
           else quotaResponse(quota,response.status,null,get,'body-not-observed');
-        },()=>quotaResponse(quota,response.status,null,get,'unrecognized-response')).finally(finishActivity);
+          if(measure){measured("generationObserverProcessingMs",performance.now()-processingAt);publishMeasurements();}
+        },()=>{measured("generationObserverParseFailures");publishMeasurements();quotaResponse(quota,response.status,null,get,'unrecognized-response');}).finally(finishActivity);
       },()=>{finishActivity();quotaResponse(quota,0,null,null,'network-failure');}).catch(finishActivity);
       return result;
     };
@@ -520,12 +535,16 @@
         const readMetadata=enabled&&status>=200&&status<300&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length'));
         let data=null;
+        const measureRead=measure, readAt=measureRead?performance.now():0;
         if(readMetadata||readQuota||opened&&status>=200&&status<300&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length')))try{const raw=this.responseType==='json'?null:this.responseText;if(readMetadata||readQuota||raw===null||raw.length<=524288)data=this.responseType==='json'?this.response:JSON.parse(raw);}catch{}
+        if(measureRead&&measure&&(readMetadata||readQuota)){measured("generationObserverXhrReads");measured("generationObserverXhrReadMs",performance.now()-readAt);if(!data)measured("generationObserverParseFailures");}
+        const processingAt=measure?performance.now():0;
         if(data&&opened)openedResponse(opened,status,data);
         if(data&&readMetadata){if(history)emitLoadedMessages(data);if(generationRequest)emitGenerationResponse(data,generationRequest,scope);}
         if(data&&quotaHistory&&status>=200&&status<300)quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);
         if(data&&readQuota&&accountRead&&status>=200&&status<300)void quotaAccountObserved(data,scope);
         quotaResponse(quota,status,readQuota?data:null,get,data?'':'body-not-observed');
+        if(measure&&(readMetadata||readQuota)){measured("generationObserverProcessingMs",performance.now()-processingAt);publishMeasurements();}
       },{once:true});
     }
     try{return originalSend.call(this,body);}catch(error){finishActivity();throw error;}

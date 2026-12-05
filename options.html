@@ -1254,6 +1254,14 @@ Testing" spellcheck="false"></textarea></label>
 <option value="maximum">Maximum performance</option>
 </select>
 </label>
+<details class="sub-card"><summary>Resource saving (experimental)</summary>
+<label class="row"><input id="resourceSavingSystemFonts" type="checkbox"/><span>Use system fonts for page text</span></label>
+<p class="hint">Uses local system fonts for ordinary text, keeping native icons and media. This can reduce text rendering work; it does not block font downloads or guarantee lower network usage. Existing animated-image controls and lighter chat rendering remain separate.</p>
+</details>
+<details class="sub-card"><summary>Performance profiles for specific chats</summary>
+<label>One rule per line (bot or chat, exact UUID, mode)<textarea id="performanceConversationProfiles" rows="5" maxlength="24000" spellcheck="false" placeholder="chat 00000000-0000-0000-0000-000000000000 maximum"></textarea></label>
+<p class="hint">Use <code>chat CONVERSATION-ID normal</code> or <code>bot CHATBOT-ID maximum</code>. Modes: normal, adaptive, aggressive, maximum. Exact conversation rules win over chatbot rules; last matching rule wins. Remove the line to restore the global mode. Up to 300 lines; invalid lines are ignored. Changes pacing only, not your other feature settings. Existing emergency pressure protection still takes priority. No rule is created automatically.</p>
+</details>
 <p class="hint" id="maximumPerformancePresetNote">If Maximum performance is enabled, some of the options will turn on automatically. You can turn them off individually, and those choices will be remembered.</p>
 <label class="row"><input id="chatPerformanceMode" type="checkbox"/><span>Use lighter rendering on long chat pages</span></label>
 <label class="row"><input id="showChatWindowControls" type="checkbox" checked/><span>Show floating long-chat folding controls (Show older / Show all)</span></label>
@@ -1545,8 +1553,8 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="expandLongCardDescriptions" type="checkbox"/><span>Show full bot descriptions on cards (no hover)</span></label>
 <label class="row"><input id="showCardGreetingTokenInfo" type="checkbox"/><span>Show token counts on bot cards</span></label>
 <label class="row"><input id="showExactMessageCounts" type="checkbox"/><span>Show exact message counts on bot cards</span></label>
-<label class="row"><input id="showBotRatingScores" type="checkbox" disabled/><span>Show bot rating scores as percentages (temporarily inactive)</span></label>
-<p class="hint">SpicyChat displays native rating percentages again. QoL’s duplicate rating display is paused; your saved preference is retained for future compatibility.</p>
+<label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores where SpicyChat does not display them</span></label>
+<p class="hint">Keep native rating percentages when present. QoL adds a fallback to supported cards with missing ratings (including Favorites), reusing available public score data before requesting missing scores.</p>
 <label class="row"><input id="showBotCreationDates" type="checkbox"/><span>Show bot creation dates on bot cards and profiles</span></label>
 <label class="row"><input id="showNewBotBadge" type="checkbox"/><span>Mark bots created in the last 7 days as New (when a real date is available)</span></label>
 <label class="row"><input id="expandBotNamesOnHover" type="checkbox"/><span>Expand cut-off bot names horizontally on hover / tap</span></label>
@@ -1826,12 +1834,16 @@ step sister" spellcheck="false"></textarea></label>
 <p class="hint">Choose sync directions per device. For example, sync blocked IDs on mobile without syncing all desktop settings.</p>
 <label>Automatic reconciliation interval
 <select id="accountSyncInterval">
+<option value="0">Manual checks only</option>
+<option value="30">Every 30 minutes (more cloud reads)</option>
+<option value="60">Every hour</option>
 <option value="180">Every 3 hours</option>
 <option value="360">Every 6 hours</option>
 <option value="720" selected>Every 12 hours (default)</option>
 <option value="1440">Every 24 hours</option>
 </select></label>
-<p class="hint">Applies to this linked device when running and unpaused. Changes may still sync sooner; this is not an offline Android wake-up alarm. Save device sync choices to apply.</p>
+<p class="hint">Checks for changes from other devices at the selected interval. The current server uses one shared download feed, so a faster check also checks other selected cloud data. Manual checks only still permits uploads of actual local changes. This is not an offline wake-up alarm.</p>
+<div id="accountSyncChangeTiming" hidden class="sub-card"><h4>Upload timing — only after changes</h4><p class="hint">Wait for edits to settle before sending them. Unchanged lists are not uploaded. Saved sync directions still apply.</p><label>General settings <select id="accountSyncSettingsUploadDelay"></select></label><div id="accountSyncListUploadDelays"></div><p class="hint">Blocked bots default to 2 minutes; other lists to 1 hour; general settings to 30 minutes. Sync now can send pending changes earlier unless the service is temporarily unavailable.</p></div><p class="hint" id="accountSyncTimingUnavailable" hidden>Independent change timing requires the updated sync service on this device.</p>
 <label>Settings (all syncable preferences) <select id="accountSyncSettingsMode">
 <option value="off">Off on this device</option><option value="two-way">Upload and download (merge)</option><option value="upload-only">Upload only</option><option value="download-only">Download only</option><option value="manual">Manual only</option>
 </select></label>
@@ -1852,7 +1864,7 @@ step sister" spellcheck="false"></textarea></label>
 <div class="button-row"><button id="accountSyncPreviewChoices" type="button">Preview directions</button><button id="accountSyncSavePreferences" type="button">Save device sync choices</button></div>
 <p id="accountSyncDirectionPreview" class="hint" role="status"></p>
 <p id="accountSyncSelectionSummary" class="hint"></p>
-<p class="hint">Phone presets sync IDs and blocked names, not chat data or images. Sync runs after changes and at the chosen periodic interval when its sync service is available.</p>
+<p class="hint">Phone presets sync IDs and blocked names, not chat data or images. Uploads and checks for changes from other devices have separate timing.</p>
 <p class="hint">Cloud revisions count changes, not full stored backups. Unchanged ID lists are not reuploaded each check.</p>
 </div>
 
@@ -2115,7 +2127,7 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input id="showUpdateNotifications" type="checkbox"/><span>Show a small What's New toast after QoL updates</span></label>
 <p class="hint">The toast appears once after an extension version changes and links directly to the Changelog tab. It does not appear on first install.</p>
 </section>
-<section class="card">
+<section class="card" id="changelogCard">
 <h2>Changelog</h2>
 <p class="hint" hidden="" id="settingsUpdateSummary"></p>
 <div class="button-row"><button id="markUpdatesSeen" type="button">Mark new/updated settings as seen</button></div>

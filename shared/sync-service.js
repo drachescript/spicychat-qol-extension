@@ -14,8 +14,13 @@
   const LIST_QUIET_UNTIL_KEY = "qolSyncListQuietUntilV1";
   // Per-device scheduled reconciliation. Local changes still sync after they settle.
   const DEFAULT_SYNC_INTERVAL_MINUTES = 720;
-  const VALID_SYNC_INTERVAL_MINUTES = new Set([180, 360, 720, 1440]);
-  const LIST_EDIT_SETTLE_MS = 90000; // Let long-running list imports/cleanups finish before publishing.
+  const VALID_SYNC_INTERVAL_MINUTES = new Set([0, 30, 60, 180, 360, 720, 1440]);
+  const PATCH_ALARM = "ds-qol-settings-pending-v1";
+  const PATCH_KEY = "qolSyncPendingSettingsV1";
+  const BACKOFF_KEY = "qolSyncBackoffV1";
+  const DELAYS = new Set([2, 5, 15, 30, 60, 180, 720]);
+  const delay = (value, fallback) => DELAYS.has(Number(value)) ? Number(value) : fallback;
+  const nextUtcDay = t => (Math.floor(t / 86400000) + 1) * 86400000;
   const REQUEST_TIMEOUT_MS = 30000;
   const MAX_PUSH_KEYS = 20;
   const LIST_LEDGER_KEY = "qolSyncListLedgerV1";
@@ -33,9 +38,7 @@
   const expectedListWrites = new Map();
 
 
-  let pendingLocalPatch = new Map();
-  let pendingLocalDeleted = new Set();
-  let pushTimer = null;
+  let backoffCache = null;
   let syncChain = Promise.resolve();
   let activeSyncReceipt = null;
   const remoteExpectedWrites = new Map();
@@ -107,10 +110,12 @@
     return {
       schemaVersion: 2,
       mode: VALID_SYNC_MODES.has(requestedMode) ? requestedMode : "two-way",
-      syncIntervalMinutes: VALID_SYNC_INTERVAL_MINUTES.has(Number(source.syncIntervalMinutes))
+      syncIntervalMinutes: source.syncIntervalMinutes != null && VALID_SYNC_INTERVAL_MINUTES.has(Number(source.syncIntervalMinutes))
         ? Number(source.syncIntervalMinutes) : DEFAULT_SYNC_INTERVAL_MINUTES,
       allowedKeys,
       listModes,
+      settingsUploadDelayMinutes: delay(source.settingsUploadDelayMinutes, 30),
+      listUploadDelayMinutes: Object.fromEntries(LIST_NAMES.map(name => [name, delay(source.listUploadDelayMinutes?.[name], name === "blockedBots" ? 2 : 60)])),
       scopes: Array.isArray(source.scopes) ? [...new Set(source.scopes.map(scope => String(scope || "").trim()).filter(Boolean))] : [],
       fullDownloadNeeded: source.fullDownloadNeeded === true,
       fullUploadNeeded: source.fullUploadNeeded === true
@@ -183,7 +188,7 @@
   }
   function normalizeListLedger(value) {
     const src = value && typeof value === "object" ? value : {};
-    return { version: 1, local: src.local || {}, cloud: src.cloud || {}, lastIds: src.lastIds || {}, dirty: src.dirty || {} };
+    return { version: 1, local: src.local || {}, cloud: src.cloud || {}, lastIds: src.lastIds || {}, dirty: src.dirty || {}, due: src.due || {} };
   }
   function chooseListOp(a, b) {
     if (!a) return b;
@@ -194,7 +199,7 @@
     return Number(b[1] || 0) > Number(a[1] || 0) ? b : a;
   }
   async function readListLedger() {
-    const r = await storageGet([LIST_LEDGER_KEY]);
+    const r = await strictStorageGet([LIST_LEDGER_KEY]);
     return normalizeListLedger(r[LIST_LEDGER_KEY]);
   }
   async function writeListLedger(ledger) {
@@ -222,6 +227,14 @@
     });
   }
 
+  function strictStorageGet(keys) {
+    return new Promise((resolve, reject) => {
+      try { chrome.storage.local.get(keys, result => {
+        if (chrome.runtime.lastError) reject(new Error("Cloud sync could not read local storage"));
+        else resolve(result || {});
+      }); } catch (error) { reject(error); }
+    });
+  }
   function storageSet(value) {
     return new Promise(resolve => {
       try {
@@ -243,7 +256,7 @@
   }
 
   async function getStateAndAuth() {
-    const data = await storageGet([STATE_KEY, AUTH_KEY]);
+    const data = await strictStorageGet([STATE_KEY, AUTH_KEY]);
     const state = normalizeState(data[STATE_KEY]);
     const auth = normalizeAuth(data[AUTH_KEY]);
     if (!state.deviceId) {
@@ -255,7 +268,7 @@
   }
 
   async function getSyncContext() {
-    const data = await storageGet([STATE_KEY, AUTH_KEY, DEVICE_PREFS_KEY]);
+    const data = await strictStorageGet([STATE_KEY, AUTH_KEY, DEVICE_PREFS_KEY]);
     const state = normalizeState(data[STATE_KEY]);
     const auth = normalizeAuth(data[AUTH_KEY]);
     const prefs = normalizeDevicePrefs(data[DEVICE_PREFS_KEY]);
@@ -269,14 +282,14 @@
 
   async function saveDevicePrefs(value) {
     const next = normalizeDevicePrefs(value);
-    await storageSet({ [DEVICE_PREFS_KEY]: next });
+    if (!await storageSet({ [DEVICE_PREFS_KEY]: next })) throw new Error("Could not save cloud sync device choices");
     return next;
   }
 
   async function saveStatePatch(patch) {
-    const current = await storageGet([STATE_KEY]);
+    const current = await strictStorageGet([STATE_KEY]);
     const next = { ...normalizeState(current[STATE_KEY]), ...(patch || {}) };
-    await storageSet({ [STATE_KEY]: next });
+    if (!await storageSet({ [STATE_KEY]: next })) throw new Error("Could not save cloud sync state");
     return next;
   }
 
@@ -286,7 +299,28 @@
     return String(error.message || error.error || error.statusText || error).slice(0, 500);
   }
 
+  async function getBackoff() {
+    if (!backoffCache) backoffCache = (await strictStorageGet([BACKOFF_KEY]))[BACKOFF_KEY] || {};
+    return backoffCache;
+  }
+  async function setBackoff(response, payload) {
+    const previous = await getBackoff();
+    const detail = `${payload?.error || ""} ${payload?.message || ""}`;
+    const quota = /(?:D1|rows? read|rows? writ)[\s\S]{0,120}(?:daily|per day)|(?:daily|per day)[\s\S]{0,120}(?:D1|rows? read|rows? writ)/i.test(detail) && /(?:limit|quota|exceed)/i.test(detail);
+    if (!quota && response.status !== 429 && response.status < 500) return;
+    const failures = Math.min(8, Number(previous.failures || 0) + 1);
+    const raw = response.headers?.get?.("Retry-After");
+    const retryAt = raw && /^\d+$/.test(raw) ? now() + Number(raw)*1000 : Date.parse(raw || "") || 0;
+    const until = Math.max(Number(previous.until || 0), retryAt, quota ? nextUtcDay(now()) + 60000 + Math.floor(Math.random()*240000) : now() + Math.min(3600000, 60000 * 2 ** failures));
+    backoffCache = { until, failures, reason: quota ? "daily-quota" : "service-backoff" };
+    await storageSet({ [BACKOFF_KEY]: backoffCache });
+  }
   async function api(path, { method = "GET", token = "", body = null, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+    const backoff = await getBackoff();
+    if (Number(backoff.until || 0) > now()) {
+      const error = new Error(`Cloud sync is temporarily waiting until ${new Date(backoff.until).toISOString()}. Local changes are retained.`);
+      error.code = "cloud_backoff"; throw error;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || REQUEST_TIMEOUT_MS));
     try {
@@ -304,12 +338,15 @@
       try { payload = await response.json(); }
       catch { payload = null; }
       if (!response.ok) {
+        await setBackoff(response, payload);
         const err = new Error(payload?.message || `Sync API returned HTTP ${response.status}`);
         err.code = payload?.error || `http_${response.status}`;
         err.status = response.status;
         err.payload = payload;
         throw err;
       }
+      if (/^\/v1\/sync(?:\?|$)/.test(path) && (!payload || !Number.isFinite(Number(payload.revision)) || payload.revision == null)) throw new Error("Sync service returned an unverified revision");
+      if (backoff.failures && backoffCache === backoff) { backoffCache = {}; await storageRemove([BACKOFF_KEY]); }
       return payload || { ok: true };
     } finally {
       clearTimeout(timer);
@@ -331,7 +368,7 @@
       .filter(Boolean))].sort();
     if (includeOoc && Array.isArray(first.oocTemplates) && !index.includes("oocTemplates")) index.push("oocTemplates");
     if (!index.length) return { settings: {}, index: [], localRevision: Number(first[REVISION_KEY] || 0) || 0 };
-    const keys = index.map(name => `${GRANULAR_PREFIX}${name}`);
+    const keys = index.filter(name => !prefs || keyAllowed(prefs, name)).map(name => `${GRANULAR_PREFIX}${name}`);
     const values = await storageGet(keys);
     const settings = {};
     for (const name of index) {
@@ -348,13 +385,25 @@
     const selection = await storageGet(['dsGithubBackupPrefsV1']);
     return selection.dsGithubBackupPrefsV1?.provider !== 'github';
   }
+  function readAlarm(name) {
+    return new Promise(resolve => {
+      const finish = value => resolve(chrome.runtime.lastError ? undefined : value);
+      try {
+        const result = chrome.alarms.get(name, finish);
+        if (result?.then) result.then(finish, () => resolve(undefined));
+      } catch {
+        try { Promise.resolve(chrome.alarms.get(name)).then(finish, () => resolve(undefined)); }
+        catch { resolve(undefined); }
+      }
+    });
+  }
   async function ensureSyncAlarm() {
     if (!await cloudProviderSelected()) {
       try { await chrome.alarms.clear(ALARM_NAME); } catch {}
       return;
     }
     const { state, auth, prefs } = await getSyncContext();
-    if (!state.accountId || !auth.token || state.paused || state.automatic === false ||
+    if (!state.accountId || !auth.token || state.paused || state.automatic === false || prefs.syncIntervalMinutes === 0 ||
       (prefs.mode === "manual" && !anyListsActive(prefs)) ||
       (prefs.mode === "off" && !anyListsActive(prefs))) {
       try { await chrome.alarms.clear(ALARM_NAME); } catch {}
@@ -363,7 +412,9 @@
     try {
       // Recreate the alarm when device preferences change. Chrome/Firefox
       // alarms survive background worker suspension, unlike setInterval.
-      chrome.alarms.create(ALARM_NAME, { periodInMinutes: prefs.syncIntervalMinutes });
+      const existing = await readAlarm(ALARM_NAME);
+      if (!existing || Number(existing.periodInMinutes) !== prefs.syncIntervalMinutes)
+        chrome.alarms.create(ALARM_NAME, { periodInMinutes: prefs.syncIntervalMinutes });
     } catch {}
   }
 
@@ -544,26 +595,28 @@
     }
     setPayload[INDEX_KEY] = [...index].sort();
 
-    if (removeKeys.length) await storageRemove(removeKeys);
-    await storageSet(setPayload);
+    if (removeKeys.length && !await storageRemove(removeKeys)) throw new Error("Could not apply cloud setting removals");
+    if (!await storageSet(setPayload)) throw new Error("Could not apply cloud settings");
     return { changed: changeEntries.length + deletes.length };
   }
 
-  async function observeRemoteRevision({ since = null } = {}) {
+  async function observeRemoteRevision({ since = null, persist = true } = {}) {
     const { state, auth } = await getSyncContext();
     if (!state.accountId || !auth.token) return { ok: false, error: "not_linked" };
     let cursor = since == null ? state.lastRevision : Math.max(0, Number(since || 0));
-    let finalRevision = state.lastRevision;
+    let finalRevision = cursor;
     try {
+      let completed = false;
       for (let page = 0; page < 40; page += 1) {
         const result = await api(`/v1/sync?since=${encodeURIComponent(cursor)}`, { token: auth.token });
         finalRevision = Math.max(finalRevision, Number(result.revision || 0));
-        if (!result.hasMore) break;
+        if (!result.hasMore) { completed = true; break; }
         const nextCursor = Math.max(cursor, Number(result.maxReturnedRevision || cursor));
-        if (nextCursor <= cursor) break;
+        if (nextCursor <= cursor) throw new Error("Cloud revision pagination did not advance");
         cursor = nextCursor;
       }
-      await saveStatePatch({ lastRevision: finalRevision, lastSyncAttemptAt: now(), lastError: "", lastErrorAt: 0 });
+      if (!completed) throw new Error("Cloud revision pagination exceeded 40 pages");
+      if (persist) await saveStatePatch({ lastRevision: finalRevision, lastSyncAttemptAt: now(), lastError: "", lastErrorAt: 0 });
       return { ok: true, revision: finalRevision };
     } catch (error) {
       return recordFailure(error, "Could not read cloud revision");
@@ -577,8 +630,10 @@
       return { ok: false, skipped: true, reason: "download-disabled-on-this-device" };
     }
 
+    if (anyListsActive(prefs)) await initializeSelectedLists(prefs);
     let cursor = full ? 0 : (since == null ? state.lastRevision : Math.max(0, Number(since || 0)));
-    let finalRevision = full ? 0 : state.lastRevision;
+    const startCursor = cursor;
+    let finalRevision = cursor;
     let changed = 0;
     try {
       let completed = false;
@@ -597,21 +652,20 @@
       // remove local IDs if the cloud read has failed halfway through.
       await mergeRemoteLists(prefs);
       if (activeSyncReceipt && !dataOnly) activeSyncReceipt.settingsDownloaded += changed;
-      const local = await storageGet([REVISION_KEY]);
       await saveStatePatch({
-        lastRevision: finalRevision,
+        ...(dataOnly ? { lastListRevision: finalRevision } : { lastRevision: finalRevision,
+          ...(startCursor <= state.lastListRevision ? { lastListRevision: finalRevision } : {}) }),
         lastSyncAt: now(),
         lastSyncAttemptAt: now(),
         lastError: "",
         lastErrorAt: 0,
-        lastStatus: changed ? `Downloaded ${changed} setting${changed === 1 ? "" : "s"}` : "Up to date",
-        lastLocalStorageRevision: state.lastLocalStorageRevision || Number(local[REVISION_KEY] || 0) || 0
+        lastStatus: changed ? `Downloaded ${changed} setting${changed === 1 ? "" : "s"}` : "Up to date"
       });
-      if (full || prefs.fullDownloadNeeded) {
+      if (!dataOnly && (full || prefs.fullDownloadNeeded)) {
         const currentPrefs = (await getSyncContext()).prefs;
         await saveDevicePrefs({ ...currentPrefs, fullDownloadNeeded: false });
       }
-      return { ok: true, changed, revision: finalRevision };
+      return { ok: true, changed, revision: finalRevision, listsCovered: dataOnly || startCursor <= state.lastListRevision };
     } catch (error) {
       return recordFailure(error, "Download failed");
     }
@@ -636,6 +690,7 @@
         if (!ledger.dirty[scope].includes(shard)) ledger.dirty[scope].push(shard);
       }
       ledger.lastIds[scope] = ids;
+      if (listMayUpload(prefs, scope) && ledger.dirty[scope].length) ledger.due[scope] = now() + prefs.listUploadDelayMinutes[scope]*60000;
       modified = true;
     }
     if (modified) await writeListLedger(ledger);
@@ -656,6 +711,7 @@
     if (!Array.isArray(ledger.lastIds[scope])) {
       // Never guess which old entries were removed before syncing was enabled.
       await initializeSelectedLists(prefs);
+      await schedulePendingAlarms();
       return;
     }
     const before = new Set(ledger.lastIds[scope]);
@@ -676,16 +732,9 @@
         if (!ledger.dirty[scope].includes(shard)) ledger.dirty[scope].push(shard);
       }
     }
+    if (listMayUpload(prefs, scope)) ledger.due[scope] = now() + prefs.listUploadDelayMinutes[scope] * 60000;
     await writeListLedger(ledger);
-    if (listMayUpload(prefs, scope)) {
-      // MV3 service workers can be suspended before a 90-second timeout.
-      // Persist the deadline and use alarms instead of an in-memory timer.
-      const quietUntil = now() + LIST_EDIT_SETTLE_MS;
-      if (!await storageSet({ [LIST_QUIET_UNTIL_KEY]: quietUntil })) {
-        throw new Error("Could not save the pending list-sync deadline");
-      }
-      chrome.alarms.create(LIST_SETTLED_ALARM, { when: quietUntil });
-    }
+    await schedulePendingAlarms();
   }
 
   function exceptionRuleHash(values) {
@@ -761,6 +810,8 @@
         const index = new Set(Array.isArray(prior[INDEX_KEY]) ? prior[INDEX_KEY] : []);
         const idsKey = `${GRANULAR_PREFIX}blockedBotIds`;
         const namesKey = `${GRANULAR_PREFIX}blockedBotNames`;
+        remoteExpectedWrites.set(idsKey, { deleted: false, value: value.ids });
+        remoteExpectedWrites.set(namesKey, { deleted: false, value: value.names });
         payload[idsKey] = value.ids;
         payload[namesKey] = value.names;
         if (!index.has("blockedBotIds") || !index.has("blockedBotNames")) {
@@ -770,6 +821,7 @@
       }
       const saved = await storageSet(payload);
       if (!saved) {
+        if (scope === "blockedBots") { remoteExpectedWrites.delete(`${GRANULAR_PREFIX}blockedBotIds`); remoteExpectedWrites.delete(`${GRANULAR_PREFIX}blockedBotNames`); }
         expectedListWrites.delete(scope);
         throw new Error(`Could not merge ${scope} into local storage`);
       }
@@ -792,32 +844,36 @@
       }
       ledger.lastIds[scope] = nextIds;
     }
-    await writeListLedger(ledger);
+    if (Object.keys(changes).length) await writeListLedger(ledger);
     return changes;
   }
 
-  async function syncListData({ explicit = false } = {}) {
+  async function syncListData({ explicit = false, changesOnly = false, listsCovered = false } = {}) {
     const { state, auth, prefs } = await getSyncContext();
     if (!state.accountId || !auth.token) return { ok: false, error: "not_linked" };
-    if (state.paused && !explicit) return { ok: true, skipped: true, reason: "paused" };
+    if ((state.paused || !state.automatic) && !explicit) return { ok: true, skipped: true, reason: "paused" };
     if (!anyListsActive(prefs)) return { ok: true, lists: 0, skipped: true };
     await initializeSelectedLists(prefs);
-    if (LIST_NAMES.some(scope => listMayDownload(prefs, scope))) {
+    let ledger = await readListLedger();
+    const eligible = scope => listMayUpload(prefs, scope) && (ledger.dirty[scope] || []).length && (explicit || Number(ledger.due[scope] || 0) <= now());
+    if (changesOnly && !LIST_NAMES.some(eligible)) return { ok: true, skipped: true, reason: "no_due_list_changes" };
+    let revision = Math.max(state.lastRevision, state.lastListRevision);
+    if (!listsCovered && LIST_NAMES.some(scope => listMayDownload(prefs, scope))) {
       // Use a dedicated list cursor. Settings-only uploads may have advanced
       // the settings cursor without actually downloading the saved lists.
       const listState = (await getSyncContext()).state;
       const pulled = await pullRemote({ since: listState.lastListRevision, force: true, dataOnly: true });
       if (!pulled?.ok) return pulled;
-      await saveStatePatch({ lastListRevision: pulled.revision });
-    } else {
-      const observed = await observeRemoteRevision();
+      revision = pulled.revision;
+    } else if (!listsCovered && LIST_NAMES.some(eligible)) {
+      const observed = await observeRemoteRevision({ since: revision, persist: false });
       if (!observed?.ok) return observed;
+      revision = observed.revision;
     }
     let applied = 0;
-    let ledger = await readListLedger();
-    let revision = (await getSyncContext()).state.lastRevision;
+    ledger = await readListLedger();
     for (const scope of LIST_NAMES) {
-      if (!listMayUpload(prefs, scope)) continue;
+      if (!eligible(scope)) continue;
       const dirty = [...new Set(ledger.dirty[scope] || [])].sort((a,b) => a-b);
       for (const shard of dirty) {
         const entries = Object.entries(ledger.local[scope] || {})
@@ -827,7 +883,7 @@
         const patch = { [key]: { version: 1, scope, entries } };
         let result = await pushPatch(patch, [], { force: true, baseRevision: revision });
         if (result?.conflict) {
-          const latest = await observeRemoteRevision();
+          const latest = await observeRemoteRevision({ since: revision, persist: false });
           if (!latest?.ok) return latest;
           revision = latest.revision;
           result = await pushPatch(patch, [], { force: true, baseRevision: revision });
@@ -842,10 +898,11 @@
           activeSyncReceipt.uploaded[scope] = count;
         }
         ledger.dirty[scope] = (ledger.dirty[scope] || []).filter(value => value !== shard);
+        if (!ledger.dirty[scope].length) delete ledger.due[scope];
         await writeListLedger(ledger); // checkpoint each successful shard
       }
     }
-    await saveStatePatch({ lastRevision: revision, lastStatus: applied ? `Synced ${applied} saved-list part${applied === 1 ? "" : "s"}` : "Saved lists up to date" });
+    await saveStatePatch({ lastStatus: applied ? `Synced ${applied} saved-list part${applied === 1 ? "" : "s"}` : "Saved lists up to date" });
     await storageRemove([LIST_QUIET_UNTIL_KEY]);
     return { ok: true, lists: applied, revision };
   }
@@ -890,7 +947,7 @@
     return pullRemote({ since: 0, force: true, full: true });
   }
 
-  async function syncNowCore({ forceFullRecovery = false, explicit = false } = {}) {
+  async function syncNowCore({ forceFullRecovery = false, explicit = false, listChangesOnly = false } = {}) {
     if (!await cloudProviderSelected()) return { ok: true, skipped: true, reason: 'GitHub-only provider selected' };
     // A bulk update can write lists repeatedly for minutes. Wait for its
     // quiet period rather than merging partially updated lists mid-operation.
@@ -904,7 +961,10 @@
     }
     const { state, auth, prefs } = await getSyncContext();
     if (!state.accountId || !auth.token) return { ok: false, error: "not_linked", message: "This device is not linked to a QoL account." };
-    if (state.paused && !explicit) return { ok: false, error: "paused", message: "Automatic sync is paused on this device." };
+    if ((state.paused || !state.automatic) && !explicit) return { ok: false, error: "paused", message: "Automatic sync is paused on this device." };
+    if (listChangesOnly) return syncListData({ changesOnly: true });
+    const pending = await readPendingPatch(state);
+    if (!explicit && pending && canAutoUpload(prefs) && pending.due > now()) return syncListData({ explicit: false });
 
     const localBefore = await storageGet([REVISION_KEY]);
     const localRevision = Number(localBefore[REVISION_KEY] || 0) || 0;
@@ -929,24 +989,24 @@
       return syncListData({ explicit });
     }
 
-    const pulled = await pullRemote({ full: prefs.fullDownloadNeeded });
+    const pulled = await pullRemote({ full: prefs.fullDownloadNeeded, force: explicit });
     if (!pulled?.ok) return pulled;
 
     if (prefs.mode === "download-only") {
       // Local edits are intentionally not cloud-authoritative on this device.
       await saveStatePatch({ lastLocalStorageRevision: localRevision });
-      return syncListData({ explicit });
+      return syncListData({ explicit, listsCovered: pulled.listsCovered });
     }
 
     if (forceFullRecovery || hadUnsyncedLocalRevision || prefs.fullUploadNeeded) {
       const afterPullState = (await getSyncContext()).state;
-      const pushed = await pushFullLocalSettings({ baseRevision: afterPullState.lastRevision });
+      const pushed = await pushFullLocalSettings({ baseRevision: afterPullState.lastRevision, force: explicit });
       if (!pushed?.ok) return pushed;
       const repulled = await pullRemote();
       if (!repulled?.ok) return repulled;
     }
 
-    return syncListData({ explicit });
+    return syncListData({ explicit, listsCovered: pulled.listsCovered && !(forceFullRecovery || hadUnsyncedLocalRevision || prefs.fullUploadNeeded) });
   }
 
   async function syncNowInternal(options = {}) {
@@ -1147,6 +1207,7 @@
       automatic: true,
       paused: false,
       lastRevision: 0,
+      lastListRevision: 0,
       lastSyncAt: 0,
       lastSyncAttemptAt: 0,
       lastLocalStorageRevision: 0,
@@ -1157,8 +1218,8 @@
     await storageRemove([AUTH_KEY, DEVICE_PREFS_KEY]);
     await storageSet({ [STATE_KEY]: next });
     try { await chrome.alarms.clear(ALARM_NAME); } catch {}
-    pendingLocalPatch.clear();
-    pendingLocalDeleted.clear();
+    await storageRemove([PATCH_KEY, LIST_QUIET_UNTIL_KEY]);
+    try { await chrome.alarms.clear(PATCH_ALARM); await chrome.alarms.clear(LIST_SETTLED_ALARM); } catch {}
     return { ok: true };
   }
 
@@ -1167,7 +1228,8 @@
     if (!state.accountId || !auth.token) return { ok: false, error: "not_linked", message: "This device is not linked." };
     await saveStatePatch({ paused: !!paused, lastStatus: paused ? "Paused" : "Resumed" });
     await ensureSyncAlarm();
-    if (!paused) return syncNowInternal();
+    if (!paused) { await schedulePendingAlarms(); return { ok: true, paused: false }; }
+    try { await chrome.alarms.clear(PATCH_ALARM); await chrome.alarms.clear(LIST_SETTLED_ALARM); } catch {}
     return { ok: true, paused: true };
   }
 
@@ -1190,10 +1252,12 @@
       await saveStatePatch({ lastListRevision: 0 });
     }
     await ensureSyncAlarm();
+    await schedulePendingAlarms();
     if (LIST_NAMES.some(name => requested.listModes[name] !== "off" && previous.listModes[name] === "off")) {
       const initialized = await initializeSelectedLists(next);
       if (!initialized?.ok) return initialized;
     }
+    await schedulePendingAlarms();
     return { ok: true, prefs: next };
   }
 
@@ -1292,60 +1356,127 @@
       hasCredential: !!auth.token,
       state,
       prefs,
-      pendingCount: pendingLocalPatch.size + pendingLocalDeleted.size,
+      pendingCount: Object.keys((await readPendingPatch(state))?.ops || {}).length,
+      backoff: await getBackoff(),
       supportedLists: LIST_NAMES
     };
   }
 
-  function schedulePatchPush(localRevision = 0) {
-    clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => {
-      pushTimer = null;
-      const changes = Object.fromEntries(pendingLocalPatch);
-      const deleted = [...pendingLocalDeleted];
-      pendingLocalPatch.clear();
-      pendingLocalDeleted.clear();
-      queued(async () => {
-        const { state, prefs } = await getSyncContext();
-        if (!await cloudProviderSelected()) return;
-        if (state.paused) {
-          // Keep lastLocalStorageRevision behind while paused so Resume can
-          // detect that local settings changed and perform a recovery sync.
-          return;
+  async function readPendingPatch(state) {
+    const saved = (await strictStorageGet([PATCH_KEY]))[PATCH_KEY];
+    return saved?.accountId === state.accountId && saved?.deviceId === state.deviceId && saved?.ops && Object.keys(saved.ops).length ? saved : null;
+  }
+  async function recordPendingPatch(ops, localRevision, previousRevision = null) {
+    const { state, prefs } = await getSyncContext();
+    if (!state.accountId || !canAutoUpload(prefs)) return;
+    const allowed = Object.fromEntries(Object.entries(ops).filter(([key]) => keyAllowed(prefs, key)));
+    const existing = await readPendingPatch(state);
+    const covered = Math.max(state.lastLocalStorageRevision || 0, Number(existing?.revision || 0));
+    const contiguous = previousRevision != null && Number(previousRevision) <= covered && localRevision >= covered;
+    if (!Object.keys(allowed).length) {
+      if (!contiguous || !localRevision) return;
+      if (existing) {
+        existing.revision = Math.max(existing.revision, localRevision);
+        if (!await storageSet({ [PATCH_KEY]: existing })) throw new Error("Could not save pending settings revision");
+      } else if (localRevision > state.lastLocalStorageRevision) await saveStatePatch({ lastLocalStorageRevision: localRevision });
+      return;
+    }
+    const pending = existing || { accountId: state.accountId, deviceId: state.deviceId, ops: {}, revision: covered };
+    pending.ops = { ...pending.ops, ...allowed };
+    if (localRevision && !contiguous) pending.recoveryNeeded = true;
+    pending.revision = Math.max(pending.revision, localRevision);
+    pending.due = now() + prefs.settingsUploadDelayMinutes * 60000;
+    if (!await storageSet({ [PATCH_KEY]: pending })) throw new Error("Could not save pending settings changes");
+    await schedulePendingAlarms();
+  }
+  async function schedulePendingAlarms() {
+    const { state, auth, prefs } = await getSyncContext();
+    if (!state.accountId || !auth.token || state.paused || !state.automatic || !await cloudProviderSelected()) return;
+    const backoff = await getBackoff();
+    const pending = await readPendingPatch(state);
+    const ledger = await readListLedger();
+    const legacyUntil = Number((await storageGet([LIST_QUIET_UNTIL_KEY]))[LIST_QUIET_UNTIL_KEY] || 0);
+    const listDeadlines = LIST_NAMES.filter(scope => listMayUpload(prefs, scope) && (ledger.dirty[scope] || []).length).map(scope => Number(ledger.due[scope] || 0) || Math.max(1, legacyUntil));
+    const schedule = async (name, due) => {
+      if (!due) { await chrome.alarms.clear(name); return; }
+      const when = Math.max(now()+60000, due, Number(backoff.until || 0));
+      const existing = await readAlarm(name);
+      if (existing && due <= now() && existing.scheduledTime >= Number(backoff.until || 0) && existing.scheduledTime <= when) return;
+      if (!existing || Math.abs(existing.scheduledTime - when) > 1000) chrome.alarms.create(name, { when });
+    };
+    await schedule(PATCH_ALARM, canAutoUpload(prefs) && pending ? pending.due : 0);
+    await schedule(LIST_SETTLED_ALARM, listDeadlines.length ? Math.min(...listDeadlines) : 0);
+  }
+  async function flushPendingPatch({ explicit = false } = {}) {
+    const { state, prefs } = await getSyncContext();
+    const pending = await readPendingPatch(state);
+    if (!pending || !canAutoUpload(prefs) || (!explicit && (state.paused || !state.automatic || pending.due > now()))) return { ok: true, skipped: true };
+    const changes = {}, deleted = [];
+    for (const [key, op] of Object.entries(pending.ops)) {
+      if (!keyAllowed(prefs, key)) continue;
+      if (op.deleted) deleted.push(key); else changes[key] = op.value;
+    }
+    const ackRevision = pending.recoveryNeeded ? 0 : pending.revision;
+    let first = await pushPatchBatches(changes, deleted, { localRevision: ackRevision, force: explicit });
+    if (first?.conflict) {
+      let retryChanges = changes;
+      if (prefs.mode === "two-way") {
+        const pulled = await pullRemote({ force: explicit });
+        if (!pulled?.ok) return pulled;
+        retryChanges = await mergeConflictArrays(changes, first.conflictKeys);
+      } else {
+        const observed = await observeRemoteRevision();
+        if (!observed?.ok) return observed;
+      }
+      const latest = (await getSyncContext()).state;
+      first = await pushPatchBatches(retryChanges, deleted, { baseRevision: latest.lastRevision, localRevision: ackRevision, force: explicit });
+    }
+    if (first?.ok) {
+      if (!await storageRemove([PATCH_KEY])) throw new Error("Could not clear acknowledged local settings queue");
+      if (prefs.mode === "two-way") await pullRemote({ force: explicit });
+    } else {
+      pending.due = Math.max(now()+30*60000, Number((await getBackoff()).until || 0));
+      await storageSet({ [PATCH_KEY]: pending });
+    }
+    return first;
+  }
+  async function postponePendingPatch(state) {
+    const pending = await readPendingPatch(state);
+    if (!pending) return;
+    pending.due = Math.max(pending.due || 0, now()+30*60000, Number((await getBackoff()).until || 0));
+    await storageSet({ [PATCH_KEY]: pending });
+  }
+  async function automaticRun(kind) {
+    try {
+      const { state } = await getSyncContext();
+      if (!state.accountId || state.paused || !state.automatic || !await cloudProviderSelected()) return;
+      if (Number((await getBackoff()).until || 0) > now()) return;
+      if (kind === PATCH_ALARM) {
+        const result = await flushPendingPatch();
+        if (!result?.ok) await postponePendingPatch(state);
+      }
+      else if (kind === LIST_SETTLED_ALARM) {
+        const result = await syncNowInternal({ listChangesOnly: true });
+        if (!result?.ok) {
+          const ledger = await readListLedger();
+          for (const scope of LIST_NAMES) if ((ledger.dirty[scope] || []).length && Number(ledger.due[scope] || 0) <= now()) ledger.due[scope] = now()+30*60000;
+          await writeListLedger(ledger);
         }
-        if (!canAutoUpload(prefs)) {
-          // Download-only/manual devices intentionally do not auto-publish
-          // local edits. Switching back to an upload-capable mode marks a full
-          // upload as needed in setDevicePrefs().
-          await saveStatePatch({ lastLocalStorageRevision: Math.max(Number(state.lastLocalStorageRevision || 0), Number(localRevision || 0)) });
-          return;
-        }
-        let first = await pushPatchBatches(changes, deleted, { localRevision });
-        if (first?.conflict) {
-          let retryChanges = changes;
-          if (prefs.mode === "two-way") {
-            const pulled = await pullRemote();
-            if (!pulled?.ok) return;
-            retryChanges = await mergeConflictArrays(changes, first.conflictKeys);
-          } else {
-            const observed = await observeRemoteRevision();
-            if (!observed?.ok) return;
-          }
-          const latest = (await getSyncContext()).state;
-          first = await pushPatchBatches(retryChanges, deleted, { baseRevision: latest.lastRevision, localRevision });
-        }
-        if (first?.ok && prefs.mode === "two-way") await pullRemote();
-        else if (first?.ok) await observeRemoteRevision();
-      }).catch(() => {});
-    }, 650);
+      } else {
+        const pushed = await flushPendingPatch();
+        if (pushed?.ok) await syncNowInternal();
+        else await postponePendingPatch(state);
+      }
+    } finally { await schedulePendingAlarms(); }
   }
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
-    if (changes.dsGithubBackupPrefsV1) ensureSyncAlarm().catch(() => {});
+    if (changes.dsGithubBackupPrefsV1) queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); }).catch(() => {});
 
-    let localRevision = Number(changes?.[REVISION_KEY]?.newValue || 0) || 0;
-    let sawLocalSettingChange = false;
+    const localRevision = Number(changes?.[REVISION_KEY]?.newValue || 0) || 0;
+    const previousRevision = changes?.[REVISION_KEY] ? Number(changes[REVISION_KEY].oldValue || 0) : null;
+    const ops = {};
 
     for (const [storageKey, change] of Object.entries(changes || {})) {
       if (!storageKey.startsWith(GRANULAR_PREFIX)) continue;
@@ -1364,33 +1495,27 @@
         remoteExpectedWrites.delete(storageKey);
       }
 
-      sawLocalSettingChange = true;
-      if (change?.newValue === undefined) {
-        pendingLocalPatch.delete(settingKey);
-        pendingLocalDeleted.add(settingKey);
-      } else {
-        pendingLocalDeleted.delete(settingKey);
-        pendingLocalPatch.set(settingKey, change.newValue);
-      }
+      if (equalValue(change?.oldValue, change?.newValue)) continue;
+      ops[settingKey] = change?.newValue === undefined ? { deleted: true } : { value: change.newValue };
     }
 
-    if (sawLocalSettingChange) schedulePatchPush(localRevision || now());
+    if (Object.keys(ops).length || localRevision) queued(() => recordPendingPatch(ops, localRevision, previousRevision)).catch(() => {});
     for (const [scope, info] of Object.entries(LIST_SOURCES)) {
       if (changes?.[info.storage]) queued(() => recordLocalListChange(scope, changes[info.storage].newValue)).catch(() => {});
     }
   });
 
   chrome.alarms.onAlarm.addListener(alarm => {
-    if (alarm?.name !== ALARM_NAME && alarm?.name !== LIST_SETTLED_ALARM) return;
-    queued(() => syncNowInternal()).catch(() => {});
+    if (![ALARM_NAME, LIST_SETTLED_ALARM, PATCH_ALARM].includes(alarm?.name)) return;
+    queued(() => automaticRun(alarm.name)).catch(() => {});
   });
 
   chrome.runtime.onStartup.addListener(() => {
-    ensureSyncAlarm().then(() => setTimeout(() => queued(() => syncNowInternal()).catch(() => {}), 1500)).catch(() => {});
+    queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); }).catch(() => {});
   });
 
   chrome.runtime.onInstalled.addListener(() => {
-    ensureSyncAlarm().then(() => setTimeout(() => queued(() => syncNowInternal()).catch(() => {}), 1500)).catch(() => {});
+    queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); }).catch(() => {});
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -1404,11 +1529,11 @@
         case "DS_QOL_SYNC_CREATE_ACCOUNT": return queued(() => createAccount(message.meta || {}));
         case "DS_QOL_SYNC_LINK_ACCOUNT": return queued(() => linkAccount(message.code, message.meta || {}, message.initialOptions || {}));
         case "DS_QOL_SYNC_CREATE_LINK_CODE": return queued(() => createLinkCode());
-        case "DS_QOL_SYNC_NOW": return queued(() => syncNowInternal({ forceFullRecovery: !!message.forceFullRecovery, explicit: true }));
-        case "DS_QOL_SYNC_UPLOAD": return queued(() => manualUpload());
-        case "DS_QOL_SYNC_DOWNLOAD": return queued(() => manualDownload());
+        case "DS_QOL_SYNC_NOW": return queued(async () => { if (!await cloudProviderSelected()) return { ok: true, skipped: true, reason: "github_only" }; const pending = await flushPendingPatch({ explicit: true }); if (!pending?.ok) return pending; const result = await syncNowInternal({ forceFullRecovery: !!message.forceFullRecovery, explicit: true }); await schedulePendingAlarms(); return result; });
+        case "DS_QOL_SYNC_UPLOAD": return queued(async () => { const pushed = await flushPendingPatch({ explicit: true }); if (!pushed?.ok) return pushed; return manualUpload(); });
+        case "DS_QOL_SYNC_DOWNLOAD": return queued(async () => { const { state, prefs } = await getSyncContext(); if (canAutoUpload(prefs) && await readPendingPatch(state)) return { ok: false, error: "pending_local_settings", message: "Local settings changes are waiting to upload. Use Sync now first so they are not overwritten by a download." }; return manualDownload(); });
         case "DS_QOL_SYNC_SET_DEVICE_PREFS": return queued(() => setDevicePrefs(message.prefs || {}));
-        case "DS_QOL_SYNC_LIST_DEVICES": return listDevices();
+        case "DS_QOL_SYNC_LIST_DEVICES": return queued(() => listDevices());
         case "DS_QOL_SYNC_REVOKE_DEVICE": return queued(() => revokeDevice(message.deviceId));
         case "DS_QOL_SYNC_SET_PAUSED": return queued(() => setPaused(!!message.paused));
         case "DS_QOL_SYNC_DISCONNECT_LOCAL": return queued(() => disconnectLocal());
@@ -1420,10 +1545,5 @@
     return true;
   });
 
-  ensureSyncAlarm().then(async () => {
-    const saved = await storageGet([LIST_QUIET_UNTIL_KEY]);
-    const quietUntil = Number(saved[LIST_QUIET_UNTIL_KEY] || 0);
-    if (quietUntil > now()) chrome.alarms.create(LIST_SETTLED_ALARM, { when: quietUntil });
-    setTimeout(() => queued(() => syncNowInternal()).catch(() => {}), 1800);
-  }).catch(() => {});
+  queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); }).catch(() => {});
 })();

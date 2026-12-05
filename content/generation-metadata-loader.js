@@ -54,7 +54,7 @@ if (!(() => { try {
   });
   let injected = false;
   let enabled = false;
-  let quotaEnabled = false, openedTracking = false;
+  let quotaEnabled = false, openedTracking = false, performanceDiagnostics = false;
   window.__DSQ_OPENED_EVIDENCE_BUFFER__ ||= [];
   window.addEventListener("ds-qol-opened-evidence-v1",event=>{if(window.DragonScriptQoL?.state?.openedClickTrackerInstalled)return;try{const row=JSON.parse(event.detail);const buffer=window.__DSQ_OPENED_EVIDENCE_BUFFER__;if(buffer.length<32)buffer.push(row);}catch{}});
   const lifecycle=globalThis.DSQAndroidLifecycle;
@@ -64,10 +64,15 @@ if (!(() => { try {
 
   // Persist the same event that drives the message display, before any cosmetic
   // scheduling or Toolkit compatibility can suppress rendering. No extra API reads.
-  const storageMeasurements = window.__DSQ_MODEL_STORAGE_METRICS__ = Object.create(null);
-  window.__DSQ_REPORT_MODEL_STORAGE__ = function(reply) {
+  const storageMeasurements = window.__DSQ_MODEL_STORAGE_METRICS__ = Object.assign(Object.create(null), {generationMetadataCollectorReady:1,generationMetadataWriteAttempts:0});
+  window.__DSQ_REPORT_MODEL_STORAGE__ = function(reply,source="unknown",submitted=0,roundTripMs=0) {
     const m=storageMeasurements,add=(k,n=1)=>{if(Number.isSafeInteger(n)&&n>=0)m[k]=(m[k]||0)+n;};
     add('generationMetadataWriteAttempts');
+    if(source==='live')add('generationMetadataLiveAttempts');
+    if(source==='display')add('generationMetadataDisplayAttempts');
+    add('generationMetadataSubmitted',submitted);
+    add('generationMetadataRoundTripMs',Math.max(0,Math.round(roundTripMs)));
+    for(const [field,suffix] of Object.entries({queueWaitMs:'QueueWaitMs',cacheReadMs:'CacheReadMs',ledgerMs:'LedgerMs',mergeMs:'MergeMs',cacheWriteMs:'CacheWriteMs',cacheWrites:'CacheWrites',ledgerCandidates:'LedgerCandidates',ledgerAdded:'LedgerAdded',ledgerUpdated:'LedgerUpdated',retained:'Retained'}))if(Number.isSafeInteger(reply?.[field])&&reply[field]>=0)add('generationMetadata'+suffix,reply[field]);
     if(Number.isFinite(reply?.writeDurationMs)&&reply.writeDurationMs>=0){const ms=Math.round(reply.writeDurationMs);add('generationMetadataWriteDurationMs',ms);add('generationMetadataWriteSamples');m.generationMetadataLastWriteMs=ms;m.generationMetadataMaxWriteMs=Math.max(m.generationMetadataMaxWriteMs||0,ms);}
     if(!reply?.ok){add('generationMetadataSaveFailures');return;}
     add('generationMetadataAccepted',reply.accepted??0);add('generationMetadataEvicted',reply.evicted??0);add('generationMetadataLedgerSaved',reply.ledgerSaved??0);
@@ -95,15 +100,19 @@ if (!(() => { try {
     if (!enabled || window.__DSQ_TAB_GATE__?.paused) return;
     const row=nativeGenerationPatch(value);if(!row)return;
     const key=row.id+":"+row.createdAt;if(liveWrites.has(key))return;
-    if(liveWrites.size>=64)liveWrites.delete(liveWrites.keys().next().value);
+    storageMeasurements.generationMetadataLiveCaptured=(storageMeasurements.generationMetadataLiveCaptured||0)+1;
+    if(!row.accountScope)storageMeasurements.generationMetadataLiveUnscoped=(storageMeasurements.generationMetadataLiveUnscoped||0)+1;
+    if(liveWrites.size>=64){liveWrites.delete(liveWrites.keys().next().value);storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;}
     const job={attempts:0};liveWrites.set(key,job);
     function attempt(){
       if(liveWrites.get(key)!==job||!enabled||window.__DSQ_TAB_GATE__?.paused){liveWrites.delete(key);return;}
       job.attempts++;
+      if(job.attempts>1)storageMeasurements.generationMetadataRetries=(storageMeasurements.generationMetadataRetries||0)+1;
+      const sentAt=performance.now();
       let settled=false;const timer=setTimeout(()=>finish(null),15000);
-      function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply);
+      function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply,"live",1,performance.now()-sentAt);
         if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?reply.ledgerSaved===1:reply.retained===1)){liveWrites.delete(key);const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
-        if(job.attempts<3)setTimeout(attempt,job.attempts*1500);else{liveWrites.delete(key);const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);}}
+        if(job.attempts<3)setTimeout(attempt,job.attempts*1500);else{storageMeasurements.generationMetadataTerminalFailures=(storageMeasurements.generationMetadataTerminalFailures||0)+1;liveWrites.delete(key);const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);}}
       try{chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows:[row]},reply=>finish(chrome.runtime.lastError?null:reply));}catch{finish(null);}
     }attempt();
   }
@@ -112,6 +121,10 @@ if (!(() => { try {
     if (event.source !== window || event.data?.source !== SOURCE) return;
 
 
+    if(event.data?.type==="DSQ_METADATA_MEASUREMENTS"){
+      if(performanceDiagnostics)for(const key of ["generationObserverHistoryRows","generationObserverHistoryNormalizeMs","generationObserverFetchClones","generationObserverCloneSyncMs","generationObserverFetchReadWallMs","generationObserverProcessingMs","generationObserverParseFailures","generationObserverXhrReads","generationObserverXhrReadMs"]){const v=event.data.payload?.[key];if(typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<1e12)storageMeasurements[key]=v;}
+      return;
+    }
     if (window.__DSQ_GENERATION_METADATA_READY__) return;
     const buffer = window[BUFFER_KEY];
     buffer.push(event.data);
@@ -122,7 +135,7 @@ if (!(() => { try {
     window.postMessage({
       source: CONTROL_SOURCE,
       type: "DSQ_GENERATION_METADATA_ENABLED",
-      enabled, quotaEnabled, openedTracking, androidActivity: lifecycle?.managed === true
+      enabled, quotaEnabled, openedTracking, performanceDiagnostics, androidActivity: lifecycle?.managed === true
     }, "*");
   }
 
@@ -178,8 +191,9 @@ if (!(() => { try {
     // diagnostics, regardless of which extension draws the visual statistics.
     const nextOpened=!!settings?.enabled&&settings?.trackOpenedChats===true;
     const changedOpened=nextOpened!==openedTracking;openedTracking=nextOpened;
+    const nextDiagnostics=settings?.performanceDiagnostics===true, changedDiagnostics=nextDiagnostics!==performanceDiagnostics;performanceDiagnostics=nextDiagnostics;
     setEnabled(!!settings?.enabled && metadataRequested(settings), !!settings?.enabled && settings?.dailyMessageLimitTrackerEnabled === true);
-    if(changedOpened&&injected)sendState();
+    if((changedOpened||changedDiagnostics)&&injected)sendState();
   }
 
 
@@ -199,7 +213,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }

@@ -196,12 +196,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     exportDbOpen: 'open-shared-export-checkpoint-database',
     launchToRun: 'wait-for-export-run-lock',
     startupBeforeHistory: 'startup-before-first-chat-history',
+    startupBeforeDiscovery: 'prepare-before-discovery',
+    startupAccountRead: 'verify-export-account',
+    startupCheckpointReset: 'clear-fresh-checkpoints',
     githubResearchIndexRead: 'read-verified-github-research-index',
     incrementalIndexRead: 'index-local-verified-conversations',
     discovery: 'discover-conversations',
     historyReadTotal: 'retrieve-history',
     memoryReadTotal: 'retrieve-native-memories',
     characterReadTotal: 'retrieve-character-metadata',
+    characterProfileRead: 'retrieve-character-profile-only',
     storyStateIndex: 'index-rulebook-story-and-ooc',
     linkedLorebookRead: 'retrieve-linked-lorebook',
     zipBuildAndDownloadTotal: 'assemble-and-verify-zip',
@@ -226,7 +230,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // The diagnostic protocol bounds object keys to 60. Keep the comparable
     // export timings first, not the incidental order in which they occurred.
     const priority=[
-      'historyReadTotal','speedRetrievalLoopWall','discovery','speedHistoryAttempts','speedHistoryAccepted','speedHistoryRetries',
+      'historyReadTotal','speedRetrievalLoopWall','discovery','startupBeforeDiscovery','startupAccountRead','startupCheckpointReset','characterProfileRead','characterReadTotal','linkedLorebookRead','speedHistoryAttempts','speedHistoryAccepted','speedHistoryRetries',
       'speedHistoryNativeFetchBody','speedHistoryNativeSlow1s','speedHistoryNativeSlow5s','speedHistoryBridgeRoundTrip','speedHistoryBridgeNonFetchWall',
       'speedHistoryPagePacingRequested','speedHistoryPagePacingActual','speedHistoryRetryPacingRequested','speedHistoryRetryPacingActual',
       'speedHistoryGapPacingRequested','speedHistoryGapPacingActual','speedHistoryPostReadWork',
@@ -1822,7 +1826,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const api = characterReadCircuit
       ? {ok:false,status:'fetch_failed',reason:`Character API skipped after ${characterReadCircuit.reason}`,httpStatus:characterReadCircuit.httpStatus}
       : typeof DS.fetchResearchCharacterMetadata==='function'
-        ? await DS.fetchResearchCharacterMetadata(seed.botId)
+        ? await measure('characterProfileRead',()=>DS.fetchResearchCharacterMetadata(seed.botId))
         : {ok:false,status:'fetch_failed',reason:'Character API reader not loaded'};
     if (!api.ok && (api.httpStatus===429 || api.httpStatus===401 ||
         /auth(?:entication)?[^.;]{0,35}(?:unavailable|not ready)|rate.limit/i.test(String(api.reason||''))))
@@ -2394,10 +2398,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       update('Checking Downloads permission (a browser permission prompt can make this wait; it is not ZIP CPU time)...');
       if (!await measure('downloadPermission',()=>DS.requestDownloadPermission?.())) throw Error('Downloads permission is needed to verify that ZIP parts actually saved.');
       let resumeScope=null,observationAccount=null;
-      if(exclusive){try{const account=await speedNativeRequest('account');resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1)throw Error('Verify the native account before resuming the interrupted export. '+String(e.message||e));}}
+      if(exclusive){try{const account=await measure('startupAccountRead',()=>speedNativeRequest('account'));resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1)throw Error('Verify the native account before resuming the interrupted export. '+String(e.message||e));}}
       if (fresh) {
         update('Starting a fresh download of chat history, native Memories and character metadata...');
-        await clearResearchCheckpoints(true);
+        await measure('startupCheckpointReset',()=>clearResearchCheckpoints(true));
       }
       // The last DB connection opens here and is kept only for this manual
       // run. This avoids a fresh open/close on every chat checkpoint while
@@ -2419,6 +2423,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const resumed=canResumeNormal(priorRun,resumeScope,limit,characterMode,priorSelection)&&(!verifyAll||priorRun.verifyAll===true);
       if(resumed)verifyAll=verifyAll||priorRun.verifyAll===true;
       boundary('normal-run-configuration',{mode:'normal',fresh,resumed,verifyAll,characterMode});
+      const beforeDiscoveryMs=performance.now()-startupAt;
+      addPhase('startupBeforeDiscovery',beforeDiscoveryMs);
+      phaseAttribution('startupBeforeDiscovery',beforeDiscoveryMs);
       const selection = resumed ? priorSelection : !fresh && priorSelection?.mode==='per-bot-all-v2' &&
         priorSelection?.limit===limit && Array.isArray(priorSelection?.entries)
         ? await measure('discovery',()=>discoverSelection(limit,true,true,priorSelection))
@@ -2468,7 +2475,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         skippedFromQueue:workplan.excluded,olderAudits:workplan.auditing,
         githubSummaries: githubCoverage.indexed,
         // No conversation IDs, chat content, auth data or GitHub credentials.
-        phases: Object.fromEntries(['downloadPermission','selectionCheckpointRead','exportDbOpen','discovery','githubResearchIndexRead','incrementalIndexRead','checkpointDispatchSync','workplanBuildSync']
+        phases: Object.fromEntries(['startupBeforeDiscovery','startupAccountRead','startupCheckpointReset','downloadPermission','selectionCheckpointRead','exportDbOpen','discovery','githubResearchIndexRead','incrementalIndexRead','checkpointDispatchSync','workplanBuildSync']
           .filter(name => Number.isFinite(phaseMs[name]))
           .map(name => [name, {wallMs:Math.round(phaseMs[name]), calls:phaseCount[name]||0}]))
       });
@@ -3116,6 +3123,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   function launch(action, fresh = false) {
     if (running || launching) return;
+    const handlerAt=performance.now();
+    const launchTrace=(event,meta={})=>{try{DS.traceEvent?.('research-export',event,{action,fresh,...meta});}catch{}};
+    launchTrace('launch-handler-entered');
     let limit;
     if (action === 'speed') {
       if(!window.confirm('Export all chats in messages-only Speed mode? This resumes any unfinished Speed snapshot. It skips Memories, character definitions and GitHub publication. Keep earlier verified Speed ZIP parts.'))return;
@@ -3127,10 +3137,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(action==='verify-all' && !window.confirm('Verify all saved chat histories, including older messages? This may take hours. Previous checkpoints and ZIP files are preserved. Continue?'))return;
     if (fresh && !window.confirm('Download all selected conversations, native Memories and character metadata again? This resets working research checkpoints but keeps account-matched verified character snapshots as historical fallbacks. Previously downloaded ZIP files are not removed.')) return;
     const requestAt=performance.now();
+    launchTrace('launch-confirmed',{confirmationWallMs:Math.round(requestAt-handlerAt)});
     const job=async(exclusive=false)=>{
+      launchTrace('launch-run-granted',{waitMs:Math.round(performance.now()-requestAt),exclusive});
       if(action==='export'&&!fresh&&exclusive){
         cancelled=false;
+        const checkAt=performance.now();
         const pending=await pendingSpeedResume();
+        launchTrace('launch-resume-checked',{durationMs:Math.round(performance.now()-checkAt),hasPendingSpeed:!!pending});
         if(pending){
           if(!window.confirm('An unfinished messages-only Speed export was found for this account. Resume Speed with its saved configuration? Cancel leaves all checkpoints unchanged.'))return;
           return runSpeed(exclusive,pending.accountId);
@@ -3147,7 +3161,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           const lockName='dsq-research-export-v1';
           // Give a current stats read time to finish, while preventing the idle
           // scheduler from launching another read. Never queue behind another export.
+          const queryAt=performance.now();
           const info=await navigator.locks.query?.();
+          launchTrace('launch-lock-inspected',{durationMs:Math.round(performance.now()-queryAt)});
           const exclusiveHeld=info&&[...info.held,...info.pending].some(l=>l.name===lockName&&l.mode==='exclusive');
           if(exclusiveHeld){update('A Research Export is already running in another SpicyChat tab. Finish or cancel it there first.');return;}
           const sharedHeld=info?.held.some(l=>l.name===lockName&&l.mode==='shared');

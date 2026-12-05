@@ -89,7 +89,7 @@ p { margin: 6px 0; }
   transform-origin: center;
 }
 
-.card.ds-settings-card-collapsed .settings-card-toggle::after {
+.card.ds-settings-card-collapsed > h2 > .settings-card-toggle::after {
   content: "›";
 }
 
@@ -1982,3 +1982,19 @@ details.feature-index-group:not([open]) > .feature-index-group-head::before { tr
 .dsq-backup-safety{margin:.5rem 0 1rem;padding:.85rem;border:1px solid var(--border-color,#666);border-radius:8px}
 .dsq-backup-safety p{margin:.4rem 0}
 @media(max-width:650px){.dsq-guidance-definitions{display:block}.dsq-guidance-definitions dt{margin-top:.6rem}}
+
+/* Collapsible release history and named nested Settings groups. */
+.changelog-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.changelog-toolbar input { flex:1 1 220px; min-width:0; max-width:100%; }
+.changelog-version > summary, .changelog-category > summary { cursor:pointer; font-weight:650; padding:4px 0; overflow-wrap:anywhere; }
+.changelog-version > summary { font-size:15px; }
+.changelog-current-label { font-size:12px; font-weight:normal; margin-inline-start:10px; color:#b9c1cc; }
+.changelog-category { margin-top:8px; padding:8px 10px; border:1px solid #353941; border-radius:8px; }
+.changelog-category[open] > summary, .changelog-version[open] > summary { margin-bottom:8px; }
+.changelog-version li, .changelog-version p { overflow-wrap:anywhere; line-height:1.5; }
+.changelog-list [hidden] { display:none !important; }
+.settings-group-toggle { display:inline-flex; align-items:center; gap:8px; max-width:100%; font:inherit; font-weight:inherit; text-align:left; color:inherit; background:transparent; border:0; padding:4px 0; cursor:pointer; overflow-wrap:anywhere; }
+.settings-group-toggle::after { content:"⌄"; flex:none; color:#aeb3bb; }
+.ds-settings-group-collapsed > .ds-settings-group-heading > .settings-group-toggle::after { content:"›"; }
+.ds-settings-group-collapsed > :not(.ds-settings-group-heading) { display:none !important; }
+.settings-group-toggle:focus-visible, .changelog-list summary:focus-visible { outline:2px solid currentColor; outline-offset:3px; }

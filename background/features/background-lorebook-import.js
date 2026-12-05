@@ -130,9 +130,23 @@ async function dsqLorebookImportMessage(m,s) {
 // Bulk read leases share the import job transaction. Reserved keys cannot collide
 // with UUID job keys, and no source, account identifier or entry data is exposed.
 async function dsqLorebookBulkBackupLease(m,s) {
-  const u=new URL(s.url||s.tab?.url||'');
   const id=String(m.bookId||'').toLowerCase(), runId=String(m.runId||'');
-  if(s.id!==chrome.runtime.id||s.frameId!==0||!s.tab?.id||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||!/^\/(?:[a-z]{2}\/)?my-creations\/lorebooks\/?$/i.test(u.pathname)||!DSQ_LI_UUID.test(id)||!DSQ_LI_UUID.test(runId))throw Error('Invalid bulk Lorebook backup context.');
+  const fail=reason=>{try{qolBackgroundTrace('lorebook-import','bulk-backup-context',{reason});}catch{}throw Error('Invalid bulk Lorebook backup context ('+reason+'). Open My Creations → Lorebooks, then retry.');};
+  if(s.id!==chrome.runtime.id||s.frameId!==0||!Number.isInteger(s.tab?.id)||s.tab.id<0)fail('sender');
+  if(!DSQ_LI_UUID.test(id)||!DSQ_LI_UUID.test(runId))fail('identity');
+  const parse=value=>{try{return new URL(value);}catch{return null;}};
+  const trusted=u=>u?.protocol==='https:'&&['spicychat.ai','www.spicychat.ai'].includes(u.hostname)&&!u.port&&!u.username&&!u.password;
+  const listing=u=>trusted(u)&&/^\/(?:[a-z]{2}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?\/)?my-creations\/lorebooks\/?$/i.test(u.pathname);
+  const sender=parse(s.url||s.tab?.url||'');
+  if(!trusted(sender))fail('origin');
+  // A SPA can report the document's original URL rather than its current route.
+  // Only recover from this mismatch through a browser-owned tab lookup. Do not
+  // trust a route supplied by the message, a cross-origin sender or a pending navigation.
+  const snapshot=parse(s.tab?.url||'');
+  if(!listing(sender)||!listing(snapshot)||snapshot.origin!==sender.origin||s.tab?.pendingUrl&&s.tab.pendingUrl!==s.tab.url){
+    const live=await tabsGet(s.tab.id), current=parse(live?.url||'');
+    if(!listing(current)||current.origin!==sender.origin||live?.pendingUrl&&live.pendingUrl!==live.url)fail('route');
+  }
   const db=await dsqLorebookImportOpen(), key='bulk-backup:'+id;
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('jobs','readwrite'), jobs=tx.objectStore('jobs');

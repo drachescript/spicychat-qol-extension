@@ -166,7 +166,7 @@ function dsqMergeMessageMetadata(cache, input) {
     const prior = same ? old : {};
     const incomingScope=/^[a-f0-9]{64}$/.test(raw.accountScope||"")?raw.accountScope:null;
     if(prior.accountScope&&incomingScope&&prior.accountScope!==incomingScope)continue;
-    const next = {id, conversationId, createdAt: raw.createdAt, role:raw.role, updatedAt:Date.now(), modelResponseObserved:prior.modelResponseObserved===true || raw.modelResponseObserved===true};
+    const next = {id, conversationId, createdAt: same ? prior.createdAt : raw.createdAt, role:raw.role, updatedAt:Date.now(), modelResponseObserved:prior.modelResponseObserved===true || raw.modelResponseObserved===true};
     if(prior.accountScope||incomingScope)next.accountScope=prior.accountScope||incomingScope;
     for(const k of models){const v=typeof raw[k]==="string" && /^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(raw[k]) ? raw[k] : ""; next[k]=prior[k] || v; if(same&&v&&prior[k]&&v!==prior[k])next.conflictingModel=true;}
     if(prior.conflictingModel===true||raw.conflictingModel===true)next.conflictingModel=true;
@@ -178,6 +178,14 @@ function dsqMergeMessageMetadata(cache, input) {
     const unchanged=old&&Object.keys(next).every(k=>k==="updatedAt"||JSON.stringify(next[k])===JSON.stringify(old[k]))&&Object.keys(old).every(k=>k==="updatedAt"||Object.hasOwn(next,k));
     if(!unchanged){records[id]=next;accepted++;}
   }
+  if (!accepted) {
+    let useful=0, ordinary=0, modelBearing=0;
+    for(const row of Object.values(records)) {
+      if(row?.role==="bot"&&hasEvidence(row)){useful++;if(models.some(k=>!!row[k]))modelBearing++;}
+      else ordinary++;
+    }
+    if(useful<=12000&&ordinary<=3000)return {records,accepted:0,modelBearing,evicted:0};
+  }
   // A routine history visit must not evict useful model evidence. Keep a bounded
   // separate allowance for timestamp-only display records, not a lifetime ledger.
   const entries=Object.entries(records).sort((a,b)=>Number(b[1]?.updatedAt||0)-Number(a[1]?.updatedAt||0));
@@ -188,23 +196,31 @@ function dsqMergeMessageMetadata(cache, input) {
 function dsqMessageMetadataPatch(message,sender,respond){
   let permitted=false;try{const u=new URL(sender.url||sender.tab?.url||"");permitted=sender.id===chrome.runtime.id&&sender.frameId===0&&u.protocol==="https:"&&["spicychat.ai","www.spicychat.ai"].includes(u.hostname)&&!/(?:dsQol|ds-research-export|dsQuick)/i.test(u.search);}catch{}
   if(!permitted||!Array.isArray(message.rows)||!message.rows.length||message.rows.length>200){respond({ok:false,error:"Invalid metadata patch"});return false;}
+  const queuedAt=performance.now();
   let started=0;
+  const phases={submitted:message.rows.length,queueWaitMs:0,cacheReadMs:0,ledgerMs:0,mergeMs:0,cacheWriteMs:0,cacheWrites:0,ledgerCandidates:0,ledgerAdded:0,ledgerUpdated:0};
   const job=dsqMessageMetaWrites.catch(()=>{}).then(async()=>{
-    started=performance.now();
+    started=performance.now(); phases.queueWaitMs=Math.round(started-queuedAt);
     const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","nativeMemoryQualityProbe"];
+    let phaseAt=performance.now();
     const state=await dsReportStorageCall("get",[DSQ_MESSAGE_META_KEY,"settings","dsSettingV1:enabled",...keys.map(k=>"dsSettingV1:"+k)]);
-    if((state["dsSettingV1:enabled"]??state.settings?.enabled)===false)return {ok:false,error:"QoL is disabled"};
-    if(!keys.some((k,i)=>(state["dsSettingV1:"+k]??state.settings?.[k]??(i===0))===true))return {ok:false,error:"Metadata capture is disabled"};
+    phases.cacheReadMs=Math.round(performance.now()-phaseAt);
+    if((state["dsSettingV1:enabled"]??state.settings?.enabled)===false)return {ok:false,...phases,error:"QoL is disabled",writeDurationMs:Math.round(performance.now()-started)};
+    if(!keys.some((k,i)=>(state["dsSettingV1:"+k]??state.settings?.[k]??(i===0))===true))return {ok:false,...phases,error:"Metadata capture is disabled",writeDurationMs:Math.round(performance.now()-started)};
     // Retain scoped native model versions before the bounded display cache.
     // Only approved native response rows are eligible here.
     const groups=new Map();for(const v of message.rows){if(v?.role!=='bot'||v.modelResponseObserved!==true||!(/^[a-f0-9]{64}$/).test(v.accountScope||'')||!DSQYourStatsStorage.modelFieldsPresent(v))continue;const a=groups.get(v.accountScope)||[];a.push(v);groups.set(v.accountScope,a);}
-    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups)try{ledgerSaved+=(await DSQYourStatsStorage.writeModelEvidence(scope,rows)).retained;}catch{ledgerError=true;}
+    phaseAt=performance.now();
+    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows);ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
+    phases.ledgerMs=Math.round(performance.now()-phaseAt);
+    phaseAt=performance.now();
     const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
-    if(result.accepted)await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});
+    phases.mergeMs=Math.round(performance.now()-phaseAt);
+    if(result.accepted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
     const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
-    return {ok:true,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
+    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });
-  dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
+  dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }
 
 let dsqMemoryFolderWrites=Promise.resolve();
@@ -226,9 +242,58 @@ function dsqMemoryFolders(message,sender,respond){
   });dsqMemoryFolderWrites=job;job.then(respond,()=>respond({ok:false,error:"Folder storage unavailable"}));return true;
 }
 
+const DSQ_BETA_CAPABILITY_KEY = "dsSpicyChatBetaCapabilitiesV1";
+const DSQ_BETA_FIELDS = ["publicLorebooks", "storyMode", "rulebooks"];
+const DSQ_BETA_EVIDENCE = new Set(["lorebooks-explore", "public-lorebook-control", "public-lorebook-disabled", "story-route", "story-menu", "rulebooks-ui"]);
+let dsqBetaBatch = [], dsqBetaTimer = null, dsqBetaQueue = Promise.resolve();
+function dsqBetaCapabilityMerge(previous, observation, now) {
+  const old = previous && typeof previous === "object" ? previous : {};
+  const oldCaps = old.capabilities || {};
+  const capabilities = Object.fromEntries(DSQ_BETA_FIELDS.map(key => [key, ["available", "unavailable"].includes(observation[key]) ? observation[key] : ["available", "unavailable"].includes(oldCaps[key]) ? oldCaps[key] : "unknown"]));
+  const detected = Object.values(capabilities).includes("available");
+  const evidence = [...new Set([...(Array.isArray(old.evidence) ? old.evidence : []).filter(x => DSQ_BETA_EVIDENCE.has(x)), ...observation.evidence])].slice(-12);
+  const changed = old.detected !== detected || DSQ_BETA_FIELDS.some(key => oldCaps[key] !== capabilities[key]) || evidence.join("|") !== (Array.isArray(old.evidence) ? old.evidence : []).join("|");
+  if (!changed && now - Number(old.lastCheckedAt || 0) <= 6 * 60 * 60 * 1000) return old;
+  return {schema:1, detected, capabilities, evidence, firstDetectedAt:detected ? Number(old.firstDetectedAt)||now : Number(old.firstDetectedAt)||0, lastDetectedAt:detected ? now : Number(old.lastDetectedAt)||0, lastCheckedAt:now, lastPath:observation.path};
+}
+function dsqFlushBetaBatch() {
+  if (dsqBetaTimer !== null) clearTimeout(dsqBetaTimer);
+  dsqBetaTimer = null;
+  const batch = dsqBetaBatch.splice(0);
+  if (!batch.length) return;
+  const task = dsqBetaQueue.catch(()=>{}).then(async()=>{
+    const started=performance.now();
+    const stored=await dsReportStorageCall("get", DSQ_BETA_CAPABILITY_KEY);
+    const previous=stored[DSQ_BETA_CAPABILITY_KEY];
+    let next=previous;
+    for (const {observation} of batch) next=dsqBetaCapabilityMerge(next,observation,Date.now());
+    const changed=next!==previous;
+    if (changed) await dsReportStorageCall("set", {[DSQ_BETA_CAPABILITY_KEY]:next});
+    if (batch.length>1 || !changed) qolBackgroundTrace("storage","beta-capabilities",{action:"observation-batch",requests:batch.length,writes:changed?1:0,durationMs:Math.round(performance.now()-started)});
+    return {ok:true,state:next};
+  });
+  dsqBetaQueue=task;
+  task.then(result=>batch.forEach(row=>row.respond(result)),()=>batch.forEach(row=>row.respond({ok:false})));
+}
+function dsqBetaCapabilityMessage(message,sender,respond) {
+  let u;
+  try {u=new URL(sender.url||sender.tab?.url||"");} catch {respond({ok:false});return false;}
+  if (sender.id!==chrome.runtime.id || sender.frameId!==0 || u.protocol!=="https:" || !["spicychat.ai","www.spicychat.ai"].includes(u.hostname) || /dsQol|ds-research-export|dsQuick/i.test(u.search)) {respond({ok:false});return false;}
+  const raw=message.observed;
+  if (!raw || !DSQ_BETA_FIELDS.every(key=>["available","unavailable","unknown"].includes(raw[key]))) {respond({ok:false});return false;}
+  const observation=Object.fromEntries(DSQ_BETA_FIELDS.map(key=>[key,raw[key]]));
+  observation.evidence=(Array.isArray(raw.evidence)?raw.evidence.slice(0,12):[]).filter(x=>DSQ_BETA_EVIDENCE.has(x));
+  observation.path=u.pathname.replace(/^\/[a-z]{2}(?=\/)/i, "").replace(/\/+$/, "")||"/";
+  dsqBetaBatch.push({observation,respond});
+  if(dsqBetaBatch.length>=100) dsqFlushBetaBatch();
+  else if(dsqBetaTimer===null) dsqBetaTimer=setTimeout(dsqFlushBetaBatch,60);
+  return true;
+}
+
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "DSQ_NATIVE_MEMORY_FOLDERS") return dsqMemoryFolders(message,sender,sendResponse);
+  if (message?.type === "DSQ_BETA_CAPABILITY_OBSERVATION") return dsqBetaCapabilityMessage(message,sender,sendResponse);
   if (message?.type === "DSQ_MESSAGE_METADATA_PATCH") return dsqMessageMetadataPatch(message,sender,sendResponse);
   if (message?.type === "DSQ_COMMUNITY_FEEDBACK") return DSQCommunityFeedback.message(message,sender,sendResponse);
   if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_EXPECTED_ACCOUNT","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);

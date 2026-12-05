@@ -308,10 +308,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function nativeSubscriptionTier(){
     const header=document.querySelector('[data-testid="UserAccountLink"]');
-    if(!header)return null;
+    const note=kind=>{if(!DS.state)return;if(DS.state?.settings?.performanceDiagnostics!==true&&!DS.isDiagnosticTraceActive?.("normal"))return;const m=DS.state.runtimePerformance||(DS.state.runtimePerformance={});const key="nativeTierHeader"+kind;m[key]=(m[key]||0)+1;};
+    if(!header){note("Missing");return null;}
     const values=[...header.querySelectorAll('p, [data-testid="SubscriptionLabel"]')].map(x=>tierLabel(x.textContent)).filter(Boolean);
     if(!values.length){const value=tierLabel(header.textContent);if(value)values.push(value);}
-    const unique=[...new Set(values)];return unique.length===1?unique[0]:null;
+    const unique=[...new Set(values)];note(unique.length===1?"Observed":unique.length?"Conflict":"Unrecognized");return unique.length===1?unique[0]:null;
   }
   let subscriptionSnapshot=null,subscriptionPending=null,subscriptionEpoch=0;
   function invalidateSubscriptionSnapshot(){subscriptionEpoch++;subscriptionSnapshot=null;subscriptionPending=null;}

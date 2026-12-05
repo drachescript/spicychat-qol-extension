@@ -31,12 +31,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     background: "sha256-f4d2a2005d6bd60c",
     listings: "sha256-d2ccbb38a48b2533",
     sidebar: "sha256-5da9ff3689094626",
-    core: "sha256-6d3844b3cdbd551c",
+    core: "sha256-1ef39eb3ac34000d",
     messageOptions: "sha256-31b04492a9aeeeaf",
-    generationMetadata: "sha256-7653f50f301d6c4e",
+    generationMetadata: "sha256-5e6ec4ed4887c86c",
     exactMessageCounts: "sha256-15fe59ecf8e0f621",
     exactMessageCountsLoader: "sha256-e8f887f052840a62",
-    generationMetadataLoader: "sha256-24b1664147e7342f",
+    generationMetadataLoader: "sha256-5f5b6b15db2798e3",
     options: "sha256-c99be5a78e74c435",
     botStatusWorkerManager: "sha256-f4d2a2005d6bd60c",
     runtimePlan: "sha256-55adb9a5b251865f",
@@ -858,7 +858,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function selectedRuntimeCounters() {
     const perf = {...(DS.state?.runtimePerformance || {}),...(window.__DSQ_MODEL_STORAGE_METRICS__ || {})};
-    const pick = names => Object.fromEntries(names.map(name => [name, Number(perf[name] || 0)]));
+    const pick = (names, measuredOnly = false) => Object.fromEntries(names.filter(name => !measuredOnly || Object.hasOwn(perf, name)).map(name => [name, Number(perf[name] || 0)]));
     return {
       observer: pick([
         "observerBatches", "mutations", "qolOnlyMutations", "observerQolOnlyBatches",
@@ -869,7 +869,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "schedules", "criticalSchedules", "slowSchedules", "messageLaneSchedules", "messageLaneRuns",
         "messageLaneScheduleCoalesced", "deferredWhileScrolling", "hiddenSkips", "slowLaneQuietDeferrals",
         "criticalMessageEnhancerPassesDeferred", "quickPanelRenderQuietDeferrals",
-        "routeFeatureStepSkips", "routeFeatureGroupSkips", "buildBundleStepSkips"
+        "routeFeatureStepSkips", "routeFeatureGroupSkips", "buildBundleStepSkips",
+        "optionalDemandPlans", "optionalHiddenModuleDeferrals", "optionalHydrationModuleDeferrals", "optionalPreparationLastMs", "performanceExplicitOverride", "resourceSystemFontActive"
       ]),
       listing: pick([
         "listingNonCardCriticalSkips", "listingScheduleDeferrals", "slowStepThrottleSkips", "throttledStepRuns",
@@ -891,7 +892,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "nativeHistoryJumpAttempts", "nativeHistoryJumpPagesLoaded", "nativeHistoryJumpCompleted", "nativeHistoryJumpPartial",
         "messageEnhancerIncrementalLanePasses", "messageEnhancerIncrementalLaneRoots",
         "rpFormatHistoryDeferrals", "rpFormatChunkPasses", "rpFormatChunkMessages",
-        "generationMetadataScopedPasses", "generationMetadataScopedMessages", "generationMetadataHistoryDeferrals",
+        "generationMetadataScopedPasses", "generationMetadataScopedMessages", "generationMetadataHistoryDeferrals", "generationMetadataUnchangedHistoryWakeSkips",
+        "nativeTierHeaderMissing", "nativeTierHeaderUnrecognized", "nativeTierHeaderConflict", "nativeTierHeaderObserved",
+        "longTasksVisible", "longTasksHidden", "longTasksUnknown", "longTasksVisibleMs", "longTasksHiddenMs", "longTasksUnknownMs", "longTasksVisibleQolOverlap", "longTasksHiddenQolOverlap", "longTasksUnknownQolOverlap",
         "chatExportApiRuns", "chatExportApiFailures", "chatExportApiLastMessages", "chatExportApiLastExpected",
         "chatExportApiLastPages", "chatExportApiLastMs", "chatExportApiLastNetworkMs", "chatExportApiLastRequestMs",
         "chatExportApiLastProcessingMs", "chatExportApiLastRetries", "chatExportApiLastAuthRefreshes",
@@ -904,8 +907,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "generationMetadataAccepted", "generationMetadataModelBearing", "generationMetadataEvicted",
         "generationMetadataSaveFailures", "generationMetadataLedgerSaved", "generationMetadataLedgerFailures",
         "generationMetadataWriteAttempts", "generationMetadataWriteSamples", "generationMetadataWriteDurationMs",
-        "generationMetadataLastWriteMs", "generationMetadataMaxWriteMs"
-      ]),
+        "generationMetadataLastWriteMs", "generationMetadataMaxWriteMs",
+        "generationMetadataCollectorReady", "generationMetadataDisplayUnchangedSkipped", "generationMetadataLiveCaptured", "generationMetadataLiveUnscoped", "generationMetadataLiveAttempts", "generationMetadataDisplayAttempts", "generationMetadataSubmitted", "generationMetadataRetained", "generationMetadataRetries", "generationMetadataTerminalFailures", "generationMetadataPendingDropped",
+        "generationMetadataRoundTripMs", "generationMetadataQueueWaitMs", "generationMetadataCacheReadMs", "generationMetadataLedgerMs", "generationMetadataMergeMs", "generationMetadataCacheWriteMs", "generationMetadataCacheWrites", "generationMetadataLedgerCandidates", "generationMetadataLedgerAdded", "generationMetadataLedgerUpdated",
+        "generationObserverHistoryRows", "generationObserverHistoryNormalizeMs", "generationObserverFetchClones", "generationObserverCloneSyncMs", "generationObserverFetchReadWallMs", "generationObserverProcessingMs", "generationObserverParseFailures", "generationObserverXhrReads", "generationObserverXhrReadMs"
+      ], true),
       protocol: {
         operationsStarted: state.operationsStarted,
         operationsEnded: state.operationsEnded,

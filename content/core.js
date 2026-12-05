@@ -1231,6 +1231,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function diagnosticStorageOwner(keys = []) {
     const items = (Array.isArray(keys) ? keys : [keys]).map(key => String(key || ''));
     const groups = new Set(items.map(key => {
+      if (key === 'dsSpicyChatBetaCapabilitiesV1') return 'beta-capabilities';
+      if (key === 'dsSaiToolkitPresence') return 'toolkit-presence';
+      if (key === 'lastSeenQolVersion') return 'update-notification';
+      if (key === 'messageGenerationMetadata') return 'generation-metadata';
+      if (key === 'recentlySeenBots') return 'recently-seen';
       if (/^(?:quickDislike|quickLessLike|bulkDislike|bulkLessLike)/i.test(key)) return 'rating-queue';
       if (/^botStatus/i.test(key)) return 'bot-status';
       if (/^(?:favoriteBots|fav|favoriteCreators)/i.test(key)) return 'favorites';

@@ -94,6 +94,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     suggest.addEventListener('click',async()=>{
       try {
         if(DS.state?.settings?.enableContextLorebookSuggestions!==true)throw Error('Enable reviewed Context Keeper suggestions in QoL Settings first.');
+        await DS.optionalModuleLoader?.ensure?.('chat-lorebook-suggestions');
         if(typeof DS.openContextLorebookProposalReview!=='function')throw Error('Suggestion module is not installed.');
         await DS.openContextLorebookProposalReview();
       }catch(error){window.alert(String(error?.message||error));}

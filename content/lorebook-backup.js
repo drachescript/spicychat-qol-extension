@@ -185,19 +185,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = header.closest("[data-testid='EntriesListServer']") || header.parentElement;
     const preferred = root?.querySelector('[data-translate-key="lorebook:entries.count"]') ||
       header.querySelector('[data-translate-key="lorebook:entries.count"]');
-    const candidates = [preferred, ...header.querySelectorAll("p,span")];
+    const candidates = preferred ? [preferred] : [...header.querySelectorAll("p,span")];
     // Recent React builds put the count beside the header rather than in it.
     // Look only in the editor's shallow heading area: a full recursive scan
     // would revisit hundreds of entry cards during ordinary page updates.
-    if (root && root !== header) candidates.push(...root.querySelectorAll(
+    if (!preferred && root && root !== header) candidates.push(...root.querySelectorAll(
       ":scope > p, :scope > span, :scope > div > p, :scope > div > span"));
     // Match whole text so the capacity hint "up to 5,000 entries" cannot
     // accidentally authorize a partial backup.
     for (const node of candidates) {
       if (!node || node.closest?.("[id^='ds-']")) continue;
       const text = String(node.textContent || "").replace(/\u00a0/g, " ").trim();
-      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)\s+entries\s*$/i.exec(text);
+      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?\s*$/i.exec(text);
       const simple = !fraction && /^(?:([\d,.]+)\s+entries|entries\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
+      if (fraction && Number(fraction[1].replace(/[,.]/g, "")) > Number(fraction[2].replace(/[,.]/g, ""))) continue;
       const raw = fraction?.[1] || simple?.[1] || simple?.[2] || "";
       const count = raw ? Number(raw.replace(/[,.]/g, "")) : null;
       if (Number.isSafeInteger(count) && count >= 0 && count <= 5000) return count;
@@ -491,7 +492,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  async function captureFullEntriesHere(exportToken = "", { persist = true } = {}) {
+  async function captureFullEntriesHere(exportToken = "", { persist = true, expectedCount = null, progress } = {}) {
     const info = routeInfo();
     if (!info?.id || info.page !== "entries") return false;
     const op = DS.diagOperationStart?.("lorebook-backup", "capture-full-entries", { lorebookId: info.id, exportJob: !!exportToken });
@@ -508,6 +509,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const onProgress = state => {
       const message = state?.message || "Reading Lorebook entries…";
       setStatus(message);
+      progress?.(message);
       if (exportToken && (Date.now() - lastProgressAt >= 900 || Number(state?.current || 0) === Number(state?.total || -1))) {
         lastProgressAt = Date.now();
         const progress = {
@@ -521,30 +523,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         progressWrite = progressWrite.catch(() => {}).then(() => setExportJob(exportToken, progress));
       }
     };
-    try {
-      result = await capture({ progress: onProgress });
-    } catch (error) {
-      // An owned Lorebook with zero entries is still a valid, complete backup.
-      // Give the editor a short chance to finish mounting rows before treating
-      // the explicit empty-list state as current truth.
-      if (!/No Lorebook entries are loaded yet\./i.test(String(error?.message || error))) throw error;
-      for (let attempt = 0; attempt < 5 && !captureListEntries().length; attempt += 1) {
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      if (captureListEntries().length) {
-        result = await capture({ progress: onProgress });
-      } else {
-        const header = document.querySelector("[data-testid='EntriesListServer-Header']");
-        const root = header?.parentElement;
-        const body = clean(root?.textContent, 1800);
-        const headerText = clean(header?.textContent, 150);
-        const explicitlyEmpty = /\b(?:no entries|no lorebook entries|nothing here|0 entries|entries\s*\(0\))\b/i.test(body) ||
-          /^(?:entries\s*\(?0\)?|0\s*entries)$/i.test(headerText);
-        if (!explicitlyEmpty) {
-          throw new Error("No entries could be read, but the editor did not confirm that the Lorebook is empty. No backup was replaced.");
-        }
-        result = { id: info.id, entries: [], complete: true };
-      }
+    try { result = await capture({ progress: onProgress, expectedCount }); }
+    catch(error){
+      await progressWrite.catch(()=>{});
+      DS.diagOperationEnd?.(op,{outcome:"failed",meta:{reason:"editor-readiness-or-capture"}});
+      throw error;
     }
     await progressWrite;
     // A reused helper can navigate while the async crawler is running.
@@ -562,12 +545,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (displayedTotal !== null && displayedTotal !== result.entries.length) {
       throw new Error(`Only ${result.entries.length}/${displayedTotal} Lorebook entries were read. The last saved backup was kept unchanged.`);
     }
-    if (displayedTotal === null && result.entries.length > 0) {
+    if (displayedTotal === null) {
       throw new Error("Could not verify Lorebook entry count before replacing the local backup. Nothing was overwritten.");
     }
     // Helper tabs only collect data. The calling tab commits details + all
     // entries together after both editor captures have been verified.
     if (persist) {
+      const keys = result.entries.map(entry => clean(entry?.key || entry?.name, 600).toLowerCase());
+      if (keys.some(key => !key) || new Set(keys).size !== keys.length) throw Error("Duplicate or missing entry names cannot be stored in the local name-keyed backup. Previous backup kept; export JSON instead.");
       const ok = await updateStoredEntries(info.id, result.entries, "Full Lorebook export", { replace: true });
       DS.diagOperationEnd?.(op, { outcome: ok ? "ok" : "failed", entryCount: result.entries.length });
       if (!ok) throw new Error("Failed to save captured Lorebook entries.");
@@ -792,7 +777,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           throw new Error("The live Lorebook entry count could not be verified. Previous backup kept.");
         }
         setStatus(`Reading all ${expected} entries from the open native editor…`);
-        const native = await captureFullEntriesHere("", { persist: false });
+        const native = await captureFullEntriesHere("", { persist: false, expectedCount: expected, progress });
         if (native?.complete !== true || !Array.isArray(native.entries) ||
             native.entries.length !== expected ||
             routeInfo()?.id?.toLowerCase() !== id || routeInfo()?.page !== "entries") {
@@ -830,7 +815,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ? { id, page: "details", data: localDetails }
         : await requestHelper(id, "details", { statusPrefix: "Bulk Lorebook backup: " });
       const localEntries = sameBook && here.page === "entries"
-        ? await captureFullEntriesHere("", { persist: false }) : null;
+        ? await captureFullEntriesHere("", { persist: false, progress }) : null;
       const entries = localEntries?.complete === true
         ? { id, page: "entries", complete: true, data: localEntries.entries }
         : await requestHelper(id, "entries", { statusPrefix: "Bulk Lorebook backup: " });

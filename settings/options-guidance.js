@@ -23,7 +23,9 @@
     a.rel = "noopener noreferrer";
     a.textContent = `Read guide: ${config.label}`;
     a.setAttribute("aria-label", `Read guide: ${config.label} (opens in a new tab)`);
-    heading.insertAdjacentElement("afterend", a);
+    const body = panel.querySelector(":scope > .settings-card-body");
+    if (body) body.prepend(a);
+    else heading.insertAdjacentElement("afterend", a);
   }
   function paragraph(text, className = "hint") {
     const el = document.createElement("p");el.className = className;el.textContent = text;return el;
@@ -53,7 +55,7 @@
   const audit=[...document.querySelectorAll("section.card")].find(el=>el.querySelector("#enableCreationAudit"));
   if(audit && !audit.querySelector(".dsq-creation-audit-guidance")){
     const note=paragraph("Audit results distinguish confirmed missing fields from information SpicyChat did not expose. 'Could not verify' is NOT proof that a field is missing. Other warnings are advisory and should be checked against the current creator guide.");
-    note.classList.add("dsq-creation-audit-guidance");audit.append(note);
+    note.classList.add("dsq-creation-audit-guidance");(audit.querySelector(":scope > .settings-card-body") || audit).append(note);
   }
   const data=document.querySelector("#backupRestoreCard");
   if(data && !data.querySelector(".dsq-backup-safety")){
@@ -64,12 +66,14 @@
       paragraph("Reviewed import / Merge: inspect the preview and compare records first. Native writes, such as saving an actual Lorebook, are separate actions with their own success checks."),
       paragraph("Replace: overwrites the selected local categories and may remove existing records. Export a current backup first and review selected categories carefully."),
       paragraph("Cloud sync: transfers only supported datasets between linked devices. A local download is not a cloud snapshot, and a cloud transfer is not confirmation of a native save."));
-    const h=data.querySelector("h2");h?.insertAdjacentElement("afterend",note);
+    const body=data.querySelector(":scope > .settings-card-body");
+    if (body) body.prepend(note);
+    else data.querySelector("h2")?.insertAdjacentElement("afterend",note);
   }
   const creator=document.querySelector("#creatorBackupCard");
   if(creator && !creator.querySelector(".dsq-creator-backup-safety")){
     const note=paragraph("Editor drafts, local Lorebook JSON backups, and native SpicyChat saves are different. Imported data should be reviewed in the native editor; confirm any native Save result before relying on it. Deletions and Replace can be irreversible without an independent backup.");
-    note.classList.add("dsq-creator-backup-safety");creator.append(note);
+    note.classList.add("dsq-creator-backup-safety");(creator.querySelector(":scope > .settings-card-body") || creator).append(note);
   }
   const account=document.querySelector('[data-page="account"]');
   if(account && !account.querySelector(".dsq-account-sync-safety")){
@@ -90,5 +94,12 @@
     box.append(paragraph("Feature availability shown in Settings reflects this runtime where known; it is not a guarantee that every experimental combination has passed live testing."));
     addAfterHeading(box,"qol");
     general.append(box);
+    if (typeof setupCollapsibleSettingsCards === "function") {
+      setupCollapsibleSettingsCards();
+      if (typeof optionsDataLoaded !== "undefined" && optionsDataLoaded) {
+        applySettingsSectionDefault(loadedSettingsSnapshot);
+        refreshSettingsSectionShortcuts();
+      }
+    }
   }
 })();

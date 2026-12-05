@@ -477,7 +477,35 @@ async function setLargeStorageValues(values) {
   return { ok: true, keys: changed };
 }
 
+let dsqSettingsReadInFlight = null;
+let dsqSettingsReadEpoch = 0;
+function dsqInvalidateSharedSettingsRead() {
+  dsqSettingsReadEpoch++;
+  dsqSettingsReadInFlight = null;
+}
+function dsqSettingsKeysChanged(keys) {
+  return keys.some(key => key === "settings" || key === GRANULAR_SETTINGS_INDEX_KEY || key === GRANULAR_SETTINGS_MIGRATION_KEY || key === GRANULAR_SETTINGS_REVISION_KEY || !!settingNameFromStorageKey(key));
+}
 async function storageGet(keys) {
+  if (!(Array.isArray(keys) && keys.length === 1 && keys[0] === "settings")) return dsqReadStorageUnshared(keys);
+  // Share only an outstanding exact settings read. Never retain saved bot lists,
+  // metadata, account records or a completed settings snapshot in the worker.
+  let job = dsqSettingsReadInFlight;
+  if (!job) {
+    job = { epoch: dsqSettingsReadEpoch, joins: 0, started: performance.now() };
+    dsqSettingsReadInFlight = job;
+    job.promise = dsqReadStorageUnshared(keys).finally(() => {
+      if (dsqSettingsReadInFlight === job) dsqSettingsReadInFlight = null;
+      if (job.joins) qolBackgroundTrace("storage", "shared-settings-read", { action: "coalesced", requests: job.joins + 1, avoidedLogicalReads: job.joins, durationMs: Math.round(performance.now() - job.started) });
+    });
+  } else job.joins++;
+  const result = await job.promise;
+  // If a settings write was observed while the read was pending, do not
+  // hand the invalidated snapshot to later callers.
+  if (job.epoch !== dsqSettingsReadEpoch) return dsqReadStorageUnshared(keys);
+  return typeof structuredClone === "function" ? structuredClone(result) : JSON.parse(JSON.stringify(result));
+}
+async function dsqReadStorageUnshared(keys) {
   const largeKeys = largeStorageRequestedKeys(keys);
   let largeData = {};
   if (largeKeys.length) {
@@ -533,7 +561,12 @@ async function storageSet(values) {
     payload[GRANULAR_SETTINGS_REVISION_KEY] = Date.now();
   }
   if (!Object.keys(payload).length) return true;
-  return new Promise(resolve => chrome.storage.local.set(payload, () => resolve(!chrome.runtime.lastError)));
+  const settingsTouched = dsqSettingsKeysChanged(Object.keys(payload));
+  if (settingsTouched) dsqInvalidateSharedSettingsRead();
+  return new Promise(resolve => chrome.storage.local.set(payload, () => {
+    if (settingsTouched) dsqInvalidateSharedSettingsRead();
+    resolve(!chrome.runtime.lastError);
+  }));
 }
 
 function botStatusDeltaEntries(value) {

@@ -215,6 +215,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let betaDetectionTimer = null;
   let betaObserver = null;
   let betaCacheLoaded = false;
+  let betaLoadPromise = null;
+  let betaPersistQueue = Promise.resolve();
   let betaStored = null;
 
   function betaPath() {
@@ -285,14 +287,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function loadBetaCapabilityCache() {
     if (betaCacheLoaded) return betaStored;
-    betaCacheLoaded = true;
-    try {
-      const result = await DS.storageGet?.([SPICYCHAT_BETA_CAPABILITIES_KEY]) || {};
-      betaStored = result[SPICYCHAT_BETA_CAPABILITIES_KEY] || null;
-    } catch {
-      betaStored = null;
-    }
-    return betaStored;
+    if (!betaLoadPromise) betaLoadPromise = (async()=>{
+      try {
+        const result = await DS.storageGet?.([SPICYCHAT_BETA_CAPABILITIES_KEY]) || {};
+        betaStored = result[SPICYCHAT_BETA_CAPABILITIES_KEY] || null;
+        betaCacheLoaded = true;
+      } finally { betaLoadPromise = null; }
+      return betaStored;
+    })();
+    return betaLoadPromise;
   }
 
   function mergeCapability(previousValue, observedValue) {
@@ -300,8 +303,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return ["available", "unavailable"].includes(previousValue) ? previousValue : "unknown";
   }
 
-  async function persistBetaCapabilities(observed) {
-    const previous = await loadBetaCapabilityCache() || {};
+  function reportBetaObservation(observed) {
+    return new Promise(resolve=>{
+      let settled=false;
+      const timer=setTimeout(()=>finish(null),12000);
+      function finish(value){if(settled)return;settled=true;clearTimeout(timer);resolve(value);}
+      try {
+        const pending=chrome.runtime.sendMessage({type:"DSQ_BETA_CAPABILITY_OBSERVATION",observed},reply=>finish(chrome.runtime.lastError?null:reply));
+        if(pending?.then)pending.then(finish,()=>finish(null));
+      } catch {finish(null);}
+    });
+  }
+  function persistBetaCapabilities(observed) {
+    const task=betaPersistQueue.catch(()=>{}).then(()=>persistBetaCapabilitiesOnce(observed));
+    betaPersistQueue=task;
+    return task;
+  }
+  function displayBetaCapabilities(display) {
+    DS.state.spicyChatBetaCapabilities = display;
+    window.__DSQ_SPICYCHAT_BETA_CAPABILITIES__ = display;
+    document.documentElement.dataset.dsSpicychatBeta = display.detected ? "1" : "0";
+    document.documentElement.dataset.dsSpicychatPublicLorebooks = display.capabilities.publicLorebooks;
+    document.documentElement.dataset.dsSpicychatStoryMode = display.capabilities.storyMode;
+    document.documentElement.dataset.dsSpicychatRulebooks = display.capabilities.rulebooks;
+    return display;
+  }
+  async function persistBetaCapabilitiesOnce(observed) {
+    if (observed.path !== betaPath()) return DS.state.spicyChatBetaCapabilities;
+    const android=DS.isNativeAndroidStorage?.();
+    const previous = (android ? await loadBetaCapabilityCache() : betaStored) || {};
     const previousCaps = previous.capabilities || {};
     const capabilities = {
       publicLorebooks: mergeCapability(previousCaps.publicLorebooks, observed.publicLorebooks),
@@ -329,16 +359,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       lastPath: observed.path || betaPath()
     };
 
-    betaStored = next;
-    DS.state.spicyChatBetaCapabilities = next;
-    window.__DSQ_SPICYCHAT_BETA_CAPABILITIES__ = next;
-    document.documentElement.dataset.dsSpicychatBeta = detected ? "1" : "0";
-    document.documentElement.dataset.dsSpicychatPublicLorebooks = capabilities.publicLorebooks;
-    document.documentElement.dataset.dsSpicychatStoryMode = capabilities.storyMode;
-    document.documentElement.dataset.dsSpicychatRulebooks = capabilities.rulebooks;
-
-    if ((changed || stale) && DS.isExtensionContextValid?.()) {
-      await DS.storageSet?.({ [SPICYCHAT_BETA_CAPABILITIES_KEY]: next });
+    displayBetaCapabilities(next);
+    if ((changed || stale || !betaCacheLoaded) && DS.isExtensionContextValid?.()) {
+      if (android) {
+        if(await DS.storageSet?.({ [SPICYCHAT_BETA_CAPABILITIES_KEY]: next })) betaStored=next;
+      } else if (!DS.isQolWorkerTab?.() && !/ds-research-export|dsQol|dsQuick/i.test(location.search)) {
+        const reply=await reportBetaObservation(observed);
+        if(reply?.ok && reply.state?.capabilities) {
+          betaStored=reply.state;betaCacheLoaded=true;
+          if(observed.path===betaPath())return displayBetaCapabilities(reply.state);
+        }
+        // Keep the prior persisted timestamp after a failed acknowledgement.
+        // Never fall back to overwriting the shared desktop record from a tab.
+      }
     }
     return next;
   }

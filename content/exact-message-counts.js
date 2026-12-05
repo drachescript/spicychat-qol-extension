@@ -40,10 +40,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   const createdAtKnown = new Set();
   const pending = new Set();
+  let lookupTargets = new Map();
+  let lookupRoute = "";
   const retryAfter = new Map();
   let fetchTimer = 0;
 
-  const SUCCESS_CACHE_MS = 10 * 60 * 1000;
   const MISSING_RETRY_MS = 2 * 60 * 1000;
   const ERROR_RETRY_MS = 30 * 1000;
   const BATCH_SIZE = 48;
@@ -136,9 +137,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {
       enabled: !!settings.enabled,
       counts: !!settings.showExactMessageCounts,
-      // Temporarily suspended: native SpicyChat percentage ratings are back.
-      // Preserve the saved option and implementation for a future fallback.
-      ratings: false,
+      ratings: !!settings.showBotRatingScores,
       dates: !!settings.showBotCreationDates,
       newBadge: !!settings.showNewBotBadge
     };
@@ -318,13 +317,58 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     delete node.dataset.dsExactMessageCountValue;
   }
 
-  function applyRating(card, id) {
+  // A native percentage wins per card, not per route. Only inspect native
+  // rating indicators or the compact stats region, never descriptions/tags.
+  const ratingPercent = /^(?:(?:rating(?: score)?|positive rating|liked)\s*:?\s*)?(?:100(?:[.,]0+)?|\d{1,2}(?:[.,]\d+)?)\s*%$/i;
+  function ratingAnchor(card) {
+    const stats = card.querySelector('[data-testid="CharacterCardStats"]');
+    const anchor = stats || creationDateAnchor(card);
+    return anchor?.parentElement && card.contains(anchor) ? anchor : null;
+  }
+  function visibleNativePercent(node) {
+    if (node.closest('[data-ds-owned], .ds-bot-rating-score, [hidden], [aria-hidden="true"]')) return false;
+    if (!ratingPercent.test(String(node.textContent || "").trim())) return false;
+    // Inspect only a matching value. CSS-hidden placeholders are not ratings
+    // the user can see. Avoid geometry reads on ordinary non-rating nodes.
+    if (typeof node.checkVisibility === "function" && !node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const style = getComputedStyle(node);
+    return style.visibility !== "hidden" && style.visibility !== "collapse" &&
+      style.opacity !== "0" && node.getClientRects().length > 0;
+  }
+  function nativeRatingPresent(card, anchor) {
+    if (!anchor) return false;
+    for (const node of anchor.querySelectorAll('p, span, div')) {
+      if (!node.childElementCount && visibleNativePercent(node)) return true;
+    }
+    // Some native layouts put the rating beside the stats row or use a
+    // thumbs-up icon next to the value. Don't mistake a vote button or title
+    // alone for a displayed score.
+    const selectors = '[data-testid*="rating" i], [aria-label*="rating" i], [title*="rating" i], svg.lucide-thumbs-up';
+    for (const candidate of card.querySelectorAll(selectors)) {
+      const group = candidate.matches('svg') ? candidate.parentElement : candidate;
+      if (!group || group.closest('[data-ds-owned]')) continue;
+      if (visibleNativePercent(group)) return true;
+      for (const value of group.querySelectorAll('p, span, div')) {
+        if (!value.childElementCount && visibleNativePercent(value)) return true;
+      }
+    }
+    return false;
+  }
+  function ratingFallbackAnchor(card, id) {
+    if (!id || !featureSettings().ratings || !card?.isConnected) return null;
+    const anchor = ratingAnchor(card);
+    return anchor && !nativeRatingPresent(card, anchor) ? anchor : null;
+  }
+  function removeRating(card) {
+    card.querySelectorAll(".ds-bot-rating-score").forEach(node => node.remove());
+    card.querySelectorAll(".ds-card-rating-body").forEach(node => node.classList.remove("ds-card-rating-body"));
+  }
+  function applyRating(card, id, anchor) {
     let label = card.querySelector(".ds-bot-rating-score");
     const score = ratings.get(id);
-    if (!featureSettings().ratings || !Number.isFinite(score)) { label?.remove(); card.querySelectorAll(".ds-card-rating-body").forEach(node => node.classList.remove("ds-card-rating-body")); return false; }
+    if (!anchor || !Number.isFinite(score)) { removeRating(card); return false; }
     observeRating(id, score);
-    const anchor = card.querySelector('[data-testid="CharacterCardStats"]') || creationDateAnchor(card);
-    if (!anchor?.parentElement || !card.contains(anchor)) { label?.remove(); return false; }
+    if (label && label.parentElement !== anchor.parentElement) { removeRating(card); label = null; }
     if (!label) {
       label = document.createElement("div");
       label.className = "ds-bot-rating-score";
@@ -340,7 +384,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   }
 
-  function applyToCard(card, item = null) {
+  function applyToCard(card, item = null, fallbackAnchor = null) {
     if (!(card instanceof Element)) return false;
     const node = countNode(card);
 
@@ -348,12 +392,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (node) restoreNode(node);
       removeCreationDate(card);
       card.querySelector(".ds-bot-new-badge")?.remove();
-      card.querySelector(".ds-bot-rating-score")?.remove();
+      removeRating(card);
       return false;
     }
 
     const id = botIdFromCard(card, item);
-    applyRating(card, id);
+    applyRating(card, id, fallbackAnchor);
     const dateApplied = applyCreationDate(card, id);
     const badgeApplied = applyNewBotBadge(card, id);
 
@@ -405,17 +449,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, 120);
   }
 
-  function queueMissingId(id) {
-    if (!id || pending.has(id) || inFlight.has(id)) return;
-    const needCount = exactCountsEnabled() && !counts.has(id);
-    const needDate = creationDateLookupEnabled() && !createdAtKnown.has(id);
-    const needRating = featureSettings().ratings && !ratingKnown.has(id);
-    if (!needCount && !needDate && !needRating) return;
+  function needsLookup(id, ratingMissing, profile = false) {
+    return (!profile && exactCountsEnabled() && !counts.has(id)) ||
+      (creationDateLookupEnabled() && !createdAtKnown.has(id)) ||
+      (ratingMissing && featureSettings().ratings && !ratingKnown.has(id));
+  }
+
+  function queueMissingId(id, item = null, fallbackAnchor = null) {
+    if (!id || !needsLookup(id, !!fallbackAnchor, !item)) return;
     if ((retryAfter.get(id) || 0) > Date.now()) return;
-    pending.add(id);
+    const targets = lookupTargets.get(id) || [];
+    targets.push(item);
+    lookupTargets.set(id, targets);
+    if (!inFlight.has(id)) pending.add(id);
+  }
+
+  // A card may hydrate its native rating or disappear while a batch is
+  // waiting. Recheck only queued cards; don't launch a new listing scan.
+  function stillNeedsLookup(id) {
+    if (lookupRoute !== location.href) return false;
+    return (lookupTargets.get(id) || []).some(item => {
+      if (!item) return profileBotId() === id && needsLookup(id, false, true);
+      const card = item.card;
+      if (!card?.isConnected || !item.anchor?.isConnected || botIdFromCard(card, item) !== id) return false;
+      return needsLookup(id, !ratingKnown.has(id) && !!ratingFallbackAnchor(card, id));
+    });
   }
 
   function apply() {
+    // Rebuild pending demand from the existing shared card collection. This
+    // also drops queued IDs from previous routes and settings changes.
+    pending.clear();
+    lookupTargets = new Map();
+    lookupRoute = location.href;
     if (!enabled()) {
       document.querySelectorAll("[data-ds-exact-message-count-applied='1']").forEach(restoreNode);
       document.querySelectorAll(".ds-bot-created-date").forEach(node => node.remove());
@@ -426,38 +492,34 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const seen = new Set();
-    let queued = false;
 
     // Bot profile pages do not have listing cards, so explicitly queue the
     // current profile ID and render its creation date after SpicyChat's Tokens
     // stat. This reuses the same cached public createdAt lookup as listing cards.
     const profileId = profileBotId();
     if (profileId && creationDateLookupEnabled()) {
-      const before = pending.size;
       queueMissingId(profileId);
-      queued = queued || pending.size !== before;
       applyProfileCreationDate(profileId);
     } else {
       removeProfileCreationDate();
     }
 
+    const cards = [];
+    // Read native rating visibility before any card layout writes.
     for (const item of DS.collectCards?.() || []) {
       if (!item?.card || seen.has(item.card)) continue;
       seen.add(item.card);
       const id = botIdFromCard(item.card, item);
-      if (id) {
-        const before = pending.size;
-        queueMissingId(id);
-        queued = queued || pending.size !== before;
-      }
-      applyToCard(item.card, item);
+      const fallbackAnchor = ratingFallbackAnchor(item.card, id);
+      queueMissingId(id, item, fallbackAnchor);
+      cards.push({ item, fallbackAnchor });
     }
-    if (queued) scheduleFetch();
+    for (const { item, fallbackAnchor } of cards) applyToCard(item.card, item, fallbackAnchor);
+    if (pending.size) scheduleFetch();
   }
 
   function acceptRows(rows) {
     let changed = false;
-    const now = Date.now();
     for (const row of Array.isArray(rows) ? rows : []) {
       const id = cleanId(row?.id);
       const count = row?.count;
@@ -468,7 +530,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       pending.delete(id);
 
       let rowChanged = false;
-      if (featureSettings().ratings && Object.prototype.hasOwnProperty.call(row, "ratingScore")) {
+      if (Object.prototype.hasOwnProperty.call(row, "ratingScore")) {
         ratingKnown.add(id);
         if (typeof row.ratingScore === "number" && Number.isFinite(row.ratingScore)) {
           if (ratings.get(id) !== row.ratingScore) { ratings.set(id, row.ratingScore); rowChanged = true; }
@@ -497,10 +559,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       }
 
-      const countResolved = !exactCountsEnabled() || counts.has(id);
-      const dateResolved = !creationDateLookupEnabled() || createdAtKnown.has(id);
-      if (countResolved && dateResolved && (!featureSettings().ratings || ratingKnown.has(id))) retryAfter.set(id, now + SUCCESS_CACHE_MS);
-      else retryAfter.delete(id);
+      // Known fields already suppress repeat requests. Don't let a successful
+      // count-only result delay a newly needed rating for ten minutes.
+      retryAfter.delete(id);
       changed = changed || rowChanged;
     }
     if (changed) {
@@ -524,8 +585,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function fetchMissingCounts() {
     if (!enabled() || !pending.size) return;
-    const ids = [...pending].slice(0, BATCH_SIZE);
-    ids.forEach(id => { pending.delete(id); inFlight.add(id); });
+    const ids = [];
+    for (const id of pending) {
+      pending.delete(id);
+      if (!stillNeedsLookup(id)) continue;
+      ids.push(id);
+      inFlight.add(id);
+      if (ids.length >= BATCH_SIZE) break;
+    }
+    if (!ids.length) return;
 
     const response = await runtimeMessage({ type: "DS_EXACT_MESSAGE_COUNTS_FETCH", ids });
     if (response?.ok) {
@@ -535,7 +603,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const until = Date.now() + MISSING_RETRY_MS;
       missing.forEach(id => retryAfter.set(id, until));
       for (const id of missing) pending.delete(id);
-      for (const id of ids) if (!retryAfter.has(id)) retryAfter.set(id, until);
+      for (const id of ids) if (!retryAfter.has(id) && stillNeedsLookup(id)) retryAfter.set(id, until);
     } else {
       const until = Date.now() + ERROR_RETRY_MS;
       ids.forEach(id => retryAfter.set(id, until));

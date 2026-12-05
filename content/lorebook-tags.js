@@ -149,7 +149,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const creator = payload.creator_username || payload.creatorUsername || payload.creator?.username || payload.creator?.name || "";
     const entryCount = Number(payload.num_entries ?? payload.numEntries ?? payload.entries_count ?? payload.entriesCount ?? (Array.isArray(payload.entries) ? payload.entries.length : 0)) || 0;
     return {
-      id: clean(payload.id || payload.lorebook_id || payload.lorebookId || id),
+      id: clean(payload.id || payload.uuid || payload.lorebook_id || payload.lorebookId || id),
       name: clean(payload.name || payload.title || ""),
       description: clean(payload.description || ""),
       creator: clean(creator),
@@ -433,8 +433,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const payload = lorebookPayload(api?.data);
         const copy = normalizeLorebookRecoveryCopy(payload, id, page);
         if (!copy?.lorebook?.id) throw new Error("Current Lorebook data could not be normalized.");
-        const returnedId = clean(payload?.id || payload?.uuid || payload?.lorebook_id || "").toLowerCase();
-        if (returnedId && returnedId !== id) throw new Error("Live Lorebook endpoint returned a different Lorebook ID.");
+        const claimedBookIds = [payload?.id, payload?.uuid, payload?.lorebook_id, payload?.lorebookId].filter(v => v != null && v !== "");
+        if (claimedBookIds.length && copy.lorebook?.nativeEvidence?.lorebookId !== id) {
+          const error = Error("Live Lorebook endpoint returned conflicting or different Lorebook identity; previous backup kept.");
+          error.code = "lorebook-changing"; throw error;
+        }
         if (!meta) meta = copy.lorebook;
         else if ((meta.creatorId && copy.lorebook.creatorId && meta.creatorId !== copy.lorebook.creatorId) ||
                  (meta.updatedAt && copy.lorebook.updatedAt && meta.updatedAt !== copy.lorebook.updatedAt) ||
@@ -459,7 +462,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         let added = 0;
         for (const entry of copy.entries || []) {
           const realId = String(entry.id || '').toLowerCase();
-          if (entry.nativeEvidence?.entryId !== realId || entry.nativeEvidence?.lorebookId && entry.nativeEvidence.lorebookId !== id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realId)) throw Error("Live Lorebook entry has no stable ID; refusing an unverified backup.");
+          if (entry.nativeEvidence?.entryId !== realId || entry.nativeEvidence?.lorebookId && entry.nativeEvidence.lorebookId !== id || entry.lorebookId&&!entry.nativeEvidence?.lorebookId || !evidenceUuid.test(realId)) {
+            const parentMismatch=!!entry.nativeEvidence?.lorebookId&&entry.nativeEvidence.lorebookId!==id || !!entry.lorebookId&&!entry.nativeEvidence?.lorebookId;
+            const error=Error(parentMismatch?"Live Lorebook entry belongs to a different Lorebook; refusing an unverified backup.":"Live Lorebook entry has no stable ID; reading the native editor instead.");
+            error.code=parentMismatch?"lorebook-changing":"lorebook-entry-identity-unverified";
+            // The response's exact book identity, revision and count are
+            // useful even when individual row identities are not. Never pass
+            // partial rows or inferred IDs into the verified editor fallback.
+            if(!parentMismatch&&copy.lorebook?.nativeEvidence?.lorebookId===id&&meta?.id?.toLowerCase()===id)error.partialLorebook={...meta,entryCount:expected};
+            const raw=lorebookEntryArray(payload)[entry.observation?.sourceArrayPosition]||{};
+            const fields=["id","entry_id","entryId","uuid","_id"].map(key=>({key,status:raw[key]==null||raw[key]===""?"missing":typeof raw[key]==="string"&&evidenceUuid.test(raw[key])?"uuid":"other"}));
+            DS.diagEvent?.("lorebook-backup","entry-identity-unverified",{fields,reason:parentMismatch?"parent-mismatch":entry.nativeEvidence?.entryId?"normalized-id-mismatch":"missing-or-conflicting-id",page,hasVerifiedBookMetadata:!!error.partialLorebook});
+            throw error;
+          }
           if (seen.has(realId)) continue;
           seen.add(realId);
           entries.push({...entry, id: realId});

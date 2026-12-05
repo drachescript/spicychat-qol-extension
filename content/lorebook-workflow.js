@@ -259,35 +259,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  function nativeEntriesRoot() {
+    const header = document.querySelector("[data-testid='EntriesListServer-Header']");
+    return header?.closest("[data-testid='EntriesListServer']") || header?.parentElement || null;
+  }
   function findEntryRows() {
-    const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement;
+    const root = nativeEntriesRoot();
     if (!root) return [];
+    const native = [...root.querySelectorAll("[data-testid='EntryListItem']")];
+    const candidates = native.length ? native : [...root.querySelectorAll("button[type='button'].w-full.items-start.justify-between:not([data-testid])")].filter(row => !!row.querySelector("[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1"));
+    return candidates.filter(row => row.isConnected && row.offsetParent !== null &&
+      !row.closest(`#${TOOLBAR_ID},.ds-lb-row-tools,.ds-lorebook-entry-toggle-wrap`));
+  }
 
-    const native=[...root.querySelectorAll("button[data-testid='EntryListItem'],[data-testid='EntryListItem'][role='button']")];
-    return (native.length?native:[...root.querySelectorAll("button[type='button'].w-full.items-start.justify-between:not([data-testid])")])
-      .filter(button => button.offsetParent !== null)
-      .filter(button => {
-        if (button.closest(`#${TOOLBAR_ID},.ds-lb-row-tools,.ds-lorebook-entry-toggle-wrap`)) return false;
-
-        // Native Lorebook entry cards can contain extremely short content.
-        // Do not use content length as an entry detector: it made valid rows
-        // disappear from the crawler and produced “No Lorebook entries…” in
-        // Firefox/Opera even while the rows were visibly loaded.
-        const nativeShape = button.getAttribute("data-testid")==="EntryListItem" || (button.classList.contains("w-full") &&
-          button.classList.contains("items-start") &&
-          button.classList.contains("justify-between"));
-        if (!nativeShape) return false;
-
-        const nameNode = button.querySelector(
-          "[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1"
-        );
-        const name = clean(nameNode?.textContent, 200);
-        if (!name) return false;
-
-        // Entry cards expose at least the name plus keyword/content metadata.
-        const metaNodes = button.querySelectorAll("p.text-label-sm,[data-tooltip-content]");
-        return metaNodes.length > 0;
-      });
+  function nativeEntryRowName(row) {
+    return clean(row?.querySelector("[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1")?.textContent, 50);
+  }
+  function assertUnfilteredNativeEntries() {
+    if (document.querySelector("[data-testid='EntriesListServer-SearchInput']")?.value?.trim()) throw Error("Clear the native Lorebook entry search before collecting a full backup. Previous backup kept.");
   }
 
   function rowInfo(row) {
@@ -910,7 +899,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (finished || pendingCheck !== null) return;
           pendingCheck = setTimeout(() => { pendingCheck = null; inspect(); }, coalesceMs);
         });
-        observer.observe(target, { childList: true, subtree: true, characterData: true, attributes: false });
+        observer.observe(target, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "data-testid", "data-translate-key"] });
       }
       inspect();
     });
@@ -1690,19 +1679,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = header.closest("[data-testid='EntriesListServer']") || header.parentElement;
     const preferred = root?.querySelector('[data-translate-key="lorebook:entries.count"]') ||
       header.querySelector('[data-translate-key="lorebook:entries.count"]');
-    const candidates = [preferred, ...header.querySelectorAll("p,span")];
+    const candidates = preferred ? [preferred] : [...header.querySelectorAll("p,span")];
     // Recent React builds put the count beside the header rather than in it.
     // Look only in the editor's shallow heading area: a full recursive scan
     // would revisit hundreds of entry cards during ordinary page updates.
-    if (root && root !== header) candidates.push(...root.querySelectorAll(
+    if (!preferred && root && root !== header) candidates.push(...root.querySelectorAll(
       ":scope > p, :scope > span, :scope > div > p, :scope > div > span"));
     // Match whole text so the capacity hint "up to 5,000 entries" cannot
     // accidentally authorize a partial backup.
     for (const node of candidates) {
       if (!node || node.closest?.("[id^='ds-']")) continue;
       const text = String(node.textContent || "").replace(/\u00a0/g, " ").trim();
-      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)\s+entries\s*$/i.exec(text);
+      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?\s*$/i.exec(text);
       const simple = !fraction && /^(?:([\d,.]+)\s+entries|entries\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
+      if (fraction && Number(fraction[1].replace(/[,.]/g, "")) > Number(fraction[2].replace(/[,.]/g, ""))) continue;
       const raw = fraction?.[1] || simple?.[1] || simple?.[2] || "";
       const count = raw ? Number(raw.replace(/[,.]/g, "")) : null;
       if (Number.isSafeInteger(count) && count >= 0 && count <= 5000) return count;
@@ -1715,7 +1705,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // additional entries as the user scrolls. Only explicit full export invokes
   // this crawler; ordinary page and settings passes remain unchanged.
   function nativeLoadMoreEntriesButton() {
-    const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement;
+    const root = nativeEntriesRoot();
     return [...(root?.querySelectorAll("button[type='button']") || [])].find(button =>
       button.offsetParent !== null &&
       !button.closest(`#${TOOLBAR_ID},.ds-lb-row-tools`) &&
@@ -1724,11 +1714,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function waitForNativeEntryIncrease(previousCount, route, timeout = 20000) {
-    const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement || document.body;
+    const root = document.body;
     try {
       return await awaitNativeCondition(() => {
+        assertUnfilteredNativeEntries();
         const mounted = findEntryRows();
-        return mounted.length > previousCount ? mounted : null;
+        return mounted.length > previousCount && mounted.every(nativeEntryRowName) ? mounted : null;
       }, { timeout, route, root, coalesceMs: 120 });
     } catch (error) {
       if (/deadline/i.test(String(error?.message || ""))) {
@@ -1741,7 +1732,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function nativeEntryScrollTarget() {
     // SpicyChat 4.11.4 uses this exact one-pixel native sentinel instead of
     // a Load More button. Do not select an arbitrary page footer or button.
-    const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement;
+    const root = nativeEntriesRoot();
     const sentinel = root?.querySelector("[data-testid='EntriesListServer-Sentinel']");
     return sentinel?.isConnected && sentinel.closest("[data-testid='EntriesListServer']") === root
       ? sentinel : null;
@@ -1795,6 +1786,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let restorePositions = null;
     try {
       for (let step = 0; rows.length < statedTotal && step < maxLoads; step += 1) {
+        assertUnfilteredNativeEntries();
         const liveRoute = lorebookRoute();
         if (!liveRoute || liveRoute.id !== route.id || liveRoute.page !== route.page) {
           throw new Error("Lorebook page changed during entry collection. No backup was replaced.");
@@ -1901,31 +1893,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return flight.promise;
   };
 
-  async function captureLorebookEntriesFully({ progress } = {}) {
+  async function captureLorebookEntriesFully({ progress, expectedCount = null } = {}) {
     const route = lorebookRoute();
     if (!route?.id || route.page !== "entries") throw new Error("Open the Lorebook Entries page to collect full entry data.");
-    let rows = findEntryRows();
-    if (!rows.length) throw new Error("No Lorebook entries are loaded yet.");
-    // The native editor may show only one page of a large Lorebook. When it
-    // provides an explicit total, require that all rows are available before
-    // reporting a complete backup instead of exporting the current page only.
-    // The header can mount before its count element. Wait for the precise
-    // current/maximum counter instead of misreading the 5,000-entry capacity.
-    // Rows may already have loaded (including all 250) while that React
-    // counter is still mounting, especially in a hidden helper tab.
-    let statedTotal = nativeEntryCountFromCounter();
-    if (statedTotal === null) {
-      const root = document.querySelector("[data-testid='EntriesListServer-Header']") || document.body;
-      statedTotal = await awaitNativeCondition(nativeEntryCountFromCounter, {
-        timeout: 20000, root, route
-      }).catch(error => {
-        if (/deadline/i.test(String(error?.message || ""))) return null;
-        throw error;
-      });
+    // Explicit captures can start before React mounts the header, counter or
+    // rows. Observe the editor readiness for a bounded period, including root
+    // replacement. A zero counter is valid only when there are no rows.
+    const readinessStarted=performance.now();
+    const ready=()=>{assertUnfilteredNativeEntries();const total=nativeEntryCountFromCounter(), current=findEntryRows();return total!==null&&(expectedCount===null||total===expectedCount)&&(total===0?current.length===0:current.length>0&&current.every(nativeEntryRowName))?{total,rows:current}:null;};
+    let mounted=ready();
+    if(!mounted){
+      progress?.({current:0,total:null,message:"Waiting for the native Lorebook entry list and count…"});
+      try{mounted=await awaitNativeCondition(ready,{timeout:30000,root:document.body,route,coalesceMs:100});}
+      catch(error){DS.diagEvent?.("lorebook-backup","editor-readiness",{outcome:"not-ready",durationMs:Math.round(performance.now()-readinessStarted),hasHeader:!!document.querySelector("[data-testid='EntriesListServer-Header']"),hasCount:nativeEntryCountFromCounter()!==null,rows:findEntryRows().length});throw error;}
     }
-    if (statedTotal === null) {
-      throw new Error("SpicyChat did not show its current Lorebook entry count. No full backup was accepted.");
-    }
+    let rows=mounted.rows, statedTotal=mounted.total;
+    DS.diagEvent?.("lorebook-backup","editor-readiness",{outcome:"ready",durationMs:Math.round(performance.now()-readinessStarted),rows:rows.length,total:statedTotal});
     if (rows.length > statedTotal) {
       throw new Error(`SpicyChat shows ${statedTotal} entries but ${rows.length} are loaded; the page changed during export.`);
     }
@@ -1947,6 +1930,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let trustNativeList = quickIndices.length > 0;
 
       async function readEditorRow(index) {
+        assertUnfilteredNativeEntries();
+        if (lorebookRoute()?.id !== route.id || lorebookRoute()?.page !== route.page) throw Error("Lorebook page changed during collection. No backup was replaced.");
         // The native list is append-only; reuse its verified row reference
         // when still attached. Re-query only after a React remount.
         const row = rows[index]?.isConnected ? rows[index] : findEntryRows()[index];
@@ -2019,6 +2004,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       // A total that is still correct does not rule out cards changing order.
       // Compare row identities once more before marking the capture complete.
+      assertUnfilteredNativeEntries();
+      if (lorebookRoute()?.id !== route.id || lorebookRoute()?.page !== route.page) throw Error("Lorebook page changed during collection. No backup was replaced.");
       const closingRows = findEntryRows();
       if (closingRows.length !== expectedNames.length || closingRows.some((row, index) =>
         clean(row.querySelector("[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1")?.textContent, 50) !== expectedNames[index])) {

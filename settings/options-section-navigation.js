@@ -1,9 +1,10 @@
 // Settings page module. Loaded before options.js.
-const SETTINGS_SECTION_COLLAPSE_EXCLUDED_TABS = new Set(["features", "changelog", "help"]);
+const SETTINGS_SECTION_COLLAPSE_EXCLUDED_TABS = new Set();
 const SETTINGS_PINNED_SECTIONS_KEY = "dsSettingsPinnedSectionsV1";
 const SETTINGS_RECENT_SECTIONS_KEY = "dsSettingsRecentSectionsV1";
 const SETTINGS_ENABLED_ONLY_KEY = "dsSettingsEnabledOnlyV1";
 const SETTINGS_SECTION_STATE_KEY = "dsSettingsSectionStateV1";
+const SETTINGS_GROUP_STATE_KEY = "dsSettingsGroupStateV1";
 let settingsSectionDefaultsApplied = false;
 let settingsShowEnabledOnly = false;
 
@@ -253,7 +254,8 @@ function settingsCardHasEnabledFeature(card, pinned = null) {
 function applySettingsEnabledOnlyFilter() {
   const pinned = settingsShowEnabledOnly ? pinnedSettingsSections() : null;
   document.querySelectorAll(".tab-page > section.card.ds-settings-card-collapsible").forEach(card => {
-    const hide = settingsShowEnabledOnly && !settingsCardHasEnabledFeature(card, pinned);
+    const project = ["features", "help", "changelog"].includes(card.closest(".tab-page")?.dataset.page);
+    const hide = !project && settingsShowEnabledOnly && !settingsCardHasEnabledFeature(card, pinned);
     card.classList.toggle("ds-settings-filtered-out", hide);
   });
   const button = $("settingsShowEnabledOnly");
@@ -375,18 +377,12 @@ function persistSettingsCardCollapsed(card, collapsed) {
 
 function persistAllSettingsSectionStates() {
   const state = readSettingsSectionState();
-  const liveKeys = new Set();
   document.querySelectorAll(".tab-page > section.card.ds-settings-card-collapsible").forEach(card => {
     const info = settingsCardInfo(card);
     if (!info?.key || SETTINGS_SECTION_COLLAPSE_EXCLUDED_TABS.has(info.tabName)) return;
-    liveKeys.add(info.key);
     state[info.key] = card.classList.contains("ds-settings-card-collapsed");
   });
-  // Drop entries for Settings sections that no longer exist, while keeping the
-  // state object small and resilient across renamed/removed cards.
-  for (const key of Object.keys(state)) {
-    if (!liveKeys.has(key)) delete state[key];
-  }
+  // Unloaded feature panels still own their saved choices. Do not prune them.
   writeSettingsSectionState(state);
 }
 
@@ -411,17 +407,64 @@ function setSettingsTabCollapsed(tabName, collapsed) {
   page?.querySelectorAll(":scope > section.card.ds-settings-card-collapsible").forEach(card => {
     setSettingsCardCollapsed(card, collapsed);
   });
+  page?.querySelectorAll(".ds-settings-group-collapsible").forEach(group => setSettingsGroupCollapsed(group, collapsed));
 }
 
 function setAllSettingsSectionsCollapsed(collapsed) {
   document.querySelectorAll(".tab-page").forEach(page => {
     setSettingsTabCollapsed(page.dataset.page || "", collapsed);
   });
+  const groups = readLocalJson(SETTINGS_GROUP_STATE_KEY, {});
+  const state = groups && typeof groups === "object" && !Array.isArray(groups) ? groups : {};
+  document.querySelectorAll(".ds-settings-group-collapsible").forEach(group => { state[group.dataset.dsqGroupKey] = !!collapsed; });
+  writeLocalJson(SETTINGS_GROUP_STATE_KEY, state);
 }
 
 function expandSettingsCardForTarget(target) {
   const card = target?.closest?.("section.card.ds-settings-card-collapsible");
   if (card) setSettingsCardCollapsed(card, false);
+  for (let node = target; node; node = node.parentElement) {
+    if (node.classList?.contains("ds-settings-group-collapsible")) setSettingsGroupCollapsed(node, false);
+    if (node.tagName === "DETAILS") node.open = true;
+    if (node === card) break;
+  }
+}
+
+function setSettingsGroupCollapsed(group, collapsed, persist = false) {
+  const toggle = group.querySelector(":scope > .ds-settings-group-heading > .settings-group-toggle");
+  if (!toggle) return;
+  group.classList.toggle("ds-settings-group-collapsed", !!collapsed);
+  toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  if (persist) {
+    const saved = readLocalJson(SETTINGS_GROUP_STATE_KEY, {});
+    const state = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    state[group.dataset.dsqGroupKey] = !!collapsed;
+    writeLocalJson(SETTINGS_GROUP_STATE_KEY, state);
+  }
+}
+
+function setupCollapsibleSettingsGroups() {
+  const saved = readLocalJson(SETTINGS_GROUP_STATE_KEY, {});
+  const defaults = settingsSectionDefaultsApplied && !!loadedSettingsSnapshot?.collapseSettingsSectionsByDefault;
+  for (const group of document.querySelectorAll(".tab-page section.card fieldset, .tab-page section.card .sub-card:not(details), .tab-page section.card section.card")) {
+    if (group.classList.contains("ds-settings-group-collapsible") || group.classList.contains("ds-settings-card-collapsible")) continue;
+    const heading = group.querySelector(":scope > legend, :scope > h2, :scope > h3, :scope > h4");
+    // Only wrap real named groups; never put buttons inside existing controls or
+    // hide unwrapped text nodes. Native details already provide their own toggle.
+    if (!heading || heading.querySelector("button, a, input, select, textarea, [role=button]") || [...group.childNodes].some(node => node.nodeType === 3 && node.textContent.trim())) continue;
+    const card = group.closest(".ds-settings-card-collapsible");
+    if (!card) continue;
+    const label = cleanSettingsSectionLabel(heading.textContent);
+    if (!label) continue;
+    const key = `${settingsCardInfo(card)?.key || "settings"}/${group.id || label}`;
+    const toggle = document.createElement("button");
+    toggle.type = "button"; toggle.className = "settings-group-toggle";
+    while (heading.firstChild) toggle.append(heading.firstChild);
+    heading.append(toggle); heading.classList.add("ds-settings-group-heading");
+    group.classList.add("ds-settings-group-collapsible"); group.dataset.dsqGroupKey = key;
+    toggle.addEventListener("click", () => setSettingsGroupCollapsed(group, !group.classList.contains("ds-settings-group-collapsed"), true));
+    setSettingsGroupCollapsed(group, typeof saved?.[key] === "boolean" ? saved[key] : defaults);
+  }
 }
 
 function setupCollapsibleSettingsCards() {
@@ -447,7 +490,9 @@ function setupCollapsibleSettingsCards() {
       toggle.className = "settings-card-toggle";
       while (heading.firstChild) toggle.appendChild(heading.firstChild);
 
-      const bodyId = card.id ? `${card.id}-body` : `settings-card-${tabName}-${index}-body`;
+      const baseId = card.id ? `${card.id}-body` : `settings-card-${tabName}-${index}-body`;
+      let bodyId = baseId, suffix = 1;
+      while (document.getElementById(bodyId)) bodyId = `${baseId}-${suffix++}`;
       body.id = bodyId;
       toggle.setAttribute("aria-controls", bodyId);
       toggle.setAttribute("aria-expanded", "true");
@@ -499,6 +544,7 @@ function setupCollapsibleSettingsCards() {
       card.classList.add("ds-settings-card-collapsible");
     });
   });
+  setupCollapsibleSettingsGroups();
 }
 
 function applySettingsSectionDefault(settings = {}) {
@@ -520,6 +566,13 @@ function applySettingsSectionDefault(settings = {}) {
     }
   });
   if (changed) writeSettingsSectionState(savedState);
+  const groupState = readLocalJson(SETTINGS_GROUP_STATE_KEY, {});
+  document.querySelectorAll(".ds-settings-group-collapsible").forEach(group => {
+    if (group.dataset.dsqGroupDefaultApplied === "1") return;
+    group.dataset.dsqGroupDefaultApplied = "1";
+    const saved = groupState?.[group.dataset.dsqGroupKey];
+    setSettingsGroupCollapsed(group, typeof saved === "boolean" ? saved : defaultCollapsed);
+  });
 }
 
 
@@ -634,8 +687,8 @@ function applySettingsSectionDefault(settings = {}) {
         try { await loadPanel(panel); added = true; }
         catch (error) { allOk = false; console.warn("[QoL Settings] Deferred panel unavailable:", error); }
       }
+      if (added) setupCollapsibleSettingsCards?.();
       if (added && typeof optionsDataLoaded !== "undefined" && optionsDataLoaded) {
-        setupCollapsibleSettingsCards?.();
         applySettingsSectionDefault?.(loadedSettingsSnapshot);
         updateSettingDependencies?.();
         applyPinnedSettingsSectionOrder?.();

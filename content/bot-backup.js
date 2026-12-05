@@ -879,6 +879,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     if (selected.includes("visibility")) result.visibility = await applyImportedVisibility(fields.visibility);
     if (selected.includes("tags") && fields.tags?.length) {
+      await DS.optionalModuleLoader?.ensure?.("creation-bulk-input");
       for (let i = 0; i < 12 && typeof DS.insertChatbotTagsFromList !== "function"; i++)
         await new Promise(resolve => setTimeout(resolve, 100));
       const existingTags = new Set(selectedTags().split(",").map(tag => tag.trim().toLowerCase()).filter(Boolean));

@@ -848,17 +848,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
 
+  function nativeEntriesRoot() {
+    const header = document.querySelector("[data-testid='EntriesListServer-Header']");
+    return header?.closest("[data-testid='EntriesListServer']") || header?.parentElement || null;
+  }
   function parseNativeEntryCounter(text) {
-    const match = /^([\d,]+)\s*\/\s*([\d,]+)/.exec(String(text || '').trim());
+    const match = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?$/i.exec(String(text || '').replace(/\u00a0/g,' ').trim());
     if (!match) return null;
-    const count = Number(match[1].replace(/,/g,'')), limit = Number(match[2].replace(/,/g,''));
+    const count = Number(match[1].replace(/[,.]/g,'')), limit = Number(match[2].replace(/[,.]/g,''));
     if (!Number.isSafeInteger(count) || !Number.isSafeInteger(limit) || count < 0 || limit < 1 || count > limit || count > 5000) return null;
-    // 5,000 is also the current durable storage guard. Native smaller limits win.
     return {count, limit:Math.min(limit,5000)};
   }
   function nativeEntryCounter() {
     const header = document.querySelector("[data-testid='EntriesListServer-Header']");
-    return parseNativeEntryCounter(header?.querySelector('[data-translate-key="lorebook:entries.count"]')?.textContent);
+    const root = nativeEntriesRoot();
+    if (!header || !root) return null;
+    const preferred = root.querySelector('[data-translate-key="lorebook:entries.count"]');
+    if (preferred) return parseNativeEntryCounter(preferred.textContent);
+    for (const node of [...header.querySelectorAll('p,span'), ...root.querySelectorAll(':scope > p,:scope > span,:scope > div > p,:scope > div > span')]) {
+      if (node.closest('[id^="ds-"]')) continue;
+      const count = parseNativeEntryCounter(node.textContent);
+      if (count) return count;
+    }
+    return null;
   }
   function nativeExistingEntryTotal() { return nativeEntryCounter()?.count ?? null; }
 
@@ -866,20 +878,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Without this, Skip existing only checks the first 100 loaded rows and
     // a re-import into a larger Lorebook can accidentally create duplicates.
     const started = Date.now();
-    while (nativeExistingEntryTotal() === null) {
-      if (operation.cancelled || !canContinue()) return false;
-      if (Date.now() - started > 12000) throw new Error("Could not read SpicyChat's current entry count; import stopped before any write.");
+    const checkTarget = () => {
+      if (operation.cancelled || !canContinue() || routeInfo()?.id !== operation.id || routeInfo()?.page !== "entries") return false;
+      if (document.querySelector("[data-testid='EntriesListServer-SearchInput']")?.value?.trim()) throw Error("Clear the native Lorebook entry search before importing. No entries submitted.");
+      return true;
+    };
+    // Header/counter and rows mount independently after navigation or save.
+    // Wait for the first readable page, not just the counter.
+    while (true) {
+      if (!checkTarget()) return false;
+      const total = nativeExistingEntryTotal(), rows = existingEntryRows();
+      if (total !== null && (total === 0 ? rows.length === 0 : rows.length > 0 && rows.every(existingEntryName))) break;
+      if (Date.now() - started > 30000) throw Error("SpicyChat's current entry list and count did not become ready. No entries submitted.");
       await new Promise(resolve => setTimeout(resolve, 200));
     }
-    const maxBatches = 55;
+    const initialTotal = nativeExistingEntryTotal();
+    const maxBatches = Math.min(502, Math.ceil(initialTotal / 10) + 2);
     for (let batch = 0; batch < maxBatches; batch += 1) {
       const expected = nativeExistingEntryTotal();
       const rows = existingEntryRows();
       if (operation.cancelled || !canContinue()) return false;
       if (routeInfo()?.id !== operation.id || routeInfo()?.page !== "entries") return false;
-      if (expected === null) throw new Error("SpicyChat's entry count disappeared; no import started.");
-      if (rows.length >= expected) return true;
-      const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement;
+      if (expected === null || expected !== initialTotal) throw new Error("SpicyChat’s entry count changed while checking existing entries; no import started.");
+      if (!checkTarget()) return false;
+      if (rows.length > expected) throw Error("Native entry count does not match the loaded list. No entries submitted.");
+      if (rows.length === expected && rows.every(existingEntryName)) return true;
+      const root = nativeEntriesRoot();
       const load = [...(root?.querySelectorAll("button[type='button']") || [])].find(button =>
         /^load more(?: entries)?$/i.test(textOf(button, 80)) && button.offsetParent !== null
       );
@@ -896,9 +920,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         sentinel.scrollIntoView({ behavior: "auto", block: "end", inline: "nearest" });
       }
       const deadline = Date.now() + 20000;
-      while (existingEntryRows().length <= previous) {
-        if (operation.cancelled || !canContinue()) return false;
-        if (routeInfo()?.id !== operation.id || routeInfo()?.page !== "entries") return false;
+      while (existingEntryRows().length <= previous || !existingEntryRows().every(existingEntryName)) {
+        if (!checkTarget()) return false;
         if (Date.now() > deadline) throw new Error(`SpicyChat did not load more existing entries after ${previous}; nothing imported.`);
         await new Promise(resolve => setTimeout(resolve, 160));
       }
@@ -907,20 +930,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function existingEntryRows() {
-    const root = document.querySelector("[data-testid='EntriesListServer-Header']")?.parentElement;
+    const root = nativeEntriesRoot();
     if (!root) return [];
-    return [...root.querySelectorAll("button[type='button']")].filter(button => {
-      if (button.closest(`#${MODAL_ID},#ds-qol-panel,.ds-lorebook-entry-toggle-wrap,.ds-lb-row-tools`)) return false;
-      // Native entry cards can have very short content; never infer rows from content length.
-      if (!button.classList.contains("w-full") || !button.classList.contains("items-start") ||
-          !button.classList.contains("justify-between") || button.dataset.testid) return false;
-      return !!button.querySelector("[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1");
-    });
+    const native = [...root.querySelectorAll("[data-testid='EntryListItem']")];
+    // Do not drop an unhydrated native row: the readiness check must see it
+    // and wait for a readable name rather than certify a smaller list.
+    const candidates = native.length ? native : [...root.querySelectorAll("button[type='button'].w-full.items-start.justify-between:not([data-testid])")].filter(row => !!row.querySelector("[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1"));
+    return candidates.filter(row => row.isConnected && row.offsetParent !== null &&
+      !row.closest(`#${MODAL_ID},#ds-qol-panel,.ds-lorebook-entry-toggle-wrap,.ds-lb-row-tools`));
   }
 
   function existingEntryName(row) {
-    const ps = [...(row?.querySelectorAll("p") || [])];
-    return clean(ps.find(p => /line-clamp-1/.test(String(p.className || "")) && clean(p.textContent, 80))?.textContent || ps[0]?.textContent, 50);
+    const node = row?.querySelector("[data-tooltip-content] > p.text-label-md, p.text-label-md.line-clamp-1");
+    return clean(node?.textContent, 50);
   }
 
   function existingEntryContent(row) {
@@ -1503,6 +1525,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // to the first page after a Create, so consulting the DOM alone for each
       // subsequent item could miss pre-existing names that were loaded earlier.
       const existingNames = (useVerified ? verified.names : existingEntryRows().map(existingEntryName)).filter(Boolean).map(name => name.toLowerCase());
+      if (!useVerified && existingNames.length !== nativeExistingEntryTotal()) throw Error("Native entries changed before import; no entries submitted.");
       const knownNames = new Set(existingNames);
       if (['merge','replace'].includes(duplicatePolicy)) {
         const duplicates = new Set(), seenNames = new Set();

@@ -332,6 +332,8 @@ function readSettingsFromPage() {
     autoRetryFailedMessageSends: checked("autoRetryFailedMessageSends"),
     chatPerformanceMode: checked("chatPerformanceMode"),
     showChatWindowControls: checked("showChatWindowControls", true),
+    resourceSavingSystemFonts: checked("resourceSavingSystemFonts"),
+    performanceConversationProfiles: String(value("performanceConversationProfiles")||"").slice(0,24000),
     runtimePerformanceMode: ["normal", "adaptive", "aggressive", "maximum"].includes(value("runtimePerformanceMode")) ? value("runtimePerformanceMode") : "adaptive",
     maximumPerformancePresetInitialized: loadedSettingsSnapshot.maximumPerformancePresetInitialized === true,
     maximumPerformanceOptOuts: Array.isArray(loadedSettingsSnapshot.maximumPerformanceOptOuts) ? loadedSettingsSnapshot.maximumPerformanceOptOuts : [],
@@ -853,6 +855,8 @@ function readSingleSettingFromPage(settingKey) {
     case "autoRetryFailedMessageSends": return (checked("autoRetryFailedMessageSends"));
     case "chatPerformanceMode": return (checked("chatPerformanceMode"));
     case "showChatWindowControls": return (checked("showChatWindowControls", true));
+    case "resourceSavingSystemFonts": return checked("resourceSavingSystemFonts");
+    case "performanceConversationProfiles": return String(value("performanceConversationProfiles")||"").slice(0,24000);
     case "runtimePerformanceMode": return (["normal", "adaptive", "aggressive", "maximum"].includes(value("runtimePerformanceMode")) ? value("runtimePerformanceMode") : "adaptive");
     case "maximumPerformancePresetInitialized": return (loadedSettingsSnapshot.maximumPerformancePresetInitialized === true);
     case "maximumPerformanceOptOuts": return (Array.isArray(loadedSettingsSnapshot.maximumPerformanceOptOuts) ? loadedSettingsSnapshot.maximumPerformanceOptOuts : []);

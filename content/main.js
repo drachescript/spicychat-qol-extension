@@ -242,9 +242,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function runtimeProfile() {
     const settings = DS.state?.settings || {};
-    const configured = String(settings.runtimePerformanceMode || "adaptive");
+    const resolved=DS.resolvePerformanceProfile?.(settings);
+    const configured = String(resolved?.mode || settings.runtimePerformanceMode || "adaptive");
     let mode = ["normal", "adaptive", "aggressive", "maximum"].includes(configured) ? configured : "adaptive";
-    if (settings.autoPerformanceLargeChats && DS.isSingleChatPage?.()) {
+    if (resolved?.source!=="explicit" && settings.autoPerformanceLargeChats && DS.isSingleChatPage?.()) {
       const threshold = Math.max(100, Math.min(5000, Number(settings.largeChatPerformanceThreshold) || 300));
       if (loadedChatMessageCount() >= threshold) {
         if (mode === "normal" || mode === "adaptive") mode = "aggressive";

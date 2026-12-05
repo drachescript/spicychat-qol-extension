@@ -782,6 +782,8 @@ DS.ISSUE_OOC_TEMPLATES = [
     chatPerformanceMode: false,
     showChatWindowControls: true,
     runtimePerformanceMode: "adaptive",
+    resourceSavingSystemFonts: false,
+    performanceConversationProfiles: "",
     desktopAppPerformanceGuard: true,
     pauseQolInHiddenTabs: true,
     autoPerformanceLargeChats: true,

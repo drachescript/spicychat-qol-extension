@@ -45,27 +45,67 @@ async function getAutoAfkActivity() {
   return value && typeof value === "object" ? value : {};
 }
 
+let dsqAfkActivityQueue = Promise.resolve();
+let dsqAfkActivityPending = [];
+let dsqAfkActivityTimer = null;
+function dsqFlushAfkActivity() {
+  if (dsqAfkActivityTimer !== null) clearTimeout(dsqAfkActivityTimer);
+  dsqAfkActivityTimer = null;
+  const batch = dsqAfkActivityPending.splice(0);
+  if (!batch.length) return dsqAfkActivityQueue;
+  const task = dsqAfkActivityQueue.catch(() => {}).then(async () => {
+    const started = performance.now();
+    const result = await dsReportStorageCall("get", AUTO_AFK_ACTIVITY_KEY);
+    const stored = result[AUTO_AFK_ACTIVITY_KEY];
+    if (stored !== undefined && (!stored || typeof stored !== "object" || Array.isArray(stored))) throw Error("Invalid tab activity record");
+    const current = stored || {};
+    const next = { ...current };
+    for (const entry of batch) entry.apply(next);
+    const changed = Object.keys(current).length !== Object.keys(next).length || Object.keys(next).some(key => next[key] !== current[key]);
+    const ok = !changed || await storageSet({ [AUTO_AFK_ACTIVITY_KEY]: next });
+    if (batch.length > 1 || !ok) qolBackgroundTrace("storage", "tab-activity", { action: "activity-batch", requests: batch.length, writes: changed ? 1 : 0, durationMs: Math.round(performance.now() - started), ok: !!ok });
+    return !!ok;
+  });
+  dsqAfkActivityQueue = task;
+  task.then(ok => batch.forEach(entry => entry.resolve(ok)), () => batch.forEach(entry => entry.resolve(false)));
+  return task;
+}
+function dsqQueueAfkActivity(apply) {
+  const promise = new Promise(resolve => dsqAfkActivityPending.push({apply, resolve}));
+  if (dsqAfkActivityPending.length >= 100) void dsqFlushAfkActivity().catch(() => {});
+  else if (dsqAfkActivityTimer === null) dsqAfkActivityTimer = setTimeout(() => { void dsqFlushAfkActivity().catch(() => {}); }, 60);
+  return promise;
+}
 async function markAutoAfkActivity(tabId, timestamp = Date.now()) {
   if (!tabId) return;
-  const activity = await getAutoAfkActivity();
-  activity[String(tabId)] = Number(timestamp) || Date.now();
-  await storageSet({ [AUTO_AFK_ACTIVITY_KEY]: activity });
+  const key = String(tabId), at = Number(timestamp) || Date.now();
+  return dsqQueueAfkActivity(activity => { activity[key] = Math.max(Number(activity[key]) || 0, at); });
 }
-
 async function removeAutoAfkActivity(tabId) {
   if (!tabId) return;
-  const activity = await getAutoAfkActivity();
-  const key = String(tabId);
-  if (!(key in activity)) return;
-  delete activity[key];
-  await storageSet({ [AUTO_AFK_ACTIVITY_KEY]: activity });
+  return dsqQueueAfkActivity(activity => { delete activity[String(tabId)]; });
+}
+function dsqMergeAfkActivityChanges(before, after) {
+  // A scan can take seconds. Apply only its changed keys against fresh state;
+  // do not remove a key that another event updated after the scan began.
+  return dsqQueueAfkActivity(activity => {
+    for (const [key, value] of Object.entries(after)) {
+      if (Object.hasOwn(before,key) && !Object.hasOwn(activity,key)) continue; // removed by a later tab event
+      if (value !== before[key]) activity[key] = Math.max(Number(activity[key]) || 0, Number(value) || 0);
+    }
+    for (const key of Object.keys(before)) {
+      if (!Object.hasOwn(after, key) && activity[key] === before[key]) delete activity[key];
+    }
+  });
 }
 
 async function syncAutoAfkTabs() {
   const tabs = await tabsQuery({
     url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
   });
+  await dsqFlushAfkActivity().catch(() => {});
   const activity = await getAutoAfkActivity();
+  const activityBefore = { ...activity };
   const now = Date.now();
   const existingIds = new Set();
   let changed = false;
@@ -92,7 +132,7 @@ async function syncAutoAfkTabs() {
     }
   }
 
-  if (changed) await storageSet({ [AUTO_AFK_ACTIVITY_KEY]: activity });
+  if (changed) await dsqMergeAfkActivityChanges(activityBefore, activity);
   return activity;
 }
 
@@ -246,7 +286,9 @@ async function runAutoAfkScan() {
   const protectedIds = await dsqReadProtectedConversations();
   diag.observePreferences(protectedIds);
 
+  await dsqFlushAfkActivity().catch(() => {});
   const activity = await getAutoAfkActivity();
+  const activityBefore = { ...activity };
   let activityChanged = false;
 
   // Keep LRU timestamps current even when timer cleanup itself is disabled.
@@ -427,7 +469,7 @@ async function runAutoAfkScan() {
     }
   }
 
-  if (activityChanged) await storageSet({ [AUTO_AFK_ACTIVITY_KEY]: activity });
+  if (activityChanged) await dsqMergeAfkActivityChanges(activityBefore, activity);
   await writeAutoAfkStatus(summary);
   outcome = summary.failed ? "partial" : "completed"; return summary;
   } finally { diag.finish(outcome); }
