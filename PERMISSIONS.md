@@ -67,6 +67,6 @@ The permission is not required for the rest of QoL.
 
 Firefox/AMO may ask the package to declare categories that an optional feature can process. The Firefox release builder declares no required data collection and optional categories for authentication information, personal communications, and website content because optional features can handle a DeepL API key, user-selected chat text, and SpicyChat page content locally or send it to the explicitly selected third-party service described in the privacy policy.
 
-These declarations do not mean QoL sends that information to DragonScript. The extension does not operate a developer-controlled analytics/data-collection backend.
+These declarations do not mean that all such information is sent to DragonScript. QoL does not collect centralized feature-usage telemetry. Optional DragonScript-operated services, including QoL Cloud Sync, may receive and retain selected data for their configured purpose. Site permissions do not by themselves give the developer remote access to your browser or account. See the [privacy FAQ](PRIVACY.md#privacy-faq) for the distinction between local processing, optional transfers and administrative access.
 
 See `PRIVACY.md` for the full data-handling policy.
