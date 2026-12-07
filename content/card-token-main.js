@@ -1056,8 +1056,13 @@ if (!(() => { try {
     const memoryUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
     if (lastId && (!lastId.startsWith(conversationId + '.') ||
         !memoryUuid.test(lastId.slice(conversationId.length + 1)))) return;
-    if (!active || !nativeFetch || location.pathname !== '/chats' ||
-        new URLSearchParams(location.search).get('ds-research-export') !== '1' ||
+    const scope=detail.scope || 'research';
+    const path=location.pathname;
+    const routeAllowed=()=>{
+      if(scope==='chat-export'){const parts=location.pathname.split('/').filter(Boolean);return location.pathname===path && parts.at(-3)==='chat' && memoryUuid.test(parts.at(-2)||'') && parts.at(-1)?.toLowerCase()===conversationId;}
+      return scope==='research' && location.pathname==='/chats' && new URLSearchParams(location.search).get('ds-research-export')==='1';
+    };
+    if (!active || !nativeFetch || !routeAllowed() ||
         !/^[a-z0-9-]{12,90}$/i.test(requestId) ||
         !/^[a-zA-Z0-9_-]{12,90}$/.test(runId) ||
         !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(conversationId)) return;
@@ -1114,6 +1119,7 @@ if (!(() => { try {
         Array.isArray(payload?.data) ? payload.data : null;
       if (!items || items.length>5000)
         return sendResearchMemory({requestId,conversationId,ok:false,status:'unexpected-memory-format'});
+      if (!routeAllowed()) return sendResearchMemory({requestId,conversationId,ok:false,status:'export-route-changed'});
       sendResearchMemory({requestId,conversationId,ok:true,status:items.length?'ok':'empty',
         httpStatus:response.status,memories:items});
     } catch (error) {

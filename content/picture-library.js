@@ -17,6 +17,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await kit.saveStore({ ...data, pictureLibrary:[...existing,entry] });
   }
   DS.saveToPictureLibrary = saveToLibrary;
+  function currentCharacterId(){const scope=DS.getCurrentChatScope?.();const id=String(scope?.botId||'').toLowerCase();return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)?id:'';}
+  async function updateMetadata(id,expected,transform){
+    if(!expected||currentCharacterId()!==expected)throw Error('Character changed. Reopen Picture Library.');
+    const data=await kit.loadStore(true);if(currentCharacterId()!==expected)throw Error('Character changed.');
+    if(!data.pictureLibrary.some(x=>x.id===id))throw Error('Picture no longer exists.');
+    await kit.saveStore({...data,pictureLibrary:transform(data.pictureLibrary)});await kit.reopen('library');
+  }
+  let galleryOnly=false;
   function buildLibrary(section) {
     const heading = document.createElement("h3"); heading.textContent = "Picture Library";
     const hint = document.createElement("p"); hint.textContent = "Reusable local pictures (up to 30). Existing background scene galleries remain separate.";
@@ -24,11 +32,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     kit.appendButton(section,"Add picture to library",async () => {
       const item = await kit.choosePictureFile(); if (item) { await saveToLibrary(item); await kit.reopen("library"); }
     });
+    const characterId=currentCharacterId();const entries=kit.getStore().pictureLibrary||[];
+    if(characterId){const label=document.createElement('label');const filter=document.createElement('input');filter.type='checkbox';filter.checked=galleryOnly;label.append(filter,document.createTextNode(' Show only images assigned to this character'));section.append(label);filter.addEventListener('change',()=>{galleryOnly=filter.checked;void kit.reopen('library');});}
+    const summary=document.createElement('p');summary.textContent=`${entries.length}/30 local pictures · ${entries.filter(x=>x.characterId===characterId&&characterId).length} assigned to current character. Expression labels are manual; default is a gallery preference, not a native image-generation reference.`;section.append(summary);
     const grid = document.createElement("div"); grid.className = "ds-chat-scene-grid";
-    for (const entry of kit.getStore().pictureLibrary || []) {
+    const ordered=[...entries].sort((a,b)=>Number(b.characterId===characterId&&b.defaultForCharacter)-Number(a.characterId===characterId&&a.defaultForCharacter));
+    for (const entry of ordered.filter(x=>!galleryOnly||!characterId||x.characterId===characterId)) {
       const row = document.createElement("div"); row.className = "ds-chat-scene-item";
       const image = document.createElement("img"); image.src = kit.pictureUrl(entry); image.alt = entry.name; image.loading = "lazy";
       row.append(image);
+      const label=document.createElement('p');label.textContent=[entry.name,entry.characterId===characterId&&entry.defaultForCharacter?'Default expression':'',entry.expression||''].filter(Boolean).join(' · ');row.append(label);
+      if(characterId){
+        kit.appendButton(row,entry.characterId===characterId?'Edit expression':'Assign to current character',async()=>{
+          const value=window.prompt('Expression label (e.g. Neutral, Happy, Angry)',entry.expression||'Neutral');if(value===null)return;
+          if(entry.characterId&&entry.characterId!==characterId&&!confirm('Move this picture from its previous character gallery?'))return;
+          await updateMetadata(entry.id,characterId,items=>items.map(x=>x.id===entry.id?{...x,characterId,expression:value.trim().slice(0,60)||'Neutral',defaultForCharacter:x.characterId===characterId&&x.defaultForCharacter===true}:x));
+        });
+        if(entry.characterId===characterId){
+          kit.appendButton(row,'Set as gallery default',()=>updateMetadata(entry.id,characterId,items=>items.map(x=>x.characterId===characterId?{...x,defaultForCharacter:x.id===entry.id}:x)));
+          kit.appendButton(row,'Remove assignment',()=>updateMetadata(entry.id,characterId,items=>items.map(x=>x.id===entry.id?{...x,characterId:'',expression:'',defaultForCharacter:false}:x)));
+        }
+      }
       for (const [role, label] of [["character","Use for character"],["persona","Use for persona"],["backgrounds","Use as background"]]) {
         if (!kit.availableTabs().some(tab => tab.id === role)) continue;
         kit.appendButton(row,label,async () => {

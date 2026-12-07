@@ -1320,22 +1320,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return mainWorldConversationListRequest(options);
   };
 
-  // Research-only native Memory reader. Uses the captured MAIN-world session
+  // Explicit Research or current-chat export Memory reader. Uses the captured MAIN-world session
   // already serving Chat Export, without weakening the statistics-only probe.
-  DS.researchReadConversationMemories = async (conversationId, runId, lastId = '') => {
+  DS.researchReadConversationMemories = async (conversationId, runId, lastId = '', scope = 'research') => {
     const id = String(conversationId || '').toLowerCase();
     const cursor = String(lastId || '').trim().toLowerCase();
     const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
     if (cursor && (!cursor.startsWith(id + '.') || !uuid.test(cursor.slice(id.length + 1))))
       return {ok:false,status:'invalid-memory-cursor'};
     if (!uuid.test(id)) return {ok:false,status:'invalid-conversation-id'};
-    if (location.pathname !== '/chats' ||
-        new URLSearchParams(location.search).get('ds-research-export') !== '1')
-      return {ok:false,status:'export-route-changed'};
+    const path = location.pathname;
+    const routeAllowed = () => {
+      if (scope === 'chat-export') { const parts=location.pathname.split('/').filter(Boolean); return location.pathname===path && parts.at(-3)==='chat' && uuid.test(parts.at(-2)||'') && parts.at(-1)?.toLowerCase()===id; }
+      return scope === 'research' && location.pathname === '/chats' && new URLSearchParams(location.search).get('ds-research-export') === '1';
+    };
+    if (!routeAllowed()) return {ok:false,status:'export-route-changed'};
     try {window.DSCardTokenBridgeLoader?.ensure?.();} catch {}
     if (!await waitForMainBridge(3000)) return {ok:false,status:'bridge-unavailable'};
     if (!mainBridgeHasCapturedAuth()) await waitForMainBridgeCapturedAuth(4500);
     if (!mainBridgeHasCapturedAuth()) return {ok:false,status:'auth-unavailable'};
+    if (!routeAllowed()) return {ok:false,status:'export-route-changed'};
     const requestId = readId(`dsrm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,12)}`);
     const requestEvent = 'ds-qol-research-memory-request-v1';
     const responseEvent = 'ds-qol-research-memory-response-v1';
@@ -1349,11 +1353,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const onResponse = event => {
         const detail=bridgeResponse(event);
         if (detail?.requestId !== requestId || detail?.conversationId !== id) return;
-        const {requestId:_requestId, ...result} = detail;finish(result);
+        const {requestId:_requestId, ...result} = detail;finish(routeAllowed()?result:{ok:false,status:'export-route-changed'});
       };
       const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),22500);
       window.addEventListener(responseEvent,onResponse);
-      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:bridgePayload({requestId,conversationId:id,runId,lastId:cursor})}));}
+      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:bridgePayload({requestId,conversationId:id,runId,lastId:cursor,scope})}));}
       catch {finish({ok:false,status:'bridge-dispatch-failure'});}
     });
   };

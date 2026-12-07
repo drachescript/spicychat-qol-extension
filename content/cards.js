@@ -331,6 +331,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // The same card description may be compared against hundreds of blocked
     // words. Split into tokens only once per field, not once per matcher.
     let hayTokens = null;
+    let compactHaystack = null;
     for (const matcher of matchers) {
       if (DS.isTaskForce141Rule?.(matcher.raw || matcher.needle)) { if (DS.matchesTaskForce141Alias(normalizedHaystack, matcher.raw || matcher.needle)) return matcher; continue; }
       const variants = [matcher?.needle, matcher?.flexibleNeedle].filter(Boolean).map(value => String(value).toLocaleLowerCase());
@@ -340,7 +341,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       if (String(matcher?.compact || "").length >= 3) {
         hayTokens ||= normalizedHaystack.split(" ").filter(Boolean);
-        if (compactTokenWindowMatch(hayTokens, matcher)) return matcher;
+        // A joined token window must occur in the joined full field. Reject
+        // impossible candidates cheaply; retain the original boundary check.
+        compactHaystack ??= hayTokens.join("");
+        if (compactHaystack.includes(String(matcher.compact).toLocaleLowerCase()) &&
+            compactTokenWindowMatch(hayTokens, matcher)) return matcher;
       }
     }
 
@@ -859,6 +864,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const homeContext = !!context.home;
     const id = DS.botIdFromHref?.(anchor.href || "") || DS.chatIdFromHref(anchor.href || "");
     let preparedFields = null;
+    let checkedAutoTag = false, checkedAutoWord = false;
+    let autoTagMatch = null, autoWordMatch = null;
     const getPreparedFields = () => {
       if (preparedFields) return preparedFields;
       // Preserve the established search-normalization rules while calculating
@@ -908,10 +915,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const fields = getPreparedFields();
       const tagMatchers = DS.state.preparedMatchers?.blockedTags || [];
       const wordMatchers = DS.state.preparedMatchers?.blockedWords || [];
-      const verifiedTagMatch = settings.autoBlockTagMatches
+      checkedAutoTag = !!settings.autoBlockTagMatches;
+      checkedAutoWord = !!settings.autoBlockWordMatches;
+      const verifiedTagMatch = autoTagMatch = checkedAutoTag
         ? findPreparedMatchInFields(fields.tagCandidates, tagMatchers) : null;
       const wordFields = [...fields.verifiedNameCandidates, ...fields.descriptionVariants].filter(Boolean);
-      const verifiedWordMatch = settings.autoBlockWordMatches
+      const verifiedWordMatch = autoWordMatch = checkedAutoWord
         ? (findPreparedMatchInFields(wordFields, wordMatchers)
           || findUnorderedNameMatch(fields.verifiedNameCandidates, wordMatchers))
         : null;
@@ -982,10 +991,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const tagMatchers = DS.state.preparedMatchers?.blockedTags || [];
       // Tag auto-blocking requires a tag label on the card, not a text match
       // in a bot name or description. Filtering retains its broad fallback.
-      const verifiedTagMatch = settings.autoBlockTagMatches
-        ? findPreparedMatchInFields(fields.tagCandidates, tagMatchers)
-        : null;
-      const tagMatch = verifiedTagMatch || findPreparedMatchInFields(fields.tagCandidates, tagMatchers);
+      // The early auto-block check used the exact same tag candidates.
+      // Reuse even a negative result during this synchronous decision.
+      const tagMatch = checkedAutoTag ? autoTagMatch : findPreparedMatchInFields(fields.tagCandidates, tagMatchers);
 
       // When tags already hide a card, skip expensive word matching unless
       // word auto-blocking is enabled (overlapping rules must still work).
@@ -996,8 +1004,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Persistent word blocks must match a verified name or description,
         // not a tag badge caught by a broad fallback selector.
         const strictWordFields = [...fields.verifiedNameCandidates, ...fields.descriptionVariants].filter(Boolean);
-        strictWordMatch = findPreparedMatchInFields(strictWordFields, wordMatchers)
-          || findUnorderedNameMatch(fields.verifiedNameCandidates, wordMatchers);
+        strictWordMatch = checkedAutoWord ? autoWordMatch : (findPreparedMatchInFields(strictWordFields, wordMatchers)
+          || findUnorderedNameMatch(fields.verifiedNameCandidates, wordMatchers));
         const wordFields = fields.nameDescriptionCandidates.length
           ? fields.nameDescriptionCandidates
           : [fields.title, fields.description, fields.all].filter(Boolean);
@@ -2050,10 +2058,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let traceYieldMs = 0, traceHidden = 0, traceProcessed = 0, traceSkipped = 0, traceOutcome = 'completed';
     try {
     const normalizationStarted = cardTimingStart();
-    if (cardDisplayNormalizationEnabled() && cards.length >= 8) {
+    const android = !!(DS.state.platformEnvironment?.android ?? DS.getPlatformEnvironment?.()?.android);
+    const sliceCards = android ? 4 : 8;
+    const sliceBudgetMs = android ? 5 : 8;
+    const chunkListing = cards.length >= (android ? 2 : 8);
+    if (cardDisplayNormalizationEnabled() && chunkListing) {
       let sliceStarted = performance.now();
       for (let i = 0; i < cards.length; i++) {
-        if (i && (i % 8 === 0 || performance.now() - sliceStarted >= 8)) {
+        if (i && (i % sliceCards === 0 || performance.now() - sliceStarted >= sliceBudgetMs)) {
           const waitStarted = performance.now();
           await new Promise(resolve => setTimeout(resolve, 0));
           traceYieldMs += performance.now() - waitStarted;
@@ -2085,14 +2097,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let hidden = 0;
     let processed = 0;
     let alreadyBlockedSkips = 0;
-    const chunkLargeListing = cards.length >= 8;
+    const chunkLargeListing = chunkListing;
     let lastCardYieldAt = performance.now();
     let favoriteCreatorLookup, recommendationLookup;
 
     for (const { card, anchor } of cards) {
       processed += 1;
       if (chunkLargeListing && processed > 1 &&
-          (processed % 8 === 0 || performance.now() - lastCardYieldAt >= 8)) {
+          ((processed - 1) % sliceCards === 0 || performance.now() - lastCardYieldAt >= sliceBudgetMs)) {
         // Typical 48-card creator pages also benefit from short paint/input
         // breaks. Critical hide decisions still run before cosmetic passes.
         const yieldStarted = performance.now();

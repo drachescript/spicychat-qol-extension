@@ -92,6 +92,8 @@
       quickPanelShowImageGenerator: "auto-images",
       quickPanelShowAutoVoice: "auto-voice",
       showAutoImageInlineButton: "auto-images",
+      autoImageEveryReply: "auto-images",
+      chatExportIncludeNativeMemories: "chat-export",
       quickPanelShowRulebookDiagnostics: "rulebook-diagnostics",
       quickPanelShowContextKeeper: "context-keeper",
       quickPanelShowFocusMode: "focus-mode",

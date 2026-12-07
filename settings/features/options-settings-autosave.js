@@ -324,6 +324,7 @@ function readSettingsFromPage() {
     rpStateMaxContextChars: Math.max(300, Math.min(3000, Number(value("rpStateMaxContextChars", "1200")) || 1200)),
     rpStateShowQuickPanel: checked("rpStateShowQuickPanel", true),
 
+    enableContinueQueue: checked("enableContinueQueue"),
     allowTypingWhileAiResponding: checked("allowTypingWhileAiResponding"),
     keepChatPositionWhileTyping: checked("keepChatPositionWhileTyping"),
 
@@ -847,6 +848,7 @@ function readSingleSettingFromPage(settingKey) {
     case "rpStateMaxContextChars": return (Math.max(300, Math.min(3000, Number(value("rpStateMaxContextChars", "1200")) || 1200)));
     case "rpStateShowQuickPanel": return (checked("rpStateShowQuickPanel", true));
 
+    case "enableContinueQueue": return checked("enableContinueQueue");
     case "allowTypingWhileAiResponding": return (checked("allowTypingWhileAiResponding"));
     case "keepChatPositionWhileTyping": return (checked("keepChatPositionWhileTyping"));
 

@@ -231,6 +231,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (s.androidTopBarPersona !== false) {
       menu.appendChild(actionButton("Persona", "Open Change Persona", () => { openPersona(); }));
     }
+    if ((s.enableConversationStyleProfiles || s.enableStoryDashboard) && typeof DS.openStoryStyleChooser === "function") {
+      if (s.enableConversationStyleProfiles) menu.appendChild(actionButton("Conversation style", "Open conversation-specific style settings", () => DS.openConversationStyle?.()));
+      if (s.enableStoryDashboard) menu.appendChild(actionButton("Story Dashboard", "Open conversation story tools", () => DS.openStoryDashboard?.()));
+    }
     if (DS.hasCustomPictures?.() && typeof DS.openCustomPicturesMenu === "function") {
       menu.appendChild(actionButton("Custom Pictures", "Open enabled custom picture tools", () => {
         Promise.resolve(DS.openCustomPicturesMenu()).catch(() => DS.setQuickStatus?.("Could not open Custom Pictures."));

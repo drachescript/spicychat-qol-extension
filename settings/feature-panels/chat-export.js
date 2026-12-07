@@ -16,6 +16,11 @@
   // Explicit local maintenance; no automatic enumeration at Settings startup.
   const section=document.getElementById('showChatExportButton')?.closest('section');
   if(section){
+    const memoryLabel=document.createElement('label');memoryLabel.className='row';
+    const memoryCheckbox=document.createElement('input');memoryCheckbox.type='checkbox';memoryCheckbox.id='chatExportIncludeNativeMemories';
+    const memoryText=document.createElement('span');memoryText.textContent='Include native Memories in normal chat export by default (private snapshot)';
+    memoryLabel.append(memoryCheckbox,memoryText);section.append(memoryLabel);
+    const memoryHint=document.createElement('p');memoryHint.className='hint';memoryHint.textContent='Only reads the current conversation when copying/downloading/printing. May include private Memory content; omitted in censored copies. Separate from message completeness.';section.append(memoryHint);
     const box=document.createElement('div');box.className='sub-card';
     const title=document.createElement('h3');title.textContent='Saved export captures';
     const hint=document.createElement('p');hint.className='hint';hint.textContent='For fresh benchmarks or freeing local storage. This only clears Chat Export checkpoints, not native chats, research exports, downloaded files or other QoL data.';
@@ -52,6 +57,8 @@
   loaders["chatExportIncludeBotInfo"] = settings => { setChecked("chatExportIncludeBotInfo", !!settings.chatExportIncludeBotInfo); };
   readers["chatExportIncludeRulebook"] = () => checked("chatExportIncludeRulebook");
   loaders["chatExportIncludeRulebook"] = settings => { setChecked("chatExportIncludeRulebook", !!settings.chatExportIncludeRulebook); };
+  readers["chatExportIncludeNativeMemories"] = () => checked("chatExportIncludeNativeMemories");
+  loaders["chatExportIncludeNativeMemories"] = settings => { setChecked("chatExportIncludeNativeMemories", settings.chatExportIncludeNativeMemories === true); };
   readers["chatExportIncludeRulebookState"] = () => checked("chatExportIncludeRulebookState");
   loaders["chatExportIncludeRulebookState"] = settings => { setChecked("chatExportIncludeRulebookState", settings.chatExportIncludeRulebookState === true); };
   readers["chatExportIncludeOocDirectives"] = () => checked("chatExportIncludeOocDirectives");

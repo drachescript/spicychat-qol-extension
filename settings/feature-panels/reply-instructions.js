@@ -109,6 +109,14 @@
   // Only installed panels register their Settings readers and loaders.
   const readers = window.__DSQ_FEATURE_SETTINGS_READERS__ ||= Object.create(null);
   const loaders = window.__DSQ_FEATURE_SETTINGS_LOADERS__ ||= Object.create(null);
+  const extra = document.createElement('div'); extra.className='sub-card';
+  const heading=document.createElement('h3');heading.textContent='Conversation style and Story Dashboard';extra.append(heading);
+  for(const [id,label] of [['enableConversationStyleProfiles','Show conversation-specific style profiles (optional OOC reinforcement)'],['enableStoryDashboard','Show Story Dashboard in the chat header']]){
+    const row=document.createElement('label');row.className='row';const input=document.createElement('input');input.type='checkbox';input.id=id;row.append(input,document.createTextNode(label));extra.append(row);
+    readers[id]=()=>checked(id);loaders[id]=s=>setChecked(id,s[id]===true);
+  }
+  const hint=document.createElement('p');hint.className='hint';hint.textContent='Styles are saved locally for saved conversations. Reinforcement only appends guidance to a user-initiated native Send-button click; it never sends by itself. Keyboard Enter handling is unchanged. The dashboard reads native Memories on request and displays read-only native status plus shortcuts to existing local story tools.';extra.append(hint);
+  document.getElementById('replyInstructionsCard')?.append(extra);
   readers["enableReplyInstructions"] = () => (checked("enableReplyInstructions"));
   loaders["enableReplyInstructions"] = (settings) => { setChecked("enableReplyInstructions", !!settings.enableReplyInstructions); };
 })();

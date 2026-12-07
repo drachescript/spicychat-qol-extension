@@ -217,7 +217,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("creation-bulk-input", (botEditor || lorebookEditor) && any(s,["lorebookBulkKeywordPaste","lorebookExpandEntryEditor","botTagBulkPaste"]));
     // v0.2.92: route+setting demand for independently registered visual helpers.
     add("chat-lorebook-manager", chat && s.enableChatLorebookManager === true);
-    add("chat-backgrounds", chat && any(s, ["enableChatBackgrounds", "enableCustomCharacterPictures", "enableCustomPersonaPictures", "enableCustomPictureLibrary", "showAutoImageInlineButton", "chatSceneGalleriesEnabled"]));
+    add("chat-backgrounds", chat && any(s, ["enableChatBackgrounds", "enableCustomCharacterPictures", "enableCustomPersonaPictures", "enableCustomPictureLibrary", "showAutoImageInlineButton", "autoImageEveryReply", "chatSceneGalleriesEnabled"]));
     add("chat-bookmarks", chat && any(s, ["enableMessageBookmarks", "showChatSearch"]));
     add("command-palette", s.enableCommandPalette === true);
     add("generation-profiles", chat && s.enableGenerationProfiles === true);
@@ -225,7 +225,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("chat-topbar", chat && (any(s, CHAT_TOP_BAR) || DS.state?.chatTopBarWasActive === true));
     add("premium-notifications", any(s, ["hideNotifications","hideFeatureReleasePopups","hideTabNotificationBadge","autoReadNotifications","hidePremium","hideFloatingPremiumPopups","hideTopBarNotifications"]));
     add("ad-banners", s.hideAdvertBanners === true || jobs.has("ad-banners"));
-    add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes"]));
+    add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes","enableConversationStyleProfiles","enableStoryDashboard"]));
     add("chat-tags", chat && any(s,["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
     add("native-rating-helpers", s.enableNativeRatingHelpers === true);
     add("formatting-toolbar", chat && s.showFormattingToolbar === true);

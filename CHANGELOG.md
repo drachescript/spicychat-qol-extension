@@ -2,6 +2,26 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.17
+### Performance & reliability
+- Android foreground refresh retains cached lists if a storage projection is incomplete, avoids rebuilding settings/filter caches when settings are unchanged, and uses a set for granular settings key reconciliation. Native storage preparation and memory-pressure improvements still require the APK service.
+- Reduced repeated card-rule matching, retained the original exact/token boundary and alias checks, and shortened Android listing work slices even on small grids.
+- Browser Cloud Sync now aborts list reconciliation when existing local members have no journal operation, instead of treating missing journal entries as deletions. Explicit removal records still work; storage read failures no longer look like empty lists in initialization or merge verification. This does not change the Android host storage service.
+
+### Chat & roleplay
+- Added Casual Text Chat Mode as a single-line built-in OOC preset (existing users can add missing defaults). Optional conversation-specific style profiles save a local preference for saved chats, support manual insertion and configurable reinforcement on user-initiated native Send-button clicks, and never generate a message independently.
+- Added an opt-in Story Dashboard with on-demand native Memories, read-only mounted Rulebook meters and journals, local Persona reference snapshots, and links to existing RP State Tracker, Context Keeper and picture tools. No native status edits or automatic Memory reads; Persona reference snapshots do not enforce server prompt changes.
+- Existing local Picture Library supports character assignment, manual expression labels, a character filter and a preferred gallery image while retaining its existing 30-image / 24 MB safety limits. No automatic image generation, creator-side writes or gallery upload was added.
+- Added an independent, opt-in automatic picture request after every completed new AI reply. Existing per-chat IMG settings support interval 1 and can override or inherit the global default; native readiness, allowance and availability still apply. No image requests on history hydration or hidden tabs; busy requests are skipped rather than queued.
+- Added an optional Continue queue: choose 1–10 native Continue presses and start manually. QoL waits for each new reply and the latest native Continue control before proceeding. Cancel remaining presses anytime; errors, manual actions and chat changes stop the queue. Hidden tabs pause remaining presses and resume in the same visible chat; explicit runtime suspension still stops the queue. It does not retry failed requests, send user messages or bypass normal generation limits.
+
+- Fixed the Continue queue crowding out native composer controls by moving it to a compact separate row. Added pause/resume diagnostics and a five-minute hidden-tab pause limit.
+
+### Chat export
+- Normal chat export can optionally include native Memories using the Research Export API and its 50-item cursor pagination, scoped to the current conversation. Memory status is independent of transcript verification; partial or unavailable snapshots are clearly labeled. No background capture, no memory text in message checkpoints, and censored exports omit native Memory content.
+- Chat export now verifies the active API chain separately from the native reported message counter. A stable count discrepancy no longer makes a fully linked terminal capture incomplete. Missing IDs, broken links, duplicate rows, changed snapshots, interrupted pagination and conflicting mounted message IDs/order still prevent verification; append-only snapshots retain their older-history warning. JSON and human-readable formats preserve the native count as an advisory.
+- Normal Export now refreshes verified short API captures in place, including newly generated messages and edits. Longer terminal captures can automatically append new messages when the saved head overlaps in order; older history is not revalidated by an append. Unsafe or interrupted refreshes retain the old checkpoint and show the fresh-capture action outside Advanced. Native count discrepancies remain visible and do not become proof of complete history.
+
 ## 0.3.16
 ### Settings & documentation
 - Reorganized the changelog into current and legacy release histories, with clearer language and grouped changes.

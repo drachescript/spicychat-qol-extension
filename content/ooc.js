@@ -325,6 +325,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .replaceAll("{{user}}", user)
       .replaceAll("{{persona}}", user)
       .replaceAll("{{player}}", user)
+      .replaceAll("{{char}}", bot)
       .replaceAll("{{bot}}", bot)
       .replaceAll("{{character}}", bot)
       .replaceAll("{user}", user)

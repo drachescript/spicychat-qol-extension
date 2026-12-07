@@ -893,13 +893,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.androidDirtyStorageKeys?.clear();
       androidDirtyKeys.clear();
       try {
-        await DS.refreshAndroidSharedState(keys);
+        const refreshed=await DS.refreshAndroidSharedState(keys);
         if (!DS.foregroundWorkCurrent(token)) throw Error('foreground-tab-required');
-        DS.state.openedImportRevision = -1;
-        DS.state.listingDirtyNeedsFullPass = true;
-        DS.state.cardHidingHasFullPass = false;
-        slowStepThrottle.clear();
-        await DS.featureLifecycle?.reconcileSettings?.(Object.keys(DS.state.settings || {}),DS.state.settings);
+        if(refreshed?.settingsChanged||refreshed?.sharedKeysChanged){
+          DS.state.openedImportRevision = -1;
+          DS.state.listingDirtyNeedsFullPass = true;
+          DS.state.cardHidingHasFullPass = false;
+          slowStepThrottle.clear();
+        }
+        if(refreshed?.settingsChanged)await DS.featureLifecycle?.reconcileSettings?.(Object.keys(DS.state.settings || {}),DS.state.settings);
         if (!DS.foregroundWorkCurrent(token)) return;
         DS.setForegroundChecksSuspended?.(false);
         DS.bumpDomRevision?.();
@@ -909,7 +911,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.scheduleRun({immediate:true,source:'android-foreground-restored',dirty:['all']});
         DS.applyAutoVoice?.();
         DS.updateDailyMessageLimitStatus?.();
-      } catch { for (const key of keys) androidDirtyKeys.add(key); }
+      } catch (error) {
+        for (const key of keys) androidDirtyKeys.add(key);
+        if(DS.foregroundWorkCurrent(token)){
+          // Resume presentation using the last verified cache. Retain dirty
+          // keys for the next foreground/storage reconciliation, no retry storm.
+          DS.setForegroundChecksSuspended?.(false);
+          DS.runtimeLog?.('warn','storage','Android shared refresh deferred; cached state retained',String(error?.message||error));
+          checkRouteChange();
+          DS.scheduleRun({immediate:true,source:'android-foreground-cache-retained',dirty:['all']});
+        }
+      }
       finally { androidRefreshing = false; if (androidRefreshAgain) {androidRefreshAgain=false;queueAndroidRestore();} }
     }, 160);
   }

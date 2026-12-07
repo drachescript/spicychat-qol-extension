@@ -556,6 +556,7 @@ async function load() {
   if ($("soundscapesCard") && typeof armLazySoundscapeManager === "function") armLazySoundscapeManager();
 
   updateMessageQuickActionControlStates();
+  setChecked("enableContinueQueue", !!settings.enableContinueQueue);
   setChecked("allowTypingWhileAiResponding", !!settings.allowTypingWhileAiResponding);
   setChecked("keepChatPositionWhileTyping", !!settings.keepChatPositionWhileTyping);
 

@@ -2440,3 +2440,13 @@ html[data-ds-full-card-descriptions] [data-testid="Discover"] a[data-testid^="Di
 /* Experimental system font presentation. No requests are blocked. */
 html.ds-qol-system-fonts body :is(p,h1,h2,h3,h4,h5,h6,label,textarea,input[type="text"],input[type="search"]):not([class*="icon"]):not([class*="Icon"]),
 html.ds-qol-system-fonts body [id^="message-"] :is(p,em,strong) {font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif !important;}
+
+/* Continue queue: a compact in-flow row, outside the native input/action flex row. */
+.ds-continue-queue{display:flex;align-items:center;gap:4px;flex-wrap:wrap;box-sizing:border-box;width:100%;max-width:100%;min-width:0;padding:0 2px 3px;font-size:11px;line-height:1.2;color:inherit;position:static}
+.ds-continue-queue input,.ds-continue-queue button{box-sizing:border-box;font:inherit;color:inherit;border:1px solid currentColor;border-radius:5px;background:transparent;padding:2px 5px;min-height:24px;flex:0 0 auto}
+.ds-continue-queue input{width:42px;max-width:42px;padding-inline:3px}
+.ds-continue-queue button{cursor:pointer;white-space:nowrap}
+.ds-continue-queue button[hidden]{display:none!important}
+.ds-continue-queue [role=status]{flex:1 1 60px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
+.ds-continue-queue [role=status]:empty{display:none}
+@media (pointer:coarse){.ds-continue-queue input,.ds-continue-queue button{min-height:32px}}

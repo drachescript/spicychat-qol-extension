@@ -1,8 +1,10 @@
 // Small feature -> Settings ownership map. Values remain untouched when omitted.
 window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
+  "auto-images": ["showAutoImageInlineButton", "autoImageEveryReply"],
   "auto-voice": ["quickPanelShowAutoVoice"],
   "archive-website-link": ["showArchiveWebsiteLinks"],
   "accessibility": ["qolInterfaceScale", "chatTextScale", "chatLineSpacing", "settingsReadingFont", "settingsReadingSize", "settingsReadingLineSpacing", "settingsReadingLetterSpacing", "settingsReadingContrast", "settingsReadingLargerControls"],
+  "composer-control": ["enableContinueQueue"],
   "chat-width-controls": ["enableChatWidthControls", "chatStreamWidth", "chatBubbleMaxWidth", "chatComposerWidth"],
   "list-fill": ["autoFillListings", "autoFillTargetCards", "autoFillMaxClicks"],
   "pagination-tools": ["paginationTopJumpBox", "paginationQuickJumpMenu"],
@@ -38,7 +40,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "rulebook-public-qol": ["saveRulebooksEnabled", "rulebookTrackHistory", "rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
   "chat-pins": ["enableChatPins"],
   "bulk-chat-research": ["showBulkChatResearchExport"],
-  "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],
+  "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeNativeMemories", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],
   "daily-message-limit": ["dailyMessageLimitTrackerEnabled", "dailyMessageLimitShowDetailed"],
   "model-selector": ["customizeModelQuickMenu", "modelQuickFavoritesOnly", "modelFavoriteNames", "modelHiddenNames", "expandModelSelectorDescriptions", "hideModelUpgradeButtons"],
   "generation-profiles": ["enableGenerationProfiles"],
@@ -92,6 +94,8 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   ],
   "reply-instructions": [
     "enableReplyInstructions",
+    "enableConversationStyleProfiles",
+    "enableStoryDashboard",
     "replyInstructionText",
     "replyInstructionSendMode",
     "replyInstructionOocWrapper",

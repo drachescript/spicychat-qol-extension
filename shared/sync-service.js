@@ -680,7 +680,7 @@
     for (const [scope, info] of Object.entries(LIST_SOURCES)) {
       if (prefs.listModes[scope] === "off") continue;
       if (Array.isArray(ledger.lastIds[scope])) continue;
-      const row = await storageGet([info.storage]);
+      const row = await strictStorageGet([info.storage]);
       const ids = listIds(row[info.storage], scope);
       ledger.local[scope] = ledger.local[scope] || {};
       ledger.dirty[scope] = ledger.dirty[scope] || [];
@@ -772,9 +772,18 @@
           best[id] = chooseListOp(best[id], [timestamp, enabled]);
         }
       }
-      const data = await storageGet([info.storage]);
+      const data = await strictStorageGet([info.storage]);
       const oldValue = data[info.storage];
       const oldIds = listIds(oldValue, scope);
+      // Absence from the merged journal is not an explicit removal. A lost
+      // shard, incomplete ledger or storage recovery must not silently shrink
+      // an existing list. Stop before changing this list or its mirrors.
+      const unaccounted = oldIds.filter(id => {
+        const op = Object.prototype.hasOwnProperty.call(best, id) ? best[id] : null;
+        return !Array.isArray(op) || !Number.isFinite(Number(op[0])) || Number(op[0]) <= 0 ||
+          (op[1] !== 0 && op[1] !== 1);
+      });
+      if (unaccounted.length) throw new Error(`Cloud sync retained ${scope}: ${unaccounted.length} local members have no valid journal operation. Reconcile the saved list before retrying.`);
       const nextIds = Object.keys(best).filter(id => Number(best[id]?.[1]) === 1).sort();
       const listUnchanged = JSON.stringify(oldIds) === JSON.stringify(nextIds);
       let mirror = null;
@@ -827,7 +836,7 @@
       }
       // A completed storage callback is not proof that the resulting list is
       // the intended one. Re-read this exact scope before reporting a merge.
-      const verified = await storageGet([info.storage]);
+      const verified = await strictStorageGet([info.storage]);
       if (JSON.stringify(listIds(verified[info.storage], scope)) !== JSON.stringify(nextIds)) {
         throw new Error(`Could not verify merged ${scope} list`);
       }

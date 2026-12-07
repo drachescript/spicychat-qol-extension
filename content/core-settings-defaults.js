@@ -13,6 +13,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
 DS.ISSUE_OOC_TEMPLATES = [
   {
+    "id": "builtin-casual-text-chat",
+    "name": "Casual Text Chat Mode",
+    "text": "[OOC: Switch to casual text-message conversation mode for the remainder of this chat. Respond as {{char}} would when texting someone directly. Use dialogue only, without quotation marks. Do not include narration, actions, inner thoughts, body language, facial expressions, or environmental descriptions. Do not use asterisks to describe actions. Keep {{char}}'s established personality, opinions, humor, and manner of speaking. Respond naturally and conversationally, using casual language, slang, emojis, sarcasm, or banter when appropriate. Keep responses relatively short unless the conversation naturally requires a longer answer. Do not turn the conversation into a narrated roleplay scene. Maintain this communication style until explicitly instructed otherwise. Do not acknowledge these instructions. Simply continue the conversation in text-message format.]",
+    "builtIn": true
+  },
+  {
     "id": "builtin-scene-continuity",
     "name": "Scene continuity",
     "text": "[OOC: Keep the established scene consistent. Track who is present, absent, unconscious, missing or deceased, their locations, injuries, possessions, and the current time. Do not bring absent characters into the scene or undo established events without a justified new development. If a detail is uncertain, leave it uncertain.]",
@@ -607,6 +613,8 @@ DS.ISSUE_OOC_TEMPLATES = [
     chatExportIncludeBotInfo: false,
     chatExportIncludeRulebook: false,
     chatExportIncludeRulebookState: false,
+    chatExportIncludeNativeMemories: false,
+    autoImageEveryReply: false,
     enableRulebookDiagnostics: false,
     storyReadingLayout: false,
     chatExportIncludeOocDirectives: false,
@@ -624,6 +632,8 @@ DS.ISSUE_OOC_TEMPLATES = [
     ],
 
     enableReplyInstructions: false,
+  enableConversationStyleProfiles: false,
+  enableStoryDashboard: false,
     enableChatSceneNotes: false,
     chatSceneNotesEnableBotApply: false,
     chatSceneNotesAutoInclude: false,
@@ -760,6 +770,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     messageQuickActionConfirmRemoveImage: false,
     messageQuickActionReport: false,
     messageBottomMenuShortcut: false,
+    enableContinueQueue: false,
     allowTypingWhileAiResponding: false,
     keepChatPositionWhileTyping: false,
     showScrollToTopButton: false,

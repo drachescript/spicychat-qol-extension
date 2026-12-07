@@ -545,6 +545,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "messageQuickActionResend",
   "messageQuickActionConfirmRemoveImage",
   "messageQuickActionReport",
+  "enableContinueQueue",
   "allowTypingWhileAiResponding",
   "keepChatPositionWhileTyping",
   "showScrollToTopButton",

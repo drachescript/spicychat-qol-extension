@@ -169,6 +169,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   DS.pauseQolTabRuntime = function () {
     if (DS.isQolWorkerTab()) return;
+    DS.removeContinueQueue?.();
     qolRuntimeSuspended = true;
     for (const id of qolTimeouts) nativeQolTimers.clearTimeout(id);
     for (const id of qolIntervals) nativeQolTimers.clearInterval(id);
@@ -1386,7 +1387,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
       }
       const index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
-      const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !firstKeys.includes(key));
+      const requestedKeySet=firstKeys?new Set(firstKeys):null;
+      const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !requestedKeySet.has(key));
       const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys)) } : result;
       requireCurrent(ownership); DS.state.settingsIndex = new Set(index);
       const hadLegacy = result.settings && typeof result.settings === "object";
@@ -2343,10 +2345,35 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     // successful authoritative result may confirm that a requested key is gone.
     if (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false || lifecycle?.isRestriction(result)) throw new Error("Shared storage unavailable");
     if (Object.hasOwn(result,"settings") && (!result.settings || typeof result.settings !== "object" || Array.isArray(result.settings))) throw new Error("Invalid shared settings");
-    const changes = {settings:{newValue:result.settings}};
-    for (const key of keys) changes[key] = {newValue:Object.hasOwn(result,key) ? result[key] : undefined};
-    DS.applyStorageChanges(changes);
+    // If settings are missing on a managed restore, do not replace cached
+    // settings with defaults. A confirmed initial read is a separate path.
+    if (!Object.hasOwn(result,"settings")) throw new Error("Shared settings missing; previous state retained");
+    const changes = {};
+    const nextSettings={...DS.DEFAULT_SETTINGS,...result.settings};
+    const previousSettings=DS.state.persistedSettings||{};
+    if(!Object.hasOwn(result.settings,"quickDislikeIdleEnabled"))nextSettings.quickDislikeIdleEnabled=!!result.settings.quickDislikeOnBlock;
+    nextSettings.quickDislikeOnBlock=false;
+    nextSettings.oocTemplates=DS.normalizeOocTemplates(result.settings.oocTemplates??previousSettings.oocTemplates??nextSettings.oocTemplates);
+    const comparable=(value)=>JSON.stringify(value);
+    if(Object.keys(nextSettings).some(key=>comparable(nextSettings[key])!==comparable(previousSettings[key])) || Object.keys(previousSettings).some(key=>!Object.hasOwn(nextSettings,key))) changes.settings={newValue:result.settings};
+    // A missing projection is not proof of a list deletion. Intentional
+    // clears use explicit empty arrays/objects; native onChanged still handles
+    // confirmed key deletions. Keep all cached shared data if a read is partial.
+    for (const key of keys) {
+      if (!Object.hasOwn(result,key) || result[key]==null) {
+        if(key===DS.BLOCKED_BOTS_KEY||key===DS.LATER_BOTS_KEY||key===DS.FAVORITE_BOTS_KEY||key===DS.OPENED_KEY) throw new Error("Shared list projection incomplete; previous state retained");
+        // Optional legacy keys can legitimately be absent. Preserve the cache
+        // rather than treating omission as a confirmed delete during resume.
+        continue;
+      }
+      if (key===DS.BLOCKED_BOTS_KEY && (!Array.isArray(result[key].ids)||!Array.isArray(result[key].names))) throw new Error("Invalid blocked-list projection; previous state retained");
+      if ((key===DS.FAVORITE_BOTS_KEY||key===DS.LATER_BOTS_KEY)&&!Array.isArray(result[key].ids))throw new Error("Invalid saved-list projection; previous state retained");
+      if(key===DS.OPENED_KEY&&!Array.isArray(result[key]))throw new Error("Invalid opened-list projection; previous state retained");
+      changes[key]={newValue:result[key]};
+    }
+    if(Object.keys(changes).length) DS.applyStorageChanges(changes);
     recordBackoff.clear();
+    return {settingsChanged:!!changes.settings,sharedKeysChanged:keys.size>0};
   };
   function rebuildBlockedStateFromCache() {
     const raw = DS.state.rawBlockedBots || { ids: [], names: [], meta: {} };

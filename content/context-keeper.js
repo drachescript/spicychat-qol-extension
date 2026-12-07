@@ -1749,6 +1749,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.runContextKeeperToolbarRepair = inspectedRoots => {
     if (messageButtonsWanted() && !document.hidden && DS.canStartForegroundWork?.() !== false) ensureMessageButtons(inspectedRoots);
   };
+  DS.readContextKeeperDashboardSnapshot = async function(){
+    const id=requireSavedChat();const store=await readStore();requireSavedChat(id);
+    return (store[id]?.details||[]).filter(d=>!d.supersededBy).slice(-40).map(({category,source,text,enabled,needsReview})=>({category,source,text,enabled,needsReview}));
+  };
   DS.openContextKeeper = openManager;
   DS.addContextKeeperDetails = addManyDetails;
   DS.ensureContextKeeperMessageButtonForRoot = ensureMessageButtonForRoot;
