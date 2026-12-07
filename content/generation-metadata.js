@@ -226,9 +226,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (message.type === "DSQ_NEW_GENERATION") {
-      mergeRecord(message.payload || {});
+      const changed = mergeRecord(message.payload || {});
       void flushPending();
-      if(metadataFeatureRequested(DS.state?.settings||{})){DS.scheduleRun?.(); retryLoadedMetadata([String(message.payload?.id || "")]);}else dirtyRecordIds.clear();
+      if(metadataFeatureRequested(DS.state?.settings||{})){
+        if(changed){DS.scheduleRun?.(); retryLoadedMetadata([String(message.payload?.id || "")]);}
+      }else dirtyRecordIds.clear();
     }
   }
 
@@ -532,12 +534,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const isEstimate=info.source==='estimate';
     const sourceText=(isEstimate?'local estimate':'captured prompt usage + output reserve')+(info.limitSource==='native-display'?'; native displayed capacity':'');
     const caution='An exact message cutoff cannot be calculated from token usage alone; bot definitions, Memories and Lorebooks also use context.';
-    text.textContent=meterOnly?`Context ${Math.round(info.percent)}% (${detail}; ${sourceText}).`:
+    const nextText=meterOnly?`Context ${Math.round(info.percent)}% (${detail}; ${sourceText}).`:
       `Context ${Math.round(info.percent)}% full (${detail}; ${sourceText}). Older RP messages may start dropping from the model context.`;
-    bar.title=`${sourceText}. ${caution}`;
-    bar.dataset.meterOnly=meterOnly?'1':'0';
-    bar.dataset.source = info.source;
-    bar.dataset.percent = String(info.percent);
+    const nextTitle=`${sourceText}. ${caution}`;
+    if(text.textContent!==nextText)text.textContent=nextText;
+    if(bar.title!==nextTitle)bar.title=nextTitle;
+    for(const [key,value] of Object.entries({meterOnly:meterOnly?'1':'0',source:info.source,percent:String(info.percent)}))if(bar.dataset[key]!==value)bar.dataset[key]=value;
     if (!meterOnly && info.limitSource !== "native-display") sendContextBrowserNotification(info);
   }
 
@@ -728,18 +730,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const laneRoots = DS.getCurrentMessageLaneRoots?.() || [];
     const historyBusy = !!DS.state?.bulkChatHistoryLoadActive || Date.now() < Number(DS.state?.chatHistoryBatchUntil || 0);
+    const applied = new Set();
+    const applyOnce = root => { if (!root || applied.has(root)) return; applied.add(root); applyToMessage(root, displaySettings); };
     if (force) {
       const loadedRoots = DS.getMessageEnhancerRoots?.({ newest: 24, margin: 1400 }) || DS.getLoadedMessageRoots?.() || document.querySelectorAll("[id^='message-']");
-      loadedRoots.forEach(root => applyToMessage(root, displaySettings));
+      loadedRoots.forEach(applyOnce);
     } else if (laneRoots.length) {
-      laneRoots.forEach(root => applyToMessage(root, displaySettings));
+      laneRoots.forEach(applyOnce);
       const counters = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
       counters.generationMetadataScopedPasses = Number(counters.generationMetadataScopedPasses || 0) + 1;
       counters.generationMetadataScopedMessages = Number(counters.generationMetadataScopedMessages || 0) + laneRoots.length;
     } else if (!historyBusy) {
       const roots = DS.getMessageEnhancerRoots?.({ readyAttribute: "data-ds-generation-metadata-ready", readyValue: "1", newest: 24, margin: 1400 })
         || document.querySelectorAll("[id^='message-']:not([data-ds-generation-metadata-ready='1'])");
-      roots.forEach(root => applyToMessage(root, displaySettings));
+      roots.forEach(applyOnce);
     } else {
       const counters = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
       counters.generationMetadataHistoryDeferrals = Number(counters.generationMetadataHistoryDeferrals || 0) + 1;
@@ -747,7 +751,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!historyBusy) {
       for (const id of dirtyRecordIds) {
         const root = document.getElementById(`message-${id}`);
-        if (root) applyToMessage(root, displaySettings);
+        if (root) applyOnce(root);
       }
       dirtyRecordIds.clear();
       applyContextWarning(settings);

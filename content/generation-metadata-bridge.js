@@ -251,10 +251,25 @@
     };
   }
 
+  function generationApplicationFailed(data) {
+    return [data, data?.data, data?.result, data?.response].some(v => v?.error || v?.success === false);
+  }
+  function generationConversationMatches(data, message, expected) {
+    if (!expected) return true;
+    const ids = [message?.conversation_id, message?.conversationId, data?.conversation_id, data?.conversationId, data?.chat_id, data?.data?.conversation_id];
+    return ids.filter(Boolean).every(id => String(id).toLowerCase() === String(expected).toLowerCase());
+  }
   function emitGenerationResponse(data, request, scope) {
     const responseMessage = data?.message || data?.data?.message || data?.result?.message || data?.response?.message;
+    // HTTP success is necessary but not sufficient: application errors can
+    // carry an existing message object. Never turn that into new model evidence.
+    if (!data || generationApplicationFailed(data)) return;
+    const role = String(responseMessage?.role || "bot").toLowerCase();
+    if (!["bot", "assistant", "character", "ai"].includes(role)) return;
     const message = normalizeMessage(responseMessage, "bot");
     if (!message) return;
+    if (!generationConversationMatches(data, responseMessage, request?.conversationId)) return;
+    message.role = "bot";
 
     // Report an actual engine only when the server supplies an engine field.
     // The requested inference_model is tracked separately below.
@@ -375,15 +390,16 @@
   }
   function quotaResponse(req,status,data,getHeader,unconfirmedReason='') {
     if(!req||!quotaEnabled||req.epoch!==quotaEpoch)return;
-    const code=(status<200||status>=300||data?.error||data?.success===false)?quotaErrorCode(data):null, message=data?.message||data?.data?.message||data?.result?.message||data?.response?.message;
+    const failed=generationApplicationFailed(data);
+    const code=(status<200||status>=300||failed)?quotaErrorCode(data):null, message=data?.message||data?.data?.message||data?.result?.message||data?.response?.message;
     const role=String(message?.role||'').toLowerCase();
-    const validMessage=!!(message&&typeof message==='object'&&typeof message.id==='string'&&message.id&&(!role||['bot','assistant','character','ai'].includes(role)));
+    const validMessage=!!(message&&typeof message==='object'&&typeof message.id==='string'&&message.id&&(!role||['bot','assistant','character','ai'].includes(role))&&generationConversationMatches(data,message,req.conversation));
     const ok=status>=200&&status<300;
-    const outcome=!status?'unconfirmed':!ok||code||data?.error||data?.success===false?'failed':validMessage?'success':'unconfirmed';
-    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:explicitActualModel(message,message?.metadata,message?.generation_metadata,data,data?.data,data?.result,data?.response),responseEngine:validMessage?modelIdentifier(data?.engine||data?.data?.engine||data?.result?.engine||data?.response?.engine||message?.engine):null,responseWords:validMessage&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(!status?'network-failure':unconfirmedReason||'unrecognized-response'):null};
+    const outcome=!status?'unconfirmed':!ok||code||failed?'failed':validMessage?'success':'unconfirmed';
+    const payload={id:req.id,startedAt:req.startedAt,kind:req.kind,requestedModel:req.requestedModel,actualModel:outcome==='success'?explicitActualModel(message,message?.metadata,message?.generation_metadata,data,data?.data,data?.result,data?.response):null,responseEngine:outcome==='success'?modelIdentifier(data?.engine||data?.data?.engine||data?.result?.engine||data?.response?.engine||message?.engine):null,responseWords:outcome==='success'&&messageText(message)?(messageText(message).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[]).length:null,at:Date.now(),status:Number(status)||0,outcome,code,headers:quotaHeaders(getHeader),reason:outcome==='unconfirmed'?(!status?'network-failure':unconfirmedReason||'unrecognized-response'):null};
     window.postMessage({source:QUOTA_SOURCE,type:'generation',payload},'*');
     // Keep the original network accounting; private correlation keys contain no raw IDs.
-    void Promise.all([req.scope||Promise.resolve(null),req.identity||Promise.resolve([]),req.pending]).then(async ([key,[conversationKey,requestKey]])=>{const responseKey=await quotaHash('response',req.conversation,quotaUuid(message?.id),String(quotaTimestamp(message)||''));if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'generation',key,payload:{...payload,conversationKey,requestKey,responseKey}});}).catch(()=>{});
+    void Promise.all([req.scope||Promise.resolve(null),req.identity||Promise.resolve([]),req.pending]).then(async ([key,[conversationKey,requestKey]])=>{const responseKey=outcome==='success'?await quotaHash('response',req.conversation,quotaUuid(message?.id),String(quotaTimestamp(message)||'')):null;if(quotaEnabled&&req.epoch===quotaEpoch)quotaPrivate({type:'generation',key,payload:{...payload,conversationKey,requestKey,responseKey}});}).catch(()=>{});
   }
   // Passive history evidence: a saved assistant reply is not necessarily
   // a newly charged generation (regenerations can replace earlier replies).
@@ -491,15 +507,19 @@
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
         if(!readMetadata&&!readQuota){if(opened&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>openedResponse(opened,response.status,data)).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
         const measureRead=measure, readAt=measureRead?performance.now():0;
-        const clone=response.clone();
+        // Request context belongs to this promise, not a 60-second observer
+        // deadline. A slow native response is still eligible on completion.
+        let clone;
+        try { clone=response.clone(); }
+        catch { measured("generationObserverParseFailures");publishMeasurements();quotaResponse(quota,response.status,null,get,'response-unavailable');finishActivity();return; }
         if(measureRead&&measure){measured("generationObserverFetchClones");measured("generationObserverCloneSyncMs",performance.now()-readAt);}
         clone.json().then(data=>{
           if(measureRead&&measure)measured("generationObserverFetchReadWallMs",performance.now()-readAt);
           const processingAt=measure?performance.now():0;
           if(opened)try{openedResponse(opened,response.status,data);}catch{}
-          if(enabled&&history)try{emitLoadedMessages(data);}catch{}
+          if(enabled&&readMetadata&&history)try{emitLoadedMessages(data);}catch{}
           if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
-          if(enabled&&generationRequest)try{emitGenerationResponse(data,generationRequest,scope);}catch{}
+          if(enabled&&readMetadata&&generationRequest)try{emitGenerationResponse(data,generationRequest,scope);}catch{}
           if(readQuota){if(accountRead&&response.status>=200&&response.status<300)void quotaAccountObserved(data,scope);quotaResponse(quota,response.status,data,get);}
           else quotaResponse(quota,response.status,null,get,'body-not-observed');
           if(measure){measured("generationObserverProcessingMs",performance.now()-processingAt);publishMeasurements();}

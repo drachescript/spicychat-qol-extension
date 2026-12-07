@@ -178,14 +178,14 @@ function dsqMergeMessageMetadata(cache, input) {
     const unchanged=old&&Object.keys(next).every(k=>k==="updatedAt"||JSON.stringify(next[k])===JSON.stringify(old[k]))&&Object.keys(old).every(k=>k==="updatedAt"||Object.hasOwn(next,k));
     if(!unchanged){records[id]=next;accepted++;}
   }
-  if (!accepted) {
-    let useful=0, ordinary=0, modelBearing=0;
-    for(const row of Object.values(records)) {
-      if(row?.role==="bot"&&hasEvidence(row)){useful++;if(models.some(k=>!!row[k]))modelBearing++;}
-      else ordinary++;
-    }
-    if(useful<=12000&&ordinary<=3000)return {records,accepted:0,modelBearing,evicted:0};
+  // Count the two retention classes once. Sorting the entire cache for each
+  // changed row below the retention caps creates needless foreground pressure.
+  let usefulCount=0, ordinaryCount=0, modelBearingCount=0;
+  for(const row of Object.values(records)) {
+    if(row?.role==="bot"&&hasEvidence(row)){usefulCount++;if(models.some(k=>!!row[k]))modelBearingCount++;}
+    else ordinaryCount++;
   }
+  if(usefulCount<=12000&&ordinaryCount<=3000)return {records,accepted,modelBearing:modelBearingCount,evicted:0};
   // A routine history visit must not evict useful model evidence. Keep a bounded
   // separate allowance for timestamp-only display records, not a lifetime ledger.
   const entries=Object.entries(records).sort((a,b)=>Number(b[1]?.updatedAt||0)-Number(a[1]?.updatedAt||0));
@@ -216,7 +216,7 @@ function dsqMessageMetadataPatch(message,sender,respond){
     phaseAt=performance.now();
     const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
     phases.mergeMs=Math.round(performance.now()-phaseAt);
-    if(result.accepted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
+    if(result.accepted||result.evicted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
     const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
     return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });

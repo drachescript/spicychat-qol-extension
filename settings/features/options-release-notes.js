@@ -68,8 +68,14 @@ function parseChangelogReleases(text) {
     } else if (release && line && !/^#/.test(line)) {
       if (!group) { group = { title: "", items: [] }; release.groups.push(group); }
       const bullet = /^[-*]\s+/.test(line);
-      const content = plain(line.replace(/^[-*]\s+/, ""));
-      if (content) group.items.push({ text: content, bullet });
+      // Portable Markdown comments are hidden by ordinary Markdown readers.
+      // They identify local controls only; they are never interpreted as URLs.
+      const settingIds = [];
+      const content = plain(line.replace(/^[-*]\s+/, "").replace(/<!--\s*qol-setting:([A-Za-z][A-Za-z0-9_-]{0,79})\s*-->/g, (_, id) => {
+        if (!settingIds.includes(id) && settingIds.length < 4) settingIds.push(id);
+        return "";
+      }));
+      if (content) group.items.push({ text: content, bullet, settingIds });
     }
   }
   return releases.filter(release => release.groups.some(group => group.items.length));
@@ -91,13 +97,28 @@ function createChangelogRelease(release, latest = false) {
     let list = null;
     const items = [];
     for (const item of group.items) {
+      const node = makeElement(item.bullet ? "li" : "p", { text: item.text });
       if (item.bullet) {
         if (!list) { list = makeElement("ul"); container.append(list); }
-        const node = makeElement("li", { text: item.text }); list.append(node); items.push({ node, text: item.text });
+        list.append(node);
       } else {
         list = null;
-        const node = makeElement("p", { text: item.text }); container.append(node); items.push({ node, text: item.text });
+        container.append(node);
       }
+      for (const id of item.settingIds || []) {
+        // Avoid dangling shortcuts for omitted Lite modules when the target is
+        // already known to be unavailable. Deferred panels are resolved only on click.
+        const control = $(id);
+        if (!control?.closest(".tab-page") && !window.dsqDeferredFeaturePanelTabForControl?.(id)) continue;
+        const label = control?.closest("label")?.textContent?.trim() || (control?.matches("button") ? control.textContent.trim() : "") || id.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+        const link = makeElement("button", { className: "changelog-setting-link", text: (item.settingIds.length === 1 ? "Open setting" : `Open: ${label}`), attrs: { type: "button", title: label, "aria-label": `Open setting: ${label}` } });
+        link.addEventListener("click", () => {
+          const unavailable = () => showSettingsToast("This setting is unavailable in this build or could not be loaded.");
+          if (!revealSettingsTarget(id, { exactControl: true, onMissing: unavailable })) unavailable();
+        });
+        node.append(document.createTextNode(" "), link);
+      }
+      items.push({ node, text: item.text });
     }
     details.append(container);
     entries.push({ container, title: group.title, items });

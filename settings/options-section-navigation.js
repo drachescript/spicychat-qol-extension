@@ -719,6 +719,8 @@ function applySettingsSectionDefault(settings = {}) {
       sum + panels.filter(panel => panel.dataset.dsqLazyLoaded !== "1").length, 0);
   };
   const additionalDeferredControls = Object.freeze({
+    enableConversationStyleProfiles: "writing",
+    enableStoryDashboard: "writing",
     showPersonaLimitIndicator: "personas-memory",
     enableAutoPersonaAssignment: "personas-memory",
     autoPersonaRules: "personas-memory",

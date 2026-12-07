@@ -311,10 +311,9 @@ function revealSettingsTarget(targetId, options = {}) {
     const tab = window.dsqDeferredFeaturePanelTabForControl?.(targetId);
     if (!tab || options.deferredAttempt) return false;
     setActiveTab(tab);
-    window.dsqHydrateFeaturePanelsForTab?.(tab).then(() => {
-      if (activeOptionsTab() === tab) revealSettingsTarget(targetId, { ...options, deferredAttempt: true });
-    })
-      .catch(error => console.warn("[QoL Settings] Could not open deferred control:", error));
+    Promise.resolve(window.dsqHydrateFeaturePanelsForTab?.(tab)).then(() => {
+      if (activeOptionsTab() === tab && !revealSettingsTarget(targetId, { ...options, deferredAttempt: true })) options.onMissing?.();
+    }).catch(error => { console.warn("[QoL Settings] Could not open deferred control:", error); options.onMissing?.(); });
     return true;
   }
   const page = target.closest(".tab-page");
@@ -327,10 +326,17 @@ function revealSettingsTarget(targetId, options = {}) {
     details.open = true;
     details = details.parentElement?.closest?.("details") || null;
   }
-  const focusTarget = target.closest(".card") || target.closest("label") || target;
+  const focusTarget = options.exactControl ? (target.closest("label") || target) : (target.closest(".card") || target.closest("label") || target);
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!focusTarget.isConnected || activeOptionsTab() !== page.dataset.page) return;
+    if (options.exactControl && !focusTarget.getClientRects().length) { options.onMissing?.(); return; }
     focusTarget.classList.add("ds-search-target");
-    focusTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (options.exactControl && (window.matchMedia?.("(max-width: 720px)")?.matches || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView)) {
+      const sticky = $("settingsSearchCard")?.getBoundingClientRect().height || 0;
+      const viewport = window.visualViewport?.height || window.innerHeight;
+      const margin = Math.min(Math.max(sticky + 16, 70), Math.max(85, viewport * 0.25));
+      window.scrollTo({ top: Math.max(0, window.scrollY + focusTarget.getBoundingClientRect().top - margin), behavior: "instant" });
+    } else focusTarget.scrollIntoView({ behavior: options.exactControl ? "instant" : "smooth", block: "center" });
     window.setTimeout(() => focusTarget.classList.remove("ds-search-target"), 2200);
   }));
   return true;
