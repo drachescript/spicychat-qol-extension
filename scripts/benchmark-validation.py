@@ -1,6 +1,7 @@
 """Paired validation benchmarks; no publication or cached source outputs."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import copy
 import os
 from pathlib import Path
 import subprocess
@@ -76,6 +77,37 @@ def report_differences(reference, candidate, path=""):
     elif reference != candidate:
         print(f"BENCHMARK report-difference field={path} reference={json.dumps(reference, sort_keys=True)} candidate={json.dumps(candidate, sort_keys=True)}", flush=True)
 
+def canonical_report(report):
+    result = copy.deepcopy(report)
+    findings(result)
+    for key in ("errors", "warnings", "notices"):
+        result[key] = sorted(result[key], key=lambda value: json.dumps(value, sort_keys=True))
+    # The linter enumerates this unordered collection concurrently.
+    metadata = result.get("metadata")
+    if isinstance(metadata, dict) and "unknownMinifiedFiles" in metadata:
+        values = metadata["unknownMinifiedFiles"]
+        assert isinstance(values, list) and all(isinstance(value, str) for value in values)
+        metadata["unknownMinifiedFiles"] = sorted(values)
+    return result
+
+def run_lint(command, source, env, expected_success):
+    # Redirect stdout to a regular file, avoiding Node's async pipe writes
+    # being cut short when the CLI exits with a validation error.
+    with tempfile.TemporaryFile(mode="w+b") as output:
+        result = subprocess.run(command + ["lint", "--source-dir", str(source), "--output", "json"],
+                                env=env, stdout=output, stderr=subprocess.PIPE)
+        output.seek(0)
+        raw = output.read()
+    print(f"BENCHMARK lint-output bytes={len(raw)} exit={result.returncode}", flush=True)
+    try:
+        report = json.loads(raw)
+    except ValueError as exc:
+        raise AssertionError(f"Invalid lint JSON ({len(raw)} bytes), exit={result.returncode}; stderr={result.stderr[-2000:]!r}") from exc
+    assert (result.returncode == 0) == expected_success, (result.returncode, report["summary"])
+    assert (report["summary"]["errors"] == 0) == expected_success, report["summary"]
+    findings(report)
+    return report
+
 def lint():
     cache = Path(os.environ["RUNNER_TEMP"]) / "qol-benchmark-npm"
     env = dict(os.environ, npm_config_cache=str(cache))
@@ -100,33 +132,42 @@ def lint():
             order.reverse()
         for mode in order:
             start = time.perf_counter()
-            result = subprocess.run(commands[mode] + ["lint", "--source-dir", tmp, "--output", "json"], env=env, check=True, capture_output=True, text=True)
-            report = json.loads(result.stdout)
-            assert report["summary"]["errors"] == 0, report
+            report = run_lint(commands[mode], tmp, env, True)
             print(f"BENCHMARK lint-mode={mode} version={version} seconds={time.perf_counter()-start:.3f} summary={json.dumps(report['summary'],sort_keys=True)}", flush=True)
             if mode == order[0]:
                 reference = report
             else:
                 report_differences(reference, report)
-                assert findings(report) == findings(reference), (mode, "lint diagnostic mismatch")
+                assert canonical_report(report) == canonical_report(reference), (mode, "lint report content mismatch")
                 # Metadata equivalence is tracked separately; do not silently
                 # treat the complete reports as equal.
                 print(f"BENCHMARK report-exact-equal mode={mode} equal={report == reference}", flush=True)
-        manifest = Path(tmp) / "manifest.json"
-        original = manifest.read_bytes()
-        manifest.write_text("{invalid json", encoding="utf-8")
-        try:
+        # A minimal separate extension isolates malformed-manifest handling
+        # from the hundreds of follow-on errors of a damaged Full package.
+        with tempfile.TemporaryDirectory(prefix="qol-invalid-manifest-") as fixture:
+            manifest = Path(fixture) / "manifest.json"
+            manifest.write_text("{invalid json", encoding="utf-8")
             for mode in order:
-                result = subprocess.run(commands[mode] + ["lint", "--source-dir", tmp, "--output", "json"], env=env, capture_output=True, text=True)
-                assert result.returncode != 0, (mode, "invalid manifest accepted")
-                report = json.loads(result.stdout)
-                assert report["summary"]["errors"] > 0, (mode, "no actual manifest diagnostic")
+                report = run_lint(commands[mode], fixture, env, False)
                 if mode == order[0]:
                     negative_reference = report
                 else:
                     report_differences(negative_reference, report)
-                    assert findings(report) == findings(negative_reference), (mode, "negative diagnostic mismatch")
+                    assert canonical_report(report) == canonical_report(negative_reference), (mode, "negative report content mismatch")
                 print(f"BENCHMARK negative-lint mode={mode} PASS", flush=True)
+        # Also reject the original full package with only its manifest damaged.
+        # Require the real complete JSON diagnostics; no fallback or skipped check.
+        manifest = Path(tmp) / "manifest.json"
+        original = manifest.read_bytes()
+        try:
+            manifest.write_text("{invalid json", encoding="utf-8")
+            for mode in order:
+                report = run_lint(commands[mode], tmp, env, False)
+                if mode == order[0]:
+                    full_negative_reference = report
+                else:
+                    assert canonical_report(report) == canonical_report(full_negative_reference), (mode, "full negative report mismatch")
+                print(f"BENCHMARK full-negative-lint mode={mode} PASS", flush=True)
         finally:
             manifest.write_bytes(original)
 
