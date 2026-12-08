@@ -1,9 +1,22 @@
 name: Android compatibility after stable publication
 on:
   workflow_run:
-    workflows: ["Release", "Rebuild current stable release"]
+    workflows: ["Development builds", "Release", "Rebuild current stable release"]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Exact upstream Development builds run ID (automated dispatch only)"
+        required: false
+        type: string
+      expected_tag:
+        description: "Exact published stable tag"
+        required: false
+        type: string
+      expected_sha:
+        description: "Exact published stable source commit"
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
@@ -12,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   published:
-    if: github.repository == 'drachescript/spicychat-qol-extension' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.repository == 'drachescript/spicychat-qol-extension' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.name != 'Development builds' || github.event.workflow_run.event == 'push')))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -26,6 +39,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          UPSTREAM_NAME: ${{ github.event.workflow_run.name }}
+          UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_RUN_ID: ${{ inputs.source_run_id }}
+          EXPECTED_TAG: ${{ inputs.expected_tag }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           python - <<'PY'
           import json,os,re,subprocess
@@ -34,12 +52,19 @@ jobs:
           def output(**kw):
               with open(os.environ['GITHUB_OUTPUT'],'a') as f:
                   for k,v in kw.items():f.write(k+'='+v+'\n')
-          if os.environ['EVENT']=='workflow_dispatch':
+          dispatch=os.environ['EVENT']=='workflow_dispatch'
+          inputs=[os.environ['DISPATCH_RUN_ID'],os.environ['EXPECTED_TAG'],os.environ['EXPECTED_SHA']]
+          if dispatch and any(inputs) and not all(inputs):raise ValueError('Incomplete exact publication identity')
+          explicit=dispatch and all(inputs)
+          if dispatch and not explicit:
               r=api('repos/'+repo+'/releases/latest')
               tag=r['tag_name']
           else:
-              run=os.environ['RUN_ID']
+              run=inputs[0] if explicit else os.environ['RUN_ID']
               if not re.fullmatch(r'\d+',run):raise ValueError('Invalid workflow run')
+              if explicit:
+                  upstream=api('repos/'+repo+'/actions/runs/'+run)
+                  if upstream['name']!='Development builds' or upstream['event']!='workflow_dispatch' or upstream['head_branch']!='main' or upstream['head_repository']['full_name']!=repo or upstream['head_sha']!=inputs[2]:raise ValueError('Invalid explicit upstream identity')
               artifacts=api('repos/'+repo+'/actions/runs/'+run+'/artifacts?per_page=100')['artifacts']
               tags=set()
               for a in artifacts:
@@ -50,10 +75,15 @@ jobs:
                   output(review='false');raise SystemExit(0)
               if len(tags)!=1:raise ValueError('Ambiguous stable release identity')
               tag=tags.pop()
+              if explicit and tag!=inputs[1]:raise ValueError('Explicit stable tag does not match artifact')
               r=api('repos/'+repo+'/releases/tags/'+tag)
           if not re.fullmatch(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)',tag) or r['tag_name']!=tag or r['draft'] or r['prerelease']:raise ValueError('Not an exact stable release')
           sha=api('repos/'+repo+'/commits/'+tag)['sha']
           if not re.fullmatch('[a-f0-9]{40}',sha):raise ValueError('Invalid stable source SHA')
+          expected=inputs[2] if explicit else (os.environ['UPSTREAM_SHA'] if os.environ['UPSTREAM_NAME']=='Development builds' else '')
+          if expected and sha!=expected:
+              print('Stable release was superseded before Android review; refusing stale identity.')
+              output(review='false');raise SystemExit(0)
           # The reusable workflow independently validates all release digests and exact source.
           # If a same-tag rebuild raced this observer, it fails closed or reviews the current identity.
           output(review='true',tag=tag,sha=sha)
