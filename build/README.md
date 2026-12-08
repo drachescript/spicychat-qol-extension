@@ -43,7 +43,7 @@ Keep reusable build scripts named for their purpose, not for a release, chat, ba
 
 ## Release identity
 
-Use the canonical three-part `manifest.json` `version` for current tags, stable ZIP filenames and the exact changelog heading. Do not add `version_name`. Historical padded tags remain untouched; a canonical tag for the same numeric version can be published only from the matching current source. The read-only PR packaging workflow builds and verifies local Chrome/Firefox ZIPs and the experimental Core + OOC recipe without publishing.
+Use the canonical three-part `manifest.json` `version` for current tags, stable ZIP filenames and the newest `##` release heading in `CHANGELOG.md`. The newest heading must match exactly, and the current version must occur exactly once. An older matching heading cannot authorize a same-version rebuild when a newer section is present. Mismatches fail before publication; neither file is automatically version-bumped. Do not add `version_name`. Historical padded tags remain untouched; a canonical tag for the same numeric version can be published only from the matching current source. The read-only PR packaging workflow builds and verifies local Chrome/Firefox ZIPs and the experimental Core + OOC recipe without publishing.
 
 ### Background import registration
 

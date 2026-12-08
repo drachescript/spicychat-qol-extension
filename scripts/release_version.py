@@ -18,6 +18,17 @@ def manifest_version(manifest):
 
 def changelog_section(changelog, version):
     headings = list(re.finditer(r'(?m)^##[ \t]+([^\r\n]+?)[ \t]*\r?$', changelog))
+    # The changelog is newest-first. An older matching section must never
+    # authorize a rebuild when a new version is already at the top.
+    if not headings:
+        raise ValueError('CHANGELOG.md is missing a current release heading')
+    newest = headings[0].group(1)
+    if newest != version:
+        raise ValueError(
+            f'Manifest/changelog version mismatch: manifest.version={version!r}, '
+            f'newest CHANGELOG.md heading={newest!r}. '
+            'Correct the intended version before building or publishing.'
+        )
     matches = [i for i, heading in enumerate(headings) if heading.group(1) == version]
     if len(matches) != 1:
         raise ValueError(f'CHANGELOG.md must have exactly one ## {version} section')
