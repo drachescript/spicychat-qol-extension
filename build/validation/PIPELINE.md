@@ -15,6 +15,11 @@ outputs and installed dependencies are rebuilt from current verified inputs.
 - The auto-repair workflow can still dispatch Development builds with
   `repair_triggered=true`; automatic stable publication no longer depends on
   a separate workflow_run or repair follow-up dispatch.
+- The Android compatibility observer now recognizes successful push-triggered
+  Development builds with a final stable artifact; dispatched Development
+  builds explicitly dispatch the observer after publication with the exact
+  upstream run, tag and commit. Manual stable entrypoints keep their original
+  observer triggers. No upstream extension artifact is executed by the observer.
 - Manual release and tag-triggered release still require the manifest version
   to match the requested version or tag. Manual current-version rebuild still
   requires current main and an existing canonical tag. Automatic publication

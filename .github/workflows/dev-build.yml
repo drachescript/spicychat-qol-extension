@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
+      actions: write
     # Manual release/rebuild entrypoints use this same group. A newer DEV run
     # must not cancel an in-progress stable publisher.
     concurrency:
@@ -115,3 +115,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci_publish.py publish --file "$RUNNER_TEMP/stable-plan.json"
+      # A GITHUB_TOKEN-dispatched development workflow may not emit a
+      # workflow_run event. Dispatch the observer explicitly for all manual
+      # Development builds; its workflow_run trigger handles push builds only.
+      - name: Continue Android review after dispatched stable publication
+        if: steps.plan.outputs.eligible == 'true' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE_TAG: ${{ steps.plan.outputs.tag }}
+        shell: bash
+        run: |
+          gh workflow run android-compatibility-after-publication.yml --ref main \
+            -f source_run_id="$GITHUB_RUN_ID" -f expected_tag="$STABLE_TAG" -f expected_sha="$GITHUB_SHA"
