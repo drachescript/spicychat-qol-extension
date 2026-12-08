@@ -1,0 +1,76 @@
+{
+  "schema": "qol-android-platform-contract/v1",
+  "status": "experimental-not-runtime-authority",
+  "protocol": 1,
+  "capabilities": {
+    "storage.restore": {
+      "revision": 1,
+      "requirements": [
+        "strict-reads",
+        "revision-fence",
+        "preserve-incomplete-projection",
+        "document-ownership"
+      ]
+    },
+    "storage.private": {
+      "revision": 1,
+      "requirements": [
+        "trusted-origin",
+        "conversation-scope",
+        "native-authorization"
+      ]
+    },
+    "conversation.opened": {
+      "revision": 1,
+      "requirements": [
+        "document-ownership",
+        "temporary-membership-is-not-history"
+      ]
+    },
+    "conversation.protection": {
+      "revision": 1,
+      "requirements": [
+        "fail-closed-read",
+        "preserve-protected-conversation"
+      ]
+    },
+    "export.checkpoint": {
+      "revision": 1,
+      "requirements": [
+        "conversation-scope",
+        "verified-checkpoint",
+        "native-authorization"
+      ]
+    },
+    "settings.lazy": {
+      "revision": 1,
+      "requirements": [
+        "account-scope",
+        "dependency-validation"
+      ]
+    },
+    "persona.assignment": {
+      "revision": 1,
+      "requirements": [
+        "explicit-user-rule",
+        "account-scope",
+        "document-ownership"
+      ]
+    },
+    "report.links": {
+      "revision": 1,
+      "requirements": [
+        "document-ownership",
+        "native-request-scope"
+      ]
+    },
+    "generation.metadata": {
+      "revision": 1,
+      "requirements": [
+        "request-ownership",
+        "preserve-unconfirmed-evidence"
+      ]
+    }
+  },
+  "notes": "These proposed IDs are not claims of installed support. Native-side trusted negotiation and runtime conformance must precede adoption."
+}

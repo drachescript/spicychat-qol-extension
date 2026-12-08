@@ -2,12 +2,39 @@ name: Android Compatibility Notification Lab
 on:
   push:
     branches: [android-compatibility-notification-lab]
-    paths: ['.github/workflows/android-compatibility-notification-lab.yml']
+    paths: ['.github/workflows/android-compatibility-notification-lab.yml', 'compatibility/**', 'scripts/android_platform_contract.js', 'scripts/test_android_platform_contract.js']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  release-evidence:
+    if: github.ref == 'refs/heads/android-compatibility-notification-lab'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify proposed capability contract
+        run: node scripts/test_android_platform_contract.js
+      - name: Rehearse successful published-release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/drachescript/spicychat-qol-extension/commits/v0.3.19 --jq .sha)" = 9db8b0eaabaea6802ce98caebe21f42101f4d5fe
+          gh api repos/drachescript/spicychat-qol-extension/releases/tags/v0.3.19 > release.json
+          python - <<'PY'
+          import json,re
+          x=json.load(open('release.json'))
+          assert x['tag_name']=='v0.3.19' and not x['draft'] and not x['prerelease']
+          expected={'SHA256SUMS.txt','spicychat-qol-v0.3.19-chrome.zip','spicychat-qol-v0.3.19-firefox.zip'}
+          assert {a['name'] for a in x['assets']}==expected and len(x['assets'])==3
+          assert all(re.fullmatch(r'sha256:[a-f0-9]{64}',a['digest']) for a in x['assets'])
+          print('Published release metadata gate passed (rehearsal only)')
+          PY
   review:
+    needs: release-evidence
     if: github.ref == 'refs/heads/android-compatibility-notification-lab'
     uses: drachescript/spicychat-qol-android/.github/workflows/android-qol-release-review.yml@fa9e017b7942ef4e3afab8b230908a171480b8e3
     with:
