@@ -1,0 +1,269 @@
+name: Build validation performance lab (no publication)
+
+on:
+  push:
+    branches: [build-performance-lab]
+    paths:
+      - '.github/workflows/build-performance-validation.yml'
+      - 'scripts/benchmark-validation.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-performance-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    if: github.ref == 'refs/heads/build-performance-lab'
+    name: Ubuntu paired validation / trial ${{ matrix.trial }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [forward, reverse]
+    defaults:
+      run:
+        shell: bash
+    env:
+      BENCHMARK_TRIAL: ${{ matrix.trial }}
+    steps:
+      - name: Disable checkout line ending conversion
+        run: git config --global core.autocrlf false
+
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js for syntax and Firefox checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Normalize manifest formatting
+        run: |
+          python scripts/test_normalize_manifest.py
+          python scripts/normalize_manifest.py
+          python scripts/normalize_manifest.py --check
+
+      - name: Validate version and changelog
+        shell: bash
+        run: |
+          python - <<'PY'
+          from scripts.release_version import validate_source
+          print(f"Version/changelog OK: {validate_source()}")
+          PY
+
+      - name: Test safe extension packaging rules
+        run: python scripts/test_build_package_selection.py
+
+      - name: Test canonical release version and package names
+        run: python scripts/test_release_version.py
+
+      - name: Test split/conditional background imports
+        run: python build/test_background_imports.py
+
+      - name: Test audited asset-registration repair rules
+        run: python build/test_sync_feature_asset_ownership.py
+
+      - name: Synchronize audited feature asset ownership
+        run: python build/sync-feature-asset-ownership.py
+
+      - name: Verify Full modular build metadata
+        run: python scripts/build_extension.py --profile full --verify-only
+
+      - name: Validate Full extension runtime graph
+        run: python build/verify_runtime.py
+
+      - name: Compare syntax worker counts and rejection of invalid JavaScript
+        run: python scripts/benchmark-validation.py syntax
+
+      - name: Build Chrome and Firefox development ZIPs
+        run: python scripts/build_extension.py --profile full --dev
+
+      - name: Verify modular runtime in Chrome and Firefox ZIPs
+        shell: bash
+        run: python scripts/verify_release_packages.py dist/spicychat-qol-dev-chrome.zip dist/spicychat-qol-dev-firefox.zip
+
+      - name: Validate development package structure
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          expected = json.loads(Path("manifest.json").read_text(encoding="utf-8"))["version"]
+
+          packages = {
+              "chrome": Path("dist/spicychat-qol-dev-chrome.zip"),
+              "firefox": Path("dist/spicychat-qol-dev-firefox.zip"),
+          }
+
+          for target, path in packages.items():
+              if not path.is_file() or path.stat().st_size == 0:
+                  raise SystemExit(f"Missing/empty {target} package: {path}")
+
+              with zipfile.ZipFile(path) as zf:
+                  names = zf.namelist()
+                  if len(names) != len(set(names)):
+                      raise SystemExit(f"{path}: duplicate ZIP entries detected")
+                  if "manifest.json" not in names:
+                      raise SystemExit(f"{path}: manifest.json is missing")
+
+                  manifest = json.loads(zf.read("manifest.json"))
+                  if manifest.get("version") != expected:
+                      raise SystemExit(
+                          f"{path}: manifest version {manifest.get('version')} != {expected}"
+                      )
+
+                  required = {"background.js", "options.html", "options.js", "popup.html", "popup.js"}
+                  missing = sorted(required - set(names))
+                  if missing:
+                      raise SystemExit(f"{path}: missing required files: {', '.join(missing)}")
+
+                  for content_script in manifest.get("content_scripts", []):
+                      for rel in content_script.get("js", []) + content_script.get("css", []):
+                          if rel not in names:
+                              raise SystemExit(f"{path}: manifest references missing file {rel}")
+
+                  if target == "chrome":
+                      if manifest.get("background", {}).get("service_worker") != "background-entry.js":
+                          raise SystemExit(f"{path}: Chrome service worker is not background-entry.js")
+                      if manifest.get("browser_specific_settings"):
+                          raise SystemExit(f"{path}: Chrome package unexpectedly contains browser_specific_settings")
+                  else:
+                      if "background.js" not in manifest.get("background", {}).get("scripts", []):
+                          raise SystemExit(f"{path}: Firefox background scripts do not include background.js")
+                      gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
+                      if not gecko.get("id"):
+                          raise SystemExit(f"{path}: Firefox gecko extension id is missing")
+
+              print(f"{target.capitalize()} package structure OK: {path}")
+          PY
+
+
+      - name: Cold Firefox development lint (fresh isolated npm cache)
+        run: python scripts/benchmark-build.py lint dev cold
+
+      - name: Warm Firefox development lint (same npm cache)
+        run: python scripts/benchmark-build.py lint dev warm
+
+      - name: Compare warm online, offline and direct Firefox lint
+        run: python scripts/benchmark-validation.py lint
+
+      - name: Read validated release version
+        run: python scripts/benchmark-build.py version
+
+      - name: Build Chrome and Firefox release ZIPs
+        run: python scripts/build_extension.py --profile full
+
+      - name: Verify modular runtime in Chrome and Firefox ZIPs
+        shell: bash
+        run: python scripts/verify_release_packages.py "dist/spicychat-qol-v${{ env.LAB_VERSION }}-chrome.zip" "dist/spicychat-qol-v${{ env.LAB_VERSION }}-firefox.zip"
+
+      - name: Validate release package structure
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import zipfile
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          packages = {
+              "chrome": Path(f"dist/spicychat-qol-v{version}-chrome.zip"),
+              "firefox": Path(f"dist/spicychat-qol-v{version}-firefox.zip"),
+          }
+
+          for target, path in packages.items():
+              if not path.is_file() or path.stat().st_size == 0:
+                  raise SystemExit(f"Missing/empty {target} package: {path}")
+
+              with zipfile.ZipFile(path) as zf:
+                  names = zf.namelist()
+                  if len(names) != len(set(names)):
+                      raise SystemExit(f"{path}: duplicate ZIP entries detected")
+                  if "manifest.json" not in names:
+                      raise SystemExit(f"{path}: manifest.json is missing")
+
+                  manifest = json.loads(zf.read("manifest.json"))
+                  if manifest.get("version") != version or "version_name" in manifest:
+                      raise SystemExit(
+                          f"{path}: manifest version {manifest.get('version')} != {version}"
+                      )
+
+                  required = {"background.js", "options.html", "options.js", "popup.html", "popup.js"}
+                  missing = sorted(required - set(names))
+                  if missing:
+                      raise SystemExit(f"{path}: missing required files: {', '.join(missing)}")
+
+                  for content_script in manifest.get("content_scripts", []):
+                      for rel in content_script.get("js", []) + content_script.get("css", []):
+                          if rel not in names:
+                              raise SystemExit(f"{path}: manifest references missing file {rel}")
+
+                  if target == "chrome":
+                      if manifest.get("background", {}).get("service_worker") != "background-entry.js":
+                          raise SystemExit(f"{path}: Chrome service worker is not background-entry.js")
+                      if manifest.get("browser_specific_settings"):
+                          raise SystemExit(f"{path}: Chrome package unexpectedly contains browser_specific_settings")
+                  else:
+                      if "background.js" not in manifest.get("background", {}).get("scripts", []):
+                          raise SystemExit(f"{path}: Firefox background scripts do not include background.js")
+                      gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
+                      if not gecko.get("id"):
+                          raise SystemExit(f"{path}: Firefox gecko extension id is missing")
+
+              print(f"{target.capitalize()} package structure OK: {path}")
+          PY
+        env:
+          VERSION: ${{ env.LAB_VERSION }}
+
+
+      - name: Lint Firefox stable package with warm npm cache
+        run: python scripts/benchmark-build.py lint stable warm
+
+      - name: Compare stable and development payloads and verify source hashes
+        run: python scripts/benchmark-build.py compare
+
+      - name: Verify current Custom ownership and experimental Core + OOC package
+        run: |
+          python build/export-custom-package-index.py
+          python build/plan_custom.py --features sidebar --output /tmp/sidebar-plan.json
+          python scripts/build_minimal_ooc.py
+          python - <<'PY'
+          import json, pathlib, zipfile
+          from scripts.release_version import validate_source
+          version = validate_source()
+          plan = json.loads(pathlib.Path('/tmp/sidebar-plan.json').read_text())
+          assert {'content/sidebar.js','content/sidebar-redesign.js'} <= set(plan['runtimeScripts'])
+          assert 'settings/feature-panels/sidebar.js' in plan['settingsScripts']
+          index = json.loads(pathlib.Path('build/custom-package-index.json').read_text())
+          assert index['sourceVersion'] == version
+          sidebar = next(f for f in index['features'] if f['id']=='sidebar')
+          assert sidebar['runtime'] == 'content/sidebar.js'
+          assert 'content/sidebar-redesign.js' in sidebar['helpers']
+          assert 'settings/feature-panels/sidebar.js' in sidebar['settings']
+          assert {'sidebarRenameChats','sidebarCreationTabs','sidebarGroupDiscover','sidebarGroupPersonas','sidebarAnalyticsShortcut','sidebarCreationButtons','sidebarOrder'} <= set(sidebar['settingsKeys'])
+          for target in ('chrome','firefox'):
+              with zipfile.ZipFile(f'dist/spicychat-qol-v{version}-{target}.zip') as z:
+                  assert {'content/sidebar.js','content/sidebar-redesign.js','settings/feature-panels/sidebar.js'} <= set(z.namelist())
+          with zipfile.ZipFile(f'dist/spicychat-qol-core-ooc-v{version}-test.zip') as z:
+              manifest = json.loads(z.read('manifest.json'))
+              assert manifest['version'] == version and 'version_name' not in manifest
+              assert z.read('manifest.json').decode() == json.dumps(manifest,indent=2)+'\n'
+          print('Full package and Custom sidebar closure + Core/OOC recipe verified; no arbitrary Lite certification')
+          PY
+
