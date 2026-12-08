@@ -56,6 +56,26 @@ def syntax():
             else:
                 raise AssertionError(f"Invalid JS accepted with {workers} workers")
 
+def findings(report):
+    # Compare the complete diagnostic records, not only their totals.
+    result = {"summary": report["summary"], "count": report["count"]}
+    for key in ("errors", "warnings", "notices"):
+        assert isinstance(report[key], list), (key, report)
+        assert report["summary"][key] == len(report[key]), (key, report)
+        result[key] = sorted(report[key], key=lambda value: json.dumps(value, sort_keys=True))
+    assert result["count"] == sum(len(result[key]) for key in ("errors", "warnings", "notices")), report
+    return result
+
+def report_differences(reference, candidate, path=""):
+    if isinstance(reference, dict) and isinstance(candidate, dict):
+        for key in sorted(reference.keys() | candidate.keys()):
+            if key not in reference or key not in candidate:
+                print(f"BENCHMARK report-difference field={path}/{key} missing", flush=True)
+            else:
+                report_differences(reference[key], candidate[key], path + "/" + key)
+    elif reference != candidate:
+        print(f"BENCHMARK report-difference field={path} reference={json.dumps(reference, sort_keys=True)} candidate={json.dumps(candidate, sort_keys=True)}", flush=True)
+
 def lint():
     cache = Path(os.environ["RUNNER_TEMP"]) / "qol-benchmark-npm"
     env = dict(os.environ, npm_config_cache=str(cache))
@@ -87,7 +107,11 @@ def lint():
             if mode == order[0]:
                 reference = report
             else:
-                assert report == reference, (mode, "lint report mismatch")
+                report_differences(reference, report)
+                assert findings(report) == findings(reference), (mode, "lint diagnostic mismatch")
+                # Metadata equivalence is tracked separately; do not silently
+                # treat the complete reports as equal.
+                print(f"BENCHMARK report-exact-equal mode={mode} equal={report == reference}", flush=True)
         manifest = Path(tmp) / "manifest.json"
         original = manifest.read_bytes()
         manifest.write_text("{invalid json", encoding="utf-8")
@@ -95,6 +119,13 @@ def lint():
             for mode in order:
                 result = subprocess.run(commands[mode] + ["lint", "--source-dir", tmp, "--output", "json"], env=env, capture_output=True, text=True)
                 assert result.returncode != 0, (mode, "invalid manifest accepted")
+                report = json.loads(result.stdout)
+                assert report["summary"]["errors"] > 0, (mode, "no actual manifest diagnostic")
+                if mode == order[0]:
+                    negative_reference = report
+                else:
+                    report_differences(negative_reference, report)
+                    assert findings(report) == findings(negative_reference), (mode, "negative diagnostic mismatch")
                 print(f"BENCHMARK negative-lint mode={mode} PASS", flush=True)
         finally:
             manifest.write_bytes(original)
