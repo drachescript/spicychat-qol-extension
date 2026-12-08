@@ -1,0 +1,44 @@
+name: Artifact transport performance lab (no publication)
+on:
+  push:
+    branches: [build-performance-lab]
+    paths:
+      - '.github/workflows/build-performance-artifacts.yml'
+      - 'scripts/benchmark-artifacts.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-performance-artifacts.yml-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  transport:
+    name: Synthetic ZIP-like payload / compression ${{ matrix.level }}
+    if: github.ref == 'refs/heads/build-performance-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [0, 1, 6, 9]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Generate synthetic non-extension payload
+        run: python3 scripts/benchmark-artifacts.py create
+      - name: Upload synthetic transport fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-transport-${{ matrix.level }}
+          path: ${{ runner.temp }}/qol-transport-source/
+          compression-level: ${{ matrix.level }}
+          retention-days: 1
+          if-no-files-found: error
+      - name: Download synthetic transport fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transport-${{ matrix.level }}
+          path: ${{ runner.temp }}/qol-transport-restored/
+      - name: Verify downloaded fixture bytes
+        run: python3 scripts/benchmark-artifacts.py verify

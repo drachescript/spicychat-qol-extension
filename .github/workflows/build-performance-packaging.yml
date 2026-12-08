@@ -1,0 +1,69 @@
+name: Package performance lab (no publication)
+on:
+  push:
+    branches: [build-performance-lab]
+    paths:
+      - '.github/workflows/build-performance-packaging.yml'
+      - 'scripts/benchmark-packaging.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-performance-packaging.yml-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  packages:
+    name: Compression and parallel packaging / ${{ matrix.order }}
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [forward, reverse]
+    if: github.ref == 'refs/heads/build-performance-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SYNTAX_WORKERS: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare compression, source copying and target concurrency
+        env:
+          BENCHMARK_ORDER: ${{ matrix.order }}
+        run: python scripts/benchmark-packaging.py
+      - name: Verify current Custom ownership and experimental Core + OOC package
+        run: |
+          python build/export-custom-package-index.py
+          python build/plan_custom.py --features sidebar --output /tmp/sidebar-plan.json
+          python scripts/build_minimal_ooc.py
+          python - <<'PY'
+          import json, pathlib, zipfile
+          from scripts.release_version import validate_source
+          version = validate_source()
+          plan = json.loads(pathlib.Path('/tmp/sidebar-plan.json').read_text())
+          assert {'content/sidebar.js','content/sidebar-redesign.js'} <= set(plan['runtimeScripts'])
+          assert 'settings/feature-panels/sidebar.js' in plan['settingsScripts']
+          index = json.loads(pathlib.Path('build/custom-package-index.json').read_text())
+          assert index['sourceVersion'] == version
+          sidebar = next(f for f in index['features'] if f['id']=='sidebar')
+          assert sidebar['runtime'] == 'content/sidebar.js'
+          assert 'content/sidebar-redesign.js' in sidebar['helpers']
+          assert 'settings/feature-panels/sidebar.js' in sidebar['settings']
+          assert {'sidebarRenameChats','sidebarCreationTabs','sidebarGroupDiscover','sidebarGroupPersonas','sidebarAnalyticsShortcut','sidebarCreationButtons','sidebarOrder'} <= set(sidebar['settingsKeys'])
+          for target in ('chrome','firefox'):
+              with zipfile.ZipFile(f'dist/spicychat-qol-v{version}-{target}.zip') as z:
+                  assert {'content/sidebar.js','content/sidebar-redesign.js','settings/feature-panels/sidebar.js'} <= set(z.namelist())
+          with zipfile.ZipFile(f'dist/spicychat-qol-core-ooc-v{version}-test.zip') as z:
+              manifest = json.loads(z.read('manifest.json'))
+              assert manifest['version'] == version and 'version_name' not in manifest
+              assert z.read('manifest.json').decode() == json.dumps(manifest,indent=2)+'\n'
+          print('Full package and Custom sidebar closure + Core/OOC recipe verified; no arbitrary Lite certification')
+          PY
+

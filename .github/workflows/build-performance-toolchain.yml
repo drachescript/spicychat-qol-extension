@@ -1,0 +1,80 @@
+name: Toolchain setup performance lab (no publication)
+on:
+  push:
+    branches: [build-performance-lab]
+    paths:
+      - '.github/workflows/build-performance-toolchain.yml'
+      - 'scripts/benchmark-toolchain.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-performance-toolchain.yml-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/build-performance-lab'
+    name: Toolchain / ${{ matrix.setup }} / ${{ matrix.trial }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [v4, v6, native]
+        trial: [first, repeat]
+    env:
+      SYNTAX_WORKERS: 4
+    steps:
+      - name: Inspect runner Node and Python
+        run: |
+          node --version
+          npm --version
+          python3 --version
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        if: matrix.setup == 'v4'
+        with:
+          node-version: '22'
+      - uses: actions/setup-node@v6
+        if: matrix.setup == 'v6'
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify supported toolchain and benchmark full build
+        id: supported
+        env:
+          TOOLCHAIN_SETUP: ${{ matrix.setup }}
+        run: python3 scripts/benchmark-toolchain.py
+      - name: Verify current Custom ownership and experimental Core + OOC package
+        if: steps.supported.outputs.supported == 'true'
+        run: |
+          python3 build/export-custom-package-index.py
+          python3 build/plan_custom.py --features sidebar --output /tmp/sidebar-plan.json
+          python3 scripts/build_minimal_ooc.py
+          python3 - <<'PY'
+          import json, pathlib, zipfile
+          from scripts.release_version import validate_source
+          version = validate_source()
+          plan = json.loads(pathlib.Path('/tmp/sidebar-plan.json').read_text())
+          assert {'content/sidebar.js','content/sidebar-redesign.js'} <= set(plan['runtimeScripts'])
+          assert 'settings/feature-panels/sidebar.js' in plan['settingsScripts']
+          index = json.loads(pathlib.Path('build/custom-package-index.json').read_text())
+          assert index['sourceVersion'] == version
+          sidebar = next(f for f in index['features'] if f['id']=='sidebar')
+          assert sidebar['runtime'] == 'content/sidebar.js'
+          assert 'content/sidebar-redesign.js' in sidebar['helpers']
+          assert 'settings/feature-panels/sidebar.js' in sidebar['settings']
+          assert {'sidebarRenameChats','sidebarCreationTabs','sidebarGroupDiscover','sidebarGroupPersonas','sidebarAnalyticsShortcut','sidebarCreationButtons','sidebarOrder'} <= set(sidebar['settingsKeys'])
+          for target in ('chrome','firefox'):
+              with zipfile.ZipFile(f'dist/spicychat-qol-v{version}-{target}.zip') as z:
+                  assert {'content/sidebar.js','content/sidebar-redesign.js','settings/feature-panels/sidebar.js'} <= set(z.namelist())
+          with zipfile.ZipFile(f'dist/spicychat-qol-core-ooc-v{version}-test.zip') as z:
+              manifest = json.loads(z.read('manifest.json'))
+              assert manifest['version'] == version and 'version_name' not in manifest
+              assert z.read('manifest.json').decode() == json.dumps(manifest,indent=2)+'\n'
+          print('Full package and Custom sidebar closure + Core/OOC recipe verified; no arbitrary Lite certification')
+          PY
+
