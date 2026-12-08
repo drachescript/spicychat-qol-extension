@@ -1,0 +1,21 @@
+name: Release safety simulation lab (no publication)
+on:
+  push:
+    branches: [build-performance-lab]
+    paths:
+      - '.github/workflows/build-performance-release-safety.yml'
+      - 'scripts/benchmark-release-safety.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safety:
+    if: github.ref == 'refs/heads/build-performance-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Simulate manual, tag and late-arriving source changes
+        run: python3 scripts/benchmark-release-safety.py
