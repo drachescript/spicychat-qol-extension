@@ -1,0 +1,68 @@
+name: Android compatibility after stable publication
+on:
+  workflow_run:
+    workflows: ["Release", "Rebuild current stable release"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-compatibility-observer
+  cancel-in-progress: false
+jobs:
+  published:
+    if: github.repository == 'drachescript/spicychat-qol-extension' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      review: ${{ steps.source.outputs.review }}
+      tag: ${{ steps.source.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Resolve actually published release identity (never execute upstream artifacts)
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          python - <<'PY'
+          import json,os,re,subprocess
+          repo='drachescript/spicychat-qol-extension'
+          def api(path): return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          def output(**kw):
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+                  for k,v in kw.items():f.write(k+'='+v+'\n')
+          if os.environ['EVENT']=='workflow_dispatch':
+              r=api('repos/'+repo+'/releases/latest')
+              tag=r['tag_name']
+          else:
+              run=os.environ['RUN_ID']
+              if not re.fullmatch(r'\d+',run):raise ValueError('Invalid workflow run')
+              artifacts=api('repos/'+repo+'/actions/runs/'+run+'/artifacts?per_page=100')['artifacts']
+              tags=set()
+              for a in artifacts:
+                  m=re.fullmatch(r'spicychat-qol-(v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-rebuild)?',a['name'])
+                  if m:tags.add(m[1])
+              if not tags:
+                  print('No stable package artifact: publication was skipped.')
+                  output(review='false');raise SystemExit(0)
+              if len(tags)!=1:raise ValueError('Ambiguous stable release identity')
+              tag=tags.pop()
+              r=api('repos/'+repo+'/releases/tags/'+tag)
+          if not re.fullmatch(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)',tag) or r['tag_name']!=tag or r['draft'] or r['prerelease']:raise ValueError('Not an exact stable release')
+          sha=api('repos/'+repo+'/commits/'+tag)['sha']
+          if not re.fullmatch('[a-f0-9]{40}',sha):raise ValueError('Invalid stable source SHA')
+          # The reusable workflow independently validates all release digests and exact source.
+          # If a same-tag rebuild raced this observer, it fails closed or reviews the current identity.
+          output(review='true',tag=tag,sha=sha)
+          print('Published release to review:',tag,sha)
+          PY
+  review:
+    needs: published
+    if: needs.published.outputs.review == 'true'
+    uses: drachescript/spicychat-qol-android/.github/workflows/android-stable-qol-review.yml@4d36f67915af1428f0c4e325b23ee3c32de7dab2
+    with:
+      tag: ${{ needs.published.outputs.tag }}
+      source_sha: ${{ needs.published.outputs.sha }}
