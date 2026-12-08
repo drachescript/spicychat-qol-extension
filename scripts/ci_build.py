@@ -54,7 +54,8 @@ def timed(label, action):
 def source_identity():
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if os.environ.get("GITHUB_SHA"):
-        require(head == os.environ["GITHUB_SHA"], "Checkout does not match the requested GitHub SHA")
+        expected = subprocess.check_output(["git", "rev-parse", os.environ["GITHUB_SHA"] + "^{commit}"], cwd=ROOT, text=True).strip()
+        require(head == expected, "Checkout does not match the requested GitHub SHA")
     return {"commit": head, "run_id": os.environ.get("GITHUB_RUN_ID", ""),
             "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "")}
 

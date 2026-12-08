@@ -3,9 +3,6 @@ name: Validate release packaging (no publication)
 on:
   pull_request:
     branches: [main]
-    # The generated index is already regenerated and audited by auto-repair.
-    # Index-only repair PRs may merge/delete their branch before this redundant
-    # workflow starts. Keep the full check for every other changed path.
     paths-ignore:
       - 'build/custom-package-index.json'
   workflow_dispatch:
@@ -18,32 +15,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-      - name: Normalize manifest formatting
-        run: |
-          python3 scripts/test_normalize_manifest.py
-          python3 scripts/normalize_manifest.py
-          python3 scripts/normalize_manifest.py --check
-
-      - name: Validate canonical version and regression tests
-        run: |
-          python3 scripts/release_version.py
-          python3 scripts/test_release_version.py
-          python3 scripts/test_build_package_selection.py
-          python3 build/test_background_imports.py
-          python3 build/test_sync_feature_asset_ownership.py
-      - name: Verify Full runtime and build stable packages locally
-        run: |
-          python3 build/sync-feature-asset-ownership.py
-          python3 build/verify_runtime.py
-          python3 scripts/build_extension.py --profile full
-          python3 scripts/verify_release_packages.py dist/spicychat-qol-v*-chrome.zip dist/spicychat-qol-v*-firefox.zip
-      - name: Verify Firefox package without publishing
-        run: |
-          unzip -q dist/spicychat-qol-v*-firefox.zip -d /tmp/dsq-firefox
-          npx --yes web-ext lint --source-dir /tmp/dsq-firefox
+          persist-credentials: false
+      - name: Set up Node.js for locked validation
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Restore optional npm download cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/qol-validation-npm/_cacache
+          key: qol-validation-${{ runner.os }}-node22-${{ hashFiles('build/validation/package-lock.json') }}
+      - name: Build exact production candidates without publishing
+        run: python3 scripts/ci_build.py build --kind both
+      - name: Audit independent lint, checksums and stable-only handoff
+        run: python3 scripts/test_ci_handoff.py
       - name: Verify current Custom ownership and experimental Core + OOC package
         run: |
           python3 build/export-custom-package-index.py
@@ -71,4 +58,45 @@ jobs:
               assert manifest['version'] == version and 'version_name' not in manifest
               assert z.read('manifest.json').decode() == json.dumps(manifest,indent=2)+'\n'
           print('Full package and Custom sidebar closure + Core/OOC recipe verified; no arbitrary Lite certification')
+          PY
+
+  fallback:
+    name: Verify manifest divergence fallback (no publication)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js for locked validation
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Restore optional npm download cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/qol-validation-npm/_cacache
+          key: qol-validation-${{ runner.os }}-node22-${{ hashFiles('build/validation/package-lock.json') }}
+      - name: Make development manifest distinct in disposable checkout
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("build/profiles/full.json")
+          profile = json.loads(path.read_text(encoding="utf-8"))
+          profile["devExtensionName"] = profile["extensionName"] + " validation fixture"
+          path.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Execute fresh stable build and lint fallback
+        run: python3 scripts/ci_build.py build --kind both
+      - name: Confirm fallback and independently audit candidate
+        run: |
+          python3 scripts/test_ci_handoff.py
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          e = json.loads(Path("dist/build-evidence.json").read_text())
+          assert "reused_from" not in e["lint"]["stable"]
+          assert e["packages"]["dev"]["firefox"]["sha256"] != e["packages"]["stable"]["firefox"]["sha256"]
+          print("Distinct DEV/stable manifests independently built and linted")
           PY
