@@ -218,9 +218,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.refreshMessageEnhancerConfig?.(settings);
         await runFeatureStep("previously chatted recording", !!settings.enablePreviouslyChattedIndicator, () => DS.applyPreviouslyChattedIndicator?.());
         await runFeatureStep("chat top bar", chatTopBarWanted(settings) || !!DS.state.chatTopBarWasActive, () => DS.applyChatTopBarTools?.());
-        await runFeatureStep("chat backgrounds", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary || settings.showAutoImageInlineButton || settings.autoImageEveryReply) || !!DS.state.chatBackgroundsWasActive, () => { if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh(); else if (DS.applyChatBackgrounds) return DS.applyChatBackgrounds(); });
+        await runFeatureStep("chat backgrounds", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => { if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh(); else if (DS.applyChatBackgrounds) return DS.applyChatBackgrounds(); });
         await runFeatureStep("rulebook diagnostics", !!settings.enableRulebookDiagnostics || !!document.getElementById("ds-rulebook-diagnostics"), () => DS.applyRulebookDiagnostics?.());
-        await runFeatureStep("chat background button placement", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary || settings.showAutoImageInlineButton || settings.autoImageEveryReply) || !!DS.state.chatBackgroundsWasActive, () => DS.applyChatBackgroundControlPlacement?.());
+        await runFeatureStep("chat background button placement", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => DS.applyChatBackgroundControlPlacement?.());
         await runFeatureStep("chat UI", chatUiWanted(settings) || !!DS.state.chatUiCleanupWasActive, () => DS.applyChatUiCleanup?.());
         if (settings.enableMessageBookmarks || DS.state.chatBookmarksWasActive) await runStep("chat bookmarks", () => DS.applyChatBookmarks?.());
         if (settings.enableChatContinuationAssistant || DS.state.chatContinuationWasActive) await runStep("chat continuation", () => DS.applyChatContinuationAssistant?.());
@@ -232,6 +232,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await runFeatureStep("Android app controls", !!env.android || !!settings.androidTopBarMenu || String(settings.androidAppControlsMode || "auto") === "always" || !!DS.state.androidAppControlsWasActive, () => DS.applyAndroidAppControls?.());
         }
         if (settings.enableContinueQueue || document.getElementById("ds-qol-continue-queue")) DS.applyContinueQueue?.();
+        await runStep("auto images", () => DS.applyAutoImage?.());
         await runFeatureStep("composer", composerWanted(settings) || !!DS.state.composerControlWasActive, () => DS.applyComposerControl?.());
         await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
         if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || settings.enableRpStateTracker || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
@@ -253,7 +254,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settings.enableChatNudges || DS.state.chatNudgesWasActive) await runStep("chat nudges", () => DS.applyChatNudges?.());
           if (settings.enableSelectionRemember || DS.state.selectionRememberWasActive) await runStep("selection remember", () => DS.applySelectionRemember?.());
           await runFeatureStep("auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
-          await runStep("auto images", () => DS.applyAutoImage?.());
           if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await runStep("chat text replacements", () => DS.applyChatTextReplacements?.());
           if (settings.enableTranslation || DS.state.translationWasActive) await runStep("translation", () => DS.applyTranslationTools?.());
           DS.markMessageEnhancerVisited?.(DS.getMessageEnhancerRoots?.({ newest: 24, margin: 1400 }) || []);

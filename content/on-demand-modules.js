@@ -217,7 +217,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("creation-bulk-input", (botEditor || lorebookEditor) && any(s,["lorebookBulkKeywordPaste","lorebookExpandEntryEditor","botTagBulkPaste"]));
     // v0.2.92: route+setting demand for independently registered visual helpers.
     add("chat-lorebook-manager", chat && s.enableChatLorebookManager === true);
-    add("chat-backgrounds", chat && any(s, ["enableChatBackgrounds", "enableCustomCharacterPictures", "enableCustomPersonaPictures", "enableCustomPictureLibrary", "showAutoImageInlineButton", "autoImageEveryReply", "chatSceneGalleriesEnabled"]));
+    add("chat-backgrounds", chat && any(s, ["enableChatBackgrounds", "enableCustomCharacterPictures", "enableCustomPersonaPictures", "enableCustomPictureLibrary", "chatSceneGalleriesEnabled"]));
     add("chat-bookmarks", chat && any(s, ["enableMessageBookmarks", "showChatSearch"]));
     add("command-palette", s.enableCommandPalette === true);
     add("generation-profiles", chat && s.enableGenerationProfiles === true);

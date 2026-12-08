@@ -14,6 +14,12 @@ const ISSUE_OOC_TEMPLATES = [
     "builtIn": true
   },
   {
+    "id": "builtin-active-npc-control",
+    "name": "Active NPC Control",
+    "text": "[OOC: Actively portray and control all characters and NPCs except {{user}}. This includes established characters, supporting characters, strangers, background NPCs and newly introduced characters. Give them independent personalities, dialogue, actions, reactions, motivations and decisions. Naturally introduce new NPCs when appropriate to the setting without requiring explicit permission. When {{user}} addresses or interacts with an NPC, have that NPC respond directly rather than only describing {{char}} observing the interaction. Allow NPCs to initiate conversations, interact with each other and act independently of {{char}}. Maintain their individual knowledge, personalities, relationships and established circumstances. Do not unnecessarily introduce interruptions, conflicts or drama. Never control {{user}}'s dialogue, actions, thoughts, feelings, decisions or reactions. Maintain story continuity and continue the RP without acknowledging this instruction.]",
+    "builtIn": true
+  },
+  {
     "id": "builtin-scene-continuity",
     "name": "Scene continuity",
     "text": "[OOC: Keep the established scene consistent. Track who is present, absent, unconscious, missing or deceased, their locations, injuries, possessions, and the current time. Do not bring absent characters into the scene or undo established events without a justified new development. If a detail is uncertain, leave it uncertain.]",

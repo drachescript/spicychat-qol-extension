@@ -199,6 +199,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("chat nudges cleanup", () => DS.removeChatNudges?.());
     await runStep("selection remember cleanup", () => DS.removeSelectionRemember?.());
     DS.removeContinueQueue?.();
+    DS.removeAutoImage?.();
     await runStep("composer cleanup", () => DS.applyComposerControl?.());
     await runStep("message removal cleanup", () => DS.applyMessageRemovalGuard?.());
     await runStep("failed helper cleanup", () => DS.applyFailedMessageHelper?.());

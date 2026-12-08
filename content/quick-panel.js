@@ -1242,7 +1242,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       wantsCharacterProfile ? (DS.hasCurrentCharacterQolProfile?.() ? 1 : 0) : 0,
       autoVoiceEnabled ? 1 : 0,
       nativeVoiceAvailable ? 1 : 0,
-      onSingleChatPage && settings.quickPanelShowImageGenerator ? (document.querySelector('[data-testid="ImageGenerationButton"]') ? 1 : 0) : 0,
+      onSingleChatPage && settings.quickPanelShowImageGenerator ? (document.querySelector('[data-testid="ChatV2MessageBox"] button[data-testid="ChatV2MessageBox-ImageGenerationButton"][aria-label="generate-image"]') ? 1 : 0) : 0,
       `${sound.playing ? 1 : 0}:${sound.activeId || ""}:${(sound.scenes || []).map(scene => `${scene.id}:${scene.name}`).join(",")}`,
       `${story.code || ""}:${story.pending || 0}:${wantsStory ? DS.getMountedNativeStoryClock?.()?.label || '' : ''}`,
       `${rpState.count || 0}:${rpState.pending || 0}:${(rpState.items || []).map(item => `${item.id || item.key}:${item.updatedAt || 0}:${item.includeInContext === false ? 0 : 1}`).join(",")}`,
@@ -1691,7 +1691,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     setShown(document.getElementById("ds-qol-creator-trigger-row"), showCreatorPreview, "flex");
     const showImageGen = onSingleChatPage && settings.quickPanelShowImageGenerator === true &&
       shortcutAvailable("auto-images", true, typeof DS.openAutoImageSettings === "function") &&
-      !!document.querySelector('[data-testid="ImageGenerationButton"]');
+      !!document.querySelector('[data-testid="ChatV2MessageBox"] button[data-testid="ChatV2MessageBox-ImageGenerationButton"][aria-label="generate-image"]');
     setShown(document.getElementById("ds-qol-image-gen-row"), showImageGen, "flex");
     const showRulebook = onSingleChatPage && settings.quickPanelShowRulebookDiagnostics === true &&
       shortcutAvailable("chat-rulebook-metadata", !!settings.enableRulebookDiagnostics, typeof DS.applyRulebookDiagnostics === "function") &&

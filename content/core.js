@@ -170,6 +170,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.pauseQolTabRuntime = function () {
     if (DS.isQolWorkerTab()) return;
     DS.removeContinueQueue?.();
+    DS.removeAutoImage?.();
     qolRuntimeSuspended = true;
     for (const id of qolTimeouts) nativeQolTimers.clearTimeout(id);
     for (const id of qolIntervals) nativeQolTimers.clearInterval(id);
@@ -1197,21 +1198,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return response.data && typeof response.data === "object" ? response.data : {};
   }
 
-  function rawStorageGet(keys) {
+  function rawStorageGet(keys, strict = false) {
     const token = DS.foregroundWorkToken();
     return new Promise((resolve, reject) => {
-      const fail = error => lifecycle?.managed ? reject(error instanceof Error ? error : new Error(String(error || "Native storage unavailable"))) : resolve({});
+      const fail = error => (strict || lifecycle?.managed) ? reject(error instanceof Error ? error : new Error(String(error || "Native storage unavailable"))) : resolve({});
       let settled = false, deadline = null;
       const done = result => {
         if (settled) return;
         settled = true;
         if (deadline !== null) nativeQolTimers.clearTimeout(deadline);
         if (!DS.foregroundWorkCurrent(token) || lifecycle?.isRestriction(result)) return fail(foregroundError());
-        if (lifecycle?.managed && (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false)) return fail("Native storage unavailable");
+        if ((strict || lifecycle?.managed) && (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false)) return fail("Native storage unavailable");
         resolve(result || {});
       };
       const failed = error => { if (!settled) { settled = true; if (deadline !== null) nativeQolTimers.clearTimeout(deadline); fail(error); } };
-      if (lifecycle?.managed) deadline = nativeQolTimers.timeout(() => failed("Native storage read timed out"), 12000);
+      if (strict || lifecycle?.managed) deadline = nativeQolTimers.timeout(() => failed("Native storage read timed out"), 12000);
       try {
         if (!DS.canStartForegroundWork()) return failed(foregroundError());
         if (!DS.isExtensionContextValid()) return failed("Storage context unavailable");
@@ -1355,7 +1356,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.flushStorageWrites = flushStorageWriteQueue;
 
-  DS.storageGet = async function storageGet(keys) {
+  DS.storageGet = async function storageGet(keys, {strict=false}={}) {
     requireForeground(); const ownership = DS.foregroundWorkToken();
     const diagReadStarted = DS.isDiagnosticTraceActive?.("normal") && typeof performance !== "undefined" ? performance.now() : 0;
     if (pendingWriteTouches(keys)) await flushStorageWriteQueue();
@@ -1379,18 +1380,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const firstKeys = keys == null
       ? null
       : [...new Set([...(requested || []), ...(wantsSettings ? [DS.GRANULAR_SETTINGS_INDEX_KEY, DS.GRANULAR_SETTINGS_MIGRATION_KEY] : []), ...prefetchedSettingsKeys])];
-    const result = await rawStorageGet(firstKeys);
+    const result = await rawStorageGet(firstKeys,strict);
     requireCurrent(ownership);
     if (wantsSettings) {
-      if (lifecycle?.managed) {
+      if (strict || lifecycle?.managed) {
         if (Object.hasOwn(result,"settings") && (!result.settings || typeof result.settings !== "object" || Array.isArray(result.settings))) throw new Error("Invalid shared settings");
         if (Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
       }
       const index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
       const requestedKeySet=firstKeys?new Set(firstKeys):null;
       const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !requestedKeySet.has(key));
-      const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys)) } : result;
-      requireCurrent(ownership); DS.state.settingsIndex = new Set(index);
+      const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys,strict)) } : result;
+      requireCurrent(ownership);
+      if(strict && index.some(name=>!Object.hasOwn(granular,DS.settingStorageKey(name))))throw Error("Incomplete settings projection");
+      DS.state.settingsIndex = new Set(index);
       const hadLegacy = result.settings && typeof result.settings === "object";
       const merged = hadLegacy ? { ...result.settings } : {};
       let found = false;
@@ -2369,6 +2372,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       if (key===DS.BLOCKED_BOTS_KEY && (!Array.isArray(result[key].ids)||!Array.isArray(result[key].names))) throw new Error("Invalid blocked-list projection; previous state retained");
       if ((key===DS.FAVORITE_BOTS_KEY||key===DS.LATER_BOTS_KEY)&&!Array.isArray(result[key].ids))throw new Error("Invalid saved-list projection; previous state retained");
       if(key===DS.OPENED_KEY&&!Array.isArray(result[key]))throw new Error("Invalid opened-list projection; previous state retained");
+      if(key===DS.CHAT_ORGANIZER_KEY&&(!result[key].meta||typeof result[key].meta!=="object"||Array.isArray(result[key].meta)))throw Error("Invalid folder projection; previous state retained");
       changes[key]={newValue:result[key]};
     }
     if(Object.keys(changes).length) DS.applyStorageChanges(changes);
@@ -2551,11 +2555,11 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.CHAT_ORGANIZER_KEY]) {
-      const next = changes[DS.CHAT_ORGANIZER_KEY].newValue || {};
-      DS.state.chatOrganization = {
-        meta: next.meta && typeof next.meta === "object" ? next.meta : {}
-      };
-      DS.updateQuickPanel?.();
+      const next = changes[DS.CHAT_ORGANIZER_KEY].newValue;
+      if(next && typeof next==='object' && !Array.isArray(next) && next.meta && typeof next.meta==='object' && !Array.isArray(next.meta)){
+        DS.state.chatOrganization = {meta:next.meta};
+        DS.updateQuickPanel?.();
+      }else if(next===undefined && !Object.keys(DS.state.chatOrganization?.meta||{}).length){DS.state.chatOrganization={meta:{}};}
     }
 
     if (changes[DS.RECENTLY_SEEN_BOTS_KEY]) {

@@ -1161,6 +1161,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (panel.parentElement!==host || panel.nextElementSibling!==row) row.before(panel);
     paint();
   }
+  DS.isContinueQueueRunning=()=>!!run;
   DS.applyContinueQueue=mount;
   DS.removeContinueQueue=()=>{finish('Stopped');panel?.remove();panel=null;scope='';status='';};
   DS.androidLifecycle?.subscribe?.(()=>{if(run && DS.canStartForegroundWork?.()===false)finish('Tab inactive');});

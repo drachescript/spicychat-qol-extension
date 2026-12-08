@@ -93,13 +93,18 @@
 }
 
 textarea.ds-composer-forced-enabled {
-  opacity: 1 !important;
   cursor: text !important;
   pointer-events: auto !important;
-  color: inherit !important;
 }
 
-textarea.ds-composer-forced-enabled::placeholder {
+/* V2 displays formatted text in its native mirror. Forcing the real input
+   to inherit a visible color paints a second text layer over that mirror. */
+textarea.ds-composer-forced-enabled:not(.chatV2MarkdownTextarea-input, .chatV2MarkdownTextarea *) {
+  color: inherit !important;
+  opacity: 1 !important;
+}
+
+textarea.ds-composer-forced-enabled:not(.chatV2MarkdownTextarea-input, .chatV2MarkdownTextarea *)::placeholder {
   opacity: 0.75 !important;
 }
 
@@ -2205,6 +2210,18 @@ html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] :is([data-testid
   flex: 0 0 auto;
 }
 
+/* Separate wrapping row: cannot steal native editor width or cover Send. */
+.ds-formatting-toolbar.ds-formatting-toolbar-v2 {
+  display: flex;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 2px 3px;
+  position: static;
+}
+
 .ds-formatting-button {
   min-width: 26px;
   height: 28px;
@@ -2438,8 +2455,10 @@ html[data-ds-full-card-descriptions] [data-testid="Discover"] [data-testid^="Dis
 html[data-ds-full-card-descriptions] [data-testid="Discover"] a[data-testid^="DiscoverChatCardView-"] span.font-medium > span.truncate {white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
 
 /* Experimental system font presentation. No requests are blocked. */
-html.ds-qol-system-fonts body :is(p,h1,h2,h3,h4,h5,h6,label,textarea,input[type="text"],input[type="search"]):not([class*="icon"]):not([class*="Icon"]),
-html.ds-qol-system-fonts body [id^="message-"] :is(p,em,strong) {font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif !important;}
+/* Native mirrored editors must retain matching font metrics across their
+   textarea, text mirror and hidden autosize measurement. */
+html.ds-qol-system-fonts body :is(p,h1,h2,h3,h4,h5,h6,label,textarea,input[type="text"],input[type="search"]):not([class*="icon"]):not([class*="Icon"]):not(.chatV2MarkdownTextarea, .chatV2MarkdownTextarea *, .chatV2MarkdownTextarea-input, .chatV2MarkdownTextarea-mirror, [data-testid="MarkdownTextarea-AutosizeMeasure"]),
+html.ds-qol-system-fonts body [id^="message-"] :is(p,em,strong):not(.chatV2MarkdownTextarea, .chatV2MarkdownTextarea *) {font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif !important;}
 
 /* Continue queue: a compact in-flow row, outside the native input/action flex row. */
 .ds-continue-queue{display:flex;align-items:center;gap:4px;flex-wrap:wrap;box-sizing:border-box;width:100%;max-width:100%;min-width:0;padding:0 2px 3px;font-size:11px;line-height:1.2;color:inherit;position:static}

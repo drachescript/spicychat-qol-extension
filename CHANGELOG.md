@@ -2,6 +2,28 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.19
+### Chat composer fixes
+- Moved extra formatting shortcuts above the native V2 message composer to avoid overlapping text and native buttons. Preserved native text mirror, caret and autosize font styling when system fonts or typing-while-generating are enabled. Settings: Writing & Generation → Composer and draft helpers. <!-- qol-setting:showFormattingToolbar --> <!-- qol-setting:allowTypingWhileAiResponding -->
+
+### Chat folders
+- Improved manual folder save conflict checks, including rename and removal, to retain unrelated changes from other tabs and reject malformed storage. Smart Folder assignments are no longer silently truncated at 10,000 conversations or ten memberships per conversation. Settings: Chat List → Conversation tools. <!-- qol-setting:enableChatOrganizer --> <!-- qol-setting:enableChatSmartFolders -->
+
+### Storage & recovery
+- Added strict shared settings and folder storage reads for sensitive operations. Incomplete projections and malformed sync list snapshots stop reconciliation rather than being treated as empty data. This is an extension-side safeguard, not a server quota or native APK fix.
+- When a scoped generation-metadata save fails, QoL attempts to keep the record in a bounded local recovery queue and reports whether storage was confirmed. A later generation in the same conversation can recover pending records without sending new generation requests. Browser storage, Web Locks and account identification must be available; recovery after abrupt termination is not guaranteed.
+
+### Chat & roleplay
+- Added Active NPC Control as a single-line built-in OOC preset, encouraging independent NPC dialogue and actions while leaving the player under their own control. Existing users can add missing default OOCs without replacing custom presets. Settings: Writing & Generation → OOC presets. <!-- qol-setting:addDefaultOocTemplates -->
+- Reworked automatic conversation images into compact Start/Stop controls above the composer, with a reply interval and immediate native image request. Uses SpicyChat’s actual Generate Image button, independently of backgrounds and portraits. Only new completed replies in the foreground chat qualify; unavailable requests are skipped and automatic images pause during Continue Queue. Normal image allowances apply. Settings: Writing & Generation → Composer and draft helpers. <!-- qol-setting:showAutoImageInlineButton --> <!-- qol-setting:autoImageEveryReply --> Auto IMG and IMG now also work when the native image icon is hidden by QoL’s own Hide chat image button setting; the icon stays hidden and native restrictions remain respected.
+- Added optional desktop Story Dashboard side panels when the native chat has sufficient free space, with the existing dialog available on narrower screens. Character meter ownership is not inferred and native meters remain read-only. A saved Persona reference can guard QoL-initiated switches and show alternative saved Personas; native switches and AI prompt changes are not locked. Settings: Writing & Generation → Reply Instructions. <!-- qol-setting:enableStoryDashboard -->
+- Added explicit conversation-specific style and Persona-reference backup/import for the same saved chat. These private records are not automatically uploaded to Cloud Sync. <!-- qol-setting:enableConversationStyleProfiles -->
+- Preferred character gallery images can act as a fallback portrait when custom character pictures are enabled; explicit chat portraits take precedence. Image backup normalization preserves character assignments and expression labels, and oversized image merges are rejected instead of silently evicting images. Existing 30-image / 24 MB limits remain. <!-- qol-setting:enableCustomPictureLibrary -->
+
+### Chat export & performance
+- Explicit generation-detail exports can look up retained local model evidence by exact account, conversation, message ID and timestamp, even when the display cache has pruned that evidence. Missing or mismatched evidence is not replaced with the current model. No additional native history requests. <!-- qol-setting:chatExportIncludeGenerationDetails -->
+- Reduced repeated folder snapshot normalization and folder-rule lookup work, while retaining storage and route checks. No new routine polling or telemetry.
+
 ## 0.3.18
 ### Generation metadata & performance
 - Delayed native generation responses remain associated with their original request; the observer does not impose a 60-second generation timeout. Failed HTTP responses and application error payloads no longer produce successful generation-model evidence, even when the quota tracker reads the same response. Mismatched conversation identities and non-bot response messages are rejected; failed or unconfirmed responses do not acquire successful reply attribution in quota tracking. Requested models, reported engines and explicitly resolved models remain separate; historical mappings are not inferred.
