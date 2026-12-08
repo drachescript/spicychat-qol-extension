@@ -1,0 +1,55 @@
+name: Integrated regression and deterministic level six lab (no publication)
+on:
+  push:
+    branches: [build-performance-lab]
+    paths:
+      - '.github/workflows/build-performance-regression.yml'
+      - 'scripts/benchmark-candidate-regressions.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deterministic:
+    if: github.ref == 'refs/heads/build-performance-lab'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Validate deterministic compression level six on both platforms
+        run: python scripts/benchmark-candidate-regressions.py deterministic
+  negative:
+    if: github.ref == 'refs/heads/build-performance-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SYNTAX_WORKERS: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Inject source and package faults in disposable checkout
+        run: python scripts/benchmark-candidate-regressions.py negative
