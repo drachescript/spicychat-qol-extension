@@ -1,0 +1,15 @@
+name: Android Compatibility Notification Lab
+on:
+  push:
+    branches: [android-compatibility-notification-lab]
+    paths: ['.github/workflows/android-compatibility-notification-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    if: github.ref == 'refs/heads/android-compatibility-notification-lab'
+    uses: drachescript/spicychat-qol-android/.github/workflows/android-qol-release-review.yml@fa9e017b7942ef4e3afab8b230908a171480b8e3
+    with:
+      tag: v0.3.19
+      source_sha: 9db8b0eaabaea6802ce98caebe21f42101f4d5fe
