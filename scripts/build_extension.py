@@ -18,6 +18,7 @@ buildable after Full parity testing is complete.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import shutil
@@ -463,12 +464,22 @@ def verify_package_contents(stage: Path) -> None:
         )
 
 
+def package_candidates():
+    """Traverse only the original allowlisted roots, without following directory links."""
+    for name in sorted(PACKAGE_ROOT_FILES):
+        yield ROOT / name
+    for name in sorted(PACKAGE_RUNTIME_DIRECTORIES):
+        root = ROOT / name
+        if root.is_dir() and not root.is_symlink():
+            yield from root.rglob("*")
+
+
 def copy_source(
     stage: Path,
     tracked_runtime: set[str],
     selected_runtime: set[str],
 ) -> None:
-    for path in ROOT.rglob("*"):
+    for path in package_candidates():
         if not should_include(path, tracked_runtime, selected_runtime):
             continue
         rel = path.relative_to(ROOT)
@@ -505,19 +516,19 @@ def write_build_profile(stage: Path, profile: dict) -> None:
     lines += ["    ])", "  });", "})();", ""]
     output = stage / "content/build-profile.js"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text("\n".join(lines), encoding="utf-8")
+    output.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 def make_zip(stage: Path, output: Path) -> None:
-    with zipfile.ZipFile(
-        output,
-        "w",
-        compression=zipfile.ZIP_DEFLATED,
-        compresslevel=9,
-    ) as zf:
-        for path in sorted(stage.rglob("*")):
+    # Browser assets have no executable permission requirements. Fixed metadata
+    # makes the same source reproducible across runners and operating systems.
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for path in sorted(stage.rglob("*"), key=lambda p: p.relative_to(stage).as_posix()):
             if path.is_file():
-                zf.write(path, path.relative_to(stage).as_posix())
+                entry = zipfile.ZipInfo(path.relative_to(stage).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                zf.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
 
 
 def output_name(version: str, profile: dict, dev: bool, target: str) -> str:
@@ -593,6 +604,8 @@ def main() -> int:
         default=None,
         help="Directory for generated ZIPs. Relative paths are resolved from the repository root; defaults to dist.",
     )
+    parser.add_argument("--workers", type=int, choices=(1, 2), default=1,
+                        help="Build browser targets concurrently (CI uses two workers).")
     args = parser.parse_args()
 
     source_manifest = load_manifest()
@@ -631,10 +644,14 @@ def main() -> int:
         output_dir = ROOT / output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    outputs = [
-        build("chrome", source_manifest, modules, profile, args.dev, output_dir),
-        build("firefox", source_manifest, modules, profile, args.dev, output_dir),
-    ]
+    def build_target(target):
+        return build(target, source_manifest, modules, profile, args.dev, output_dir)
+
+    if args.workers == 2:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outputs = list(pool.map(build_target, ("chrome", "firefox")))
+    else:
+        outputs = [build_target(target) for target in ("chrome", "firefox")]
 
     print(f"Profile: {profile.get('label', profile.get('id'))} ({profile.get('id')})")
     print("Built:")
