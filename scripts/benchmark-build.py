@@ -13,7 +13,7 @@ from release_version import validate_source
 from build_extension import (ROOT, load_manifest, load_modules, load_profiles,
                              manifest_runtime_files, selected_runtime_files,
                              should_include, chrome_manifest, firefox_manifest,
-                             filter_manifest_for_profile)
+                             filter_manifest_for_profile, write_build_profile)
 
 def packages(kind):
     prefix = "dev" if kind == "dev" else f"v{validate_source()}"
@@ -53,7 +53,11 @@ def inventory(path, kind, target):
         assert set(names) == expected, (path, expected-set(names), set(names)-expected)
         filtered = filter_manifest_for_profile(source, modules, profile)
         manifest = (chrome_manifest if target == "chrome" else firefox_manifest)(filtered, kind == "dev", profile)
-        assert json.loads(archive.read("manifest.json")) == manifest, path
+        expected_manifest = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        assert archive.read("manifest.json") == expected_manifest, (path, "manifest bytes")
+        with tempfile.TemporaryDirectory(prefix="qol-profile-reference-") as tmp:
+            write_build_profile(Path(tmp), profile)
+            assert archive.read("content/build-profile.js") == (Path(tmp) / "content/build-profile.js").read_bytes(), (path, "generated profile")
         result = {}
         for name in sorted(names):
             data = archive.read(name)
@@ -68,7 +72,14 @@ def compare():
         a = inventory(dev, "dev", target)
         b = inventory(stable, "stable", target)
         assert {k:v for k,v in a.items() if k != "manifest.json"} == {k:v for k,v in b.items() if k != "manifest.json"}, target
-        assert a["manifest.json"] != b["manifest.json"], target
+        # The Full profile can intentionally use the same DEV and stable name.
+        # Each archive already passed exact independently generated manifest checks.
+        profile = load_profiles()["full"]
+        source = filter_manifest_for_profile(load_manifest(), load_modules(), profile)
+        generate = chrome_manifest if target == "chrome" else firefox_manifest
+        expected_equal = generate(source, True, profile) == generate(source, False, profile)
+        assert (a["manifest.json"] == b["manifest.json"]) == expected_equal, (target, "manifest parity")
+        print(f"BENCHMARK manifest target={target} equal={expected_equal}")
     print("BENCHMARK payload parity PASS (browser identity and DEV/stable manifest checked separately)")
 
 if __name__ == "__main__":
