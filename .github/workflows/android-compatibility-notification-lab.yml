@@ -36,7 +36,15 @@ jobs:
   review:
     needs: release-evidence
     if: github.ref == 'refs/heads/android-compatibility-notification-lab'
-    uses: drachescript/spicychat-qol-android/.github/workflows/android-qol-release-review.yml@fa9e017b7942ef4e3afab8b230908a171480b8e3
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: v0.3.18
+            sha: 15159ab754c26acd1017966cab135f728eacf7f6
+          - tag: v0.3.19
+            sha: 9db8b0eaabaea6802ce98caebe21f42101f4d5fe
+    uses: drachescript/spicychat-qol-android/.github/workflows/android-qol-release-review.yml@39c3b35bff8338298930c6d7108e5a84217085cc
     with:
-      tag: v0.3.19
-      source_sha: 9db8b0eaabaea6802ce98caebe21f42101f4d5fe
+      tag: ${{ matrix.tag }}
+      source_sha: ${{ matrix.sha }}
