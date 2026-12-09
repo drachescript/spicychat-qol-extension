@@ -464,6 +464,23 @@ if (!(() => { try {
     window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt}}));
   });
 
+  // Read-only local identity for Persona history and exact model recovery.
+  // Never expose a bearer token or make a native account request here.
+  window.addEventListener('ds-qol-observed-scope-read-v1', async event=>{
+    const requestId=event.detail;
+    if(typeof requestId!=='string'||! /^[a-f0-9-]{36}$/i.test(requestId)||!active)return;
+    const token=capturedToken, identity=quotaBearerIdentity(token);
+    if(!identity)return;
+    const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
+    try{
+      const scope=await hash('dsq-quota-bearer-v1:'+identity);
+      const verified=statsIdentity?.token===token&&Date.now()-statsIdentity.at<=60000?statsIdentity.id:null;
+      const importedScope=verified?await hash('dsq-quota-account-v1:'+verified):quotaProfile?.bearer===identity?quotaProfile.accountKey:null;
+      if(!active||token!==capturedToken||identity!==quotaBearerIdentity(capturedToken))return;
+      window.dispatchEvent(new CustomEvent('ds-qol-observed-scope-result-v1',{detail:JSON.stringify({requestId,scope,importedScope})}));
+    }catch{}
+  });
+
   // Favorited IDs are taken ONLY from a successful native authenticated
   // settings response. This does not guess endpoints, scrape profile pages or
   // issue any extra account requests. Never expose the settings response itself.
@@ -550,6 +567,36 @@ if (!(() => { try {
     const returnedBook = String(value?.lorebookId || value?.lorebook_id || attempt.bookId).toLowerCase();
     try { window.dispatchEvent(new CustomEvent('ds-qol-lorebook-import-response-v1', {detail:{attemptId:attempt.attemptId, bookId:attempt.bookId, status:Number(status)||0, entryId:returnedBook===attempt.bookId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id:''}})); } catch {}
   }
+  // Only reuse the character response the native chat already requested. Keep
+  // one route-local projection in memory, never the greeting or definition.
+  let nativePersonaRuleMetadata = null;
+  function nativePersonaRuleBot(input, method) {
+    if (!active || String(method || 'GET').toUpperCase() !== 'GET') return '';
+    const route = location.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i);
+    const url = parseApiUrl(input);
+    const match = url?.origin === 'https://prod.nd-api.com' && url.pathname.match(/^\/v2\/characters\/([0-9a-f-]{36})\/?$/i);
+    return route && match && route[1].toLowerCase() === match[1].toLowerCase() ? match[1].toLowerCase() : '';
+  }
+  function captureNativePersonaRuleMetadata(id, route, data, token, guest) {
+    if (!active || route !== location.pathname || token !== capturedToken || guest !== capturedGuest) return;
+    const value = data?.data?.character || data?.character || data?.data || data;
+    const returned = String(value?.id || value?.character_id || value?.characterId || value?.uuid || '').toLowerCase();
+    if (returned !== id) return;
+    const fields = {characterId:id};
+    const textFields={name:value.name ?? value.character_name ?? value.characterName, title:value.title ?? value.subtitle ?? value.headline, description:value.description ?? value.short_description ?? value.shortDescription ?? value.title};
+    for (const [key,text] of Object.entries(textFields)) if (typeof text === 'string' && text.length <= 16000) fields[key] = text;
+    const tags = value.tags ?? value.tag_names ?? value.tagNames ?? value.categories;
+    if (typeof tags === 'string' && tags.length <= 16000) fields.tags = tags;
+    else if (Array.isArray(tags) && tags.length <= 200 && tags.every(tag => typeof tag === 'string' || typeof (tag?.name ?? tag?.label ?? tag?.title) === 'string')) fields.tags = tags.map(tag => typeof tag === 'string' ? tag : tag.name ?? tag.label ?? tag.title);
+    if (Object.keys(fields).length === 1) return;
+    nativePersonaRuleMetadata = {route, token, guest, fields, capturedAt:Date.now()};
+    window.dispatchEvent(new CustomEvent('ds-qol-native-persona-rule-ready-v1', {detail: id}));
+  }
+  window.addEventListener('ds-qol-native-persona-rule-read-v1', event => {
+    const cached = nativePersonaRuleMetadata;
+    if (!active || !cached || Date.now()-cached.capturedAt > 300000 || cached.route !== location.pathname || cached.token !== capturedToken || cached.guest !== capturedGuest || cached.fields.characterId !== String(event.detail || '').toLowerCase()) return;
+    window.dispatchEvent(new CustomEvent('ds-qol-native-persona-rule-result-v1', {detail:JSON.stringify(cached.fields)}));
+  });
   function observedFetch(input, init) {
     let historySeq = 0;
     let historyStartedAt = 0;
@@ -573,10 +620,16 @@ if (!(() => { try {
     }catch{}
     const favoritesSettings = active && isNativeFavoritesSettingsRead(input, init?.method || (input instanceof Request ? input.method : 'GET'));
     const importAttempt = lorebookImportAttempt(input, init?.method || (input instanceof Request ? input.method : "GET"));
+    const personaBot = nativePersonaRuleBot(input, init?.method || (input instanceof Request ? input.method : 'GET'));
+    const personaRoute = location.pathname, personaToken = capturedToken, personaGuest = capturedGuest;
     const pending = nativeFetch(input, init);
-    if (!historySeq && !favoritesSettings && !importAttempt && !quotaRead) return pending;
+    if (!historySeq && !favoritesSettings && !importAttempt && !quotaRead && !personaBot) return pending;
     return pending.then(
       response => {
+        if (personaBot && response?.ok) try {
+          const size = Number(response.headers?.get('content-length') || 0);
+          if (size <= 2500000) void response.clone().json().then(data => captureNativePersonaRuleMetadata(personaBot, personaRoute, data, personaToken, personaGuest)).catch(()=>{});
+        } catch {}
         if (historySeq) try { noteNativeHistoryResponse(historySeq, response?.status, input, "fetch", historyStartedAt); } catch {}
         if(quotaRead){
           if(response?.ok&&quotaBearer){try{const length=Number(response.headers?.get('content-length')||0),at=Date.now();if(length<=524288)void response.clone().json().then(data=>captureQuotaProfile(data,quotaBearer,at)).catch(()=>{});}catch{}}
@@ -610,12 +663,14 @@ if (!(() => { try {
       this.__dsCardTokenFavoritesSettings = active && isNativeFavoritesSettingsRead(url, method);
       this.__dsCardTokenQuotaProfile=quotaProfileRequest(url,method);
       this.__dsCardTokenQuotaBearer=null;
+      this.__dsCardTokenPersonaBot=nativePersonaRuleBot(url,method);
     } catch {
       this.__dsCardTokenApi = false;
       this.__dsCardTokenUrl = "";
       this.__dsCardTokenHistoryApi = false;
       this.__dsCardTokenFavoritesSettings = false;
       this.__dsCardTokenQuotaProfile=false;
+      this.__dsCardTokenPersonaBot="";
     }
     return nativeOpen.call(this, method, url, ...rest);
   }
@@ -629,6 +684,18 @@ if (!(() => { try {
 
   function observedSend(...args) {
     try {
+      const personaBot = this.__dsCardTokenPersonaBot;
+      if (active && personaBot && typeof this.addEventListener === 'function') {
+        const route = location.pathname, token = capturedToken, guest = capturedGuest;
+        this.addEventListener('loadend', () => {
+          if (this.status < 200 || this.status >= 300) return;
+          try {
+            const raw = this.responseType === 'json' ? null : this.responseText;
+            if (raw && raw.length > 2500000) return;
+            captureNativePersonaRuleMetadata(personaBot,route,this.responseType === 'json' ? this.response : JSON.parse(raw),token,guest);
+          } catch {}
+        }, {once:true});
+      }
       const importAttempt = lorebookImportAttempt(this.__dsCardTokenUrl, this.__dsCardTokenImportMethod);
       if (importAttempt) this.addEventListener('loadend',()=>{
         let data=null;try {data=this.responseType==='json'?this.response:JSON.parse(this.responseText);}catch{}
@@ -691,7 +758,7 @@ if (!(() => { try {
   function setActive(next) {
     active = !!next;
     if (active) installHooks();
-    else {invalidateQuotaProfile();uninstallHooks();}
+    else {nativePersonaRuleMetadata=null;invalidateQuotaProfile();uninstallHooks();}
     try { setRootAttribute("data-ds-card-token-main-active", active ? "1" : "0"); } catch {}
   }
 
@@ -1006,8 +1073,13 @@ if (!(() => { try {
     const memoryUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
     if (lastId && (!lastId.startsWith(conversationId + '.') ||
         !memoryUuid.test(lastId.slice(conversationId.length + 1)))) return;
-    if (!active || !nativeFetch || location.pathname !== '/chats' ||
-        new URLSearchParams(location.search).get('ds-research-export') !== '1' ||
+    const scope=detail.scope || 'research';
+    const path=location.pathname;
+    const routeAllowed=()=>{
+      if(scope==='chat-export'){const parts=location.pathname.split('/').filter(Boolean);return location.pathname===path && parts.at(-3)==='chat' && memoryUuid.test(parts.at(-2)||'') && parts.at(-1)?.toLowerCase()===conversationId;}
+      return scope==='research' && location.pathname==='/chats' && new URLSearchParams(location.search).get('ds-research-export')==='1';
+    };
+    if (!active || !nativeFetch || !routeAllowed() ||
         !/^[a-z0-9-]{12,90}$/i.test(requestId) ||
         !/^[a-zA-Z0-9_-]{12,90}$/.test(runId) ||
         !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(conversationId)) return;
@@ -1064,6 +1136,7 @@ if (!(() => { try {
         Array.isArray(payload?.data) ? payload.data : null;
       if (!items || items.length>5000)
         return sendResearchMemory({requestId,conversationId,ok:false,status:'unexpected-memory-format'});
+      if (!routeAllowed()) return sendResearchMemory({requestId,conversationId,ok:false,status:'export-route-changed'});
       sendResearchMemory({requestId,conversationId,ok:true,status:items.length?'ok':'empty',
         httpStatus:response.status,memories:items});
     } catch (error) {
@@ -1409,7 +1482,7 @@ if (!(() => { try {
     const d=bridgeDetail(event), requestId=d.requestId;
     const speed=d.researchSpeed===true;
     if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
-    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata'].includes(d.action))return;
+    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata','cachedAccount'].includes(d.action))return;
     const now=()=>typeof performance!=='undefined'?performance.now():Date.now(),handlerAt=now();
     const timing={version:1,nativeRequests:0,accountRequests:0,fetchBodyMs:0,decodeMs:0};
     const send=(data)=>{
@@ -1423,6 +1496,7 @@ if (!(() => { try {
       }else if(typeof event.detail==='string')detail=JSON.stringify(detail);
       window.dispatchEvent(new CustomEvent('ds-qol-your-stats-response-v1',{detail}));
     };
+    if(!speed&&d.action==='cachedAccount'){const identity=statsIdentity;send(identity&&isJwt(capturedToken)&&identity.token===capturedToken&&Date.now()-identity.at<=60000?{ok:true,id:identity.id}:{ok:false,error:'No current verified account'});return;}
     if(statsBusy){send({ok:false,error:'A native statistics read is already running.',...(speed?{code:'reader-busy'}:{})});return;}
     const token=capturedToken;
     if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}
@@ -1486,7 +1560,7 @@ if (!(() => { try {
         // example, a page with additional message records). Speed must retain
         // all rows, not truncate them at the requested pagination hint.
         // Keep the existing 16 MiB response bound and a separate row safety cap.
-        const historyRowCap=speed?10000:100;
+        const historyRowCap=10000;
         if(!Array.isArray(data?.messages)||data.messages.length>historyRowCap){
           const structure=Array.isArray(data)?'top-level-array':Array.isArray(data?.data?.messages)?'nested-messages-array':Array.isArray(data?.messages)?'messages-array':data==null?'null':typeof data!=='object'?'non-object':!Object.hasOwn(data,'messages')?'messages-missing':data.messages===null?'messages-null':'messages-not-array';
           throw statsReadError(Array.isArray(data?.messages)?'page-too-large':'unexpected-structure','Unexpected native history page.',lastReadStatus,structure,Array.isArray(data?.messages)?data.messages.length:null);
@@ -1530,6 +1604,12 @@ if (!(() => { try {
 
     try { window.dispatchEvent(new CustomEvent('ds-qol-conversation-list-ack-v1', {detail: JSON.stringify({requestId})})); } catch {}
     const resolved = resolveAuth(detail);
+    const expectedAccountId=detail.expectedAccountId||'';
+    // A manual Smart Folder checkpoint can only use a bearer independently
+    // verified by the existing account reader. Never fall back to an unknown
+    // token or accept a response after the native session changed.
+    const scopedAccountMatches=token=>!expectedAccountId||(statsAccountId(expectedAccountId)&&statsIdentity?.id===expectedAccountId&&statsIdentity.token===token&&capturedToken===token&&isJwt(token));
+    if(!scopedAccountMatches(resolved.token)) {conversationListSend({requestId,ok:false,status:'account-unverified',httpStatus:0});return;}
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
     const started = Date.now();
@@ -1569,7 +1649,7 @@ if (!(() => { try {
       let attempt = await runRequest(resolved);
       let authRefreshes = 0;
 
-      if (attempt.response.status === 401 && attempt.authSource === "captured-main-world") {
+      if (!expectedAccountId && attempt.response.status === 401 && attempt.authSource === "captured-main-world") {
         capturedToken = "";
         capturedAt = 0;
         exposeCapturedAuthState();
@@ -1583,6 +1663,7 @@ if (!(() => { try {
         }
       }
 
+      if(!scopedAccountMatches(attempt.token)) {conversationListSend({requestId,ok:false,status:"account-changed",httpStatus:0});return;}
       const { response, text, headers, authSource } = attempt;
       const elapsedMs = Date.now() - started;
       if (!response.ok) {
@@ -1606,7 +1687,7 @@ if (!(() => { try {
       conversationListSend({
         requestId, ok: true, status: "success", httpStatus: response.status,
         elapsedMs, authSource, authProvided: !!headers.Authorization,
-        limit, authRefreshes, data: rows
+        limit, authRefreshes, accountVerified:!!expectedAccountId, data: rows
       });
     } catch (error) {
       conversationListSend({

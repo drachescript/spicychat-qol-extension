@@ -20,7 +20,8 @@
     "showSctOwnedActions",
     "showSctReferenceActions",
     "enablePrivateReviews",
-    "scCreatorsCompatibility"
+    "scCreatorsCompatibility",
+    "showSctAssociationLookup"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

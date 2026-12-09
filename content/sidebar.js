@@ -801,6 +801,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
+  // Capture only a trusted activation of the exact native sign-out control.
+  document.addEventListener("click",event=>{
+    const s=DS.state?.settings;if(!event.isTrusted||!s?.enabled||s.confirmSidebarSignOut!==true||window.__DSQ_TAB_GATE__?.paused)return;
+    const control=event.target?.closest?.("button,a,[role=button]"),nav=getNav();if(!control||!nav?.contains(control)||control.closest("[id^=ds-]"))return;
+    if(!/^(?:sign out|log out)$/i.test(textOf(control).trim())&&!/^(?:sign out|log out)$/i.test(ariaOf(control).trim()))return;
+    if(!window.confirm("Sign out of SpicyChat?")){event.preventDefault();event.stopImmediatePropagation();}
+  },true);
+
   function hideSignOut() {
     const nav = getNav();
     if (!nav) return;

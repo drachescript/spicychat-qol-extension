@@ -143,14 +143,207 @@ function dsqOptimizationGuideMessage(message,sender,respond){
   if(!dsqOptimizationGuidePending)dsqOptimizationGuidePending=dsqFetchOptimizationGuide().finally(()=>{dsqOptimizationGuidePending=null;});
   dsqOptimizationGuidePending.then(respond,e=>respond({ok:false,error:String(e?.message||e).slice(0,160)}));return true;
 }
+// The message display cache is shared by all tabs. Only the background may
+// commit patches. New history reads cannot erase model-bearing generations.
+const DSQ_MESSAGE_META_KEY = "messageGenerationMetadata";
+let dsqMessageMetaWrites = Promise.resolve();
+function dsqMergeMessageMetadata(cache, input) {
+  const records = {...(cache && typeof cache === "object" && !Array.isArray(cache) ? cache : {})};
+  const models = ["requestedModel", "actualModel", "responseEngine", "serverModel"];
+  const numeric = ["elapsedMs", "estimatedTokens", "promptTokens", "contextLimit"];
+  const settingsKeys = ["maxTokens", "temperature", "topP", "topK", "repetitionPenalty", "presencePenalty", "frequencyPenalty"];
+  const time = v => { const n=typeof v === "number" ? v : Date.parse(v); return Number.isFinite(n) && n>0 ? n : null; };
+  const hasEvidence = v => v?.modelResponseObserved === true || models.some(k=>typeof v?.[k]==="string" && v[k]) || v?.settings && settingsKeys.some(k=>typeof v.settings[k]==="number" && Number.isFinite(v.settings[k])) || ["elapsedMs","promptTokens","contextLimit"].some(k=>typeof v?.[k]==="number" && v[k]>0);
+  let accepted = 0;
+  for (const raw of input) {
+    if (!raw || !DS_REPORT_UUID.test(String(raw.id||"")) || !DS_REPORT_UUID.test(String(raw.conversationId||"")) || !time(raw.createdAt) || !["bot","user"].includes(raw.role)) continue;
+    const id = raw.id.toLowerCase(), conversationId = raw.conversationId.toLowerCase(), createdAt = time(raw.createdAt);
+    const old = records[id];
+    if (old?.conversationId && String(old.conversationId).toLowerCase()!==conversationId) continue;
+    const oldAt = time(old?.createdAt);
+    if (oldAt && oldAt>createdAt) continue;
+    const same = oldAt===createdAt && old?.role===raw.role;
+    const prior = same ? old : {};
+    const incomingScope=/^[a-f0-9]{64}$/.test(raw.accountScope||"")?raw.accountScope:null;
+    if(prior.accountScope&&incomingScope&&prior.accountScope!==incomingScope)continue;
+    const next = {id, conversationId, createdAt: same ? prior.createdAt : raw.createdAt, role:raw.role, updatedAt:Date.now(), modelResponseObserved:prior.modelResponseObserved===true || raw.modelResponseObserved===true};
+    if(prior.accountScope||incomingScope)next.accountScope=prior.accountScope||incomingScope;
+    for(const k of models){const v=typeof raw[k]==="string" && /^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(raw[k]) ? raw[k] : ""; next[k]=prior[k] || v; if(same&&v&&prior[k]&&v!==prior[k])next.conflictingModel=true;}
+    if(prior.conflictingModel===true||raw.conflictingModel===true)next.conflictingModel=true;
+    for(const k of numeric){const v=raw[k];if(typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100000000)next[k]=v;else if(typeof prior[k]==="number")next[k]=prior[k];}
+    const settings={};for(const k of settingsKeys){const v=raw.settings?.[k], p=prior.settings?.[k];if(typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=1000000)settings[k]=v;else if(typeof p==="number"&&Number.isFinite(p))settings[k]=p;}
+    if(Object.keys(settings).length)next.settings=settings;
+    const prev=raw.previousId||prior.previousId;if(DS_REPORT_UUID.test(String(prev||"")))next.previousId=prev.toLowerCase();
+    next.continued=raw.continued===true||prior.continued===true;next.isAlternative=raw.isAlternative===true||prior.isAlternative===true;
+    const unchanged=old&&Object.keys(next).every(k=>k==="updatedAt"||JSON.stringify(next[k])===JSON.stringify(old[k]))&&Object.keys(old).every(k=>k==="updatedAt"||Object.hasOwn(next,k));
+    if(!unchanged){records[id]=next;accepted++;}
+  }
+  // Count the two retention classes once. Sorting the entire cache for each
+  // changed row below the retention caps creates needless foreground pressure.
+  let usefulCount=0, ordinaryCount=0, modelBearingCount=0;
+  for(const row of Object.values(records)) {
+    if(row?.role==="bot"&&hasEvidence(row)){usefulCount++;if(models.some(k=>!!row[k]))modelBearingCount++;}
+    else ordinaryCount++;
+  }
+  if(usefulCount<=12000&&ordinaryCount<=3000)return {records,accepted,modelBearing:modelBearingCount,evicted:0};
+  // A routine history visit must not evict useful model evidence. Keep a bounded
+  // separate allowance for timestamp-only display records, not a lifetime ledger.
+  const entries=Object.entries(records).sort((a,b)=>Number(b[1]?.updatedAt||0)-Number(a[1]?.updatedAt||0));
+  const useful=entries.filter(([,v])=>v?.role==="bot"&&hasEvidence(v)).sort((a,b)=>Number(models.some(k=>!!b[1]?.[k]))-Number(models.some(k=>!!a[1]?.[k])));
+  const ordinary=entries.filter(([,v])=>!(v?.role==="bot"&&hasEvidence(v)));
+  return {records:Object.fromEntries([...useful.slice(0,12000),...ordinary.slice(0,3000)]),accepted,modelBearing:useful.slice(0,12000).filter(([,v])=>models.some(k=>!!v[k])).length,evicted:Math.max(0,useful.length-12000)+Math.max(0,ordinary.length-3000)};
+}
+function dsqMessageMetadataPatch(message,sender,respond){
+  let permitted=false;try{const u=new URL(sender.url||sender.tab?.url||"");permitted=sender.id===chrome.runtime.id&&sender.frameId===0&&u.protocol==="https:"&&["spicychat.ai","www.spicychat.ai"].includes(u.hostname)&&!/(?:dsQol|ds-research-export|dsQuick)/i.test(u.search);}catch{}
+  if(!permitted||!Array.isArray(message.rows)||!message.rows.length||message.rows.length>200){respond({ok:false,error:"Invalid metadata patch"});return false;}
+  const queuedAt=performance.now();
+  let started=0;
+  const phases={submitted:message.rows.length,queueWaitMs:0,cacheReadMs:0,ledgerMs:0,mergeMs:0,cacheWriteMs:0,cacheWrites:0,ledgerCandidates:0,ledgerAdded:0,ledgerUpdated:0};
+  const job=dsqMessageMetaWrites.catch(()=>{}).then(async()=>{
+    started=performance.now(); phases.queueWaitMs=Math.round(started-queuedAt);
+    const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","nativeMemoryQualityProbe"];
+    let phaseAt=performance.now();
+    const state=await dsReportStorageCall("get",[DSQ_MESSAGE_META_KEY,"settings","dsSettingV1:enabled",...keys.map(k=>"dsSettingV1:"+k)]);
+    phases.cacheReadMs=Math.round(performance.now()-phaseAt);
+    if((state["dsSettingV1:enabled"]??state.settings?.enabled)===false)return {ok:false,...phases,error:"QoL is disabled",writeDurationMs:Math.round(performance.now()-started)};
+    if(!keys.some((k,i)=>(state["dsSettingV1:"+k]??state.settings?.[k]??(i===0))===true))return {ok:false,...phases,error:"Metadata capture is disabled",writeDurationMs:Math.round(performance.now()-started)};
+    // Retain scoped native model versions before the bounded display cache.
+    // Only approved native response rows are eligible here.
+    const groups=new Map();for(const v of message.rows){if(v?.role!=='bot'||v.modelResponseObserved!==true||!(/^[a-f0-9]{64}$/).test(v.accountScope||'')||!DSQYourStatsStorage.modelFieldsPresent(v))continue;const a=groups.get(v.accountScope)||[];a.push(v);groups.set(v.accountScope,a);}
+    phaseAt=performance.now();
+    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows);ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
+    phases.ledgerMs=Math.round(performance.now()-phaseAt);
+    phaseAt=performance.now();
+    const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
+    phases.mergeMs=Math.round(performance.now()-phaseAt);
+    if(result.accepted||result.evicted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
+    const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
+    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
+  });
+  dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
+}
+
+function dsqExactModelLookup(message,sender,respond){
+  (async()=>{
+    const u=new URL(sender.url||sender.tab?.url||'');const parts=u.pathname.replace(/^\/[a-z]{2}\//i,'/').split('/').filter(Boolean);const id=String(message.conversationId||'').toLowerCase();
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||parts.length!==3||parts[0]!=='chat'||!DS_REPORT_UUID.test(parts[1])||parts[2].toLowerCase()!==id||!DS_REPORT_UUID.test(id)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!/^[a-f0-9]{64}$/.test(message.accountScope||'')||!Array.isArray(message.refs)||message.refs.length>200||!dsqBackgroundMessageAllowed('DS_CHAT_EXPORT_CHECKPOINT'))return {ok:false};
+    const state=await dsReportStorageCall('get',['settings','dsSettingV1:enabled']);if((state['dsSettingV1:enabled']??state.settings?.enabled)===false)return {ok:false};
+    const scopes=[message.accountScope];if(/^[a-f0-9]{64}$/.test(message.importedScope||'')&&message.importedScope!==message.accountScope)scopes.push(message.importedScope);
+    const results=await Promise.all(scopes.map(scope=>DSQYourStatsStorage.lookupModelEvidence(scope,id,message.refs)));
+    return {ok:true,rows:DSQYourStatsStorage.combineModelEvidence(results.flat())};
+  })().then(respond,()=>respond({ok:false}));return true;
+}
+let dsqMemoryFolderWrites=Promise.resolve();
+function dsqMemoryFolders(message,sender,respond){
+  const scope=String(message.conversationId||"").toLowerCase();let allowed=false;
+  try{const u=new URL(sender.url||sender.tab?.url||"");const parts=u.pathname.replace(/^\/[a-z]{2}\//i,"/").split("/").filter(Boolean);allowed=sender.id===chrome.runtime.id&&sender.frameId===0&&u.protocol==="https:"&&["spicychat.ai","www.spicychat.ai"].includes(u.hostname)&&parts[0]==="chat"&&parts.length===3&&DS_REPORT_UUID.test(parts[1])&&parts.at(-1).toLowerCase()===scope&&DS_REPORT_UUID.test(scope)&&!/(?:dsQol|ds-research-export|dsQuick)/i.test(u.search);}catch{}
+  if(!allowed||!["read","assign"].includes(message.action)){respond({ok:false});return false;}
+  const key="dsqNativeMemoryFoldersV1:"+scope;
+  const job=dsqMemoryFolderWrites.catch(()=>{}).then(async()=>{
+    const saved=await dsReportStorageCall("get",[key,"settings","dsSettingV1:enabled"]);if((saved["dsSettingV1:enabled"]??saved.settings?.enabled)===false)return {ok:false};const map={...(saved[key]||{})};
+    if(message.action==="assign"){
+      const ids=message.ids,folder=String(message.folder||"").replace(/\s+/g," ").trim().slice(0,80);
+      if(!Array.isArray(ids)||!ids.length||ids.length>1000||ids.some(id=>typeof id!=="string"||!/^MemoryManagerCard-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i.test(id)))return {ok:false,error:"Unverified Memory card identity"};
+      if(ids.some(id=>id.includes(".")&&id.slice("MemoryManagerCard-".length).split(".")[0].toLowerCase()!==scope))return {ok:false,error:"Memory belongs to another conversation"};
+      for(const id of ids){if(folder)map[id]=folder;else delete map[id];}
+      if(Object.keys(map).length>10000)return {ok:false,error:"Folder limit reached"};
+      await dsReportStorageCall("set",{[key]:map});
+    }return {ok:true,folders:map};
+  });dsqMemoryFolderWrites=job;job.then(respond,()=>respond({ok:false,error:"Folder storage unavailable"}));return true;
+}
+
+const DSQ_BETA_CAPABILITY_KEY = "dsSpicyChatBetaCapabilitiesV1";
+const DSQ_BETA_FIELDS = ["publicLorebooks", "storyMode", "rulebooks"];
+const DSQ_BETA_EVIDENCE = new Set(["lorebooks-explore", "public-lorebook-control", "public-lorebook-disabled", "story-route", "story-menu", "rulebooks-ui"]);
+let dsqBetaBatch = [], dsqBetaTimer = null, dsqBetaQueue = Promise.resolve();
+function dsqBetaCapabilityMerge(previous, observation, now) {
+  const old = previous && typeof previous === "object" ? previous : {};
+  const oldCaps = old.capabilities || {};
+  const capabilities = Object.fromEntries(DSQ_BETA_FIELDS.map(key => [key, ["available", "unavailable"].includes(observation[key]) ? observation[key] : ["available", "unavailable"].includes(oldCaps[key]) ? oldCaps[key] : "unknown"]));
+  const detected = Object.values(capabilities).includes("available");
+  const evidence = [...new Set([...(Array.isArray(old.evidence) ? old.evidence : []).filter(x => DSQ_BETA_EVIDENCE.has(x)), ...observation.evidence])].slice(-12);
+  const changed = old.detected !== detected || DSQ_BETA_FIELDS.some(key => oldCaps[key] !== capabilities[key]) || evidence.join("|") !== (Array.isArray(old.evidence) ? old.evidence : []).join("|");
+  if (!changed && now - Number(old.lastCheckedAt || 0) <= 6 * 60 * 60 * 1000) return old;
+  return {schema:1, detected, capabilities, evidence, firstDetectedAt:detected ? Number(old.firstDetectedAt)||now : Number(old.firstDetectedAt)||0, lastDetectedAt:detected ? now : Number(old.lastDetectedAt)||0, lastCheckedAt:now, lastPath:observation.path};
+}
+function dsqFlushBetaBatch() {
+  if (dsqBetaTimer !== null) clearTimeout(dsqBetaTimer);
+  dsqBetaTimer = null;
+  const batch = dsqBetaBatch.splice(0);
+  if (!batch.length) return;
+  const task = dsqBetaQueue.catch(()=>{}).then(async()=>{
+    const started=performance.now();
+    const stored=await dsReportStorageCall("get", DSQ_BETA_CAPABILITY_KEY);
+    const previous=stored[DSQ_BETA_CAPABILITY_KEY];
+    let next=previous;
+    for (const {observation} of batch) next=dsqBetaCapabilityMerge(next,observation,Date.now());
+    const changed=next!==previous;
+    if (changed) await dsReportStorageCall("set", {[DSQ_BETA_CAPABILITY_KEY]:next});
+    if (batch.length>1 || !changed) qolBackgroundTrace("storage","beta-capabilities",{action:"observation-batch",requests:batch.length,writes:changed?1:0,durationMs:Math.round(performance.now()-started)});
+    return {ok:true,state:next};
+  });
+  dsqBetaQueue=task;
+  task.then(result=>batch.forEach(row=>row.respond(result)),()=>batch.forEach(row=>row.respond({ok:false})));
+}
+function dsqBetaCapabilityMessage(message,sender,respond) {
+  let u;
+  try {u=new URL(sender.url||sender.tab?.url||"");} catch {respond({ok:false});return false;}
+  if (sender.id!==chrome.runtime.id || sender.frameId!==0 || u.protocol!=="https:" || !["spicychat.ai","www.spicychat.ai"].includes(u.hostname) || /dsQol|ds-research-export|dsQuick/i.test(u.search)) {respond({ok:false});return false;}
+  const raw=message.observed;
+  if (!raw || !DSQ_BETA_FIELDS.every(key=>["available","unavailable","unknown"].includes(raw[key]))) {respond({ok:false});return false;}
+  const observation=Object.fromEntries(DSQ_BETA_FIELDS.map(key=>[key,raw[key]]));
+  observation.evidence=(Array.isArray(raw.evidence)?raw.evidence.slice(0,12):[]).filter(x=>DSQ_BETA_EVIDENCE.has(x));
+  observation.path=u.pathname.replace(/^\/[a-z]{2}(?=\/)/i, "").replace(/\/+$/, "")||"/";
+  dsqBetaBatch.push({observation,respond});
+  if(dsqBetaBatch.length>=100) dsqFlushBetaBatch();
+  else if(dsqBetaTimer===null) dsqBetaTimer=setTimeout(dsqFlushBetaBatch,60);
+  return true;
+}
+
+// One short-lived shared browser snapshot per restoration burst; no storage
+// or native requests. Return only a bounded relative admission delay to caller.
+let dsqStartupTabSnapshot = null;
+let dsqStartupTabSnapshotAt = 0;
+function dsqStartupPriorityDelay(rows, tabId) {
+  const own=rows.find(t=>t.id===tabId);
+  if(!own || !Number.isFinite(own.lastAccessed) || own.lastAccessed<=0) return null;
+  const rank=rows.filter(t=>t.id!==tabId && Number.isFinite(t.lastAccessed) && t.lastAccessed>own.lastAccessed).length;
+  return Math.min(1400,rank*80);
+}
+async function dsqStartupPriority(sender) {
+  if(sender?.id!==chrome.runtime.id || sender.frameId!==0 || !Number.isInteger(sender.tab?.id) ||
+      !isSpicyChatUrl(sender.url) || !isSpicyChatUrl(sender.tab.url) || isDedicatedWorkerTab(sender.tab)) return {ok:false};
+  if(!dsqStartupTabSnapshot || Date.now()-dsqStartupTabSnapshotAt>3000) {
+    dsqStartupTabSnapshotAt=Date.now();
+    dsqStartupTabSnapshot=Promise.resolve().then(()=>tabsQuery({url:["https://spicychat.ai/*","https://www.spicychat.ai/*"]}))
+      .then(tabs=>tabs.filter(t=>isSpicyChatUrl(t.url)&&!isDedicatedWorkerTab(t)&&!t.discarded).map(t=>({id:t.id,lastAccessed:t.lastAccessed})))
+      .catch(()=>[]);
+  }
+  const delayMs=dsqStartupPriorityDelay(await dsqStartupTabSnapshot,sender.tab.id);
+  return delayMs===null?{ok:false}:{ok:true,delayMs};
+}
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if(message?.type==="DSQ_STARTUP_PRIORITY") {
+    dsqStartupPriority(sender).then(sendResponse,()=>sendResponse({ok:false}));return true;
+  }
+  if (message?.type === "DSQ_NATIVE_MEMORY_FOLDERS") return dsqMemoryFolders(message,sender,sendResponse);
+  if (message?.type === "DSQ_BETA_CAPABILITY_OBSERVATION") return dsqBetaCapabilityMessage(message,sender,sendResponse);
+  if (message?.type === "DSQ_MESSAGE_METADATA_LOOKUP") return dsqExactModelLookup(message,sender,sendResponse);
+  if (message?.type === "DSQ_MESSAGE_METADATA_PATCH") return dsqMessageMetadataPatch(message,sender,sendResponse);
+  if (message?.type === "DSQ_COMMUNITY_FEEDBACK") return DSQCommunityFeedback.message(message,sender,sendResponse);
   if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_EXPECTED_ACCOUNT","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);
   if (["DS_SCT_INSPECTOR_CONFIG","DS_SCT_INSPECTOR_STATUS","DS_SCT_INSPECTOR_EVENT","DS_SCT_INSPECTOR_TEST"].includes(message?.type)) return dsqSctMessage(message,sender,sendResponse);
   if (!dsqBackgroundMessageAllowed(message?.type)) {
     sendResponse({ ok: false, error: "This feature is not installed in this build." });
     return false;
   }
+  if (message?.type === "DSQ_PERSONA_LAST") {
+    (async()=>{let u;try{u=new URL(sender?.url||sender?.tab?.url||'');}catch{return {ok:false};}const id=String(message.botId||'').toLowerCase();if(sender.id!==chrome.runtime.id||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!dsqOpenedUUID.test(id)||!new RegExp('^/(?:[a-z]{2}/)?(?:chat|chatbot)/'+id+'/?$','i').test(u.pathname)||! /^[a-f0-9]{64}$/.test(message.accountKey||''))return {ok:false};const stored=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:enableAutoPersonaAssignment','dsSettingV1:rememberLastPersonaPerBot']);if((stored['dsSettingV1:enabled']??stored.settings?.enabled)===false||(stored['dsSettingV1:enableAutoPersonaAssignment']??stored.settings?.enableAutoPersonaAssignment)!==true||(stored['dsSettingV1:rememberLastPersonaPerBot']??stored.settings?.rememberLastPersonaPerBot)!==true||!globalThis.DSQYourStatsStorage)return {ok:false};const store=await DSQYourStatsStorage.open({enabled:true,accountKey:message.accountKey});try{return {ok:true,persona:(await store.latestPersona(id))?.persona||null};}finally{store.close();}})().then(sendResponse,()=>sendResponse({ok:false}));return true;
+  }
+  if (message?.type === "DSQ_OPENED_LIFECYCLE_SUMMARY") {if(sender.id!==chrome.runtime.id||String(sender.url||'').split(/[?#]/)[0]!==chrome.runtime.getURL('options.html')){sendResponse({ok:false});return false;}sendResponse({ok:true,counts:{...dsqOpenedCounts}});return false;}
+  if (message?.type === "DSQ_OPENED_TEMP_REFRESH") { dsqOpenedTempRefresh().then(sendResponse,()=>sendResponse({ok:false})); return true; }
+  if (message?.type === "DSQ_OPENED_PROMOTE") { dsqOpenedPromote(message,sender).then(result=>{if(!result?.ok)dsqOpenedCount('unresolved');sendResponse(result);},error=>{dsqOpenedCount('unresolved');sendResponse({ok:false,error:String(error?.message||error)});}); return true; }
   if (message?.type === "DS_CHARACTER_OPTIMIZATION_GUIDE_FETCH") return dsqOptimizationGuideMessage(message,sender,sendResponse);
   if (["DS_REPORT_LINK_ADD", "DS_REPORT_LINK_GET", "DS_REPORT_LINK_CLEAR"].includes(message?.type)) {
     return dsReportLinkMessage(message, sender, sendResponse);
@@ -859,12 +1052,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "DSQ_STATS_ACTION") { dsqStatsActionMessage(message,sender).then(sendResponse,e=>sendResponse({ok:false,error:String(e?.message||e)}));return true; }
   if (message?.type === "DSQ_STATS_DIAGNOSTIC") {
     if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("your-stats.html")) { sendResponse({ok:false}); return false; }
     const kinds = ['account','dashboard','import-progress','import-finished','scan-finished','scan-progress','storage'];
     if (!kinds.includes(message.kind)) { sendResponse({ok:false}); return false; }
-    const allowed = ['ok','changedAccount','durationMs','conversations','records','processed','stored','duplicate','older','conflict','complete','partial','failed','fileIndex','fileCount','bots','visited','skipped','cancelled','checkpoint','requests'];
+    const allowed = ['ok','changedAccount','durationMs','conversations','records','processed','stored','duplicate','older','conflict','complete','partial','failed','fileIndex','fileCount','bots','visited','skipped','cancelled','checkpoint','requests','accountCheckFailed','connectionLost'];
     const meta = {};
     for (const k of allowed) { const v=message.meta?.[k]; if (typeof v === 'boolean' || (Number.isFinite(v) && v>=0 && v<=1e12)) meta[k]=v; }
     try { qolBackgroundTrace('your-stats-'+message.kind,'your-stats',meta); } catch {}
@@ -900,6 +1092,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: error?.message || String(error) });
       }
     });
+    return true;
+  }
+
+  if (message?.type === "DS_OPEN_SCT_ASSOCIATION_LOOKUP") {
+    (async()=>{
+      const routes={chatbot:"chatbots",lorebook:"lorebooks",rulebook:"rulebooks",group:"groups"};
+      const kind=message.kind,id=message.nativeId;
+      if(sender.id!==chrome.runtime.id||sender.frameId!==0||!Object.hasOwn(routes,kind)||typeof id!=="string"||!DS_REPORT_UUID.test(id))return {ok:false};
+      const u=new URL(sender.url||"");
+      if(u.protocol!=="https:"||!["spicychat.ai","www.spicychat.ai"].includes(u.hostname)||!new RegExp("^/(?:[a-z]{2}(?:-[a-z]{2})?/)?my-creations/"+routes[kind]+"/?$","i").test(u.pathname))return {ok:false};
+      const stored=await dsReportStorageCall("get","settings");
+      if(stored.settings?.enabled!==true||stored.settings?.showSctAssociationLookup!==true)return {ok:false};
+      const url=chrome.runtime.getURL("sct-lookup.html#"+kind+":"+id.toLowerCase());
+      return await new Promise(resolve=>chrome.tabs.create({url},tab=>resolve({ok:!!tab&&!chrome.runtime.lastError})));
+    })().then(sendResponse,()=>sendResponse({ok:false}));
     return true;
   }
 

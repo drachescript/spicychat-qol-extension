@@ -30,15 +30,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let lastRoute = "";
       let lastSource = "";
       let lastScan = 0;
-      function clear() {
-        for (const img of modified) {
-          if (img.isConnected) {
-            const original = originals.get(img);
-            if (original !== undefined && img.getAttribute("src") !== original) img.setAttribute("src", original);
+      function restore(img) {
+        const original = originals.get(img);
+        if (original && img.isConnected) {
+          if (img.getAttribute("src") === original.applied) {
+            if (original.src === null) img.removeAttribute("src"); else img.setAttribute("src", original.src);
           }
-          modified.delete(img);
-          originals.delete(img);
+          if (!img.hasAttribute("srcset") && original.srcset !== null) img.setAttribute("srcset", original.srcset);
         }
+        originals.delete(img); modified.delete(img);
+      }
+      function clear() {
+        for (const img of [...modified]) restore(img);
         lastSource = "";
       }
       function apply(source, force = false) {
@@ -52,28 +55,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const targets = [];
         const roots = recentMessageRoots();
         for (const root of roots) {
-          const bot = !!root.querySelector("a[href*='/chatbot/'], a[aria-label='chatbot-profile']");
+          const identity = root.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
+          const header = identity || root.querySelector('[data-testid="ChatBubbleHeader"]');
+          if (!header) continue;
+          const bot = !!header.querySelector("a[href*='/chatbot/'], a[aria-label='chatbot-profile']");
           if (bot !== isBot) continue;
-          const img = root.querySelector("button img[alt], button img[src]");
+          const img = header.querySelector('[data-testid="Avatar-Button"] img');
           if (img) targets.push(img);
         }
         if (includeHeader) {
-          const header = document.querySelector("a[aria-label='chatbot-profile']");
-          const img = header?.parentElement?.parentElement?.querySelector("button img");
+          const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
+          const profile = header?.querySelector("a[aria-label='chatbot-profile']");
+          const img = profile?.parentElement?.parentElement?.querySelector('[data-testid="Avatar-Button"] img');
           if (img) targets.push(img);
         }
         const active = new Set(targets);
         for (const img of [...modified]) {
           if (active.has(img) && img.isConnected) continue;
-          if (img.isConnected) {
-            const old = originals.get(img);
-            if (old !== undefined) img.setAttribute("src", old);
-          }
-          originals.delete(img); modified.delete(img);
+          restore(img);
         }
         for (const img of targets) {
-          if (!originals.has(img)) originals.set(img, img.getAttribute("src") || "");
-          if (img.getAttribute("src") !== source) img.setAttribute("src", source);
+          let original = originals.get(img);
+          const src = img.getAttribute("src"), srcset = img.getAttribute("srcset");
+          if (!original) original = { src, srcset, applied: source };
+          else {
+            if (src !== original.applied) original.src = src;
+            if (srcset !== null) original.srcset = srcset;
+            original.applied = source;
+          }
+          originals.set(img, original);
+          if (srcset !== null) img.removeAttribute("srcset");
+          if (src !== source) img.setAttribute("src", source);
           modified.add(img);
         }
       }

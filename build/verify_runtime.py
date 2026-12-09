@@ -10,6 +10,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from settings_ownership import parse_setting_owners, reviewed_setting_keys
 from background_imports import parse_background_imports
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -238,10 +239,13 @@ def main() -> int:
             if dependency not in available_features:
                 ERRORS.append(f"Feature {feature_id}: unknown dependency {dependency}")
         if feature_id == "sidebar":
-            owner_text = (ROOT / "settings/feature-setting-owners.js").read_text(encoding="utf-8")
-            owner_match = re.search(r'"sidebar"\s*:\s*(\[[^\n]+\])\s*,', owner_text)
-            if not owner_match or not set(json.loads(owner_match.group(1))) <= set(contract.get("settingsKeys", [])):
-                ERRORS.append("Sidebar feature contract is missing runtime Settings ownership keys")
+            try:
+                owners = parse_setting_owners((ROOT / "settings/feature-setting-owners.js").read_text(encoding="utf-8"))
+                missing = set(reviewed_setting_keys(owners, feature_id)) - set(contract.get("settingsKeys", []))
+                if missing:
+                    ERRORS.append(f"Sidebar feature contract is missing runtime Settings ownership keys: {sorted(missing)}")
+            except (ValueError, OSError) as exc:
+                ERRORS.append(f"Cannot verify Sidebar Settings ownership: {exc}")
             if (primary != "content/sidebar.js"
                     or "content/sidebar-redesign.js" not in contract.get("requiredHelpers", [])
                     or "settings/feature-panels/sidebar.js" not in contract.get("settingsFiles", [])):

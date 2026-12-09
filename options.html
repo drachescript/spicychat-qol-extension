@@ -125,7 +125,7 @@
 <label class="setting-inline" style="display:flex;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" data-ds-support-feature-names> Include enabled and inactive setting names in support reports (off by default)</label>
 <div class="button-row"><button id="savePerformanceBaseline" type="button">Save performance baseline</button><button id="comparePerformanceBaseline" type="button">Compare to baseline</button><button id="controlCopySupport" type="button">Copy full support check</button><button id="controlDownloadSupport" type="button">Download full support check</button></div>
 <p class="hint" id="controlSupportStatus"></p>
-<div class="control-performance-diff" id="controlPerformanceDiff"></div>
+<div class="control-performance-diff" id="controlPerformanceDiff"></div><details class="sub-card"><summary>Local feature performance breakdown</summary><p class="hint">Enable Performance Diagnostics and reproduce the issue first. Reads measurements already collected by the shared scheduler; no additional page scanning or uploads.</p><button id="controlReadFeaturePerformance" type="button">Read feature timings</button><div id="controlFeaturePerformance" role="status"></div></details>
 </section>
 </div>
 <div class="tab-page active" data-page="general"><p class="page-intro">Core extension behavior, quick setup, site-wide defaults, and compatibility.</p>
@@ -133,6 +133,14 @@
 <h2>Extension</h2>
 <label class="row"><input id="enabled" type="checkbox"/><span>Enable QoL features on SpicyChat</span></label>
 </section>
+<div class="card" id="communityFeedbackReminder" hidden role="region" aria-labelledby="communityFeedbackTitle">
+<h2 id="communityFeedbackTitle">Help improve SpicyChat QoL</h2>
+<p>Have you been using SpicyChat QoL for a while?</p>
+<p data-community-rate-copy hidden>Leaving an honest review helps other users discover QoL and decide whether it's right for them.</p>
+<p>You can also participate in the community survey to help shape future QoL features and potential native SpicyChat improvements.</p>
+<div class="button-row"><button type="button" data-community-rate hidden>Rate SpicyChat QoL</button><a data-community-survey href="https://forms.gle/CbtA8BFHSc24MSxk9" target="_blank" rel="noopener noreferrer">Community Survey</a><button type="button" data-community-action="later">Remind me later</button><button type="button" data-community-action="dismiss">Don't show again</button></div>
+<p class="hint" data-community-reminder-status role="status"></p>
+</div>
 <section class="card" id="spicyChatBetaAccessCard">
 <h2>SpicyChat beta / experimental access</h2>
 <p class="hint">QoL checks which SpicyChat features this account can actually see. It can't give you beta access.</p>
@@ -184,6 +192,15 @@
 </div>
 <p class="hint">Creator setup includes editor, Persona, local backup and My Creations tools. It does not agree to guidelines, publish creations or connect external services. Managed SCT setup is available below for dedicated installations.</p>
 <div class="button-row"><label>More additive presets <select id="settingsExtraPreset"><option value="managed-sct">Creator Tools — Managed Installation</option><option value="performance">Performance</option><option value="mobile">Mobile</option><option value="archive">Archive &amp; Recovery</option><option value="research">Research</option><option value="roleplay">Roleplay</option><option value="privacy">Privacy / local controls</option></select></label><button id="settingsPreviewPreset" type="button">Preview preset</button></div>
+<details class="sub-card"><summary>Choose what you want to do with QoL</summary><p class="hint">Select several goals, then review additions. No automatic settings changes, external services, or experimental scans.</p><div id="settingsGoalChoices">
+<label class="row"><input type="checkbox" data-ds-goal="organize"/> Organize conversations</label>
+<label class="row"><input type="checkbox" data-ds-goal="discovery"/> Find and review chatbots</label>
+<label class="row"><input type="checkbox" data-ds-goal="roleplay"/> Improve roleplay tools</label>
+<label class="row"><input type="checkbox" data-ds-goal="creatorBasics"/> Manage creations and Lorebooks</label>
+<label class="row"><input type="checkbox" data-ds-goal="modelDetails"/> See generation details</label>
+<label class="row"><input type="checkbox" data-ds-goal="performance"/> Reduce lag</label>
+<label class="row"><input type="checkbox" data-ds-goal="accessibility"/> Improve reading and navigation</label>
+</div><button type="button" id="settingsPreviewGoals">Review recommended additions</button></details>
 <details id="settingsPresetReview" class="sub-card" hidden><summary>Review changes</summary><p class="hint" id="settingsPresetReviewSummary"></p><ul id="settingsPresetReviewList"></ul><button id="settingsPresetConfirm" type="button">Add these settings</button></details>
 <p class="hint" id="presetStatus" role="status"></p>
 </section>
@@ -239,6 +256,7 @@
 <div class="tab-page" data-page="browser"><p class="page-intro">Browser-level helpers such as Auto-AFK, duplicate-tab protection, tab sessions, popup contents, and notifications.</p><section class="card">
 <h2>Extension popup</h2>
 <p class="hint">Choose what the small browser-extension popup shows.</p>
+<label class="row"><input id="popupShowNsfwStatus" type="checkbox" checked/><span>Show NSFW toggle status</span></label>
 <label class="row"><input id="popupShowOpenedCount" type="checkbox"/><span>Show opened chat count</span></label>
 <label class="row"><input id="popupShowBlockedCount" type="checkbox"/><span>Show blocked bot count</span></label>
 <label class="row"><input id="popupShowStorageDetails" type="checkbox"/><span>Show extra saved-list and storage details</span></label>
@@ -412,7 +430,7 @@
 <label>Conversation folders<textarea id="chatCollections" placeholder="Favorites
 Long chats
 Testing"></textarea></label>
-<p class="hint">Organize individual chats into local folders, including several at once. SpicyChat conversations stay unchanged.</p>
+<p class="hint">Organize individual chats manually on Chats → Add to folder, or use Select chats → Folder… for multiple conversations. Create a folder first. Smart Folders are optional and do not replace manual organization. SpicyChat conversations stay unchanged.</p>
 <label class="row"><input id="showSavedChatQuickActions" type="checkbox"/><span>Show Change Title, Clone, and Remove quick actions on saved conversations</span></label>
 <label>
           Default chat sort
@@ -775,10 +793,10 @@ Testing"></textarea></label>
 <fieldset class="bot-status-opened-tracking">
 <legend>Opened history tracking</legend>
 <div id="ds-feature-panel-previously-chatted-indicator" data-dsq-feature-panel="previously-chatted-indicator"></div>
-<label class="row"><input id="trackOpenedChats" type="checkbox"/><span>Track chats I open in Bot Status Center</span></label>
-<label class="row"><input id="importOpenedFromChatsPage" type="checkbox"/><span>When I visit /chat or /chats, import those into opened history</span></label>
-<label class="row"><input id="hideOpenedChats" type="checkbox"/><span>Hide bots already in opened history from recommendations/listings</span></label>
-<label class="row"><input id="compactAfterHiding" type="checkbox"/><span>Compact card grids after hiding cards</span></label>
+<label class="row"><input id="trackOpenedChats" type="checkbox"/><span>Track confirmed chat interactions in Bot Status Center</span></label>
+<label class="row"><input id="importOpenedFromChatsPage" type="checkbox"/><span>When I visit /chat or /chats, import confirmed interaction evidence when available</span></label>
+<label class="row"><input id="hideOpenedChats" type="checkbox"/><span>Hide temporarily open and permanently seen bots from recommendations/listings</span></label>
+<p class="hint">Just opening a greeting is temporary. The bot returns when its last chat tab closes unless you send a message, save an edited greeting, or mark it as seen. Previously saved history is preserved.</p><label class="row"><input id="compactAfterHiding" type="checkbox"/><span>Compact card grids after hiding cards</span></label>
 </fieldset>
 <fieldset class="bot-status-opened-history">
 <legend>Opened history</legend>
@@ -1113,15 +1131,6 @@ Testing"></textarea></label>
 <label class="row"><input id="hideChatImageButton" type="checkbox"/><span>Hide image generation button</span></label>
 <label class="row"><input id="replaceChatImageWithOocButton" type="checkbox"/><span>Show OOC button in the chat input</span></label>
 <p class="hint">The OOC button inserts your selected preset. With one preset it inserts directly; with several you choose one.</p>
-<label class="row"><input id="showAsteriskButton" type="checkbox"/><span>Show dedicated * button in the chat input</span></label>
-<label>Dedicated * / backtick shortcut position
-<select id="composerShortcutPlacement">
-<option value="inside-right">Inside typing box — right (auto outside on V2)</option>
-<option value="outside-left">Outside typing box — left</option>
-<option value="outside-right">Outside typing box — right</option>
-</select>
-</label>
-<p class="hint">Wrap selected text in *asterisks*, or insert a pair at the cursor. Duplicate formatting buttons are hidden automatically.</p>
 <label class="row"><input id="autoPairAsterisks" type="checkbox"/><span>Automatically add the matching * when typing an asterisk</span></label>
 <p class="hint">Auto * turns a typed * into ** with the cursor between them, so you can type the action without manually adding the closing asterisk.</p>
 <label>Enter / Return key behavior
@@ -1132,14 +1141,14 @@ Testing"></textarea></label>
 </select>
 </label>
 <p class="hint">The new-line mode is meant for mobile/browser keyboards too. QoL handles both keyboard Enter and mobile <code>beforeinput</code>/IME line-break events without replacing SpicyChat's composer.</p>
-<label class="row"><input id="showFormattingToolbar" type="checkbox"/><span>Show a small formatting toolbar beside the chat composer</span></label>
+<label class="row"><input id="showFormattingToolbar" type="checkbox"/><span>Show extra formatting shortcuts beside the chat composer</span></label>
 <div class="sub-card">
-<label class="row"><input id="formatToolbarAsterisk" type="checkbox"/><span>* action wrapper</span></label>
+<label class="row"><input id="formatToolbarAsterisk" type="checkbox"/><span>* action wrapper (fallback when native formatting is unavailable)</span></label>
 <label class="row"><input id="formatToolbarBold" type="checkbox"/><span>** bold wrapper</span></label>
 <label class="row"><input id="formatToolbarBoldItalic" type="checkbox"/><span>*** bold + italic wrapper</span></label>
 <label class="row"><input id="formatToolbarStrike" type="checkbox"/><span>~~ strikethrough wrapper</span></label>
 <label class="row"><input id="formatToolbarParens" type="checkbox"/><span>( ) parentheses wrapper</span></label>
-<label class="row"><input id="formatToolbarQuotes" type="checkbox"/><span>" " quote wrapper</span></label>
+<label class="row"><input id="formatToolbarQuotes" type="checkbox"/><span>" " quote wrapper (fallback when native formatting is unavailable)</span></label>
 <label class="row"><input id="formatToolbarBackticks" type="checkbox"/><span>` ` backtick / alternate dialogue wrapper</span></label>
 <label class="row"><input id="formatToolbarBrackets" type="checkbox"/><span>[ ] square-bracket wrapper</span></label>
 <label class="row"><input id="formatToolbarBraces" type="checkbox"/><span>{ } brace wrapper</span></label>
@@ -1149,9 +1158,12 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 </label>
 <p class="hint">Custom buttons: one per line as <code>Label | before | after</code>. Up to 5 buttons are shown; labels are kept short and the wrapper text is inserted literally.</p>
 </div>
-<p class="hint">Wrap selected text, or insert matching formatting marks at the cursor. Supports native and Toolkit editors.</p>
+<p class="hint">Wrap selected text, or insert matching formatting marks at the cursor. Native action and quote shortcuts take priority; the remaining shortcuts and custom wrappers are optional. Supports native and Toolkit editors.</p>
 <label class="row"><input id="hideChatVoiceButton" type="checkbox"/><span>Hide voice recording button</span></label>
 <label class="row"><input id="hideUnlockCustomVoices" type="checkbox"/><span>Hide "Unlock Custom Voices" option</span></label>
+<label class="row"><input id="enableContinueQueue" type="checkbox"/><span>Show Continue queue (repeat native Continue a set number of times)</span></label>
+<p class="hint">Start 1–10 presses manually in a saved chat. Waits for each new reply, stops on errors or when leaving the tab, and can be cancelled at any time. Each press uses normal generation quota.</p>
+<div id="ds-native-auto-image-feature-settings"></div>
 <label class="row"><input id="allowTypingWhileAiResponding" type="checkbox"/><span>Keep the message box usable while the AI is responding</span></label>
 <label class="row"><input id="keepChatPositionWhileTyping" type="checkbox"/><span>Keep my current chat position while typing</span></label>
 <label class="row"><input id="protectDraftDuringMessageRemoval" type="checkbox"/><span>Keep typed draft text when using Remove Messages</span></label>
@@ -1169,6 +1181,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 <p class="hint">Give each preset a short name. When there is only one preset, compact/mobile controls insert it directly; with multiple presets, the names are used in the chooser.</p>
 </div>
 <button id="addOocTemplate" type="button">+ Add OOC</button>
+<button id="addDefaultOocTemplates" type="button">Add missing default OOCs</button>
 </div>
 <div class="ooc-template-list" id="oocTemplateList"></div>
 </div>
@@ -1176,6 +1189,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 </section></div>
 <div class="tab-page" data-page="personas-memory"><p class="page-intro">Persona backups and switching, SpicyChat Memory helpers, and Context Keeper.</p><section class="card">
 <h2>Native Memory Manager tools</h2>
+<p class="hint">Works independently of Context Keeper. Use these tools to manage native Memories if your account has access; Context Keeper is optional.</p>
 <label class="row"><input id="enableBulkMemoryManager" type="checkbox"/><span>Enable native Memory Manager tools (including V2)</span></label>
 <label class="row"><input id="enableMemoryVault" type="checkbox"/><span>Enable reversible Memory Vault (archive native memories and restore later)</span></label>
 <p class="hint">Requires Memory Manager. Saves and verifies a local archive before native deletion; archived memories remain available for restore or export. SpicyChat may later regenerate an automatically managed fact; restored or imported memories are manually added.</p>
@@ -1225,7 +1239,7 @@ Testing" spellcheck="false"></textarea></label>
 </section><div id="ds-feature-panel-character-qol-profiles" data-dsq-feature-panel="character-qol-profiles"></div><section class="card" id="reportLinkCollectorSettingsCard">
 <h2>Report link collector</h2>
 <label class="row"><input id="enableReportLinkCollector" type="checkbox"/><span>Show a small + button on bot pictures to collect report links</span></label>
-<p class="hint">Optional, OFF by default. Available on Home, Recommendations and public creator pages. The extension popup and this card share the same saved links. Turning this off hides the buttons without deleting your saved links. QoL never submits reports automatically.</p><details id="advancedReportLinks"><summary>Collected report links <span id="advancedReportCount"></span></summary><textarea id="advancedReportList" readonly rows="6" style="width:100%" aria-label="Collected report links"></textarea><div class="row"><button type="button" id="advancedReportCopy" disabled>Copy links</button><button type="button" id="advancedReportClear" disabled>Clear links</button><button type="button" id="advancedReportRefresh">Refresh</button></div><p class="hint" id="advancedReportStatus" role="status"></p></details>
+<p class="hint">Optional, OFF by default. Available on Home, Discovery, Search, Recommendations and public creator pages. Android APK uses this card and native local storage; the browser extension popup shares the desktop list. Turning this off hides the buttons without deleting your saved links. QoL never submits reports automatically.</p><details id="advancedReportLinks"><summary>Collected report links <span id="advancedReportCount"></span></summary><textarea id="advancedReportList" readonly rows="6" style="width:100%" aria-label="Collected report links"></textarea><div class="row"><button type="button" id="advancedReportCopy" disabled>Copy links</button><button type="button" id="advancedReportClear" disabled>Clear links</button><button type="button" id="advancedReportRefresh">Refresh</button></div><p class="hint" id="advancedReportStatus" role="status"></p></details>
 </section><section class="card">
 <h2>Debug</h2>
 <label class="row"><input id="debug" type="checkbox"/><span>Debug badges for dimmed cards</span></label>
@@ -1240,12 +1254,23 @@ Testing" spellcheck="false"></textarea></label>
 <option value="maximum">Maximum performance</option>
 </select>
 </label>
+<details class="sub-card"><summary>Resource saving (experimental)</summary>
+<label class="row"><input id="resourceSavingSystemFonts" type="checkbox"/><span>Use system fonts for page text</span></label>
+<p class="hint">Uses local system fonts for ordinary text, keeping native icons and media. This can reduce text rendering work; it does not block font downloads or guarantee lower network usage. Existing animated-image controls and lighter chat rendering remain separate.</p>
+</details>
+<details class="sub-card"><summary>Performance profiles for specific chats</summary>
+<label>One rule per line (bot or chat, exact UUID, mode)<textarea id="performanceConversationProfiles" rows="5" maxlength="24000" spellcheck="false" placeholder="chat 00000000-0000-0000-0000-000000000000 maximum"></textarea></label>
+<p class="hint">Use <code>chat CONVERSATION-ID normal</code> or <code>bot CHATBOT-ID maximum</code>. Modes: normal, adaptive, aggressive, maximum. Exact conversation rules win over chatbot rules; last matching rule wins. Remove the line to restore the global mode. Up to 300 lines; invalid lines are ignored. Changes pacing only, not your other feature settings. Existing emergency pressure protection still takes priority. No rule is created automatically.</p>
+</details>
 <p class="hint" id="maximumPerformancePresetNote">If Maximum performance is enabled, some of the options will turn on automatically. You can turn them off individually, and those choices will be remembered.</p>
 <label class="row"><input id="chatPerformanceMode" type="checkbox"/><span>Use lighter rendering on long chat pages</span></label>
 <label class="row"><input id="showChatWindowControls" type="checkbox" checked/><span>Show floating long-chat folding controls (Show older / Show all)</span></label>
 <p class="hint">Turning this off hides only the floating bar. Long-chat Performance Mode still folds older messages by default. Re-enable the bar to use Show older or Show all; no messages are deleted.</p>
 <label class="row"><input id="desktopAppPerformanceGuard" type="checkbox"/><span>Reduce QoL work while messages stream in the installed desktop web app</span></label>
-<label class="row"><input id="pauseQolInHiddenTabs" type="checkbox"/><span>Pause most QoL checks while this tab is not focused</span></label>
+<label class="row"><input id="pauseQolInHiddenTabs" type="checkbox"/><span>Pause most QoL checks while this tab is not visible</span></label>
+<label class="row"><input id="adaptiveTabLifecycle" type="checkbox"/><span>Adaptive background tab resource saving (experimental)</span></label>
+<label>Background resource-saving pace <select id="adaptiveTabLifecyclePace"><option value="gentle">Gentle (5 / 20 minutes)</option><option value="balanced" selected>Balanced (2 / 10 minutes)</option><option value="fast">Faster (1 / 5 minutes)</option></select></label>
+<p class="hint">Desktop only; requires the hidden-tab pause above. Reduces hidden scheduler wakeups, defers Mini Panel presentation at the first idle threshold, and releases recreatable card-list caches at the second threshold when safe. Visible tabs resume without reloading. Conversations, editor data, active jobs and Auto-AFK discard protections are not modified. No guaranteed memory reduction.</p>
 <label class="row"><input id="autoPerformanceLargeChats" type="checkbox"/><span>Automatically use stronger performance mode on very large chats</span></label>
 <label>Large-chat threshold
 <input id="largeChatPerformanceThreshold" max="5000" min="100" step="50" type="number"/>
@@ -1301,6 +1326,7 @@ Testing" spellcheck="false"></textarea></label>
 <p class="hint">Start uses the existing scroll navigation and only loads older messages if you have enabled that option. Opening a window is controlled by the browser.</p>
 </section>
 <div id="ds-feature-panel-chat-topbar" data-dsq-feature-panel="chat-topbar"></div>
+<div id="ds-feature-panel-chat-tags" data-dsq-feature-panel="chat-tags"></div>
 
 <div id="ds-feature-panel-text-replacements" data-dsq-feature-panel="text-replacements"></div>
 
@@ -1520,7 +1546,7 @@ Testing" spellcheck="false"></textarea></label>
 
 
 <div id="ds-feature-panel-bot-editor-snippets" data-dsq-feature-panel="bot-editor-snippets"></div>
-<div id="ds-feature-panel-chat-tags" data-dsq-feature-panel="chat-tags"></div>
+
 </div>
 
 <div class="tab-page" data-page="blocking"><p class="page-intro">Discovery filters, bot blocking and dislikes, recommendation helpers, listing refill, language cleanup, and Not Interested entries.</p>
@@ -1530,7 +1556,8 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="expandLongCardDescriptions" type="checkbox"/><span>Show full bot descriptions on cards (no hover)</span></label>
 <label class="row"><input id="showCardGreetingTokenInfo" type="checkbox"/><span>Show token counts on bot cards</span></label>
 <label class="row"><input id="showExactMessageCounts" type="checkbox"/><span>Show exact message counts on bot cards</span></label>
-<label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores (public index; not a verified vote percentage)</span></label>
+<label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores where SpicyChat does not display them</span></label>
+<p class="hint">Keep native rating percentages when present. QoL adds a fallback to supported cards with missing ratings (including Favorites), reusing available public score data before requesting missing scores.</p>
 <label class="row"><input id="showBotCreationDates" type="checkbox"/><span>Show bot creation dates on bot cards and profiles</span></label>
 <label class="row"><input id="showNewBotBadge" type="checkbox"/><span>Mark bots created in the last 7 days as New (when a real date is available)</span></label>
 <label class="row"><input id="expandBotNamesOnHover" type="checkbox"/><span>Expand cut-off bot names horizontally on hover / tap</span></label>
@@ -1544,7 +1571,7 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="hideGroupChats" type="checkbox"/><span>Hide group chats / multiple participant bots</span></label>
 <label class="row"><input id="publicPersonalityOnly" type="checkbox"/><span>Only show bots with a publicly visible Personality on listing pages</span></label>
 <p class="hint">Uses SpicyChat's existing “definition visible” marker on loaded cards. Does not request private definitions or scan bot profiles. Also available in Narrow by Features. Unknown markers are left visible.</p>
-<label class="row"><input id="showLorebookFilters" type="checkbox"/><span>Add Lorebook filter/sort tools to bot listings (including Has Lorebook search)</span></label>
+<label class="row"><input id="showLorebookFilters" type="checkbox"/><span>Add Lorebook filter/sort tools to My Creations</span></label>
 <label class="row"><input id="showRulebookFilters" type="checkbox"/><span>Add Rulebook Has / confirmed No / Unknown filter to My Creations (no profile requests)</span></label>
 <label class="row"><input id="lorebookUnknownSafeFilter" type="checkbox"/><span>Separate unknown Lorebook status from confirmed No Lorebook in general listing filters</span></label>
 <p class="hint">Unknown means the loaded card does not prove whether a Lorebook is attached. My Creations and Creation Audit always distinguish confirmed absence from unknown. Private/public visibility is not inferred from missing icons or denied API requests.</p>
@@ -1688,7 +1715,7 @@ step sister" spellcheck="false"></textarea></label>
 <button id="blockedBotApplyBulk" type="button">Apply</button>
 </div>
 <p class="hint ds-bulk-selection-hint">Selections stay active after Apply so you can run another bulk action on the same bots. Use Clear selection when you are finished.</p>
-<p class="hint">Desktop only. Dislike and Stop recommending share one background helper but keep separate histories. Successful feedback is remembered; failures can be retried.</p>
+<p class="hint">Desktop only. Dislike uses a reusable native chat helper; Stop recommending uses its own recommendation helper. Completion counts are independent. Confirmed unavailability can be shared; a native Dislike does not count as Stop recommending. Successful feedback is remembered; uncertain writes are not automatically repeated.</p>
 <div class="bot-manager-list" id="blockedBotManager"></div>
 <div class="bot-manager-pager">
 <button id="blockedBotShowMore" type="button">Show 10 more</button>
@@ -1803,17 +1830,21 @@ step sister" spellcheck="false"></textarea></label>
 <p class="hint">Choose sync directions per device. For example, sync blocked IDs on mobile without syncing all desktop settings.</p>
 <label>Automatic reconciliation interval
 <select id="accountSyncInterval">
+<option value="0">Manual checks only</option>
+<option value="30">Every 30 minutes (more cloud reads)</option>
+<option value="60">Every hour</option>
 <option value="180">Every 3 hours</option>
 <option value="360">Every 6 hours</option>
 <option value="720" selected>Every 12 hours (default)</option>
 <option value="1440">Every 24 hours</option>
 </select></label>
-<p class="hint">Applies to this linked device when running and unpaused. Changes may still sync sooner; this is not an offline Android wake-up alarm. Save device sync choices to apply.</p>
+<p class="hint">Checks for changes from other devices at the selected interval. The current server uses one shared download feed, so a faster check also checks other selected cloud data. Manual checks only still permits uploads of actual local changes. This is not an offline wake-up alarm.</p>
+<div id="accountSyncChangeTiming" hidden class="sub-card"><h4>Upload timing — only after changes</h4><p class="hint">Wait for edits to settle before sending them. Unchanged lists are not uploaded. Saved sync directions still apply.</p><label>General settings <select id="accountSyncSettingsUploadDelay"></select></label><div id="accountSyncListUploadDelays"></div><p class="hint">Blocked bots default to 2 minutes; other lists to 1 hour; general settings to 30 minutes. Sync now can send pending changes earlier unless the service is temporarily unavailable.</p></div><p class="hint" id="accountSyncTimingUnavailable" hidden>Independent change timing requires the updated sync service on this device.</p>
 <label>Settings (all syncable preferences) <select id="accountSyncSettingsMode">
 <option value="off">Off on this device</option><option value="two-way">Upload and download (merge)</option><option value="upload-only">Upload only</option><option value="download-only">Download only</option><option value="manual">Manual only</option>
 </select></label>
 <p class="hint">Use the filter below to choose individual settings. Existing device-only settings stay local.</p>
-<label class="row"><input id="accountSyncLimitSettings" type="checkbox"/><span>Only sync selected settings</span></label>
+<div class="button-row" id="accountSyncTextGroups"><button type="button" data-sync-text-group="writing">Add text rules &amp; writing presets</button><button type="button" data-sync-text-group="persona">Add automatic Persona settings</button></div><p id="accountSyncTextGroupStatus" class="hint" role="status">Select these groups for existing settings sync. Text rules and instructions can contain private preferences. Review the selected keys and direction before saving. Manual Negative Rules workbench files remain local.</p><label class="row"><input id="accountSyncLimitSettings" type="checkbox"/><span>Only sync selected settings</span></label>
 <details id="accountSyncSettingChoices" class="sub-card account-sync-setting-choices"><summary>Choose individual settings (expand to search and edit)</summary><div id="accountSyncSettingSelection" hidden><input id="accountSyncSearchSetting" placeholder="Find a setting by name" type="search"/><div id="accountSyncSettingsChecklist" class="account-sync-selectable-settings"></div></div></details>
 <h4>Saved lists (ID-only)</h4>
 <p class="hint">Sync bot IDs and blocked names, not messages, images, detailed backups or SpicyChat Favorites. Unblocks also sync.</p>
@@ -1829,7 +1860,7 @@ step sister" spellcheck="false"></textarea></label>
 <div class="button-row"><button id="accountSyncPreviewChoices" type="button">Preview directions</button><button id="accountSyncSavePreferences" type="button">Save device sync choices</button></div>
 <p id="accountSyncDirectionPreview" class="hint" role="status"></p>
 <p id="accountSyncSelectionSummary" class="hint"></p>
-<p class="hint">Phone presets sync IDs and blocked names, not chat data or images. Sync runs after changes and at the chosen periodic interval when its sync service is available.</p>
+<p class="hint">Phone presets sync IDs and blocked names, not chat data or images. Uploads and checks for changes from other devices have separate timing.</p>
 <p class="hint">Cloud revisions count changes, not full stored backups. Unchanged ID lists are not reuploaded each check.</p>
 </div>
 
@@ -2092,7 +2123,7 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input id="showUpdateNotifications" type="checkbox"/><span>Show a small What's New toast after QoL updates</span></label>
 <p class="hint">The toast appears once after an extension version changes and links directly to the Changelog tab. It does not appear on first install.</p>
 </section>
-<section class="card">
+<section class="card" id="changelogCard">
 <h2>Changelog</h2>
 <p class="hint" hidden="" id="settingsUpdateSummary"></p>
 <div class="button-row"><button id="markUpdatesSeen" type="button">Mark new/updated settings as seen</button></div>
@@ -2122,6 +2153,29 @@ step sister" spellcheck="false"></textarea></label>
 
 <a class="help-link" href="https://spicychat.ai/creator/dragongraf1312" rel="noopener noreferrer" target="_blank"><span><strong>DragonGRaf's public SpicyChat bots</strong><small>Open my public creator profile on SpicyChat.</small></span><span class="help-arrow">&gt;</span></a>
 
+</section>
+<section class="card help-card" id="communityFeedbackCard"><h2>Community &amp; Feedback</h2>
+<p class="hint">Honest reviews and voluntary survey feedback help shape QoL. The reminder uses only local device usage dates and preferences. No centralized usage tracking.</p>
+<button type="button" data-community-rate hidden>Rate SpicyChat QoL</button>
+<a class="help-link" href="https://forms.gle/CbtA8BFHSc24MSxk9" target="_blank" rel="noopener noreferrer"><span><strong>Community Survey</strong><small>Share which features you use and what you would like improved.</small></span></a>
+<a class="help-link" href="https://github.com/drachescript/spicychat-qol-extension/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer"><span><strong>Privacy Policy</strong><small>How QoL handles your data.</small></span></a>
+<a class="help-link" href="https://github.com/drachescript/spicychat-qol-extension/blob/main/PERMISSIONS.md" target="_blank" rel="noopener noreferrer"><span><strong>Permission explanations</strong><small>Why the extension needs its browser permissions.</small></span></a>
+<details class="sub-card"><summary>Privacy FAQ — what QoL can access and share</summary>
+<p><strong>Does QoL track which features I use?</strong><br/>QoL does not collect centralized feature-usage telemetry or automatically report feature usage for analytics. Local feature settings and activity statistics are not the same as analytics sent to the developer.</p>
+<p><strong>Why does the extension need access to spicychat.ai and www.spicychat.ai?</strong><br/>The extension needs site access to read and modify the SpicyChat interface and use the site's available features. The permission is granted to the extension running in your browser; it does not by itself give the developer remote access to your account, browser, chats or local storage.</p>
+<p><strong>Can QoL read my chats or Memories?</strong><br/>Enabled features such as chat search, exports and Memory Manager can process accessible private content locally or submit requested operations to SpicyChat. Installing QoL does not automatically upload your private chats or Memories to DragonScript. Optional integrations can transmit selected content to their specified destinations; see the full policy.</p>
+<p><strong>Do I need a QoL account or Cloud Sync?</strong><br/>No. Ordinary local QoL functionality does not require a DragonScript account or Cloud Sync.</p>
+<p><strong>Can Cloud Sync receive my feature settings?</strong><br/>Yes. If you enable settings synchronization, the DragonScript-operated service receives and retains the selected settings, which may reveal which features are enabled, as well as selected list data and account/device metadata within the configured scope. This supports synchronization, not feature-usage analytics.</p>
+<p><strong>Can the developer access my data?</strong><br/>The developer has no routine access to data that stays solely on your device. Administrative access to data stored by DragonScript-operated services may be possible; do not assume synchronized data is inaccessible to the operator. Data you deliberately share in support reports or other integrations may also be received.</p>
+<p><strong>Does local-first mean nothing ever leaves my device?</strong><br/>No. QoL may communicate with SpicyChat to perform requested or enabled features, fetch public catalogs or update information, and use optional configured services. Network requests can reveal ordinary connection metadata such as IP addresses and request times. Some configured workflows run automatically or on a schedule. The full policy explains destinations and data categories.</p>
+<p><strong>What about GitHub backups and other integrations?</strong><br/>Optional GitHub backup, DeepL, Discord webhooks, public Archive contribution and managed Creator Tools connections have separate data flows. GitHub backup content is encrypted on-device by default, with explicitly selectable unencrypted exceptions; repository metadata and some indexes are not all encrypted. Review the corresponding policy sections before enabling an integration.</p>
+<p><strong>Can I inspect the source or ask a privacy question?</strong><br/>Yes. The main browser extension and Android app source are public. The full privacy policy and permission explanations describe the intended data flows. Report concerns through project support; do not share unreviewed private logs, credentials or chat exports.</p>
+<a class="help-link" href="https://github.com/drachescript/spicychat-qol-extension/blob/main/PRIVACY.md#privacy-faq" target="_blank" rel="noopener noreferrer"><span><strong>Full privacy FAQ</strong><small>Data flows, optional services and retention.</small></span></a>
+</details>
+<p class="hint">Discord and source links are in About above; bug reports and feature suggestions are in Need help below.</p>
+<label class="row"><input id="communityFeedbackAutomatic" type="checkbox" checked disabled/><span>Enable automatic community feedback reminders (this device only)</span></label>
+<div class="button-row"><button id="communityFeedbackOpen" type="button">Open feedback card</button><button id="communityFeedbackReset" type="button" disabled>Reset reminder preferences</button></div>
+<p class="hint" id="communityFeedbackStatus" role="status"></p>
 </section>
 <section class="card help-card" id="simpleFeatureGuideCard">
 <h2>Simple feature guide</h2>
@@ -2247,9 +2301,10 @@ step sister" spellcheck="false"></textarea></label>
 <p class="hint">Thanks for poking at builds, finding the weird stuff, and sending useful screenshots and reports.</p>
 <ul>
 <li><strong>Lilith Rose</strong> <span class="tester-note">📱 Android testing · 🐛 Bug Hunter</span></li>
-<li><strong>Fatty_Mayonnaise</strong> <span class="tester-username">renniko25</span></li>
-<li><strong>🚀 #1 Trek Tormenter fan, Eris! 🌟</strong> <span class="tester-username">blackarmsqueen</span></li>
+<li><strong>Macgyver16502</strong> <span class="tester-note">🐛 Top 2 Bug Hunter</span></li>
 <li><strong>SeregaKR</strong> <span class="tester-note">Firefox testing · Language exclude-filter suggestion</span></li>
+<li><strong>Eris</strong> <span class="tester-username">- blackarmsqueen</span></li>
+<li><strong>Fatty_Mayonnaise</strong> <span class="tester-username">renniko25</span></li>
 
 
 
@@ -2267,7 +2322,7 @@ step sister" spellcheck="false"></textarea></label>
 <span id="settingsToastText"></span>
 <button id="settingsToastUndo" type="button">Undo</button>
 </div>
-<script src="content/build-profile.js"></script><script src="settings/feature-panels/character-pictures.js"></script><script src="settings/feature-panels/persona-pictures.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/personas.js"></script><script src="settings/feature-panels/picture-library.js"></script><script src="settings/feature-panels/automatic-images.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-backgrounds.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/command-palette.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/translation.js"></script><script src="settings/feature-panels/daily-message-limit.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-format-repair.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-scene-notes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/reply-instructions.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/context-keeper.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/selection-memory.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-memory-probe.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-day-tracker.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-state-tracker.js"></script><script src="settings/feature-panels/chat-nudges.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/character-qol-profiles.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/alternate-dialogue.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/soundscapes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/animation-control.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-smart-folders.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-pins.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rulebook-public-qol.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-topbar.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-search.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-bookmarks.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-continuation.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/focus-mode.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-rating-helpers.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/profile-export.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/creator-writing-assistant.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/card-workflow.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/archive-website-link.js"></script><script src="shared/platform-capabilities.js"></script><script src="shared/feature-registry.js"></script><script src="settings/options-feature-availability.js"></script><script src="settings/options-settings-defaults.js"></script><script src="settings/options-reading-accessibility.js"></script><script src="settings/options-section-navigation.js"></script><script src="settings/options-tab-cleanup-core.js"></script><script src="settings/options-lazy-tab-cleanup.js"></script><script type="application/x-ds-lazy" src="settings/options-tab-cleanup.js"></script><script src="settings/options-soundscapes.js"></script><script src="settings/options-platform-compatibility.js"></script><script src="settings/options-account-sync.js"></script><script src="settings/options-github-backup.js"></script><script src="settings/options-ooc.js"></script><script src="settings/features/options-foundation.js"></script>
+<script src="content/build-profile.js"></script><script src="settings/feature-panels/character-pictures.js"></script><script src="settings/feature-panels/persona-pictures.js"></script><script src="shared/persona-rules.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/personas.js"></script><script src="settings/feature-panels/picture-library.js"></script><script src="settings/feature-panels/automatic-images.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-backgrounds.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/command-palette.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/translation.js"></script><script src="settings/feature-panels/daily-message-limit.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-format-repair.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-scene-notes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/reply-instructions.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/context-keeper.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/selection-memory.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-memory-probe.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-day-tracker.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rp-state-tracker.js"></script><script src="settings/feature-panels/chat-nudges.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/character-qol-profiles.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/alternate-dialogue.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/soundscapes.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/animation-control.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-smart-folders.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-pins.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/rulebook-public-qol.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-topbar.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-search.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-bookmarks.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-continuation.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/focus-mode.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/native-rating-helpers.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/profile-export.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/creator-writing-assistant.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/card-workflow.js"></script><script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/archive-website-link.js"></script><script src="shared/platform-capabilities.js"></script><script src="shared/feature-registry.js"></script><script src="settings/options-feature-availability.js"></script><script src="settings/options-settings-defaults.js"></script><script src="settings/options-reading-accessibility.js"></script><script src="settings/options-section-navigation.js"></script><script src="settings/options-tab-cleanup-core.js"></script><script src="settings/options-lazy-tab-cleanup.js"></script><script type="application/x-ds-lazy" src="settings/options-tab-cleanup.js"></script><script src="settings/options-soundscapes.js"></script><script src="settings/options-platform-compatibility.js"></script><script src="settings/options-account-sync.js"></script><script src="settings/options-github-backup.js"></script><script src="settings/options-ooc.js"></script><script src="settings/features/options-foundation.js"></script>
 <script src="settings/features/options-bot-editor-snippets.js"></script>
 <script src="settings/features/options-bot-archive.js"></script>
 <script src="settings/features/options-lorebook-status.js"></script>
@@ -2355,5 +2410,6 @@ step sister" spellcheck="false"></textarea></label>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/story-reading-layout.js"></script>
 <script type="application/x-dsq-lazy-feature-panel" src="settings/feature-panels/chat-list.js"></script>
 <script src="settings/options-runtime-state.js"></script><script src="settings/options-feature-presets.js"></script><script src="settings/options-bot-metadata.js"></script><script src="settings/options-saved-managers-state.js"></script><script src="settings/options-chat-bubble-config.js"></script><script src="settings/options-backup-schema.js"></script><script src="settings/options-ui-config.js"></script><script src="settings/options-preference-tools.js"></script><script src="shared/protected-conversations.js"></script><script src="settings/options-protected-conversations.js"></script><script src="options.js"></script><script src="settings/report-links-card.js"></script><script src="settings/options-guidance.js"></script><script src="background/bot-status-storage-cleanup.js"></script><script src="shared/storage-metrics.js"></script>
+<script src="settings/community-feedback.js"></script>
 </body>
 </html>

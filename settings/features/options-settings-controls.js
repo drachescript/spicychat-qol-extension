@@ -311,10 +311,9 @@ function revealSettingsTarget(targetId, options = {}) {
     const tab = window.dsqDeferredFeaturePanelTabForControl?.(targetId);
     if (!tab || options.deferredAttempt) return false;
     setActiveTab(tab);
-    window.dsqHydrateFeaturePanelsForTab?.(tab).then(() => {
-      if (activeOptionsTab() === tab) revealSettingsTarget(targetId, { ...options, deferredAttempt: true });
-    })
-      .catch(error => console.warn("[QoL Settings] Could not open deferred control:", error));
+    Promise.resolve(window.dsqHydrateFeaturePanelsForTab?.(tab)).then(() => {
+      if (activeOptionsTab() === tab && !revealSettingsTarget(targetId, { ...options, deferredAttempt: true })) options.onMissing?.();
+    }).catch(error => { console.warn("[QoL Settings] Could not open deferred control:", error); options.onMissing?.(); });
     return true;
   }
   const page = target.closest(".tab-page");
@@ -327,10 +326,17 @@ function revealSettingsTarget(targetId, options = {}) {
     details.open = true;
     details = details.parentElement?.closest?.("details") || null;
   }
-  const focusTarget = target.closest(".card") || target.closest("label") || target;
+  const focusTarget = options.exactControl ? (target.closest("label") || target) : (target.closest(".card") || target.closest("label") || target);
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!focusTarget.isConnected || activeOptionsTab() !== page.dataset.page) return;
+    if (options.exactControl && !focusTarget.getClientRects().length) { options.onMissing?.(); return; }
     focusTarget.classList.add("ds-search-target");
-    focusTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (options.exactControl && (window.matchMedia?.("(max-width: 720px)")?.matches || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView)) {
+      const sticky = $("settingsSearchCard")?.getBoundingClientRect().height || 0;
+      const viewport = window.visualViewport?.height || window.innerHeight;
+      const margin = Math.min(Math.max(sticky + 16, 70), Math.max(85, viewport * 0.25));
+      window.scrollTo({ top: Math.max(0, window.scrollY + focusTarget.getBoundingClientRect().top - margin), behavior: "instant" });
+    } else focusTarget.scrollIntoView({ behavior: options.exactControl ? "instant" : "smooth", block: "center" });
     window.setTimeout(() => focusTarget.classList.remove("ds-search-target"), 2200);
   }));
   return true;
@@ -848,6 +854,12 @@ async function runSettingsHealthCheck() {
   const current = { ...DEFAULT_SETTINGS, ...savedSettings, ...readSettingsFromPage() };
   const warnings = [];
   const notices = [];
+  if(current.enabled===false) notices.push({title:"QoL master switch is off",detail:"Saved features are retained but cannot run until QoL is enabled.",target:"enabled"});
+  if(current.enableAutoPersonaAssignment && !String(current.autoPersonaRules||"").trim()) warnings.push({title:"Automatic Persona assignment has no rules",detail:"Add or review Persona rules before expecting a new chat to switch Personas.",target:"autoPersonaRules"});
+  if(current.enableChatSmartFolders && !current.enableChatOrganizer) warnings.push({title:"Smart Folders require conversation folders",detail:"Enable conversation folders and bulk organizing to access scans and their results.",target:"enableChatOrganizer"});
+  if(current.enableChatSmartFolders && !String(current.smartChatFolderRules||"").trim()) warnings.push({title:"Smart Folders have no matching rules",detail:"Manual folder assignment still works. Add Persona or tag rules for automatic matches.",target:"smartChatFolderRules"});
+  if(current.enableChatSmartFolders && !current.smartChatFolderFetchBotTags && /^\s*tag\s*:/im.test(String(current.smartChatFolderRules||""))) notices.push({title:"Smart Folder tag coverage may be incomplete",detail:"Only tags already available in native conversation metadata are used. Optional bounded tag lookups are off; missing tags remain unknown.",target:"smartChatFolderFetchBotTags"});
+  if(current.enableReplyInstructions && current.replyInstructionSendMode!=="manual" && !String(current.replyInstructionText||"").trim() && !Object.keys(current.replyInstructionBotOverrides||{}).length) notices.push({title:"Reply Instructions are enabled without text",detail:"Save default or bot-specific guidance. Nothing is sent while it is empty.",target:"replyInstructionText"});
   if (!deferredPanelsReady) notices.push({
     title: "Some optional Settings panels could not load",
     detail: "Retry the affected panel from its own section before treating those controls as missing."

@@ -17,12 +17,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   }
 
-  const PERSISTENT_SHORTCUT_SELECTOR = ".ds-chat-asterisk-shortcut,"
-    + ".ds-chat-asterisk-shortcut-wrapper,.ds-chat-ooc-shortcut,.ds-chat-ooc-shortcut-wrapper";
+  const PERSISTENT_SHORTCUT_SELECTOR = ".ds-chat-ooc-shortcut,.ds-chat-ooc-shortcut-wrapper";
   function nodeContainsPersistentChatShortcut(node) {
     if (!(node instanceof Element)) return false;
     return node.matches?.(PERSISTENT_SHORTCUT_SELECTOR) ||
-      !!node.querySelector?.(PERSISTENT_SHORTCUT_SELECTOR);
+      (node.childElementCount > 0 && !!node.querySelector?.(PERSISTENT_SHORTCUT_SELECTOR));
   }
 
   function mutationRemovedPersistentChatShortcut(mutation) {
@@ -39,7 +38,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function nodeContainsPersistentChatHeaderControl(node) {
     if (!(node instanceof Element)) return false;
     return node.matches?.(PERSISTENT_HEADER_SELECTOR) ||
-      !!node.querySelector?.(PERSISTENT_HEADER_SELECTOR);
+      (node.childElementCount > 0 && !!node.querySelector?.(PERSISTENT_HEADER_SELECTOR));
   }
 
   function mutationRemovedPersistentChatHeaderControl(mutation) {
@@ -52,7 +51,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function nodeContainsNativeChatHeader(node) {
     if (!(node instanceof Element)) return false;
     const selector = "a[aria-label='chatbot-profile'], button[aria-label='chat-dropdown']";
-    return node.matches?.(selector) || !!node.querySelector?.(selector);
+    return node.matches?.(selector) || (node.childElementCount > 0 && !!node.querySelector?.(selector));
   }
 
   function mutationAddedNativeChatHeader(mutation) {

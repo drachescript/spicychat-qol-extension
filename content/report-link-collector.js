@@ -5,7 +5,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   if (!DS) return;
   const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   const BUTTON = ".ds-report-link-button";
-  const REPORT_LISTING = /^\/(?:[a-z]{2}(?:\/|$))?(?:recommended-bots\/?|creator(?:\/[^/]+)?\/?)?$/i;
+  const REPORT_LISTING = /^\/(?:[a-z]{2}(?:-[a-z]{2})?(?:\/|$))?(?:(?:recommended-bots|discover|search-chatbot)\/?|creator(?:\/[^/]+)?\/?)?$/i;
   let saved = null;
   let readPromise = null;
   let listenerInstalled = false;
@@ -14,6 +14,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   let displayedRoute = "";
   let lastCards = null;
   let lastRevision = -1;
+  const LINK_KEY = "dsReportBotLinksV1";
+  // Only the actual APK uses the local fallback. Browser extensions retain
+  // the serialized background handler and its sender validation.
+  const nativeAndroid = () => chrome.runtime?.id === "spicychat-qol-android" || !!(DS.androidLifecycle?.managed || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView);
+  let localQueue = Promise.resolve();
+  function canonicalLinks(value) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw new Error("Invalid collector storage; list was not changed");
+    return [...new Set(value.map(link => /^https:\/\/spicychat\.ai\/chatbot\/([0-9a-f-]{36})$/i.exec(String(link))?.[1]?.toLowerCase()).filter(id => UUID.test(id || "")).map(id => `https://spicychat.ai/chatbot/${id}`))];
+  }
+  function androidMessage(message) {
+    const operation = async () => {
+      if (DS.canStartForegroundWork?.() === false || DS.isQolPausedForTab?.()) throw new Error("Open this tab in the foreground to collect links");
+      const token = DS.foregroundWorkToken?.();
+      const read = async () => canonicalLinks((await DS.storageGet([LINK_KEY]))[LINK_KEY]);
+      const links = await read();
+      if (DS.foregroundWorkCurrent?.(token) === false) throw new Error("Tab changed; reopen the collector");
+      if (message.type === "DS_REPORT_LINK_GET") return {ok:true,links,count:links.length};
+      if (message.type !== "DS_REPORT_LINK_ADD" || !UUID.test(message.id || "")) throw new Error("Invalid collector action");
+      const link = `https://spicychat.ai/chatbot/${message.id.toLowerCase()}`;
+      if (links.includes(link)) return {ok:true,added:false,link,count:links.length};
+      if (links.length >= 20000) throw new Error("Collector full; copy and clear your links first");
+      if (DS.foregroundWorkCurrent?.(token) === false || !await DS.storageSet({[LINK_KEY]:[...links,link]}, {immediate:true})) throw new Error("Collector storage write not confirmed");
+      const actual = await read();
+      if (!actual.includes(link)) throw new Error("Collector write could not be verified");
+      return {ok:true,added:true,link,count:actual.length,links:actual};
+    };
+    const task = localQueue.then(() => navigator.locks?.request ? navigator.locks.request("dsq-android-report-links-v1", operation) : operation());
+    localQueue = task.catch(() => {});
+    return task;
+  }
 
   function botIdFromLink(link) {
     if (!link?.href) return "";
@@ -22,7 +53,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     try {
       const url = new URL(link.href, location.href);
       if (!/^(?:www\.)?spicychat\.ai$/i.test(url.hostname) || url.protocol !== "https:") return "";
-      if (!/^\/(?:chat|chatbot)\//i.test(url.pathname)) return "";
+      if (!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:chat|chatbot)\/[0-9a-f-]{36}\/?$/i.test(url.pathname)) return "";
     } catch { return ""; }
     return id;
   }
@@ -31,6 +62,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return card?.querySelector?.("a[aria-label^='chat-with-'][href*='/chat/'], a[href*='/chatbot/'], a[href*='/chat/']") || null;
   }
   function pictureHost(card, anchor) {
+    const id = botIdFromLink(anchor);
+    // Discovery uses an overlay link next to its separate image wrapper.
+    const art = id && card.querySelector?.(`[data-testid="DiscoverChatbotCardView-${id}-Art"]`);
+    if (art && art.querySelector('img')) return art;
     // Never overlay chat-message, navigation or generated QoL thumbnail images.
     const image = card?.querySelector?.("a[href*='/chat/'] img, a[href*='/chatbot/'] img") ||
       card?.querySelector?.("img[src*='cdn.nd-api.com'], img[src*='avatars']");
@@ -54,6 +89,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     button.title = label;
   }
   function send(message) {
+    if (nativeAndroid()) return androidMessage(message);
     return new Promise((resolve, reject) => {
       let settled = false;
       let timeout = 0;
@@ -93,11 +129,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation?.();
-    if (!DS.state?.settings?.enabled || button.disabled) return;
+    if (!DS.state?.settings?.enabled || DS.canStartForegroundWork?.() === false || button.disabled) return;
     const card = button.closest("[data-ds-report-card='1']");
     const id = botIdFromLink(cardLink(card));
     if (!id || !card || !card.contains(button)) return;
-    if (saved?.has(`https://spicychat.ai/chatbot/${id}`)) {
+    if (!nativeAndroid() && saved?.has(`https://spicychat.ai/chatbot/${id}`)) {
       updateButton(button, id);
       return;
     }
@@ -105,8 +141,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     button.textContent = "…";
     send({ type: "DS_REPORT_LINK_ADD", id }).then(response => {
       if (!response?.ok) throw new Error(response?.error || "Could not save link");
-      saved ||= new Set();
-      saved.add(response.link);
+      if (Array.isArray(response.links)) saved = new Set(response.links);
+      else { saved ||= new Set(); saved.add(response.link); }
       for (const other of document.querySelectorAll(BUTTON)) {
         if (other.dataset.dsReportId === id) updateButton(other, id);
       }
@@ -139,8 +175,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     lastCards = null;
     lastRevision = -1;
   }
+  DS.androidLifecycle?.subscribe((next, previous) => {
+    if (!nativeAndroid() || DS.canStartForegroundWork?.() === false || !collectorActive) return;
+    // Options and retained WebViews share storage; refresh after returning.
+    if (!previous || !previous.foreground || !previous.appVisible || previous.handoff) {
+      saved = null; lastRevision = -1;
+    }
+  });
   DS.removeReportLinkCollector = cleanup;
   DS.applyReportLinkCollector = function applyReportLinkCollector() {
+    if (DS.canStartForegroundWork?.() === false) return;
     if (!REPORT_LISTING.test(DS.normalizedRoutePath?.() || location.pathname) || !DS.state?.settings?.enabled || DS.state.settings.enableReportLinkCollector !== true || DS.isQolPausedForTab?.()) { cleanup(); return; }
     const cards = DS.collectCards?.() || [];
     const route = location.href;

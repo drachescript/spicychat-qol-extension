@@ -16,6 +16,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let activePopoverId = "";
   const buttonEntries = new WeakMap();
   function currentButtonEntry(button) {
+    if (isExcludedOrganizerRoute()) return null;
     const binding = buttonEntries.get(button);
     const entry = binding?.entry;
     if (binding?.route !== location.href || !DS.state.settings?.enabled || !DS.state.settings?.enableBotOrganizer || !button.isConnected) return null;
@@ -159,7 +160,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const current = parseConfiguredCollections();
     const folder = current.find(item => item === filterCollection);
     if (!folder) return;
-    if (!window.confirm(`Delete the local folder "${folder}"?\n\nThe chatbots themselves will NOT be deleted. They will only be removed from this QoL folder.`)) return;
+    if (!await DS.confirmLocalAction?.(`Delete the local folder "${folder}"?\n\nThe chatbots themselves will NOT be deleted. They will only be removed from this QoL folder.`, () => filterCollection === folder && DS.state?.settings?.enableBotOrganizer === true && JSON.stringify(parseConfiguredCollections()) === JSON.stringify(current))) return;
 
     const beforeStore = JSON.parse(JSON.stringify(store()));
     const beforeSettings = { ...(DS.state.settings || {}) };
@@ -1375,15 +1376,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (count && count.textContent !== text) count.textContent = text;
   }
 
-  function isStoryModeRoute() {
+  function isExcludedOrganizerRoute() {
     // Story pages contain native /chat/ links inside their header. They are
     // not listing cards; treating those links as cards inserts the organiser
     // toolbar directly over the Story composer at desktop widths.
-    return /^\/(?:[a-z]{2}\/)?story(?:\/|$)/i.test(location.pathname);
+    // App download/landing pages can also contain chat links in navigation.
+    return /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:story|apps)(?:\/|$)/i.test(location.pathname);
   }
 
   function stableOrganizerListingRoute() {
-    if (isStoryModeRoute()) return false;
+    if (isExcludedOrganizerRoute()) return false;
     const page = DS.getPageState?.() || {};
     if (page.isSingleChatPage || page.isBotProfilePage || page.isBotEditor || page.isLorebookEditor || page.isPersonaPage || page.isChatListPage) return false;
     if (page.routeType === "listing" || page.routeType === "creator-listing") return true;
@@ -1516,8 +1518,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const settings = DS.state.settings || {};
     // Explicit negative route guard wins over stale SPA page-state and
     // generic card-link fallbacks. Removal also clears a toolbar left behind
-    // when navigation switches from a real listing to Story Mode.
-    if (isStoryModeRoute()) {
+    // when navigation switches from a real listing to Story Mode or an app page.
+    if (isExcludedOrganizerRoute()) {
       if (DS.state.botOrganizerWasActive || mobileBulkGuardCleanup ||
           document.querySelector("#ds-bot-organizer-toolbar, #ds-bot-organizer-context-button, #ds-bot-organizer-explorer, [data-ds-bot-organizer-card]")) {
         DS.removeBotOrganizer?.();

@@ -84,13 +84,18 @@ function formatSyncTime(value) {
   catch { return "Unknown"; }
 }
 
+const TEXT_SYNC_SETTING_GROUPS = Object.freeze({
+  writing: key => /^(?:chatTextReplacement|chatWordCensor|replyInstruction)/.test(key) || ["enableChatTextReplacements","enableChatWordCensor","enableReplyInstructions","oocTemplates"].includes(key),
+  persona: key => ["enableAutoPersonaAssignment","autoPersonaRules","rememberLastPersonaPerBot","autoAcceptPersonaChange"].includes(key)
+});
+const ACCOUNT_SYNC_UPLOAD_DELAYS = [2,5,15,30,60,180,720];
 const ACCOUNT_SYNC_LIST_NAMES = ["blockedBots", "favoriteBots", "laterBots", "notInterestedBots", "openedChats"];
 let accountSyncSelectedPrefs = null;
 let accountSyncUserEditing = false;
 function readSyncDevicePrefsUi() {
   const previous = accountSyncSelectedPrefs || {};
   const mode = $("accountSyncSettingsMode")?.value || "off";
-  const syncIntervalMinutes = Number($("accountSyncInterval")?.value || 720);
+  const syncIntervalMinutes = Number($("accountSyncInterval")?.value ?? 720);
   const limited = !!$("accountSyncLimitSettings")?.checked;
   const checklist = $("accountSyncSettingsChecklist");
   const allowedKeys = limited
@@ -102,7 +107,11 @@ function readSyncDevicePrefsUi() {
   for (const name of ACCOUNT_SYNC_LIST_NAMES) {
     listModes[name] = document.querySelector(`[data-sync-list="${name}"]`)?.value || "off";
   }
-  return { ...previous, mode, syncIntervalMinutes, allowedKeys, listModes };
+  const timing = previous.settingsUploadDelayMinutes != null ? {
+    settingsUploadDelayMinutes: Number($("accountSyncSettingsUploadDelay")?.value || previous.settingsUploadDelayMinutes || 30),
+    listUploadDelayMinutes: Object.fromEntries(ACCOUNT_SYNC_LIST_NAMES.map(name => [name, Number(document.querySelector(`[data-sync-delay="${name}"]`)?.value || previous.listUploadDelayMinutes?.[name] || (name === "blockedBots" ? 2 : 60))]))
+  } : {};
+  return { ...previous, mode, syncIntervalMinutes, allowedKeys, listModes, ...timing };
 }
 function setupSyncSettingsChecklist(prefs) {
   const root = $("accountSyncSettingsChecklist");
@@ -131,13 +140,39 @@ function renderSyncDevicePrefs(prefs) {
   const mode = $("accountSyncSettingsMode");
   if (mode) mode.value = prefs.mode || "two-way";
   const interval = $("accountSyncInterval");
-  if (interval) interval.value = String([180, 360, 720, 1440].includes(Number(prefs.syncIntervalMinutes))
-    ? prefs.syncIntervalMinutes : 720);
+  const timingSupported = prefs.settingsUploadDelayMinutes != null && !!prefs.listUploadDelayMinutes;
+  if (interval) {
+    for (const opt of interval.options) if (["0","30","60"].includes(opt.value)) opt.disabled = !timingSupported;
+    interval.value = String(prefs.syncIntervalMinutes != null && [0,30,60,180,360,720,1440].includes(Number(prefs.syncIntervalMinutes)) ? prefs.syncIntervalMinutes : 720);
+  }
+  if ($("accountSyncChangeTiming")) $("accountSyncChangeTiming").hidden = !timingSupported;
+  if ($("accountSyncTimingUnavailable")) $("accountSyncTimingUnavailable").hidden = timingSupported;
+  if (timingSupported) {
+    const populate = (select, selected) => {
+      if (!select) return;
+      select.replaceChildren(...ACCOUNT_SYNC_UPLOAD_DELAYS.map(value => {
+        const option = document.createElement("option"); option.value = String(value);
+        option.textContent = value < 60 ? `${value} minutes` : `${value/60} hour${value===60?"":"s"}`;
+        return option;
+      }));
+      select.value = String(selected);
+    };
+    populate($("accountSyncSettingsUploadDelay"), prefs.settingsUploadDelayMinutes);
+    const host = $("accountSyncListUploadDelays");
+    if (host) {
+      host.replaceChildren(...ACCOUNT_SYNC_LIST_NAMES.map(name => {
+        const label = document.createElement("label");
+        label.textContent = ({blockedBots:"Blocked bots",favoriteBots:"Favorite bots",laterBots:"Later bots",notInterestedBots:"Not Interested bots",openedChats:"Opened bot IDs"})[name] + " ";
+        const select = document.createElement("select"); select.dataset.syncDelay = name;
+        populate(select, prefs.listUploadDelayMinutes[name]); label.append(select); return label;
+      }));
+    }
+  }
   const limited = $("accountSyncLimitSettings");
   if (limited) limited.checked = Array.isArray(prefs.allowedKeys);
   const selection = $("accountSyncSettingSelection");
   if (selection) selection.hidden = !Array.isArray(prefs.allowedKeys);
-  if (Array.isArray(prefs.allowedKeys) && prefs.allowedKeys.length && prefs.mode !== "off") setupSyncSettingsChecklist(prefs);
+  if (Array.isArray(prefs.allowedKeys) && prefs.mode !== "off") setupSyncSettingsChecklist(prefs);
   else $("accountSyncSettingsChecklist")?.replaceChildren();
   for (const name of ACCOUNT_SYNC_LIST_NAMES) {
     const element = document.querySelector(`[data-sync-list="${name}"]`);
@@ -166,9 +201,11 @@ function portableAccountSyncRules(value) {
     const chosen = String(source.listModes?.[name] || "off");
     listModes[name] = validListModes.has(chosen) ? chosen : "off";
   }
-  const syncIntervalMinutes = [180, 360, 720, 1440].includes(Number(source.syncIntervalMinutes))
+  const syncIntervalMinutes = source.syncIntervalMinutes != null && [0,30,60,180,360,720,1440].includes(Number(source.syncIntervalMinutes))
     ? Number(source.syncIntervalMinutes) : 720;
-  return { schemaVersion: 2, mode: validModes.has(mode) ? mode : "off", syncIntervalMinutes, allowedKeys: keys, scopes, listModes };
+  return { schemaVersion: 2, mode: validModes.has(mode) ? mode : "off", syncIntervalMinutes, allowedKeys: keys, scopes, listModes,
+    ...(source.settingsUploadDelayMinutes != null ? { settingsUploadDelayMinutes: ACCOUNT_SYNC_UPLOAD_DELAYS.includes(Number(source.settingsUploadDelayMinutes)) ? Number(source.settingsUploadDelayMinutes) : 30,
+      listUploadDelayMinutes: Object.fromEntries(ACCOUNT_SYNC_LIST_NAMES.map(name => [name, ACCOUNT_SYNC_UPLOAD_DELAYS.includes(Number(source.listUploadDelayMinutes?.[name])) ? Number(source.listUploadDelayMinutes[name]) : name === "blockedBots" ? 2 : 60])) } : {}) };
 }
 
 // The optional grouped sync picker is injected separately on some builds,
@@ -311,7 +348,7 @@ function renderAccountSyncDevices(devices = [], currentDeviceId = "") {
   }
   const list = Array.isArray(devices) ? devices : [];
   if (!list.length) {
-    if (!accountSyncDevicesError) host.append(makeElement("p", { className: "hint", text: accountSyncDevicesLoaded ? "No linked devices were returned." : "Linked devices have not loaded yet." }));
+    if (!accountSyncDevicesError) host.append(makeElement("p", { className: "hint", text: accountSyncDevicesLoaded ? "No linked devices were returned." : "Use Refresh to load your linked devices when you need them." }));
     return;
   }
   for (const device of list) {
@@ -449,6 +486,7 @@ async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
         ? `Sync service available at ${response.apiBase || "https://syncqol.drache.uk"}. Create a QoL account or enter a one-use link code.`
         : "Sync background service has not answered yet. Creating or linking an account will not work until it is available.";
   }
+  if (backendStatus && Number(response?.backoff?.until || 0) > Date.now()) backendStatus.textContent += ` Cloud checks are waiting until ${formatSyncTime(response.backoff.until)} (${response.backoff.reason === "daily-quota" ? "daily limit" : "temporary service limit"}). Local changes are retained.`;
   const error = $("accountSyncError");
   if (error) {
     error.hidden = !state.lastError;
@@ -464,7 +502,7 @@ async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
     accountSyncDevicesLoaded = false;
     accountSyncDevicesError = "";
   }
-  if (linked && (refreshDevices || !accountSyncDevicesLoaded)) {
+  if (linked && refreshDevices) {
     const host = $("accountSyncDevices");
     if (host) host.replaceChildren(makeElement("p", { className: "hint", text: "Loading linked devices…" }));
     const devices = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_LIST_DEVICES" }, 35000);
@@ -513,7 +551,7 @@ function renderAccountSyncCoverage(response, state) {
   const modes = response.prefs?.listModes || {};
   const listSummary = ["blockedBots", "laterBots"].map(name =>
     `${ACCOUNT_SYNC_LIST_LABELS[name]}: ${syncDirectionDescription(modes[name])}`).join(" · ");
-  host.textContent = `${listSummary} · Settings: ${syncDirectionDescription(response.prefs?.mode)} · ${state.paused ? "Paused" : "Active"} · Check interval: ${Math.round(Number(response.prefs?.syncIntervalMinutes || 720) / 60)}h${accountSyncUserEditing ? " · Unsaved edits below are not applied" : ""}`;
+  host.textContent = `${listSummary} · Settings: ${syncDirectionDescription(response.prefs?.mode)} · ${state.paused ? "Paused" : "Active"} · Check interval: ${Number(response.prefs?.syncIntervalMinutes ?? 720) === 0 ? "manual" : Number(response.prefs?.syncIntervalMinutes ?? 720) + " min"}${accountSyncUserEditing ? " · Unsaved edits below are not applied" : ""}`;
   const receipt = state.lastReceipt;
   if (!receipt?.at) {
     const successfulAt = Number(state.lastSyncAt || 0);
@@ -739,7 +777,7 @@ function setupAccountSyncFoundation() {
     accountSyncUserEditing = true;
     describeSyncPlan();
   });
-  refreshAccountSyncUi({ refreshDevices: true }).catch(() => {});
+  refreshAccountSyncUi({ refreshDevices: false }).catch(() => {});
   $("accountSyncDevicePreferences")?.addEventListener("change", event => {
     if (event.target?.id === "accountSyncLimitSettings") {
       $("accountSyncSettingSelection").hidden = !event.target.checked;
@@ -748,6 +786,28 @@ function setupAccountSyncFoundation() {
       }
     }
     accountSyncUserEditing = true;
+  });
+  $("accountSyncTextGroups")?.addEventListener("click", event => {
+    const name = event.target?.closest?.("button[data-sync-text-group]")?.dataset.syncTextGroup;
+    const matches = TEXT_SYNC_SETTING_GROUPS[name];
+    if (!matches) return;
+    const limited = $("accountSyncLimitSettings"), checklist = $("accountSyncSettingsChecklist");
+    const details = $("accountSyncSettingChoices"), selection = $("accountSyncSettingSelection");
+    if (!limited || !checklist || !details || !selection) return;
+    // All-settings already includes these keys. Do not convert it into a
+    // narrow selection or silently change upload/download directions.
+    if (!limited.checked && $("accountSyncSettingsMode")?.value !== "off") {
+      $("accountSyncTextGroupStatus").textContent = "All-settings mode already includes these preferences. Enable selected-settings mode to choose a smaller subset.";
+      return;
+    }
+    if (!limited.checked || !checklist.children.length) {
+      setupSyncSettingsChecklist({allowedKeys: limited.checked ? (accountSyncSelectedPrefs?.allowedKeys || []) : []});
+    }
+    limited.checked = true; selection.hidden = false; details.open = true;
+    for (const input of checklist.querySelectorAll("input[data-setting-key]")) if (matches(input.dataset.settingKey)) input.checked = true;
+    const search = $("accountSyncSearchSetting"); if(search){search.value="";search.dispatchEvent(new Event("input",{bubbles:true}));}
+    accountSyncUserEditing = true;
+    $("accountSyncTextGroupStatus").textContent = "Added to the selection. Review the checked settings and save device sync choices. Choose a sync direction if settings sync is off.";
   });
   $("accountSyncSearchSetting")?.addEventListener("input", event => {
     const term = String(event.target.value || "").toLowerCase();

@@ -47,6 +47,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function applyTags(value) {
     const tags = [...new Set(String(value || "").split(/\s*,\s*/g).map(clean).filter(Boolean))].slice(0, 30);
     if (!tags.length) return false;
+    await DS.optionalModuleLoader?.ensure?.("creation-bulk-input");
     for (let attempt = 0; attempt < 12 && typeof DS.insertChatbotTagsFromList !== "function"; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }

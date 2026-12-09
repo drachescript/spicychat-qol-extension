@@ -31,10 +31,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function scheduleLazyHistoryEnhancement() {
-    if (!DS.isSingleChatPage?.()) return;
+    const hiddenPaused = () => document.hidden && DS.state?.settings?.pauseQolInHiddenTabs === true && !DS.isQolWorkerTab?.();
+    if (!DS.isSingleChatPage?.() || hiddenPaused()) return;
     clearTimeout(DS.state.messageLazyScrollTimer);
     DS.state.messageLazyScrollTimer = window.setTimeout(() => {
       DS.state.messageLazyScrollTimer = null;
+      if (hiddenPaused()) return;
       const roots = DS.getLoadedMessageRoots?.() || [];
       if (roots.length < 120) return;
       DS.state.messageResumeLazyUntil = Math.max(Number(DS.state.messageResumeLazyUntil || 0), Date.now() + 1200);

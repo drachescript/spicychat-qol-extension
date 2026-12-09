@@ -151,16 +151,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return enabled() && settings().keepChatPositionWhileTyping === true;
   }
 
-  function getChatScrollContainer(textarea = null) {
-    const message = DS.qs?.("[id^='message-']");
-    const candidates = [
-      textarea?.closest?.(".overflow-auto, .custom-scroll"),
-      message?.closest?.(".overflow-auto, .custom-scroll"),
-      DS.qs?.(".custom-scroll.overflow-auto"),
-      DS.qs?.("div.absolute.h-full.overflow-auto")
-    ].filter(Boolean);
+  function isTypingGuardComposer(el) {
+    if (!el?.isConnected || el.tagName !== "TEXTAREA" ||
+        el.closest('[id^="message-"], [data-testid="ChatMessageItem"], [role="dialog"], [aria-hidden="true"], #ds-qol-panel') ||
+        el.matches('[data-testid="MarkdownTextarea-AutosizeMeasure"], [hidden]')) return false;
+    if (el.matches('[data-testid="ChatV2MessageBox-Textarea-Input"]')) return !!el.closest('[data-testid="ChatV2MessageBox"]');
+    // Legacy composer: require an actual message field, not every textarea in #root.
+    return !!el.closest('[data-testid="ChatComposer"], [data-testid="ChatMessageBox"], form, [data-testid="ChatPage"]') &&
+      /message/i.test(el.getAttribute("placeholder") || "");
+  }
 
-    return candidates.find(el => el.scrollHeight > el.clientHeight + 20) || null;
+  function getChatScrollContainer(textarea) {
+    const page = textarea.closest('[data-testid="ChatPage"]') || document;
+    const list = page.querySelector('[data-testid="ChatMessageList"], [data-testid="ChatMessages"]') ||
+      page.querySelector('[id^="message-"]');
+    // V2's scrollport is an ancestor of the list, not the composer or its
+    // textarea autosize mirror. Do not select an unrelated sidebar scrollport.
+    for (let el = list; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (el.contains(textarea)) break;
+      if (el.scrollHeight > el.clientHeight + 24 && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)) return el;
+    }
+    return null;
   }
 
   function distanceFromBottom(container) {
@@ -168,81 +179,90 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function stopTypingScrollGuard() {
+    state.guardContainer?.removeEventListener("scroll", runTypingScrollGuard);
     state.guardUntil = 0;
     state.guardContainer = null;
+    state.guardField = null;
+    state.guardRoute = "";
     cancelAnimationFrame(state.guardRaf);
     clearTimeout(state.guardTimer);
+    state.guardRaf = 0;
+  }
+
+  function guardCurrent() {
+    return shouldKeepChatPositionWhileTyping() && !document.hidden && !DS.isQolPausedForTab?.() &&
+      DS.canStartForegroundWork?.() !== false && state.guardRoute === location.href &&
+      state.guardContainer?.isConnected && state.guardField?.isConnected && performance.now() < state.guardUntil;
   }
 
   function runTypingScrollGuard() {
-    cancelAnimationFrame(state.guardRaf);
-
-    const tick = () => {
+    if (!guardCurrent()) { stopTypingScrollGuard(); return; }
+    if (state.guardRaf) return;
+    state.guardRaf = requestAnimationFrame(() => {
+      state.guardRaf = 0;
+      if (!guardCurrent()) { stopTypingScrollGuard(); return; }
       const container = state.guardContainer;
-      if (!container || performance.now() >= state.guardUntil) {
-        stopTypingScrollGuard();
-        return;
-      }
-
-      if (Math.abs(container.scrollTop - state.guardTop) > 1) {
-        container.scrollTop = state.guardTop;
-      }
-
-      state.guardRaf = requestAnimationFrame(tick);
-    };
-
-    state.guardRaf = requestAnimationFrame(tick);
-    clearTimeout(state.guardTimer);
-    state.guardTimer = setTimeout(stopTypingScrollGuard, 320);
+      const target = Math.max(0, Math.min(state.guardTop, container.scrollHeight - container.clientHeight));
+      if (Math.abs(container.scrollTop - target) > 1) container.scrollTop = target;
+    });
   }
 
   function armTypingScrollGuard(textarea) {
-    if (!shouldKeepChatPositionWhileTyping()) return;
-
-    const container = getChatScrollContainer(textarea);
-    if (!container || distanceFromBottom(container) <= 120) return;
-
-    state.guardContainer = container;
-    state.guardTop = container.scrollTop;
-    state.guardUntil = performance.now() + 260;
+    if (!shouldKeepChatPositionWhileTyping() || !isTypingGuardComposer(textarea) || document.hidden ||
+        DS.isQolPausedForTab?.() || DS.canStartForegroundWork?.() === false) return;
+    const existing = guardCurrent() && state.guardField === textarea;
+    if (!existing) {
+      stopTypingScrollGuard();
+      const container = getChatScrollContainer(textarea);
+      if (!container || distanceFromBottom(container) <= 32) return;
+      state.guardContainer = container;
+      state.guardTop = container.scrollTop;
+      state.guardField = textarea;
+      state.guardRoute = location.href;
+      container.addEventListener("scroll", runTypingScrollGuard, { passive: true });
+    }
+    // Keep the pre-focus/pre-input anchor if a native jump has already begun.
+    // A short event-driven window covers delayed rendering/keyboard resizing;
+    // no continuous frame loop while reading or typing.
+    state.guardUntil = performance.now() + 800;
+    clearTimeout(state.guardTimer);
+    state.guardTimer = setTimeout(stopTypingScrollGuard, 810);
     runTypingScrollGuard();
   }
 
   function installTypingScrollGuard() {
     if (state.listenersInstalled) return;
     state.listenersInstalled = true;
-
-    document.addEventListener("beforeinput", event => {
-      const textarea = event.target;
-      if (!isMessageTextarea(textarea)) return;
-      armTypingScrollGuard(textarea);
-    }, true);
-
+    const focusIntent = event => {
+      if (isTypingGuardComposer(event.target)) armTypingScrollGuard(event.target);
+      else stopTypingScrollGuard();
+    };
+    // Capture before native focus/autoscroll; focusin covers keyboard and
+    // accessibility activation, beforeinput covers mobile IME and paste.
+    document.addEventListener("pointerdown", focusIntent, true);
+    document.addEventListener("touchstart", focusIntent, { capture: true, passive: true });
+    document.addEventListener("focusin", focusIntent, true);
+    document.addEventListener("beforeinput", event => armTypingScrollGuard(event.target), true);
     document.addEventListener("input", event => {
-      const textarea = event.target;
-      if (!isMessageTextarea(textarea)) return;
-      if (state.guardContainer) runTypingScrollGuard();
+      if (event.target === state.guardField) runTypingScrollGuard();
     }, true);
-
     document.addEventListener("keydown", event => {
-      const textarea = event.target;
-      if (!isMessageTextarea(textarea)) return;
-
-      if (event.key === "Enter" && !event.shiftKey) {
-        stopTypingScrollGuard();
-      } else {
-        armTypingScrollGuard(textarea);
-      }
+      if (!isTypingGuardComposer(event.target)) { stopTypingScrollGuard(); return; }
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) stopTypingScrollGuard();
+      else if (event.key.length === 1 || event.isComposing || ["Backspace", "Delete"].includes(event.key)) armTypingScrollGuard(event.target);
     }, true);
-
-    document.addEventListener("pointerdown", event => {
-      if (event.target?.closest?.("button[type='submit'], button[aria-label*='send' i]")) {
-        stopTypingScrollGuard();
-      }
+    document.addEventListener("click", event => {
+      if (event.target?.closest?.('button[aria-label="send-message"], button[type="submit"], [data-testid="ReplyActionRow-ContinueButton"], [data-testid="ReplyActionRow-RegenerateButton"]')) stopTypingScrollGuard();
     }, true);
-
+    document.addEventListener("submit", stopTypingScrollGuard, true);
+    document.addEventListener("focusout", stopTypingScrollGuard, true);
     document.addEventListener("wheel", stopTypingScrollGuard, { capture: true, passive: true });
-    document.addEventListener("touchstart", stopTypingScrollGuard, { capture: true, passive: true });
+    document.addEventListener("touchmove", stopTypingScrollGuard, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", stopTypingScrollGuard);
+    window.addEventListener("pagehide", stopTypingScrollGuard);
+    window.visualViewport?.addEventListener("resize", () => {
+      if (state.guardContainer) runTypingScrollGuard();
+    }, { passive: true });
   }
 
   function ensureComposerObserver() {
@@ -971,3 +991,198 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 })();
 
 }
+
+// Bounded, explicitly started Continue presses. Native chat remains authoritative.
+// No API calls, retries, persistent run state, or idle polling.
+if (!window.__DSQ_TAB_GATE__?.paused) (() => {
+  'use strict';
+  const DS = window.DragonScriptQoL;
+  if (!DS) return;
+  const ID = 'ds-qol-continue-queue';
+  const BUTTON = 'button[data-testid="ReplyActionRow-ContinueButton"][aria-label="Continue"]';
+  const LIST = '[data-testid="ChatMessageList"]';
+  const CONTENT = '[data-testid="ChatBubble-Content"], [data-testid="ChatMessageContentV2"]';
+  const COMPOSER = '[data-testid="ChatV2MessageBox-Textarea-Input"]';
+  const CONTROLS = '[data-testid="ChatV2MessageBox-Controls"]';
+  const BOX = '[data-testid="ChatV2MessageBox"]';
+  const ERROR = '[data-testid="ChatBubbleRequestErrorAlert"], [data-testid="ChatSendErrorBanner"]';
+  const MAX = 10, TIMEOUT = 120000, INTERVAL = 250, SETTLE = 750;
+  let run = null, panel = null, timer = 0, count = 3, status = '', scope = '', listeners = null;
+  function route() {
+    const p = DS.getPageState?.();
+    return p?.isSingleChatPage && p.chatId && p.conversationId ? `${p.chatId}/${p.conversationId}` : '';
+  }
+  function wanted() {
+    return DS.state?.settings?.enabled === true && DS.state.settings.enableContinueQueue === true &&
+      !!route() && !DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.() && !DS.state?.qolBackgroundWorker &&
+      DS.canStartForegroundWork?.() !== false;
+  }
+  function visible(el) {
+    if (!el?.isConnected || !el.getClientRects().length || el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.pointerEvents !== 'none' && s.opacity !== '0';
+  }
+  function snapshot() {
+    const list = document.querySelector(LIST);
+    // Only the latest native reply, never an earlier message or a similarly named control.
+    const item = list?.lastElementChild;
+    if (!item?.matches('[data-testid="ChatMessageItem"]')) return { ready:false };
+    const root = item.matches('[id^="message-"]') ? item : item.querySelector('[id^="message-"]');
+    const id = root?.id || '';
+    const content = item.querySelector(CONTENT);
+    if (!/^message-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || content?.closest('[data-chat-bubble-side="user"], [data-chat-side="user"]')) return { ready:false };
+    const text = content?.textContent || '';
+    const b = item.querySelector(BUTTON);
+    const ready = !!(id && id !== 'message-undefined' && text.trim() && b && visible(b) &&
+      !b.disabled && !b.matches('[aria-disabled="true"], :disabled') &&
+      !b.closest('[aria-busy="true"]') && !item.querySelector('textarea, [contenteditable="true"], [aria-busy="true"]'));
+    return { ready, id, text, button:b };
+  }
+  function blockingReason() {
+    if (document.hidden) return 'Tab hidden';
+    if (!wanted() || route() !== run?.scope || location.pathname !== run?.path) return 'Chat or settings changed';
+    if (DS.state?.bulkChatHistoryLoadActive) return 'History loading';
+    if (run && !DS.foregroundWorkCurrent?.(run.owner) && DS.foregroundWorkCurrent) return 'Tab inactive';
+    if (Array.from(document.querySelectorAll(ERROR)).some(visible)) return 'Native generation error';
+    if (Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]')).some(visible)) return 'Native dialog opened';
+    if (Array.from(document.querySelectorAll('[role="alert"], [data-sonner-toast]')).some(el =>
+      visible(el) && !el.closest(LIST) && /rate.limit|daily limit|generation limit|try again later|quota|failed to generate|something went wrong|too many requests/i.test(el.textContent || ''))) return 'Native limit or error';
+    if (document.querySelector(COMPOSER)?.value?.trim()) return 'Message draft present';
+    return '';
+  }
+  function paint() {
+    if (!panel) return;
+    const active = !!run;
+    const input = panel.querySelector('input');
+    if(input.disabled!==active)input.disabled=active;
+    const start = panel.querySelector('[data-start]');
+    if(start.hidden!==active)start.hidden=active;
+    const text=`▶ ×${count}`;
+    if(start.textContent!==text)start.textContent=text;
+    const cancel = panel.querySelector('[data-cancel]');
+    if(cancel.hidden===active)cancel.hidden=!active;
+    const next = active ? `${run.sent}/${run.total} · ${run.pausedAt !== null?'Paused':run.inFlight?'Waiting':'Ready'}` : status;
+    const label = panel.querySelector('[role="status"]');
+    if (label.textContent !== next) label.textContent = next;
+    if (label.title !== next) label.title = next;
+  }
+  function finish(reason, complete = false) {
+    if (!run) return;
+    const done = run;
+    run = null;
+    if (timer) clearTimeout(timer);
+    timer = 0;
+    listeners?.abort(); listeners = null;
+    status = complete ? `Done · ${done.sent}/${done.total} replies observed` :
+      `${reason} · ${done.sent}/${done.total} pressed${done.inFlight?' (last reply may still finish)':''}`;
+    paint();
+    DS.diagEvent?.('continue-queue', complete?'complete':'stopped', { reason, requested:done.total, pressed:done.sent, confirmed:done.confirmed });
+  }
+  function schedule() { if (run && run.pausedAt === null && !timer) timer = setTimeout(() => {timer=0; tick();}, INTERVAL); }
+  function pauseHidden() {
+    if (!run || run.pausedAt !== null) return;
+    run.pausedAt=Date.now(); run.candidate=null;
+    if (timer) clearTimeout(timer);
+    timer=0; paint();
+    DS.diagEvent?.('continue-queue','paused',{reason:'tab-hidden',requested:run.total,pressed:run.sent,confirmed:run.confirmed});
+  }
+  function resumeVisible() {
+    if (!run || run.pausedAt === null || document.hidden) return;
+    // Keep the original owner and conversation. Explicit runtime suspension, navigation,
+    // or a lost Android ownership token still cancels rather than dispatching a stale run.
+    const reason=blockingReason();
+    if (reason) return finish(reason);
+    const elapsed=Date.now()-run.pausedAt;
+    run.pausedAt=null; run.candidate=null;
+    // Bound a paused sequence too; never start unexpectedly after a long absence.
+    if (elapsed>300000 || Date.now()>run.deadline+300000) return finish('Paused too long');
+    run.deadline+=elapsed;
+    DS.diagEvent?.('continue-queue','resumed',{reason:'tab-visible',requested:run.total,pressed:run.sent,confirmed:run.confirmed});
+    paint(); tick();
+  }
+  function tick() {
+    if (!run) return;
+    if (document.hidden) return pauseHidden();
+    if (run.pausedAt !== null) return resumeVisible();
+    const reason = blockingReason();
+    if (reason) return finish(reason);
+    if (Date.now() > run.deadline) return finish('Timed out waiting for native reply');
+    mount();
+    if (!run) return;
+    const now = snapshot();
+    if (!now.ready) { if (run.inFlight) run.sawBusy = true; run.candidate = null; return schedule(); }
+    if (run.inFlight) {
+      // Reappearance alone is insufficient: a native error or remount may expose the old button.
+      // Require changed reply evidence and either a busy transition or a new native message ID.
+      if ((now.id === run.before.id && now.text === run.before.text) ||
+          (!run.sawBusy && now.id === run.before.id)) { run.candidate=null; return schedule(); }
+    }
+    const t = Date.now();
+    if (!run.candidate || run.candidate.id !== now.id || run.candidate.text !== now.text || run.candidate.button !== now.button) {
+      run.candidate = { id:now.id, text:now.text, button:now.button, at:t };
+      return schedule();
+    }
+    if (t - run.candidate.at < SETTLE) return schedule();
+    if (run.inFlight) {
+      run.confirmed++; run.inFlight=false;
+      if (run.sent >= run.total) return finish('Complete', true);
+    }
+    // Revalidate immediately before the single native click. Never enable a disabled button.
+    const check = snapshot();
+    if (!check.ready || check.button !== now.button || check.id !== now.id || check.text !== now.text) { run.candidate=null; return schedule(); }
+    const finalReason = blockingReason();
+    if (finalReason) return finish(finalReason);
+    run.before = { id:check.id, text:check.text }; run.inFlight=true; run.sawBusy=false; run.candidate=null;
+    run.sent++; run.deadline=Date.now()+TIMEOUT; paint();
+    try { check.button.click(); } catch { return finish('Native Continue click failed'); }
+    schedule();
+  }
+  function start() {
+    if (run || !wanted() || document.hidden) return;
+    run = { scope:route(), path:location.pathname, owner:DS.foregroundWorkToken?.(), total:count, sent:0, confirmed:0, inFlight:false, sawBusy:false, candidate:null, before:null, pausedAt:null, deadline:Date.now()+TIMEOUT };
+    const reason = blockingReason();
+    if (reason) return finish(reason);
+    listeners = new AbortController(); const signal=listeners.signal;
+    document.addEventListener('visibilitychange', () => {if(document.hidden)pauseHidden();else resumeVisible();}, {signal});
+    window.addEventListener('pagehide', () => finish('Page left'), {signal});
+    window.addEventListener('popstate', () => finish('Chat changed'), {signal});
+    document.addEventListener('keydown', e => {if(e.isTrusted && e.key==='Escape')finish('Cancelled');else if(e.isTrusted && e.key==='Enter' && e.target?.matches?.(COMPOSER))finish('Manual action');}, {capture:true,signal});
+    document.addEventListener('input', e => {if(e.isTrusted && !panel?.contains(e.target))finish('Manual input');}, {capture:true,signal});
+    document.addEventListener('click', e => {
+      if (!e.isTrusted || panel?.contains(e.target)) return;
+      if (e.target?.closest?.('button, [role="button"], a[href], [role="menuitem"]')) finish('Manual action');
+    }, {capture:true,signal});
+    paint(); tick();
+  }
+  function makePanel() {
+    const el=document.createElement('div'); el.id=ID; el.dataset.dsOwned='1'; el.className='ds-continue-queue';
+    const input=document.createElement('input'); input.type='number'; input.min='1'; input.max=String(MAX); input.step='1'; input.value=String(count); input.setAttribute('aria-label','Number of Continue presses (1–10)');
+    input.addEventListener('change', () => {count=Math.max(1,Math.min(MAX,Math.trunc(Number(input.value)||3)));input.value=String(count);paint();});
+    const go=document.createElement('button');go.type='button';go.dataset.start='1';go.title='Start a finite sequence of native Continue presses. Each uses normal generation quota.';go.setAttribute('aria-label','Start Continue queue');
+    go.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(!e.isTrusted)return;count=Math.max(1,Math.min(MAX,Math.trunc(Number(input.value)||3)));input.value=String(count);start();});
+    const cancel=document.createElement('button');cancel.type='button';cancel.dataset.cancel='1';cancel.textContent='× Stop';cancel.setAttribute('aria-label','Cancel Continue queue');cancel.title='Stop future presses. The current native generation may finish.';cancel.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();finish('Cancelled');});
+    const label=document.createElement('span');label.setAttribute('role','status');label.setAttribute('aria-live','polite');
+    el.append(input,go,cancel,label);return el;
+  }
+  function mount() {
+    if (!wanted()) { DS.removeContinueQueue(); return; }
+    const nextScope=route();
+    if (scope!==nextScope) {if(run)finish('Chat changed');scope=nextScope;status='';}
+    const controls=document.querySelector(CONTROLS);
+    // Mount in a separate compact row above the input row, never INSIDE its
+    // non-wrapping flex layout. Both 4.13.8 captures use this exact container.
+    const row=controls?.parentElement;
+    const host=row?.parentElement;
+    if (!row || !host || !row.closest(BOX) || !row.querySelector(COMPOSER)) {
+      panel?.remove();
+      return;
+    }
+    if (!panel) panel=makePanel();
+    if (panel.parentElement!==host || panel.nextElementSibling!==row) row.before(panel);
+    paint();
+  }
+  DS.isContinueQueueRunning=()=>!!run;
+  DS.applyContinueQueue=mount;
+  DS.removeContinueQueue=()=>{finish('Stopped');panel?.remove();panel=null;scope='';status='';};
+  DS.androidLifecycle?.subscribe?.(()=>{if(run && DS.canStartForegroundWork?.()===false)finish('Tab inactive');});
+})();

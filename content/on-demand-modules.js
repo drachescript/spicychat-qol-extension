@@ -8,6 +8,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   if (!DS) return;
   const jobs = new Map();
   const failed = new Map();
+  const loaded = new Set();
   // Internal helpers follow their owning user-facing feature in Custom Lite.
   // Full QoL remains authoritative; omitting moderation cannot leave a helper
   // importing from a bundle that was deliberately excluded.
@@ -26,14 +27,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const MY_CREATIONS = /^\/(?:[a-z]{2}\/)?my-creations(?:\/|$)/i;
   // The report-link + is a discovery tool, not a general card action.
   // Supported routes: Home, Recommendations and public creator listings.
-  const REPORT_LISTING = /^\/(?:[a-z]{2}(?:\/|$))?(?:recommended-bots\/?|creator(?:\/[^/]+)?\/?)?$/i;
+  const REPORT_LISTING = /^\/(?:[a-z]{2}(?:-[a-z]{2})?(?:\/|$))?(?:(?:recommended-bots|discover|search-chatbot)\/?|creator(?:\/[^/]+)?\/?)?$/i;
   const LOREBOOK_EDITOR = /^\/(?:[a-z]{2}\/)?lorebook\/(?:edit(?:\/|$)|create(?:\/|$))/i;
   const LOREBOOK_PUBLIC = /^\/(?:[a-z]{2}\/)?(?:lorebook\/(?:[0-9a-f-]{20,})|lorebooks)(?:\/|$)/i;
-  const LISTING = /^\/(?:[a-z]{2}\/)?(?:favorite-bots|recommended-bots|chatbots|search|my-creations\/chatbots|creator\/[^/]+)(?:\/|$)/i;
+  const LISTING = /^\/(?:[a-z]{2}\/)?(?:favorite-bots|recommended-bots|discover|search-chatbot|chatbots|search|my-creations\/chatbots|creator\/[^/]+)(?:\/|$)/i;
   const BOT_EDITOR = /^\/(?:[a-z]{2}\/)?(?:chatbot\/(?:create|edit|[0-9a-f-]{36}\/edit)|create-chatbot|edit-chatbot)(?:\/|$)/i;
   const MODULES = Object.freeze({
     // v0.2.93: work specific to chat formatting and listing routes stays
     // unparsed until the owning route actually needs its implementation.
+    "story-reading-layout": "content/story-reading-layout.js",
+    "creation-bulk-input": "content/creation-bulk-input.js",
+    "chat-lorebook-suggestions": "content/chat-lorebook-suggestions.js",
     "rp-format-repair": "content/rp-format-repair.js",
     "text-replacements": "content/text-replacements.js",
     "chat-list": "content/chat-list.js",
@@ -121,7 +125,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
     "chatTopBarAddLaterButton", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
-    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatPlayingAsPersona",
+    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
     "hideChatDropdownMemoryItem", "hideUnlockCustomVoices"
   ]);
@@ -138,6 +142,78 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return cachedParams;
   }
   let lastWantedKey = "";
+  const startupDeadline=Date.now()+30000;
+  const coldCosmeticModules=new Set(["alternate-dialogue","animation-control","chat-search","chat-nudges","chat-history-navigator","chat-bookmarks","story-reading-layout","soundscapes","chat-scene-notes","command-palette","quick-panel"]);
+  function startupBackground(){return document.hidden||!document.hasFocus();}
+  let contextInvalidated = false;
+  function contextLost(error) {
+    return /extension context invalidated|extension context (?:was )?destroyed/i.test(String(error?.message || error || ""));
+  }
+  function invalidateLoader() {
+    if (!contextInvalidated) {
+      contextInvalidated = true;
+      // Existing runtime recovery owns reload decisions. Do not retry imports
+      // or create another recovery/reload path from a stale content script.
+      try { DS.diagEvent?.("feature-loader", "context-invalidated", {}); } catch {}
+    }
+    return false;
+  }
+  let startupPriority;
+  function startupPriorityDelay() {
+    if (startupPriority) return startupPriority;
+    startupPriority = new Promise(resolve => {
+      let settled=false;
+      const timer=setTimeout(()=>finish(null), 350);
+      function finish(reply) {
+        if(settled)return;settled=true;clearTimeout(timer);
+        const delay=reply?.ok && Number.isFinite(reply.delayMs) ? Math.max(0,Math.min(1400,reply.delayMs)) : 0;
+        resolve(delay);
+      }
+      try {
+        const pending=chrome.runtime.sendMessage({type:"DSQ_STARTUP_PRIORITY"},reply=>{
+          try { if(chrome.runtime.lastError)return finish(null); } catch { return finish(null); }
+          finish(reply);
+        });
+        if(pending?.then)pending.then(finish,()=>finish(null));
+      }catch(error){if(contextLost(error))invalidateLoader();finish(null);}
+    });
+    return startupPriority;
+  }
+  async function waitStartupPriority(delay, deadline, perf) {
+    if(!startupBackground()||!delay||Date.now()>=deadline)return;
+    const start=performance.now();
+    await new Promise(resolve=>{
+      let timer;
+      const finish=()=>{clearTimeout(timer);window.removeEventListener("focus",foreground);document.removeEventListener("visibilitychange",foreground);resolve();};
+      const foreground=()=>{if(!startupBackground())finish();};
+      timer=setTimeout(finish,Math.max(0,Math.min(delay,deadline-Date.now())));
+      window.addEventListener("focus",foreground);document.addEventListener("visibilitychange",foreground);
+      foreground();
+    });
+    perf.optionalStartupRecencyWaitMs=(perf.optionalStartupRecencyWaitMs||0)+Math.round(performance.now()-start);
+  }
+  async function admitStartupBatch(task, deadline, perf) {
+    if(!startupBackground()||Date.now()>=deadline||!navigator.locks?.request)return task();
+    const ctl=new AbortController(),startedAt=performance.now();let entered=false;
+    const foreground=()=>{if(!startupBackground())ctl.abort();};
+    const timer=setTimeout(()=>ctl.abort(),Math.max(0,deadline-Date.now()));
+    document.addEventListener("visibilitychange",foreground);window.addEventListener("focus",foreground);
+    const clean=()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",foreground);window.removeEventListener("focus",foreground);};
+    try {
+      await navigator.locks.request("dsq-optional-module-startup-v1",{mode:"exclusive",signal:ctl.signal},async()=>{
+        entered=true;clean();perf.optionalStartupBatchGrants=(perf.optionalStartupBatchGrants||0)+1;
+        perf.optionalStartupWaitMs=(perf.optionalStartupWaitMs||0)+Math.round(performance.now()-startedAt);
+        // Only cold optional imports hold this short-lived local lock. Core
+        // state, native page loading and explicit tools never acquire it.
+        await task();
+      });
+    }catch(error){
+      if(entered)throw error;
+      perf.optionalStartupBatchBypasses=(perf.optionalStartupBatchBypasses||0)+1;
+      perf.optionalStartupWaitMs=(perf.optionalStartupWaitMs||0)+Math.round(performance.now()-startedAt);
+      await task(); // focus, unsupported lock or bounded wait expiry
+    }finally{clean();}
+  }
   const dependencies = Object.freeze({ "memory-packs": ["memory-manager"],
     "lorebook-moderation-review": ["creator-moderation-warnings"],
     "chat-history-navigator": ["chat-bookmarks"] });
@@ -148,22 +224,34 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Module scripts run in the content script's isolated world (not a <script>
   // tag in SpicyChat's MAIN world). Every resource is declared in the manifest.
   function ensure(name) {
-    if (!has(name)) return Promise.resolve(false);
+    if (contextInvalidated || typeof name !== "string" || !Object.hasOwn(MODULES, name) || !has(name)) return Promise.resolve(false);
     if (jobs.has(name)) return jobs.get(name);
     if (failed.has(name)) return Promise.resolve(false);
     const path = MODULES[name];
-    if (!path || !chrome?.runtime?.getURL) return Promise.resolve(false);
+    if (!path) return Promise.resolve(false);
     const started = performance.now();
-    const promise = import(chrome.runtime.getURL(path)).then(() => {
+    // getURL can throw synchronously after an extension update; wrapping the
+    // whole operation also catches errors from accessing the stale runtime.
+    const promise = Promise.resolve().then(() => {
+      if (contextInvalidated) return false;
+      if (DS.isExtensionContextValid?.() === false) return invalidateLoader();
+      if (!globalThis.chrome?.runtime?.getURL) { failed.set(name,"Module URL resolver unavailable"); return false; }
+      // Only paths in the frozen, own-property module registry reach this call.
+      // Keep the canonical WebExtension URL resolver visible to AMO lint.
+      return import(chrome.runtime.getURL(path)).then(() => true);
+    }).then(ok => {
+      if (!ok || contextInvalidated) return false;
       // This also wraps late-loaded creator tools with the existing Private /
       // unknown-visibility guard; no timer or additional observer is needed.
       if (["creator-moderation-warnings", "lorebook-workflow"].includes(name)) {
         DS.installCreatorEditorPrivacyGuards?.();
       }
+      loaded.add(name);
       DS.diagEvent?.("feature-loader", "module-loaded", { feature: name,
         durationMs: Math.round((performance.now()-started)*10)/10 });
       return true;
     }).catch(error => {
+      if (contextLost(error)) return invalidateLoader();
       const info=String(error?.message||error).slice(0,180);
       failed.set(name,info);
       console.warn(`[DragonScript QoL] Could not load module: ${name}: ${info}`);
@@ -206,10 +294,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("chat-list", CHATS.test(path));
     add("language-filter", s.enableLanguageFilter === true &&
       (listingOrProfile || lorebookEditor || page.isLorebookPage || page.isRulebookExplorePage || page.routeType === "rulebook-public"));
-    add("card-workflow", listingOrProfile || (chat && s.trackRecentlySeenBots === true));
+    const cardWorkflowDemand=any(s,["trackRecentlySeenBots","enablePrivateReviews","showQuickBotPreview","showCopyBotInfoButtons","showRecentlySeenButton","enableBotComparison","showQuickNotInterestedButtons","showQuickLessLikeButtons","showQuickMoreLikeButtons","showQuickDislikeButtons","showQuickUnblockButtons"]) || (s.cardDensityMode&&s.cardDensityMode!=="normal") || DS.state?.cardWorkflowWasActive===true;
+    add("card-workflow", (listingOrProfile && cardWorkflowDemand) || (chat && s.trackRecentlySeenBots === true));
+    add("story-reading-layout", /^\/story\/[^/]+/i.test(path) && s.storyReadingLayout===true);
+    add("creation-bulk-input", (botEditor || lorebookEditor) && any(s,["lorebookBulkKeywordPaste","lorebookExpandEntryEditor","botTagBulkPaste"]));
     // v0.2.92: route+setting demand for independently registered visual helpers.
     add("chat-lorebook-manager", chat && s.enableChatLorebookManager === true);
-    add("chat-backgrounds", chat && any(s, ["enableChatBackgrounds", "enableCustomCharacterPictures", "enableCustomPersonaPictures", "enableCustomPictureLibrary", "showAutoImageInlineButton", "chatSceneGalleriesEnabled"]));
+    add("chat-backgrounds", chat && any(s, ["enableChatBackgrounds", "enableCustomCharacterPictures", "enableCustomPersonaPictures", "enableCustomPictureLibrary", "chatSceneGalleriesEnabled"]));
     add("chat-bookmarks", chat && any(s, ["enableMessageBookmarks", "showChatSearch"]));
     add("command-palette", s.enableCommandPalette === true);
     add("generation-profiles", chat && s.enableGenerationProfiles === true);
@@ -217,8 +308,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("chat-topbar", chat && (any(s, CHAT_TOP_BAR) || DS.state?.chatTopBarWasActive === true));
     add("premium-notifications", any(s, ["hideNotifications","hideFeatureReleasePopups","hideTabNotificationBadge","autoReadNotifications","hidePremium","hideFloatingPremiumPopups","hideTopBarNotifications"]));
     add("ad-banners", s.hideAdvertBanners === true || jobs.has("ad-banners"));
-    add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes"]));
-    add("chat-tags", chat && any(s,["wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
+    add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes","enableConversationStyleProfiles","enableStoryDashboard"]));
+    add("chat-tags", chat && any(s,["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
     add("native-rating-helpers", s.enableNativeRatingHelpers === true);
     add("formatting-toolbar", chat && s.showFormattingToolbar === true);
     add("alternate-dialogue", chat && s.styleAlternateDialogue === true);
@@ -249,10 +340,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("sidebar",!!settings.redesignedSidebarEnabled || !!settings.showLaterFavoritesTab || !!settings.showQolSidebarButton ||
       !!settings.restorePersonasSidebarPosition || Object.keys(settings).some(k => k.startsWith("hideSidebar") && !!settings[k]));
     add("soundscapes",!!settings.enableSoundscapes);
-    add("animation-control", any(settings, ["reduceAnimatedBotImages", "animatedImagesListings",
-      "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"]));
+    const animationScope=chat?any(s,["animatedImagesChats","animatedImagesChatMedia"]):PROFILES.test(path)?s.animatedImagesProfiles===true:s.animatedImagesListings===true;
+    add("animation-control", (s.reduceAnimatedBotImages===true&&animationScope)||DS.state?.animationControlWasActive===true);
     add("exact-message-counts", (LISTING.test(path) || path === "/" || myCreations || PROFILES.test(path)) &&
-      any(settings, ["showBotRatingScores", "showExactMessageCounts", "showBotCreationDates", "showNewBotBadge"]));
+      any(settings, ["showExactMessageCounts", "showBotRatingScores", "showBotCreationDates", "showNewBotBadge"]));
     add("previously-chatted-indicator", settings.enablePreviouslyChattedIndicator === true &&
       (chat || CHATS.test(path) || LISTING.test(path) || path === "/" || myCreations));
     add("native-memory-probe", chat && settings.nativeMemoryQualityProbe === true);
@@ -314,10 +405,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return list;
   }
   DS.prepareOptionalModules = async function prepareOptionalModules(settings = DS.state?.settings||{}) {
-    if(DS.isQolPausedForTab?.() || settings.enabled === false) return;
-    const names = wanted(settings);
-    const key=location.href+"|"+names.join(",");
+    if(contextInvalidated || DS.isQolPausedForTab?.() || settings.enabled === false) return;
+    const fullNames = wanted(settings);
+    const params=queryParams();
+    const explicitWork=params.has("dsQolLorebookExport")||params.has("dsQolLorebookBackupWorker")||params.has("dsPersonaRefresh")||params.get("ds-research-export")==="1"||!!DS.state?.qolBackgroundWorker||!!DS.state?.lorebookImportActive||!!DS.state?.lorebookNativeCaptureActive;
+    const hiddenPaused=document.hidden&&settings.pauseQolInHiddenTabs===true&&!explicitWork&&!DS.isQolWorkerTab?.();
+    // No optional visual scripts for normally paused hidden tabs. The small
+    // safety and chat chrome modules below still support the pre-pause lane;
+    // early generation observation is separate and never gated here.
+    const keepHidden=new Set(["failed-message-helper","chat-topbar","chat-tags","chat-backgrounds","model-quick-access"]);
+    const historyQuiet=!hiddenPaused&&!explicitWork&&!DS.isQolWorkerTab?.()&&DS.isChatStartupQuiet?.()===true;
+    const deferDuringHydration=new Set(["alternate-dialogue","animation-control","chat-search","chat-nudges","chat-history-navigator"]);
+    const names=hiddenPaused?fullNames.filter(name=>keepHidden.has(name)):historyQuiet?fullNames.filter(name=>!deferDuringHydration.has(name)):fullNames;
+    const key=location.href+"|"+names.join(",")+"|"+hiddenPaused+"|"+historyQuiet;
     if(key === lastWantedKey) return;
+    const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+    perf.optionalDemandPlans=(perf.optionalDemandPlans||0)+1;
+    const deferred=fullNames.filter(name=>!names.includes(name)&&!jobs.has(name)).length;
+    if(hiddenPaused)perf.optionalHiddenModuleDeferrals=(perf.optionalHiddenModuleDeferrals||0)+deferred;
+    if(historyQuiet)perf.optionalHydrationModuleDeferrals=(perf.optionalHydrationModuleDeferrals||0)+deferred;
     // The key includes active features, not unrelated DOM revisions.
     lastWantedKey = key;
     // A navigation/setting change is an explicit new demand. Let previously
@@ -333,7 +439,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // de-duplicated ensure() promises and dependency map enforce safe ordering.
     // No new work starts after a tab is paused.
     if (DS.isQolPausedForTab?.()) return;
-    await Promise.all(names.map(name => ensureWithDependencies(name)));
+    const href=location.href, planKey=key;
+    const started=performance.now();
+    // Bound optional imports in paused tabs; foreground and explicit jobs
+    // retain concurrent loading. This is not a browser-wide native scheduler.
+    const current=()=>!contextInvalidated&&!DS.isQolPausedForTab?.()&&location.href===href&&lastWantedKey===planKey&&(!DS.androidLifecycle?.managed||DS.canStartForegroundWork?.());
+    const stagger=!explicitWork&&!DS.isQolWorkerTab?.()&&!DS.androidLifecycle?.managed&&startupBackground()&&Date.now()<startupDeadline&&!!navigator.locks?.request;
+    const cold=stagger?names.filter(name=>coldCosmeticModules.has(name)&&!jobs.has(name)):[];
+    const coldSet=new Set(cold),ordinary=cold.length?names.filter(name=>!coldSet.has(name)):names;
+    const batchSize=hiddenPaused?2:ordinary.length||1;
+    for(let i=0;i<ordinary.length;i+=batchSize){
+      if(!current())break;
+      await Promise.all(ordinary.slice(i,i+batchSize).map(ensureWithDependencies));
+    }
+    const deadline=Math.min(startupDeadline,Date.now()+4000);
+    if(cold.length&&current()&&startupBackground()) {
+      const delay=await startupPriorityDelay();
+      if(current())await waitStartupPriority(delay,deadline,perf);
+    }
+    for(let i=0;i<cold.length&&current();i+=2){
+      const batch=cold.slice(i,i+2);
+      await admitStartupBatch(async()=>{if(current())await Promise.all(batch.map(ensureWithDependencies));},deadline,perf);
+    }
+    if(!current()&&lastWantedKey===planKey)lastWantedKey="";
+    perf.optionalPreparationLastMs=Math.round((performance.now()-started)*10)/10;
   };
   DS.optionalModuleLoader = Object.freeze({
     names: Object.freeze(Object.keys(MODULES)),
@@ -341,7 +470,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Module paths and error text make Android/Custom Lite failures actionable,
     // without assuming that an APK's native loader can execute every module.
     getStatus: () => ({
-      loaded: [...jobs.keys()].filter(k => !failed.has(k)),
+      loaded: [...loaded],
+      contextInvalidated,
+      pending: contextInvalidated ? [] : [...jobs.keys()].filter(k=>!loaded.has(k)&&!failed.has(k)),
       failed: [...failed.keys()],
       failedDetails: [...failed].map(([name, error]) => ({ name, path: MODULES[name], error })),
       requested: [...jobs.keys()],

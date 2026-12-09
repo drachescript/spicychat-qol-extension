@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.12",
+  "sourceVersion": "0.3.20",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -247,7 +247,8 @@
         "content/custom-pictures-menu.js"
       ],
       "settingsKeys": [
-        "showAutoImageInlineButton"
+        "showAutoImageInlineButton",
+        "autoImageEveryReply"
       ],
       "fullyIndependent": false
     },
@@ -511,7 +512,8 @@
         "showSctOwnedActions",
         "showSctReferenceActions",
         "enablePrivateReviews",
-        "scCreatorsCompatibility"
+        "scCreatorsCompatibility",
+        "showSctAssociationLookup"
       ],
       "fullyIndependent": false
     },
@@ -739,7 +741,8 @@
         "chatExportIncludeAvatars",
         "chatExportIncludeImageLinks",
         "chatExportDefaultFormat",
-        "chatExportHtmlLayout"
+        "chatExportHtmlLayout",
+        "chatExportIncludeNativeMemories"
       ],
       "fullyIndependent": false
     },
@@ -1038,7 +1041,8 @@
         "showChatTagLinks",
         "showChatTagAddButtons",
         "wrapGroupChatPicker",
-        "showChatTags"
+        "showChatTags",
+        "groupLastSpeakerFirst"
       ],
       "fullyIndependent": false
     },
@@ -1068,7 +1072,8 @@
         "chatOpenWindowShortcut",
         "chatGenerationSettingsShortcut",
         "keepChatHeaderVisibleWhileTyping",
-        "hideChatPlayingAsPersona"
+        "hideChatPlayingAsPersona",
+        "hideChatReplyRatingButton"
       ],
       "fullyIndependent": false
     },
@@ -1123,7 +1128,8 @@
       "settingsKeys": [
         "commandPaletteShortcut",
         "commandPaletteShowSavedItems",
-        "enableCommandPalette"
+        "enableCommandPalette",
+        "commandPalettePinnedShortcuts"
       ],
       "fullyIndependent": false
     },
@@ -1138,7 +1144,9 @@
       "styles": [],
       "background": [],
       "helpers": [],
-      "settingsKeys": [],
+      "settingsKeys": [
+        "enableContinueQueue"
+      ],
       "fullyIndependent": false
     },
     {
@@ -1322,7 +1330,10 @@
       ],
       "settingsStyles": [],
       "styles": [],
-      "background": [],
+      "background": [
+        "shared/your-stats-actions.js",
+        "background/features/background-stats-actions.js"
+      ],
       "helpers": [],
       "settingsKeys": [
         "dailyMessageLimitTrackerEnabled",
@@ -2168,9 +2179,14 @@
       "settingsStyles": [],
       "styles": [],
       "background": [],
-      "helpers": [],
+      "helpers": [
+        "shared/persona-rules.js"
+      ],
       "settingsKeys": [
-        "showPersonaLimitIndicator"
+        "showPersonaLimitIndicator",
+        "enableAutoPersonaAssignment",
+        "autoPersonaRules",
+        "rememberLastPersonaPerBot"
       ],
       "fullyIndependent": false
     },
@@ -2400,7 +2416,9 @@
       "background": [],
       "helpers": [],
       "settingsKeys": [
-        "enableReplyInstructions"
+        "enableReplyInstructions",
+        "enableConversationStyleProfiles",
+        "enableStoryDashboard"
       ],
       "fullyIndependent": false
     },
@@ -2693,7 +2711,8 @@
         "hideSidebarSignOut",
         "hideSidebarSocialLinks",
         "hideSidebarFooterLinks",
-        "hideSidebarAppDownload"
+        "hideSidebarAppDownload",
+        "confirmSidebarSignOut"
       ],
       "fullyIndependent": false
     },

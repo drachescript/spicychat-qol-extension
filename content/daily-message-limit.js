@@ -142,7 +142,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function storeObservation(key,row,plan){
     if(pendingWrites.has(row.id))return;
     if(pendingWrites.size>=256){scopeGap++;void runtime('gap',key,{count:1}).catch(()=>{});reportState(true);return;}
-    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,tierEvidence:plan?'native-header-near-request':null,requestedModel:row.requestedModel,actualModel:row.actualModel,responseWords:row.responseWords,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
+    const record={id:row.id,startedAt:row.startedAt,at:row.at,status:row.status,outcome:row.outcome,code:row.code,kind:row.kind,reason:row.reason,headers:row.headers,tier:plan,tierEvidence:plan?'native-header-near-request':null,requestedModel:row.requestedModel,actualModel:row.actualModel,responseEngine:row.responseEngine,responseWords:row.responseWords,conversationKey:row.conversationKey,requestKey:row.requestKey,responseKey:row.responseKey};
     pendingWrites.set(row.id,record);
     const attempt=n=>runtime('record',key,{event:record}).then(()=>{pendingWrites.delete(row.id);if(account?.accountKey===key){if((row.outcome==='success'&&summary?.episode?.active)||(row.status===429&&!summary?.episode?.active))void refresh();queueRefresh();}},()=>{
       writeErrors++;storageError=true;reportState(true);
@@ -221,17 +221,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(document.hidden)return;
     const cap=LIMITS[tier()],used=summary?.success,restriction=summary?.episode?.active===true;
     if(!showQuotaCounter(DS.state?.settings?.dailyMessageLimitShowDetailed,cap,used,restriction,nativeNotice,!!account&&!storageError&&!!summary)){remove();return;}
-    const anchor=document.querySelector("button[aria-label='chat-dropdown']");
+    const anchor=document.querySelector('[data-testid="ChatTopMenu-MoreButton"], button[aria-label="chat-dropdown"]');
+    const wrapper=anchor?.closest('div.relative') || anchor?.parentElement;
+    const host=wrapper?.parentElement;
     const fallback=nativeNotice?.node?.isConnected?nativeNotice.node:null;
-    if(!anchor?.parentElement&&!fallback?.parentElement){remove();return;}
+    if(!host&&!fallback?.parentElement){remove();return;}
     if(!button?.isConnected){
-      button=document.createElement('button');button.type='button';button.id=BUTTON_ID;button.dataset.dsOwned='1';button.style.cssText='font:inherit;font-size:11px;line-height:1.3;flex:none;padding:3px 5px;border-radius:6px;border:1px solid currentColor;cursor:pointer;background:transparent;white-space:nowrap;';
+      button=document.createElement('button');button.type='button';button.id=BUTTON_ID;button.dataset.dsOwned='1';button.style.cssText='display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;flex:0 0 28px;padding:0;border-radius:50%;border:1px solid currentColor;cursor:pointer;background:transparent;font:16px/1 system-ui,sans-serif;white-space:nowrap;';
       button.setAttribute('aria-expanded','false');button.onclick=()=>{if(panel?.isConnected){panel.remove();panel=null;button.setAttribute('aria-expanded','false');}else{openPanel();void refresh();}};
-      if(anchor?.parentElement)anchor.parentElement.insertBefore(button,anchor);else fallback.insertAdjacentElement("afterend",button);
     }
+    // The native dropdown's trigger wrapper must contain only its own button.
+    // Keep this fixed-size action beside that wrapper, not inside it.
+    if(host&&wrapper){if(button.parentElement!==host)host.insertBefore(button,wrapper);}
+    else if(button.previousElementSibling!==fallback)fallback.insertAdjacentElement("afterend",button);
     const estimate=account&&!storageError?recoveryEstimate(summary):null;
     const count=account&&!storageError&&Number.isInteger(used)?used.toLocaleString()+(cap?' / '+cap.toLocaleString():''):'…';
-    const label=nativeNotice&&!restriction?'◷ limit reached':storageError||!account?'◔ ?':restriction?(estimate?(estimate.expired?'◷ est. passed':`◷ ~${estimate.remaining}`):'◷ ?'):`◔ ${count}`;
+    const label=restriction||nativeNotice?'◷':storageError||!account?'?':'◔';
     const color=restriction||nativeNotice?'#f3b34c':'inherit';
     if(button.textContent!==label)button.textContent=label;
     if(button.style.color!==color)button.style.color=color;
@@ -247,7 +252,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function openPanel(){
     if(!button?.isConnected)return;
     panel=document.createElement('section');panel.id=PANEL_ID;panel.dataset.dsOwned='1';panel.setAttribute('role','region');panel.setAttribute('aria-label','Generation usage tracker');
-    panel.style.cssText='position:fixed;right:12px;top:70px;z-index:2147482400;background:#181b22;color:#e9eef5;border:1px solid #596272;border-radius:9px;padding:10px;max-width:min(360px,calc(100vw - 24px));font:12px/1.5 system-ui,sans-serif;box-shadow:0 5px 19px #0008';
+    panel.style.cssText='position:fixed;right:12px;top:70px;z-index:2147482400;background:#181b22;color:#e9eef5;border:1px solid #596272;border-radius:9px;padding:10px;max-width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 90px);overflow:auto;box-sizing:border-box;font:12px/1.5 system-ui,sans-serif;box-shadow:0 5px 19px #0008';
     const title=document.createElement('strong');title.textContent='Generation usage · local research';
     const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Close generation details');close.style.cssText='float:right;background:none;border:0;color:inherit;cursor:pointer;font-size:16px';close.onclick=()=>{panel?.remove();panel=null;button?.setAttribute('aria-expanded','false');};
     const text=document.createElement('div');text.dataset.role='details';text.style.cssText='white-space:pre-wrap;margin:6px 0';

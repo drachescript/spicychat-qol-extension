@@ -185,19 +185,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = header.closest("[data-testid='EntriesListServer']") || header.parentElement;
     const preferred = root?.querySelector('[data-translate-key="lorebook:entries.count"]') ||
       header.querySelector('[data-translate-key="lorebook:entries.count"]');
-    const candidates = [preferred, ...header.querySelectorAll("p,span")];
+    const candidates = preferred ? [preferred] : [...header.querySelectorAll("p,span")];
     // Recent React builds put the count beside the header rather than in it.
     // Look only in the editor's shallow heading area: a full recursive scan
     // would revisit hundreds of entry cards during ordinary page updates.
-    if (root && root !== header) candidates.push(...root.querySelectorAll(
+    if (!preferred && root && root !== header) candidates.push(...root.querySelectorAll(
       ":scope > p, :scope > span, :scope > div > p, :scope > div > span"));
     // Match whole text so the capacity hint "up to 5,000 entries" cannot
     // accidentally authorize a partial backup.
     for (const node of candidates) {
       if (!node || node.closest?.("[id^='ds-']")) continue;
       const text = String(node.textContent || "").replace(/\u00a0/g, " ").trim();
-      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)\s+entries\s*$/i.exec(text);
+      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?\s*$/i.exec(text);
       const simple = !fraction && /^(?:([\d,.]+)\s+entries|entries\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
+      if (fraction && Number(fraction[1].replace(/[,.]/g, "")) > Number(fraction[2].replace(/[,.]/g, ""))) continue;
       const raw = fraction?.[1] || simple?.[1] || simple?.[2] || "";
       const count = raw ? Number(raw.replace(/[,.]/g, "")) : null;
       if (Number.isSafeInteger(count) && count >= 0 && count <= 5000) return count;
@@ -491,7 +492,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  async function captureFullEntriesHere(exportToken = "", { persist = true } = {}) {
+  async function captureFullEntriesHere(exportToken = "", { persist = true, expectedCount = null, progress } = {}) {
     const info = routeInfo();
     if (!info?.id || info.page !== "entries") return false;
     const op = DS.diagOperationStart?.("lorebook-backup", "capture-full-entries", { lorebookId: info.id, exportJob: !!exportToken });
@@ -508,6 +509,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const onProgress = state => {
       const message = state?.message || "Reading Lorebook entries…";
       setStatus(message);
+      progress?.(message);
       if (exportToken && (Date.now() - lastProgressAt >= 900 || Number(state?.current || 0) === Number(state?.total || -1))) {
         lastProgressAt = Date.now();
         const progress = {
@@ -521,30 +523,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         progressWrite = progressWrite.catch(() => {}).then(() => setExportJob(exportToken, progress));
       }
     };
-    try {
-      result = await capture({ progress: onProgress });
-    } catch (error) {
-      // An owned Lorebook with zero entries is still a valid, complete backup.
-      // Give the editor a short chance to finish mounting rows before treating
-      // the explicit empty-list state as current truth.
-      if (!/No Lorebook entries are loaded yet\./i.test(String(error?.message || error))) throw error;
-      for (let attempt = 0; attempt < 5 && !captureListEntries().length; attempt += 1) {
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      if (captureListEntries().length) {
-        result = await capture({ progress: onProgress });
-      } else {
-        const header = document.querySelector("[data-testid='EntriesListServer-Header']");
-        const root = header?.parentElement;
-        const body = clean(root?.textContent, 1800);
-        const headerText = clean(header?.textContent, 150);
-        const explicitlyEmpty = /\b(?:no entries|no lorebook entries|nothing here|0 entries|entries\s*\(0\))\b/i.test(body) ||
-          /^(?:entries\s*\(?0\)?|0\s*entries)$/i.test(headerText);
-        if (!explicitlyEmpty) {
-          throw new Error("No entries could be read, but the editor did not confirm that the Lorebook is empty. No backup was replaced.");
-        }
-        result = { id: info.id, entries: [], complete: true };
-      }
+    try { result = await capture({ progress: onProgress, expectedCount }); }
+    catch(error){
+      await progressWrite.catch(()=>{});
+      DS.diagOperationEnd?.(op,{outcome:"failed",meta:{reason:"editor-readiness-or-capture"}});
+      throw error;
     }
     await progressWrite;
     // A reused helper can navigate while the async crawler is running.
@@ -562,12 +545,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (displayedTotal !== null && displayedTotal !== result.entries.length) {
       throw new Error(`Only ${result.entries.length}/${displayedTotal} Lorebook entries were read. The last saved backup was kept unchanged.`);
     }
-    if (displayedTotal === null && result.entries.length > 0) {
+    if (displayedTotal === null) {
       throw new Error("Could not verify Lorebook entry count before replacing the local backup. Nothing was overwritten.");
     }
     // Helper tabs only collect data. The calling tab commits details + all
     // entries together after both editor captures have been verified.
     if (persist) {
+      const keys = result.entries.map(entry => clean(entry?.key || entry?.name, 600).toLowerCase());
+      if (keys.some(key => !key) || new Set(keys).size !== keys.length) throw Error("Duplicate or missing entry names cannot be stored in the local name-keyed backup. Previous backup kept; export JSON instead.");
       const ok = await updateStoredEntries(info.id, result.entries, "Full Lorebook export", { replace: true });
       DS.diagOperationEnd?.(op, { outcome: ok ? "ok" : "failed", entryCount: result.entries.length });
       if (!ok) throw new Error("Failed to save captured Lorebook entries.");
@@ -792,7 +777,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           throw new Error("The live Lorebook entry count could not be verified. Previous backup kept.");
         }
         setStatus(`Reading all ${expected} entries from the open native editor…`);
-        const native = await captureFullEntriesHere("", { persist: false });
+        const native = await captureFullEntriesHere("", { persist: false, expectedCount: expected, progress });
         if (native?.complete !== true || !Array.isArray(native.entries) ||
             native.entries.length !== expected ||
             routeInfo()?.id?.toLowerCase() !== id || routeInfo()?.page !== "entries") {
@@ -803,11 +788,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           version: 1,
           savedAt: Date.now(), fetchedAt: new Date().toISOString(),
           source: "current-live-api-and-native-editor",
+          entryOrderSource: "native-editor-display-order",
           completeness: { details: true, entries: true, entryCountVerified: true,
             entryMetadata: "name-keywords-content-from-native-editor" },
           lorebook: { ...partialLorebook, id, entryCount: expected },
           entries: native.entries.map((entry, index) => ({
-            id: `editor:${index + 1}`, name: clean(entry.name, 500),
+            id: `editor:${index + 1}`, lorebookId: null, sortPriority: null,
+            nativeEvidence: {entryId:null,lorebookId:UUID_RE.test(id)?id:null,entryIdSource:"local-editor-position",lorebookIdSource:UUID_RE.test(id)?"native-editor-route":"unknown",createdAt:null,updatedAt:null,createdAtSource:"unknown",updatedAtSource:"unknown"},
+            observation: {source:"native-editor-display",sourceArrayPosition:index,pageIndex:null,observedAt:Number.isFinite(entry?.capturedAt)&&entry.capturedAt>0?new Date(entry.capturedAt).toISOString():null},
+            name: clean(entry.name, 500),
             keywords: unique(entry.keywords || [], 12), secondaryKeywords: [],
             content: clean(entry.content, 24000), version: "", createdAt: "", updatedAt: "",
             priority: "", status: "", enabled: true, constant: false, selective: false,
@@ -826,7 +815,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ? { id, page: "details", data: localDetails }
         : await requestHelper(id, "details", { statusPrefix: "Bulk Lorebook backup: " });
       const localEntries = sameBook && here.page === "entries"
-        ? await captureFullEntriesHere("", { persist: false }) : null;
+        ? await captureFullEntriesHere("", { persist: false, progress }) : null;
       const entries = localEntries?.complete === true
         ? { id, page: "entries", complete: true, data: localEntries.entries }
         : await requestHelper(id, "entries", { statusPrefix: "Bulk Lorebook backup: " });
@@ -853,6 +842,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         savedAt: Date.now(),
         fetchedAt: new Date().toISOString(),
         source: "current-live-editor",
+        entryOrderSource: "native-editor-display-order",
         completeness: { details: true, entries: true, entryCountVerified: true },
         lorebook: {
           id, name: clean(payload.name, 500), description: clean(payload.description, 4000),
@@ -863,7 +853,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           isNsfw: false, avatarIsNsfw: false
         },
         entries: payload.entries.map((entry, index) => ({
-          id: `editor:${index + 1}`, name: clean(entry?.name, 500),
+          id: `editor:${index + 1}`, lorebookId: null, sortPriority: null,
+            nativeEvidence: {entryId:null,lorebookId:UUID_RE.test(id)?id:null,entryIdSource:"local-editor-position",lorebookIdSource:UUID_RE.test(id)?"native-editor-route":"unknown",createdAt:null,updatedAt:null,createdAtSource:"unknown",updatedAtSource:"unknown"},
+            observation: {source:"native-editor-display",sourceArrayPosition:index,pageIndex:null,observedAt:Number.isFinite(entry?.capturedAt)&&entry.capturedAt>0?new Date(entry.capturedAt).toISOString():null},
+            name: clean(entry?.name, 500),
           keywords: unique(entry?.keywords || [], 12), secondaryKeywords: [],
           content: clean(entry?.content, 24000), version: "", createdAt: "", updatedAt: "",
           priority: "", status: "", enabled: true, constant: false, selective: false,
@@ -1095,7 +1088,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!allowDuplicateNames && entryNames.length !== new Set(entryNames).size) {
       throw new Error("This backup has duplicate entry names (SpicyChat uses the first 50 characters). Rename those entries before importing.");
     }
-    const image = clean(book.image || book.avatar_url || book.avatarUrl || "", 3000);
+    const image = clean(book.image || book.imageUrl || book.image_url || book.avatar_url || book.avatarUrl || "", 3000);
     const imageData = typeof payload.imageData === "string" ? payload.imageData :
       (typeof book.imageData === "string" ? book.imageData : "");
     if (imageData && (imageData.length > 3 * 1024 * 1024 || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageData))) {
@@ -1699,7 +1692,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (!original?.completeness?.entries || original.completeness.entryCountVerified !== true ||
               !Array.isArray(original.entries)) throw new Error("A complete current Lorebook backup could not be verified. Nothing changed.");
           const backup = await downloadJson({format:"spicychat-qol-lorebook-before-merge",version:2,
-            exportedAt:new Date().toISOString(),source:"verified-before-json-merge",lorebook:original.lorebook,
+            exportedAt:new Date().toISOString(),source:"verified-before-json-merge",entryOrderSource:original.entryOrderSource??null,lorebook:original.lorebook,
             entries:original.entries,completeness:original.completeness},
             `${safeFilename(original.lorebook?.name || "lorebook")}-before-json-merge.json`);
           if (!backup?.ok) throw new Error("Could not start downloading the safety backup. Nothing changed.");
@@ -1758,7 +1751,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try { await startPrivateCloneFromJson(file); }
       catch (error) { description.textContent = `JSON import failed: ${error.message} `; }
     });
-    panel.append(description,choose,input);
+    const linkButton = document.createElement('button');
+    linkButton.type = 'button'; linkButton.textContent = 'Picture from URL';
+    const placeholderButton = document.createElement('button');
+    placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
+    const prepare = async payload => {
+      linkButton.disabled = placeholderButton.disabled = true;
+      try { await uploadPictureFromJson(payload); description.textContent = 'Picture prepared in native editor. Review before saving. '; }
+      catch(error) { description.textContent = `${error.message} `; }
+      finally { linkButton.disabled = placeholderButton.disabled = false; }
+    };
+    linkButton.addEventListener('click', () => {
+      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL');
+      if (url) void prepare({image:url});
+    });
+    placeholderButton.addEventListener('click', () => { void prepare({imageData:automaticPlaceholderCoverData()}); });
+    panel.append(description,choose,input,linkButton,placeholderButton);
     form.parentElement.insertBefore(panel,form);
     return true;
   }
@@ -1796,7 +1804,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const status = document.createElement("p");
     status.setAttribute('role','status');
     status.textContent = data.imageData ? "An embedded cover is available to upload through SpicyChat." :
-      (data.image ? "QoL can try downloading the cover from an approved SpicyChat image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
+      (data.image ? "QoL can try downloading the cover from an approved SpicyChat or project image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
     const controls = document.createElement("div");
     controls.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
     const imageInput = document.createElement("input");
@@ -1815,11 +1823,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       status.textContent = "Local picture selected. QoL can upload it using SpicyChat's signed-image API." + overrideNote;
     });
     controls.append(imageInput);
+    let explicitCover = null;
+    imageInput.addEventListener('change', () => { explicitCover = null; });
+    const selectCover = async data => {
+      const file = fileFromEmbeddedCover(data);
+      explicitCover = file;
+      imageInput.value = '';
+      status.textContent = 'Picture prepared. Create private copy to upload it, or use the native picture picker.';
+    };
+    const linkButton = document.createElement('button');
+    linkButton.type = 'button'; linkButton.textContent = 'Picture from URL';
+    linkButton.addEventListener('click', async () => {
+      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL', data.image || '');
+      if (!url) return;
+      linkButton.disabled = true;
+      try { const picture = await imageDataForBackup(url); if (!picture) throw Error(lastCoverError || 'Image unavailable'); await selectCover(picture); }
+      catch (error) { status.textContent = error.message; }
+      finally { linkButton.disabled = false; }
+    });
+    const placeholderButton = document.createElement('button');
+    placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
+    placeholderButton.addEventListener('click', () => { void selectCover(automaticPlaceholderCoverData()).catch(e => {status.textContent=e.message;}); });
+    controls.append(linkButton, placeholderButton);
     const complete = document.createElement('button');
     complete.type='button'; complete.textContent='Create private copy';
     complete.addEventListener('click', async () => {
       complete.disabled=true;
-      try { await createCompletePrivateClone(record,message=>{status.textContent=message;},imageInput.files?.[0]||null); }
+      try { await createCompletePrivateClone(record,message=>{status.textContent=message;},imageInput.files?.[0]||explicitCover||null); }
       finally {complete.disabled=false;}
     });
     controls.append(complete);
@@ -2140,7 +2170,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       updateHint();
       const note = document.createElement("p");
       note.style.cssText = "margin:0 0 14px;color:#aeb8c7";
-      note.textContent = "Only entries are imported here. For a new Lorebook with its details and cover, use Create private copy (.json).";
+      note.textContent = "Only entries are imported here. Merge/Replace edits existing entries in place by unique name; new entries receive native IDs and creation times. File order and displayed order do not guarantee activation precedence. Original timestamps and priorities are not restored by the native form. For a new Lorebook with details and cover, use Create private copy (.json).";
       const buttons = document.createElement("div");
       buttons.style.cssText = "display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px";
       const cancel = document.createElement("button");
@@ -2197,7 +2227,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const response = await downloadJson({
       format: "spicychat-qol-lorebook-before-import", version: 2,
-      exportedAt: new Date().toISOString(), source: "verified-before-json-entry-import",
+      exportedAt: new Date().toISOString(), source: "verified-before-json-entry-import", entryOrderSource: original.entryOrderSource ?? null,
       lorebook: original.lorebook, entries: original.entries, completeness: original.completeness
     }, `${safeFilename(original.lorebook?.name || "lorebook")}-before-json-import.json`);
     if (!response?.ok) throw new Error("Could not download the safety backup. Nothing imported.");
@@ -2683,10 +2713,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const fullySaved = item.lastFullBackupValid === true && item.lastFullBackupCount === entries.length;
     const response = await downloadJson({
       format: "spicychat-qol-lorebook-backup", version: 2,
-      exportedAt: new Date().toISOString(), source: "last-local-copy",
+      exportedAt: new Date().toISOString(), source: "last-local-copy", entryOrderSource: null,
       completeness: { details: fullySaved, entries: fullySaved, keywords: entries.every(entry => entry.keywordsComplete), entryCountVerified: fullySaved, liveVerified: false },
       warning: fullySaved
-        ? "This complete local copy was verified when saved, but is not a fresh live export."
+        ? "This complete local copy was verified when saved, but is not a fresh live export. Name-keyed local entries do not establish native UUIDs or creation timestamps. Use Saved capture → Download verified capture for retained native entry evidence, if available."
         : "This local copy may be incomplete or changed since the last verified full backup.",
       lorebook: item
     }, `${safeFilename(item.name)}-last-saved-lorebook.json`);
@@ -2741,10 +2771,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         : new URL(normalized, location.origin);
     } catch { lastCoverError = 'Unrecognized cover reference.'; return ''; }
     const allowedHosts = new Set(['spicychat.ai', 'www.spicychat.ai', 'cdn.nd-api.com']);
-    if (url.protocol !== 'https:' || !allowedHosts.has(url.hostname) || url.username || url.password || url.port ||
-        (url.search && url.search !== '?class=avatar256x256') || url.hash ||
-        !/^\/avatars\/[a-zA-Z0-9._/-]{1,250}\.(?:png|jpe?g|webp)$/i.test(url.pathname) || url.pathname.includes('..')) {
-      lastCoverError = 'Cover reference is not an approved SpicyChat avatar URL.';
+    const projectImage = url.hostname === 'spicychat.drache.uk' && !url.search && /^\/assets\/icons\/[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i.test(url.pathname);
+    const nativeImage = allowedHosts.has(url.hostname) && (!url.search || url.search === '?class=avatar256x256') &&
+        /^\/avatars\/[a-zA-Z0-9._/-]{1,250}\.(?:png|jpe?g|webp)$/i.test(url.pathname) && !url.pathname.includes('..');
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || !(projectImage || nativeImage)) {
+      lastCoverError = 'Cover reference is not an approved SpicyChat avatar or project icon URL.';
       return '';
     }
     // The browser extension can read CDN files when page CORS blocks fetch.
@@ -2757,7 +2788,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try {
       const pageUrl = new URL(url.href);
       const candidates = [pageUrl];
-      if (!pageUrl.search) {
+      if (!pageUrl.search && !projectImage) {
         const thumbnail = new URL(pageUrl.href);
         thumbnail.search = '?class=avatar256x256';
         candidates.push(thumbnail);
@@ -2842,7 +2873,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const imageData = await imageDataForBackup(item.image || "");
       const download = await downloadJson({
         format: "spicychat-qol-lorebook-backup", version: 2,
-        exportedAt: new Date().toISOString(), source: full.source || "current-live",
+        exportedAt: new Date().toISOString(), capturedAt: full.fetchedAt ?? null, source: full.source || "current-live",
+        entryOrderSource: full.entryOrderSource ?? null,
         completeness: { ...full.completeness, liveVerified: true, imageEmbedded: !!imageData },
         lorebook: item,
         ...(imageData ? { imageData } : {})
@@ -3052,6 +3084,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clone.textContent = "Create private copy (.json)";
     clone.title = "Create a new Lorebook from JSON; review name, tags, cover and visibility in SpicyChat before saving";
     clone.addEventListener("click", () => cloneInput.click());
+    const cloneCurrent = document.createElement('button');cloneCurrent.type='button';cloneCurrent.textContent='Duplicate this Lorebook privately';
+    cloneCurrent.title='Read a verified current copy of your own Lorebook and reuse the existing private-copy workflow';
+    cloneCurrent.addEventListener('click',async()=>{
+      const source=routeInfo(); if(!source?.id||source.id!==info.id||DS.state?.lorebookImportActive||DS.activeLorebookEntryImport||manualFullSaveRunning)return setStatus('Finish the current Lorebook operation first.');
+      if(!confirm('Read a complete current backup of this owned Lorebook to prepare a private duplicate? No copy will be created until you review and confirm. Only supported backup fields are copied; native entry priority and unsupported metadata are not restored.'))return;
+      cloneCurrent.disabled=true;
+      try {
+        if(!(await ensureLiveLorebookReader()))throw Error('Owned Lorebook reader unavailable.');
+        const full=await DS.getCurrentOwnLorebookBackupData(source.id,{persistCapture:true,progress:setStatus});
+        if(routeInfo()?.id!==source.id||full?.lorebook?.id?.toLowerCase()!==source.id.toLowerCase()||full?.completeness?.details!==true||full?.completeness?.entries!==true||full?.completeness?.entryCountVerified!==true||!Array.isArray(full.entries))throw Error('Complete owned source could not be verified. No copy created.');
+        const expected=Number(full.lorebook.entryCount);
+        const displayed=routeInfo()?.page==='entries'?nativeLorebookEntryCount():null;
+        if((Number.isSafeInteger(expected)&&expected>=0&&expected!==full.entries.length)||(Number.isSafeInteger(displayed)&&displayed>=0&&displayed!==full.entries.length))throw Error('Entry count mismatch. No copy created.');
+        const name=prompt('Name for the new private copy (max 25 characters):',String(full.lorebook.name||'Lorebook').slice(0,20)+' copy');
+        if(name===null)return; if(!name.trim()||name.trim().length>25)throw Error('Choose a nonempty name of up to 25 characters.');
+        if(routeInfo()?.id!==source.id||DS.state?.lorebookImportActive||DS.activeLorebookEntryImport)throw Error('Source editor changed. No copy created.');
+        const backup={format:'spicychat-qol-lorebook-backup',version:2,completeness:full.completeness,lorebook:{...full.lorebook,name:name.trim(),entries:full.entries}};
+        // Existing importer verifies the user-approved write grant and private destination.
+        // Unsupported priority metadata is not applied; source entries are never changed.
+        await startPrivateCloneFromJson(new File([JSON.stringify(backup)],'lorebook-copy.json',{type:'application/json'}));
+      }catch(e){setStatus('Private duplicate: '+String(e?.message||e));}finally{cloneCurrent.disabled=false;}
+    });
     const captures = document.createElement("details");
     const captureLabel = document.createElement("summary");
     captureLabel.textContent="Saved capture";
@@ -3071,13 +3125,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!snapshot)throw Error("No fully verified saved API capture yet. Run a live backup first.");
         const at=new Date(snapshot.savedAt).toLocaleString();
         if(!confirm(`Download ${snapshot.entries.length} entries captured at ${at}? Changes since that time are not included.`))return;
-        const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries}},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
+        const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,entryOrderSource:snapshot.entryOrderSource??null,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries}},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
         if(!result?.ok)throw Error(result?.error||"Download failed.");setStatus(`Saved capture download started: ${snapshot.entries.length} entries (verified ${at}).`);
       }catch(e){setStatus(`Saved capture: ${e?.message||e}`);}finally{downloadCapture.disabled=clearCapture.disabled=false;}
     };
     downloadCapture.addEventListener("click",()=>void captureAction(false));clearCapture.addEventListener("click",()=>void captureAction(true));
     captures.append(captureLabel,downloadCapture,clearCapture);
-    actions.append(save, exp, saved, captures, imp, merge, clone, history);
+    actions.append(save, exp, saved, captures, imp, merge, clone, cloneCurrent, history);
     panel.append(copy, actions, importInput, cloneInput, mergeInput);
 
     const route = routeInfo();

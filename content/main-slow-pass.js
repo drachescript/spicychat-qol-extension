@@ -49,10 +49,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("swipe navigation", true, () => DS.applySwipeNavigation?.());
       }
       await runRoutedFeatureStep(plan, "chat", "generation profiles", () => !!settings.enableGenerationProfiles || !!document.querySelector("[data-ds-generation-profile]"), () => DS.applyGenerationProfileTools?.());
-      await runFeatureStep("chat tags", !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
+      await runFeatureStep("chat tags", !!settings.groupLastSpeakerFirst || !!document.querySelector("[data-ds-last-group-speaker]") || !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
       await runFeatureStep("personas", personaToolsWanted(settings), () => DS.applyPersonas?.());
       await runFeatureStep("OOC", !!settings.showOocTools || !!settings.replaceChatImageWithOocButton || !!settings.quickPanelShowOoc, () => DS.applyOocTools?.());
-      if (settings.enableReplyInstructions || settings.enableGlobalMemory || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
+      if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
         if (settings.enableChatSceneNotes || document.querySelector(".ds-qol-scene-notes-button")) await runStep("chat scene notes", () => DS.applyChatSceneNotes?.());
       if (settings.enableLorebookConsistency || settings.enableCreatorTriggerPreview || document.querySelector(".ds-lorebook-consistency-bar") || document.getElementById("ds-qol-creator-debug-launch")) await runStep("lorebook consistency", () => DS.applyLorebookConsistency?.());
     }
@@ -81,6 +81,92 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       Number(state.chatHistoryBatchUntil || 0));
   }
 
+  let researchWait=null, researchProbe=null;
+  const backgroundSlow=()=>!document.hidden&&!document.hasFocus()&&!DS.androidLifecycle?.managed&&!DS.isQolWorkerTab?.();
+  async function deferSlowForResearch() {
+    if(!backgroundSlow()||!navigator.locks?.request)return false;
+    if(researchWait)return true;
+    if(researchProbe)return researchProbe;
+    const probe=(async()=>{
+      try {
+        // Release the shared probe immediately; never hold a lease across DOM
+        // work. A pending exclusive export also closes this admission gate.
+        const available=await navigator.locks.request("dsq-research-export-v1",{mode:"shared",ifAvailable:true},lock=>!!lock);
+        if(available||!backgroundSlow())return false;
+        const ctl=new AbortController(),started=performance.now();researchWait=ctl;
+        const wake=()=>{if(!backgroundSlow())ctl.abort();};
+        window.addEventListener("focus",wake);document.addEventListener("visibilitychange",wake);
+        const counters=runtimeCounters();counters.researchSlowDeferrals=Number(counters.researchSlowDeferrals||0)+1;
+        // One queued local wait, no periodic lock queries or timers while waiting.
+        void (async()=>{
+          try{await navigator.locks.request("dsq-research-export-v1",{mode:"shared",signal:ctl.signal},()=>{});}catch{}
+          finally{
+            window.removeEventListener("focus",wake);document.removeEventListener("visibilitychange",wake);
+            if(researchWait===ctl)researchWait=null;
+            counters.researchSlowWaitMs=Number(counters.researchSlowWaitMs||0)+Math.round(performance.now()-started);
+            if(!document.hidden&&DS.canStartForegroundWork()&&!DS.isQolPausedForTab?.())DS.scheduleRun?.({priority:"slow",source:"research-export-quiet-ended"});
+          }
+        })();
+        return true;
+      }catch{return false;}
+    })();
+    researchProbe=probe;
+    try{return await probe;}finally{if(researchProbe===probe)researchProbe=null;}
+  }
+
+  let optionalListingWait = null, optionalListingRoute = "", optionalListingCancel = null;
+  function coordinateListingSlow(options) {
+    const state = DS.state || {};
+    if (options.force || options.admissionChecked || !backgroundSlow() || !isCardListingContext() ||
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
+        !/^(?:\/|\/discover\/?|\/favorite-bots\/?|\/recommendations\/?)$/i.test(DS.normalizedRoutePath?.() || location.pathname) ||
+        /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) ||
+        DS.adaptiveConversationProtectionObserved?.() || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || state.activeMessageEditRoots?.size ||
+        state.persistedSettingsReady !== true || state.settings?.enabled !== true || state.settings?.adaptiveTabLifecycle !== true || state.settings?.pauseQolInHiddenTabs !== true ||
+        state.quickDislikeWorker || state.recommendationWorker || state.listingRefillWorker || state.autoFillRunning ||
+        state.listingRefillHelperRequestActive || state.bulkChatHistoryLoadActive || !navigator.locks?.request) return null;
+    if (optionalListingWait && optionalListingRoute === location.href) return optionalListingWait;
+    if (optionalListingWait) optionalListingCancel?.();
+    const ctl = new AbortController(), route = location.href, started = performance.now();
+    const wake = () => { if (!backgroundSlow()) ctl.abort(); };
+    let obsolete = false;
+    const cancel = () => { obsolete = true; ctl.abort(); };
+    window.addEventListener("focus", wake); document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pagehide", cancel); window.addEventListener("popstate", cancel);
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const counters = runtimeCounters();
+    let admitted = false;
+    const work = async () => {
+      if (obsolete || location.href !== route || document.hidden || !DS.canStartForegroundWork() || DS.isQolPausedForTab?.()) return;
+      await DS.runSlow({ ...options, admissionChecked: true });
+    };
+    const promise = (async () => {
+      try {
+        await navigator.locks.request("dsq-optional-listing-slow-v1", { signal: ctl.signal }, async lock => {
+          if (!lock || ctl.signal.aborted) return;
+          admitted = true; clearTimeout(timer);
+          counters.optionalListingAdmissionGrants = Number(counters.optionalListingAdmissionGrants || 0) + 1;
+          counters.optionalListingAdmissionWaitMs = Number(counters.optionalListingAdmissionWaitMs || 0) + Math.round(performance.now()-started);
+          await work();
+        });
+      } catch(error) {
+        if (admitted) throw error;
+      } finally {
+        clearTimeout(timer);
+        window.removeEventListener("focus", wake); document.removeEventListener("visibilitychange", wake);
+        window.removeEventListener("pagehide", cancel); window.removeEventListener("popstate", cancel);
+      }
+      if (!admitted && !obsolete && location.href === route && !document.hidden) {
+        counters.optionalListingAdmissionBypasses = Number(counters.optionalListingAdmissionBypasses || 0) + 1;
+        counters.optionalListingAdmissionWaitMs = Number(counters.optionalListingAdmissionWaitMs || 0) + Math.round(performance.now()-started);
+        await work();
+      }
+    })();
+    optionalListingWait = promise; optionalListingRoute = route; optionalListingCancel = cancel;
+    const clear = () => { if (optionalListingWait === promise) { optionalListingWait = null; optionalListingRoute = ""; optionalListingCancel = null; } };
+    promise.then(clear, clear);
+    return promise;
+  }
   DS.runSlow = async function runSlow(options = {}) {
     if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.() || DS.state?.nativeMobileChatShellUnavailable === true || DS.nativePngImportQuiet?.()) return;
@@ -120,6 +206,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    if(!options.force&&backgroundSlow()&&navigator.locks?.request&&await deferSlowForResearch())return;
+    const admission = coordinateListingSlow(options);
+    if (admission) return admission;
+    // Another pass, navigation or suspension may have started during the
+    // asynchronous admission check. Dirty groups have not been consumed yet.
+    if(!DS.canStartForegroundWork()||DS.isQolPausedForTab?.()||document.hidden&&!options.force)return;
+    if(!options.force&&Date.now()<optionalUiQuietDeadline()){DS.scheduleRun?.({priority:"slow",source:"native-interaction-quiet"});return;}
+    if(laneState.slowRunning){laneState.slowPending=true;return;}
+    if(laneState.criticalRunning){DS.scheduleRun?.({priority:"slow",source:"critical-running"});return;}
     const slowQueueDelayMs = Math.max(0, Date.now() - Number(DS.state?.diagSlowScheduledAt || Date.now()));
     const slowToken = DS.isDiagnosticTraceActive?.("normal") ? DS.diagOperationStart?.("runtime", "slow-pass", {
       trigger: String(DS.state?.diagSlowSource || DS.state?.lastRunTrigger || "scheduled-runtime"),
@@ -198,7 +293,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       await runStep("remove disabled panel", () => DS.removeQuickPanelIfDisabled?.());
       if (!settings.enablePrivateReviews) DS.closePrivateReview?.();
-      await runFeatureStep("SCT quick access", !!settings.showSctOwnedActions || !!settings.showSctReferenceActions || !!settings.enablePrivateReviews || !!document.querySelector(".ds-sct-quick-access,.ds-sct-resource-review"), () => DS.applySctQuickAccess?.());
+      await runFeatureStep("SCT quick access", !!settings.showSctAssociationLookup || !!settings.showSctOwnedActions || !!settings.showSctReferenceActions || !!settings.enablePrivateReviews || !!document.querySelector(".ds-sct-quick-access,.ds-sct-resource-review,.ds-sct-association-lookup"), () => DS.applySctQuickAccess?.());
       await runFeatureStep("S.AI Toolkit detection", !!settings.saiToolkitCompatibility, () => DS.startSaiToolkitDetection?.());
       syncNativeScrollBackToTopVisibility();
       await runFeatureStep("scroll to top", !!settings.showScrollToTopButton || !!settings.showScrollToBottomButton || !!document.querySelector("#ds-scroll-to-top,#ds-scroll-to-bottom"), () => DS.applyScrollToTopButton?.());
@@ -284,11 +379,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         await runFeatureStep("chat lorebook manager", !!settings.enableChatLorebookManager || !!document.getElementById("ds-chat-lorebook-modal"), () => DS.applyChatLorebookManager?.());
         await runFeatureStep("private lorebook bridge", !!settings.enablePrivateLorebookBridge || !!document.getElementById("ds-private-lorebook-bridge") || !!document.getElementById("ds-private-lorebook-bridge-launch"), () => DS.applyPrivateLorebookBridge?.());
-        await runFeatureStep("chat tags", !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
+        await runFeatureStep("chat tags", !!settings.groupLastSpeakerFirst || !!document.querySelector("[data-ds-last-group-speaker]") || !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
         await runFeatureStep("generation metadata", generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning"), () => DS.applyGenerationMetadata?.());
         await runFeatureStep("personas", personaToolsWanted(settings), () => DS.applyPersonas?.());
         await runFeatureStep("OOC", !!settings.showOocTools || !!settings.replaceChatImageWithOocButton || !!settings.quickPanelShowOoc, () => DS.applyOocTools?.());
-        if (settings.enableReplyInstructions || settings.enableGlobalMemory || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
+        if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
         if (settings.enableChatSceneNotes || document.querySelector(".ds-qol-scene-notes-button")) await runStep("chat scene notes", () => DS.applyChatSceneNotes?.());
         if (settings.enableLorebookConsistency || settings.enableCreatorTriggerPreview || document.querySelector(".ds-lorebook-consistency-bar") || document.getElementById("ds-qol-creator-debug-launch")) await runStep("lorebook consistency", () => DS.applyLorebookConsistency?.());
       }
@@ -341,11 +436,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("listing refill dedupe", !!document.querySelector("[data-ds-autofill-extra='1']"), () => DS.removeDuplicateListingRefillCards?.());
         await runFeatureStep("lorebook listing tools", !!settings.showLorebookFilters || !!document.querySelector("[data-ds-lorebook-filter]"), () => DS.applyLorebookListingTools?.());
         await runFeatureStep("rulebook listing tools", !!settings.showRulebookFilters || !!document.getElementById("ds-rulebook-filter-toolbar"), () => DS.applyRulebookListingTools?.());
-        await runFeatureStep("lorebook search filter", !!settings.showLorebookFilters || !!document.getElementById("ds-lorebook-search-filter") || !!document.querySelector(".ds-lorebook-search-filter-hidden"), () => DS.applyLorebookSearchFilter?.());
+        await runFeatureStep("lorebook search filter", !!document.getElementById("ds-lorebook-search-filter") || !!document.querySelector(".ds-lorebook-search-filter-hidden"), () => DS.applyLorebookSearchFilter?.());
         await runFeatureStep("lorebook tag expansion", !!settings.lorebookExpandTags || !!document.querySelector("[data-ds-lorebook-tags-expanded]"), () => DS.applyLorebookTagExpansion?.());
         await runFeatureStep("public lorebook blocking/history", !!settings.lorebookTrackHistory || !!settings.lorebookBlockingEnabled || !!settings.showLorebookBlockButtons || (Array.isArray(settings.lorebookBlockedIds) && settings.lorebookBlockedIds.length > 0) || (!!settings.enableLanguageFilter && !!settings.languageFilterLorebooks) || !!document.querySelector("[data-ds-reason^='lorebook:block'], [data-ds-reason^='lorebook:language:'], .ds-lorebook-block-button"), () => DS.applyPublicLorebookQoL?.());
         await runFeatureStep("smart filter presets", !!settings.enableSmartFilterPresets || !!document.querySelector("[data-ds-smart-filter]"), () => DS.applySmartFilterPresets?.());
-        await runThrottledFeatureStep("exact message counts / creation dates", !!settings.showBotRatingScores || !!settings.showExactMessageCounts || !!settings.showBotCreationDates || !!settings.showNewBotBadge || !!document.querySelector("[data-ds-exact-message-count-applied=\"1\"], .ds-bot-created-date, .ds-bot-new-badge, .ds-bot-rating-score, .ds-card-rating-body"), listingCardInterval, () => DS.applyExactMessageCounts?.(), !!options.force);
+        await runThrottledFeatureStep("exact message counts / rating fallback / creation dates", !!settings.showExactMessageCounts || !!settings.showBotRatingScores || !!settings.showBotCreationDates || !!settings.showNewBotBadge || !!document.querySelector("[data-ds-exact-message-count-applied=\"1\"], .ds-bot-created-date, .ds-bot-new-badge, .ds-bot-rating-score, .ds-card-rating-body"), listingCardInterval, () => DS.applyExactMessageCounts?.(), !!options.force);
         await runFeatureStep("my creations view memory", !!settings.rememberMyCreationsView, () => DS.applyMyCreationsViewMemory?.());
         await runFeatureStep("my creations auto-load", !!settings.autoLoadMyCreations, () => { Promise.resolve(DS.applyMyCreationsAutoLoad?.()).catch(error => DS.runtimeLog?.("warn", "my-creations-auto-load", "Auto-load failed", error)); });
         await runFeatureStep("my creations backup", true, () => DS.applyMyCreationsBackupTools?.());

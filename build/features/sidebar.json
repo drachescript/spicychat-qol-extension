@@ -65,7 +65,8 @@
     "hideSidebarSignOut",
     "hideSidebarSocialLinks",
     "hideSidebarFooterLinks",
-    "hideSidebarAppDownload"
+    "hideSidebarAppDownload",
+    "confirmSidebarSignOut"
   ],
   "requiredHelpers": [
     "content/sidebar-redesign.js"

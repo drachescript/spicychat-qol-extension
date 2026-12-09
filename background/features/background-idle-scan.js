@@ -22,14 +22,25 @@ async function researchBusy(){
  }
  return false;
 }
+// Do not verify a native account or probe protected tabs just to discover that
+// every enrolled task is already current. Recheck after acquiring the existing
+// account lock; the native account gate remains mandatory before any actual work.
+async function idleWorkDue(c){
+ if(!c?.favorites&&!c?.history)return false;
+ const keys=[];if(c.favorites)keys.push('dsqIdleFavoritesV1:'+c.key,'settings');if(c.history)keys.push('dsqIdleScanV1:'+c.key);
+ const data=await chrome.storage.local.get(keys), t=Date.now();
+ const prior=data['dsqIdleFavoritesV1:'+c.key], state=data['dsqIdleScanV1:'+c.key];
+ return !!(c.favorites&&favoritesEnabled(data.settings)&&(!prior||t-Number(prior.checkedAt||0)>=86400000)||c.history&&(!state||!state.finished||t-Number(state.finishedAt||0)>=86400000));
+}
 async function tick(){if(running)return;running=true;interrupt=false;let store,protectedTab=null;try{
  const c=await get(CONFIG);if(!c?.enabled||!valid(c.key)||!await idle())return;
- if(await researchBusy()){await put(STATUS,{key:c.key,message:"Idle scanning deferred while Research Export is active or unavailable to check.",at:Date.now()});return;}
  const status=await get(STATUS);if(status?.key===c.key&&status.retryAt>Date.now())return;
+ if(!await idleWorkDue(c))return;
+ if(await researchBusy()){await put(STATUS,{key:c.key,message:"Idle scanning deferred while Research Export is active or unavailable to check.",at:Date.now()});return;}
  const tabs=(await chrome.tabs.query({url:['https://spicychat.ai/*','https://www.spicychat.ai/*']})).filter(t=>!t.discarded&&t.status==='complete'&&!/dsQol|ds-research-export/i.test(t.url||'')).sort((a,b)=>Number(/\/chats\/?(?:[?#]|$)/.test(b.url||''))-Number(/\/chats\/?(?:[?#]|$)/.test(a.url||'')));
  if(!tabs.length){await put(STATUS,{key:c.key,message:'Waiting for an open, authenticated SpicyChat tab.',at:Date.now()});return;}
  if(!navigator.locks?.request)throw Error('Shared account lock unavailable');
- await navigator.locks.request('dsq-your-stats:'+c.key,{ifAvailable:true},async lock=>{if(!lock)return;let requests=0;const started=Date.now();let tab=null;
+ await navigator.locks.request('dsq-your-stats:'+c.key,{ifAvailable:true},async lock=>{if(!lock||!await idleWorkDue(c))return;let requests=0;const started=Date.now();let tab=null;
  const guard=async()=>{const current=await get(CONFIG);if(!current?.enabled||current.key!==c.key||!await idle())throw Error('Idle work paused');if(Date.now()-started>90000||requests>=24)throw Error('Idle slice completed; resume on next idle check');if(await researchBusy())throw Error('Idle work paused for Research Export');if(!await idle())throw Error('Idle work paused');};
  const read=async(action,extra={})=>{await guard();if(requests)await sleep(1500);await guard();requests++;const r=await native(tab,action,extra);if(!r?.ok)throw Error(r?.error||'Native read failed');return r;};
  let a=null;for(const t of tabs.slice(0,3)){if(protectedTab!==null)dsqIdleStatsProtectedTabs.delete(protectedTab);tab=t.id;protectedTab=tab;dsqIdleStatsProtectedTabs.add(tab);try{a=await read('account');break;}catch(e){if(!/receiving end|could not establish connection|message port closed|message channel closed|session not captured|session unavailable|bridge not ready|paused or disabled/i.test(e.message))throw e;}}if(!a)throw Error('Waiting for a current authenticated QoL tab; reload one tab after updating.');if(await DSQYourStatsResearch.accountKey(a.id)!==c.key)throw Error('Account changed; enroll the current account explicitly');

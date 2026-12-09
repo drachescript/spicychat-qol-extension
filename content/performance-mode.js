@@ -55,7 +55,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function performanceProfile() {
-    const configured = String(settings().runtimePerformanceMode || "adaptive");
+    const configured = String(DS.resolvePerformanceProfile?.(settings())?.mode || settings().runtimePerformanceMode || "adaptive");
     if (["normal", "adaptive", "aggressive", "maximum"].includes(configured)) return configured;
     return "adaptive";
   }

@@ -127,10 +127,11 @@ async function load() {
       ...migrationPayload
     });
   }
-  loadedSettingsSnapshot = { ...settings };
   settings.oocTemplates = normalizeOocTemplates(
-    Array.isArray(result[OOC_TEMPLATES_KEY]) ? result[OOC_TEMPLATES_KEY] : settings.oocTemplates
+    granularSettingsIndexCache.has("oocTemplates") && Array.isArray(rawSettings.oocTemplates)
+      ? rawSettings.oocTemplates : Array.isArray(result[OOC_TEMPLATES_KEY]) ? result[OOC_TEMPLATES_KEY] : settings.oocTemplates
   );
+  loadedSettingsSnapshot = { ...settings };
 
   if (result.oocHardPresetMigrationV022 !== true) {
     const templates = normalizeOocTemplates(settings.oocTemplates);
@@ -360,6 +361,7 @@ async function load() {
 
 
 
+  setChecked("popupShowNsfwStatus", settings.popupShowNsfwStatus !== false);
   setChecked("popupShowOpenedCount", !!settings.popupShowOpenedCount);
   setChecked("popupShowBlockedCount", !!settings.popupShowBlockedCount);
   setChecked("popupShowStorageDetails", !!settings.popupShowStorageDetails);
@@ -553,6 +555,7 @@ async function load() {
   if ($("soundscapesCard") && typeof armLazySoundscapeManager === "function") armLazySoundscapeManager();
 
   updateMessageQuickActionControlStates();
+  setChecked("enableContinueQueue", !!settings.enableContinueQueue);
   setChecked("allowTypingWhileAiResponding", !!settings.allowTypingWhileAiResponding);
   setChecked("keepChatPositionWhileTyping", !!settings.keepChatPositionWhileTyping);
 
@@ -564,9 +567,13 @@ async function load() {
   setChecked("autoRetryFailedMessageSends", !!settings.autoRetryFailedMessageSends);
   setChecked("chatPerformanceMode", !!settings.chatPerformanceMode);
   setChecked("showChatWindowControls", settings.showChatWindowControls !== false);
+  setChecked("resourceSavingSystemFonts", settings.resourceSavingSystemFonts===true);
+  setValue("performanceConversationProfiles", typeof settings.performanceConversationProfiles==="string"?settings.performanceConversationProfiles:"");
   setValue("runtimePerformanceMode", ["normal", "adaptive", "aggressive", "maximum"].includes(settings.runtimePerformanceMode) ? settings.runtimePerformanceMode : "adaptive");
   setChecked("desktopAppPerformanceGuard", settings.desktopAppPerformanceGuard !== false);
   setChecked("pauseQolInHiddenTabs", !!settings.pauseQolInHiddenTabs);
+  setChecked("adaptiveTabLifecycle", settings.adaptiveTabLifecycle === true);
+  setValue("adaptiveTabLifecyclePace", ["fast", "balanced", "gentle"].includes(settings.adaptiveTabLifecyclePace) ? settings.adaptiveTabLifecyclePace : "balanced");
   setChecked("autoPerformanceLargeChats", !!settings.autoPerformanceLargeChats);
   setValue("largeChatPerformanceThreshold", Math.max(100, Math.min(5000, Number(settings.largeChatPerformanceThreshold) || 300)));
   setChecked("deferQolWhileTyping", !!settings.deferQolWhileTyping);

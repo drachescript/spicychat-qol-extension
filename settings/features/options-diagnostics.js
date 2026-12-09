@@ -7,7 +7,7 @@ function performancePageFamily(path) {
   if (/^\/creator\//.test(value)) return "creator";
   if (/^\/my-creations\//.test(value)) return "my-creations";
   if (/^\/chats/.test(value)) return "chat-list";
-  if (value === "/" || /^\/(?:recommended-bots|favorite-bots)/.test(value)) return "listing";
+  if (value === "/" || /^\/(?:recommended-bots|favorite-bots|discover|search-chatbot)/.test(value)) return "listing";
   return "other";
 }
 
@@ -75,6 +75,21 @@ function performanceSnapshotFromContext(context) {
         .map(([key, sample]) => [key, Number(sample.maxMs || 0)]))
     }
   };
+}
+
+async function showFeaturePerformanceBreakdown() {
+  const host=$("controlFeaturePerformance"), button=$("controlReadFeaturePerformance");
+  if(!host||!button)return;button.disabled=true;host.textContent="Reading existing local measurements…";
+  try{
+    const ctx=await runtimeMessageWithTimeout({type:"DS_GET_DIAGNOSTIC_CONTEXT"},supportDiagnosticRuntimeTimeoutMs());
+    const rows=ctx?.pageDiagnostics?.performance;
+    if(!ctx?.runtimeAvailable||!Array.isArray(rows)||!rows.length){host.textContent="No measured feature steps available. Enable Performance Diagnostics, reproduce the lag in a SpicyChat tab, then read again.";return;}
+    const ordered=rows.slice().sort((a,b)=>Number(b.initialSyncTotalMs||0)-Number(a.initialSyncTotalMs||0)||Number(b.totalMs||0)-Number(a.totalMs||0)).slice(0,30);
+    const table=document.createElement('table');table.style.width='100%';const head=document.createElement('thead'),tr=document.createElement('tr');
+    for(const name of ['Feature step','Calls','Initial sync total (ms)','Initial sync max (ms)','Wall max (ms)']){const th=document.createElement('th');th.textContent=name;tr.append(th);}head.append(tr);table.append(head);const body=document.createElement('tbody');
+    for(const row of ordered){const tr=document.createElement('tr');for(const value of [String(row.name||'Unknown'),row.calls,row.initialSyncTotalMs,row.initialSyncMaxMs,row.maxMs]){const td=document.createElement('td');td.textContent=typeof value==='number'&&Number.isFinite(value)?String(Math.round(value*10)/10):typeof value==='string'?value:'—';tr.append(td);}body.append(tr);}table.append(body);
+    const note=document.createElement('p');note.className='hint';note.textContent='Highest initial synchronous cost first. Initial call timing excludes later async continuations; wall time includes waiting and yielding. Steps may overlap; do not add them as exclusive CPU time. This is a current-document sample, not proof of causation.';const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.append(table);host.replaceChildren(note,wrap);
+  }catch(e){host.textContent='Could not read measurements: '+String(e?.message||e);}finally{button.disabled=false;}
 }
 
 async function savePerformanceBaseline() {
@@ -194,6 +209,7 @@ function setupControlCenterControls() {
   $("openDataTools")?.addEventListener("click", () => setActiveTab("data"));
   $("runFullDataHealth")?.addEventListener("click", runFullDataHealth);
   $("runMigrationDryRun")?.addEventListener("click", runMigrationDryRun);
+  $("controlReadFeaturePerformance")?.addEventListener("click", showFeaturePerformanceBreakdown);
   $("savePerformanceBaseline")?.addEventListener("click", savePerformanceBaseline);
   $("comparePerformanceBaseline")?.addEventListener("click", () => comparePerformanceBaseline());
   $("controlCopySupport")?.addEventListener("click", async () => {
@@ -619,6 +635,8 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
     ...(partialSources.length ? [`Partial diagnostics: ${partialSources.join(", ")} timed out or were unavailable; the rest of this section is still valid.`] : [])
   ];
 
+  const openedLifecycle=await runtimeMessageWithTimeout({type:"DSQ_OPENED_LIFECYCLE_SUMMARY"},1000);
+  if(openedLifecycle?.ok){const c=openedLifecycle.counts||{};diagnosticLines.push(`Opened lifecycle (worker session): temporary additions ${Number(c.temporaryAdded||0)}; temporary removals ${Number(c.temporaryRemoved||0)}; promotions ${Number(c.promoted||0)}; preserved-entry updates ${Number(c.preserved||0)}; unresolved promotion requests ${Number(c.unresolved||0)}`);}
   const runtimeLog = Array.isArray(context?.pageDiagnostics?.runtimeLog) ? context.pageDiagnostics.runtimeLog.slice(-60) : [];
   if (runtimeLog.length) {
     const grouped = new Map();
@@ -833,6 +851,8 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
       ? context.pageDiagnostics.slowFeatureSamples.slice(-30).map(item => `Slow QoL step: ${String(item.feature || "unknown").slice(0,90)} ${Number(item.durationMs || 0).toFixed(1)} ms on ${String(item.route || "").slice(0,90)} (${new Date(Number(item.at || Date.now())).toISOString()})`)
       : []),
     `Scheduler: plan ${runtime.currentRuntimePlan || "unknown"}; ${Number(runtime.schedules || 0)} scheduling requests (not completed passes); ${Number(runtime.messageLaneSchedules || 0)} message-lane schedule requests; ${Number(runtime.messageLaneScheduleCoalesced || 0)} duplicate requests coalesced; ${Number(runtime.messageLaneRuns || 0)} runs; ${Number(runtime.messageLaneDirtyRoots || 0)} dirty roots; ${Number(runtime.disabledFeatureStepSkips || 0)} disabled-feature steps skipped; ${Number(runtime.routeFeatureStepSkips || 0)} off-route feature steps skipped; ${Number(runtime.buildBundleStepSkips || 0)} omitted-bundle steps skipped; ${Number(runtime.runtimeKernelRuns || 0)} kernel-dispatched feature runs; ${Number(runtime.runtimePlanCacheHits || 0)} runtime-plan cache hits; ${Number(runtime.typingDeferrals || 0)} typing deferrals; ${Number(runtime.deferredWhileScrolling || 0)} scroll deferrals; ${Number(runtime.desktopAppGuardDelays || 0)} installed-app delays; ${Number(runtime.quickPanelStateSkips || 0)} unchanged Mini Panel refreshes skipped; ${Number(runtime.quickPanelLayoutSkips || 0)} unchanged Mini Panel layouts skipped; ${Number(runtime.quickPanelUpdateCoalesced || 0)} rapid Mini Panel refreshes coalesced`,
+    ...(runtimeAvailable ? [`Adaptive workload: optional listing grants ${Number(runtime.optionalListingAdmissionGrants || 0)}; bypasses ${Number(runtime.optionalListingAdmissionBypasses || 0)}; admission wait ${Number(runtime.optionalListingAdmissionWaitMs || 0)} ms wall; shared chat-list collections ${Number(runtime.chatListSharedRowCollections || 0)}; cosmetic lookup rebuild skips ${Number(runtime.cosmeticSettingLookupRebuildSkips || 0)}; detached media references ${Number(runtime.adaptiveLifecycleReleasedMediaEntries || 0)}; obsolete message-root references ${Number(runtime.obsoleteMessageRootReferencesReleased || 0)} (not bytes); observed generation starts/ends ${Number(runtime.adaptiveGenerationObservedStarts || 0)}/${Number(runtime.adaptiveGenerationObservedEnds || 0)} (not complete activity); async local confirmations ${Number(runtime.localAsyncConfirmations || 0)}, wait ${Number(runtime.localAsyncConfirmationWaitMs || 0)} ms wall.`] : []),
+    ...(runtimeAvailable ? [`Adaptive tab lifecycle: ${settings.adaptiveTabLifecycle ? "enabled" : "disabled"}; pace ${["fast", "balanced", "gentle"].includes(settings.adaptiveTabLifecyclePace) ? settings.adaptiveTabLifecyclePace : "balanced"}; phase ${["off/exempt", "visible", "background", "idle", "deep idle"][Number(runtime.adaptiveLifecyclePhase || 0)] || "unknown"}; ${Number(runtime.adaptiveLifecycleTransitions || 0)} transitions; hidden slow requests deferred ${Number(runtime.hiddenSlowSchedulesDeferred || 0)}; cancelled slow timers ${Number(runtime.hiddenSlowTimersCancelled || 0)}; paused message requests deferred ${Number(runtime.hiddenMessageLaneDeferrals || 0)}; Mini Panel refreshes deferred ${Number(runtime.adaptiveLifecyclePanelDeferrals || 0)}; ${Number(runtime.adaptiveLifecycleCacheReleases || 0)} listing cache releases (${Number(runtime.adaptiveLifecycleReleasedCardEntries || 0)} card entries / ${Number(runtime.adaptiveLifecycleReleasedRowEntries || 0)} row entries, not bytes); ${Number(runtime.adaptiveLifecycleProtectionBypasses || 0)} protection bypasses; ${Number(runtime.adaptiveLifecycleReleaseBypasses || 0)} unsafe release skips; last settled visible wake dispatch ${Number(runtime.adaptiveLifecycleLastResumeDispatchWallMs || 0)} ms wall, ${Number(runtime.adaptiveLifecycleResumeDispatchSamples || 0)} samples (not full render time).`] : []),
     `Android QoL pacing: ${env.android ? "active" : "not Android"}; ${Number(runtime.androidMessageLaneDeferrals || 0)} delayed message updates; ${Number(runtime.androidRuntimeDeferrals || 0)} delayed maintenance passes; ${Number(runtime.androidPostStallQuietWindows || 0)} post-stall quiet windows (last observed ${Number(runtime.androidPostStallLastMs || 0)} ms). These counts are scheduling changes, not proof of the stall cause.`,
     `Message decoration: ${Number(runtime.messageLaneChunkedPasses || 0)} chunked passes; ${Number(runtime.messageLaneChunkedRoots || 0)} roots processed in chunks; ${Number(runtime.messageLaneDeferredRoots || 0)} older roots deferred; ${Number(runtime.messageEnhancerIncrementalLanePasses || 0)} lane-only enhancer passes; ${Number(runtime.criticalMessageEnhancerPassesDeferred || 0)} critical full-message passes deferred; Mini Panel render-quiet deferrals ${Number(runtime.quickPanelRenderQuietDeferrals || 0)}`,
     ...(runtimeAvailable ? [
@@ -840,6 +860,7 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
       `Rulebook Explore QoL work: ${Number(runtime.rulebookExploreScans || 0)} scans / ${Number(runtime.rulebookExploreCardsChecked || 0)} cards checked; ${Number(runtime.rulebookExploreUnchangedPassesSkipped || 0)} unchanged passes skipped; worst scan ${Number(runtime.rulebookExploreWorstScanMs || 0)} ms (sampled tab only)`
     ] : []),
     `Storage write batching: ${Number(runtime.storageWriteRequests || 0)} save requests → ${Number(runtime.storageWriteBatches || 0)} browser writes; ${Number(runtime.storageWriteMergedKeys || 0)} same-key writes merged; ${Number(runtime.storageWriteImmediateFlushes || 0)} immediate flushes`,
+    `Generation metadata storage (sampled tab, attempts not unique messages): ${Object.hasOwn(runtime,"generationMetadataWriteAttempts") ? `${runtime.generationMetadataWriteAttempts} completed attempts; ${runtime.generationMetadataSubmitted ?? "not measured"} submitted rows; ${runtime.generationMetadataRetained ?? "not measured"} retained display rows; ${runtime.generationMetadataLedgerSaved ?? "not measured"} ledger acknowledgements; ${runtime.generationMetadataLedgerAdded ?? "not measured"} new ledger rows; ${runtime.generationMetadataSaveFailures ?? 0} failed attempts; ${runtime.generationMetadataTerminalFailures ?? "not measured"} terminal failures; ${runtime.generationMetadataQueueWaitMs ?? "not measured"} ms background queue; ${runtime.generationMetadataCacheReadMs ?? "not measured"} ms cache read; ${runtime.generationMetadataLedgerMs ?? "not measured"} ms ledger; ${runtime.generationMetadataMergeMs ?? "not measured"} ms merge; ${runtime.generationMetadataCacheWriteMs ?? "not measured"} ms cache write` : "no measurements available"}.`,
     `Mutations: ${Number(runtime.mutations || 0)} total in ${Number(runtime.observerBatches || 0)} observer batches; ${Number(runtime.chatLocalMutations || 0)} chat-local; ${Number(runtime.composerOnlyMutationSkips || 0)} composer-only skipped; ${Number(runtime.qolOnlyMutations || 0)} QoL-owned ignored (${Number(runtime.observerQolOnlyBatches || 0)} pure + ${Number(runtime.observerMixedQolBatches || 0)} mixed batches)`,
     `Message edit guard: ${Number(runtime.messageEditGuardsStarted || 0)} started; ${Number(runtime.messageEditGuardsSettled || 0)} settled; ${Number(runtime.messageEditMutationSkips || 0)} edit mutations skipped; ${Number(runtime.messageEditLaneSkips || 0)} lane runs skipped; ${Number(runtime.messageEditCriticalSkips || 0)} critical runs skipped`,
     `Chat header self-repair: ${Number(runtime.chatHeaderRepairRequests || 0)} repair requests; last source ${runtime.lastChatHeaderRepairSource || "none"}`,

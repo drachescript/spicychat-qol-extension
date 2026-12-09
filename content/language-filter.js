@@ -297,6 +297,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getCardTitle(card) {
+    if (card?.matches?.('[data-testid^="DiscoverChatbotCardView-"][role="button"],a[data-testid^="DiscoverChatCardView-"]')) return cleanText(DS.getCardTitle?.(card) || '');
     const link =
       card.querySelector("a[aria-label^='chat-with-']") ||
       card.querySelector("a[href*='/chat/']") ||
@@ -306,6 +307,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getCardCreator(card) {
+    if (card?.matches?.('[data-testid^="DiscoverChatbotCardView-"][role="button"]')) {
+      return cleanText(card.querySelector('[data-testid$="-Art"] p[data-testid^="Chatbot-"]')?.nextElementSibling?.textContent || '');
+    }
     return cleanText(
       card.querySelector("a[aria-label='creator']")?.textContent ||
       card.querySelector("a[href*='/creator/']")?.textContent ||
@@ -314,6 +318,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getCardTags(card) {
+    if (card?.matches?.('[data-testid^="DiscoverChatbotCardView-"][role="button"]')) {
+      return Array.from(card.querySelectorAll('[data-testid$="-Tags"] > span')).map(el=>cleanText(el.textContent)).filter(Boolean);
+    }
     return DS.qsa("button[aria-label]", card)
       .map(button => cleanText(button.getAttribute("aria-label") || button.textContent))
       .filter(Boolean);
@@ -468,6 +475,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.getCardDescriptionText = function getCardDescriptionText(card) {
+    if (card?.matches?.('[data-testid^="DiscoverChatbotCardView-"][role="button"]')) {
+      return cleanText(card.querySelector('[data-testid$="-Meta"] > p')?.textContent || '');
+    }
+    if (card?.matches?.('a[data-testid^="DiscoverChatCardView-"]')) return '';
     const root = findCardRootFromAnyElement(card);
     // Read the native blurb even when QoL expanded its clamp or the card
     // sits inside a clickable wrapper. Never infer a language from UI badges.

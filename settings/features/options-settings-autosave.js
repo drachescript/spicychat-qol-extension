@@ -149,6 +149,7 @@ function readSettingsFromPage() {
 
 
 
+    popupShowNsfwStatus: checked("popupShowNsfwStatus", true),
     popupShowOpenedCount: checked("popupShowOpenedCount", false),
     popupShowBlockedCount: checked("popupShowBlockedCount", false),
     popupShowStorageDetails: checked("popupShowStorageDetails"),
@@ -223,7 +224,7 @@ function readSettingsFromPage() {
     hideNativeChatQuickFormatting: checked("hideNativeChatQuickFormatting"),
     hideChatImageButton: checked("hideChatImageButton"),
     replaceChatImageWithOocButton: checked("replaceChatImageWithOocButton"),
-    showAsteriskButton: checked("showAsteriskButton"),
+    showAsteriskButton: false,
     composerShortcutPlacement: ["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right",
     chatEnterKeyBehavior: ["site-default", "send", "newline"].includes(value("chatEnterKeyBehavior")) ? value("chatEnterKeyBehavior") : "site-default",
     autoPairAsterisks: checked("autoPairAsterisks"),
@@ -322,6 +323,7 @@ function readSettingsFromPage() {
     rpStateMaxContextChars: Math.max(300, Math.min(3000, Number(value("rpStateMaxContextChars", "1200")) || 1200)),
     rpStateShowQuickPanel: checked("rpStateShowQuickPanel", true),
 
+    enableContinueQueue: checked("enableContinueQueue"),
     allowTypingWhileAiResponding: checked("allowTypingWhileAiResponding"),
     keepChatPositionWhileTyping: checked("keepChatPositionWhileTyping"),
 
@@ -330,11 +332,15 @@ function readSettingsFromPage() {
     autoRetryFailedMessageSends: checked("autoRetryFailedMessageSends"),
     chatPerformanceMode: checked("chatPerformanceMode"),
     showChatWindowControls: checked("showChatWindowControls", true),
+    resourceSavingSystemFonts: checked("resourceSavingSystemFonts"),
+    performanceConversationProfiles: String(value("performanceConversationProfiles")||"").slice(0,24000),
     runtimePerformanceMode: ["normal", "adaptive", "aggressive", "maximum"].includes(value("runtimePerformanceMode")) ? value("runtimePerformanceMode") : "adaptive",
     maximumPerformancePresetInitialized: loadedSettingsSnapshot.maximumPerformancePresetInitialized === true,
     maximumPerformanceOptOuts: Array.isArray(loadedSettingsSnapshot.maximumPerformanceOptOuts) ? loadedSettingsSnapshot.maximumPerformanceOptOuts : [],
     desktopAppPerformanceGuard: checked("desktopAppPerformanceGuard", true),
     pauseQolInHiddenTabs: checked("pauseQolInHiddenTabs"),
+    adaptiveTabLifecycle: checked("adaptiveTabLifecycle"),
+    adaptiveTabLifecyclePace: ["fast", "balanced", "gentle"].includes(value("adaptiveTabLifecyclePace")) ? value("adaptiveTabLifecyclePace") : "balanced",
     autoPerformanceLargeChats: checked("autoPerformanceLargeChats"),
     largeChatPerformanceThreshold: Math.max(100, Math.min(5000, Number(value("largeChatPerformanceThreshold", "300")) || 300)),
     deferQolWhileTyping: checked("deferQolWhileTyping"),
@@ -671,6 +677,7 @@ function readSingleSettingFromPage(settingKey) {
 
 
 
+    case "popupShowNsfwStatus": return checked("popupShowNsfwStatus", true);
     case "popupShowOpenedCount": return (checked("popupShowOpenedCount", false));
     case "popupShowBlockedCount": return (checked("popupShowBlockedCount", false));
     case "popupShowStorageDetails": return (checked("popupShowStorageDetails"));
@@ -741,7 +748,7 @@ function readSingleSettingFromPage(settingKey) {
     case "hideNativeChatQuickFormatting": return (checked("hideNativeChatQuickFormatting"));
     case "hideChatImageButton": return (checked("hideChatImageButton"));
     case "replaceChatImageWithOocButton": return (checked("replaceChatImageWithOocButton"));
-    case "showAsteriskButton": return (checked("showAsteriskButton"));
+    case "showAsteriskButton": return false;
     case "composerShortcutPlacement": return (["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right");
     case "chatEnterKeyBehavior": return (["site-default", "send", "newline"].includes(value("chatEnterKeyBehavior")) ? value("chatEnterKeyBehavior") : "site-default");
     case "autoPairAsterisks": return (checked("autoPairAsterisks"));
@@ -837,6 +844,7 @@ function readSingleSettingFromPage(settingKey) {
     case "rpStateMaxContextChars": return (Math.max(300, Math.min(3000, Number(value("rpStateMaxContextChars", "1200")) || 1200)));
     case "rpStateShowQuickPanel": return (checked("rpStateShowQuickPanel", true));
 
+    case "enableContinueQueue": return checked("enableContinueQueue");
     case "allowTypingWhileAiResponding": return (checked("allowTypingWhileAiResponding"));
     case "keepChatPositionWhileTyping": return (checked("keepChatPositionWhileTyping"));
 
@@ -845,11 +853,15 @@ function readSingleSettingFromPage(settingKey) {
     case "autoRetryFailedMessageSends": return (checked("autoRetryFailedMessageSends"));
     case "chatPerformanceMode": return (checked("chatPerformanceMode"));
     case "showChatWindowControls": return (checked("showChatWindowControls", true));
+    case "resourceSavingSystemFonts": return checked("resourceSavingSystemFonts");
+    case "performanceConversationProfiles": return String(value("performanceConversationProfiles")||"").slice(0,24000);
     case "runtimePerformanceMode": return (["normal", "adaptive", "aggressive", "maximum"].includes(value("runtimePerformanceMode")) ? value("runtimePerformanceMode") : "adaptive");
     case "maximumPerformancePresetInitialized": return (loadedSettingsSnapshot.maximumPerformancePresetInitialized === true);
     case "maximumPerformanceOptOuts": return (Array.isArray(loadedSettingsSnapshot.maximumPerformanceOptOuts) ? loadedSettingsSnapshot.maximumPerformanceOptOuts : []);
     case "desktopAppPerformanceGuard": return (checked("desktopAppPerformanceGuard", true));
     case "pauseQolInHiddenTabs": return (checked("pauseQolInHiddenTabs"));
+    case "adaptiveTabLifecycle": return checked("adaptiveTabLifecycle");
+    case "adaptiveTabLifecyclePace": return ["fast", "balanced", "gentle"].includes(value("adaptiveTabLifecyclePace")) ? value("adaptiveTabLifecyclePace") : "balanced";
     case "autoPerformanceLargeChats": return (checked("autoPerformanceLargeChats"));
     case "largeChatPerformanceThreshold": return (Math.max(100, Math.min(5000, Number(value("largeChatPerformanceThreshold", "300")) || 300)));
     case "deferQolWhileTyping": return (checked("deferQolWhileTyping"));
@@ -1230,8 +1242,8 @@ async function flushAuxiliaryOptionsSave() {
     payload[CREATOR_BOT_WEBHOOK_KEY] = creatorBotWebhookState;
   }
   if (!Object.keys(payload).length) return true;
-  const ok = await rawStorageSet(payload);
-  if (!ok) setAutosaveStatus("Couldn’t save — press Save now to retry", "error");
+  const ok = await storageSet(payload);
+  if (!ok) { for (const kind of kinds) auxiliaryOptionsSavePending.add(kind); setAutosaveStatus("Couldn’t save — press Save now to retry", "error"); }
   return ok;
 }
 
@@ -1261,7 +1273,7 @@ function setupSettingsAutosave() {
   document.addEventListener("click", event => {
     const button = event.target instanceof Element ? event.target.closest?.("button") : null;
     if (!button) return;
-    if (button.id === "addOocTemplate" || button.classList.contains("ooc-template-remove") || button.classList.contains("ooc-template-append-hard")) {
+    if (button.id === "addOocTemplate" || button.id === "addDefaultOocTemplates" || button.classList.contains("ooc-template-remove") || button.classList.contains("ooc-template-append-hard")) {
       setTimeout(() => queueAuxiliaryOptionsSave("ooc", 80), 0);
     }
     if (button.matches?.("[data-chat-bubble-preset], [data-context-keeper-preset], .settings-card-reset")) {

@@ -126,10 +126,6 @@ function normalizeQuickLessLikeHistory(raw) {
 function quickLessLikeHistoryEntry(id) {
   const botId = String(id || "").trim().toLowerCase();
   if (!botId) return null;
-  const native = quickDislikeHistoryState?.bots?.[botId];
-  if (native?.nativeUiConfirmed === true && ["disliked", "already-disliked"].includes(native.status)) {
-    return { status: "less-liked", crossHandledBy: "native-dislike", handledAt: native.handledAt || 0 };
-  }
   const entry = quickLessLikeHistoryState?.bots?.[botId] || null;
   if (entry?.status === "less-liked" && entry?.stage === "cross-feedback-dedupe") return null;
   if (entry?.status === "unavailable" && botAvailabilityState?.meta?.[botId]?.status === "available" &&

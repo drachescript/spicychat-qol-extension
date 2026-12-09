@@ -7,7 +7,8 @@
     "showChatTagLinks",
     "showChatTagAddButtons",
     "wrapGroupChatPicker",
-    "showChatTags"
+    "showChatTags",
+    "groupLastSpeakerFirst"
   ],
   "requiredHelpers": [],
   "settingsFiles": [

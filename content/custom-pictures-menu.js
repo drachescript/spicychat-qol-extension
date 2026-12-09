@@ -43,6 +43,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   DS.openCustomPicturesMenu = openMenu;
   DS.hasCustomPictures = () => kit.availableTabs().length > 0;
+  const CONTROL_ID = "ds-custom-pictures-button";
+  function ensurePictureControl() {
+    const old = document.getElementById(CONTROL_ID);
+    const active = DS.isSingleChatPage?.() && DS.hasCustomPictures();
+    // The compact QoL menu already has this action. Don't add a duplicate.
+    if (!active || document.getElementById("ds-android-qol-menu-button")) { old?.remove(); return; }
+    const anchor = document.querySelector('[data-testid="ChatTopMenu-MoreButton"], button[aria-label="chat-dropdown"]');
+    const wrapper = anchor?.closest("div.relative") || anchor?.parentElement;
+    if (!wrapper?.parentElement) { old?.remove(); return; }
+    const button = old || document.createElement("button");
+    if (!old) {
+      button.id = CONTROL_ID; button.type = "button"; button.dataset.dsOwned = "1";
+      button.title = "Custom Pictures"; button.setAttribute("aria-label", "Custom Pictures");
+      button.textContent = "▧";
+      button.style.cssText = "display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;flex:0 0 28px;padding:0;border:1px solid currentColor;border-radius:50%;background:transparent;color:inherit;font:16px/1 system-ui;cursor:pointer";
+      button.addEventListener("click", () => { void openMenu(); });
+    }
+    if (button.parentElement !== wrapper.parentElement) wrapper.parentElement.insertBefore(button, wrapper);
+  }
+  DS.refreshCustomPictureControl = ensurePictureControl;
   let initialApplyToken = 0;
   let initialApplyQueued = false;
   let initialApplyTimer = null;
@@ -101,6 +121,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const settings=DS.state?.settings || {};
     const active=!!(settings.enabled && DS.isSingleChatPage?.() && kit.availableTabs(settings).length);
     if (!active) { DS.removeChatBackgrounds?.(); return; }
+    ensurePictureControl();
     // Make a newly visited chat interactive before loading potentially large saved pictures.
     const route = String(location.pathname || '');
     if (lastAppliedRoute !== route) {
@@ -110,6 +131,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       initialApplyQueued = false;
       // A previous chat's picture must not remain behind the next chat.
       DS.removeBackgroundLayer?.();
+      DS.removeCharacterPictureOverride?.();
+      DS.removePersonaPictureOverride?.();
       lastAppliedRoute = route;
       initialApplyQueued = true;
       const token = ++initialApplyToken;
@@ -154,6 +177,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     initialApplyTimer = null;
     initialApplyQueued = false;
     lastAppliedRoute = '';
+    document.getElementById(CONTROL_ID)?.remove();
     DS.removeBackgroundLayer?.();
     DS.removeCharacterPictureOverride?.();
     DS.removePersonaPictureOverride?.();

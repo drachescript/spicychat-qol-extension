@@ -505,6 +505,9 @@ function rawStorageSet(obj) {
 
 function expandSettingsStoragePayload(obj) {
   const payload = obj && typeof obj === "object" && !Array.isArray(obj) ? { ...obj } : {};
+  if (Array.isArray(payload[OOC_TEMPLATES_KEY])) {
+    payload.settings = {...(payload.settings || {}), oocTemplates: payload[OOC_TEMPLATES_KEY]};
+  }
   const settings = payload.settings;
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) return payload;
   delete payload.settings;
@@ -1985,7 +1988,8 @@ function loadAndRenderSavedRecoveryManagers(source = "opened", kind = "status") 
   if (!savedRecoverySectionOpen()) return Promise.resolve(false);
   const explicit = source === "manual" || source === "retry";
   const statusDemand = kind === "status" && source === "scan-controls-visible";
-  if (!savedRecoveryDataLoaded && !explicit && !statusDemand) { loadSavedRecoveryOverview(); return Promise.resolve(false); }
+  const transferOnly = kind === "archive-transfer";
+  if (!savedRecoveryDataLoaded && !explicit && !statusDemand && !transferOnly) { loadSavedRecoveryOverview(); return Promise.resolve(false); }
   if (kind === "status" && !explicit && savedRecoveryStatusAutoFailed) return Promise.resolve(false);
   if (savedRecoveryPending.has(kind)) return savedRecoveryPending.get(kind);
   if (savedRecoveryActivated.has(kind) && !savedRecoveryDirty.has(kind)) return Promise.resolve(true);
@@ -1997,10 +2001,11 @@ function loadAndRenderSavedRecoveryManagers(source = "opened", kind = "status") 
     if (generation !== savedRecoveryGeneration || !savedRecoverySectionOpen()) return false;
     // The lightweight overview alone must not hydrate the full stores.
     // Reaching the scan controls or requesting records explicitly does.
-    if (!savedRecoveryDataLoaded && !explicit && !statusDemand) {
+    if (!savedRecoveryDataLoaded && !explicit && !statusDemand && !transferOnly) {
       loadSavedRecoveryOverview();
       return false;
     }
+    if(transferOnly){const started=performance.now();await refreshArchiveTransferUi();if(generation!==savedRecoveryGeneration||!savedRecoverySectionOpen())return false;savedRecoveryActivated.add(kind);savedRecoveryDirty.delete(kind);optionsPhaseSample("saved:archive-transfer:activation-wall",performance.now()-started);return true;}
     const overview = $("dsSavedRecoveryOverview");
     const scanPreparation = $("dsBotStatusPreparation");
     const scanRetry = $("dsBotStatusPrepareRetry");
@@ -2032,7 +2037,6 @@ function loadAndRenderSavedRecoveryManagers(source = "opened", kind = "status") 
       if (scanPreparation) scanPreparation.textContent = "Scan counts prepared. Pending and held checks are shown below.";
     } else if (kind === "copies") renderSavedBotInfo();
     else if (kind === "deleted") renderDeletedSavedBots();
-    else if (kind === "archive-transfer") await refreshArchiveTransferUi();
     optionsPhaseSample(`saved:${kind}:activation-wall`, performance.now() - started);
     optionsDiag("options-saved-manager", "activation", { manager: kind, durationMs: performance.now() - started, timingKind: "wall-including-async" });
     return true;
@@ -2586,6 +2590,14 @@ function setupSettingsSearch() {
   // available as targeted matches. Generic words from long descriptions and
   // entire Settings cards must never turn into hundreds of unrelated results.
   const SEARCH_CONTROL_DETAILS = {
+    showChatTags: { name: "Show bot tags in the chat introduction", aliases: ["bot tags", "tags at start of chat", "greeting tags"] },
+    showChatTagLinks: { name: "Make bot tags clickable in chats" },
+    showChatTagAddButtons: { name: "Add chat tags to saved filters" },
+    groupLastSpeakerFirst: { name: "Show the last group-chat speaker first" },
+    wrapGroupChatPicker: { name: "Wrap group-chat speaker buttons onto multiple rows" },
+    enableAutoPersonaAssignment: { name: "Automatic Persona assignment", aliases: ["auto switch persona", "persona rules", "new chat persona"] },
+    autoPersonaRules: { name: "Automatic Persona rules", aliases: ["persona matching", "persona rules by tags", "import persona rules"] },
+    rememberLastPersonaPerBot: { name: "Remember the last observed Persona per bot", aliases: ["persona history fallback", "last persona"] },
     showQuickMoreLikeButtons: {
       name: "More Like This",
       aliases: ["more like", "positive recommendation", "similar bots", "recommend more"],
@@ -2624,6 +2636,10 @@ function setupSettingsSearch() {
     showSctOwnedActions: {
       name: "Open / manage owned creations in SCT",
       description: "Opens Creator Tools to resolve project associations. No account credentials or definitions are sent."
+    },
+    showSctAssociationLookup: {
+      name: "Check SCT project associations",
+      description: "Manually check a creation through a one-time SCT approval. No saved credentials or automatic checks."
     },
     showSctReferenceActions: {
       name: "Save public resources as SCT references",
@@ -2710,7 +2726,7 @@ function setupSettingsSearch() {
     const home = target || $("featureIndexSearch") || $("featureIndexList");
     appendItem({
       featureId: entry.id,
-      entry, controlIds, deferredId: !target ? deferredId : null,
+      entry, controlIds, candidateIds, deferredId: !target ? deferredId : null,
       target: home,
       control: target?.matches?.("input, select, textarea, button") ? target : null,
       card: card || $("featureIndexList"),
@@ -2749,7 +2765,7 @@ function setupSettingsSearch() {
       const nodeTabButton = document.querySelector(`.tab-button[data-tab="${CSS.escape(nodeTab)}"]`);
       appendItem({
         featureId: entry.id,
-        entry, controlIds: [id], deferredId: !node ? id : null,
+        entry, controlIds: [id], candidateIds: [id], deferredId: !node ? id : null,
         target: node,
         control: node?.matches("input, select, textarea, button") ? node : null,
         card: node?.closest(".card") || card || $("featureIndexList"),
@@ -2792,13 +2808,19 @@ function setupSettingsSearch() {
   let searchJumpGeneration = 0;
   const revealAndScrollTo = async item => {
     const jumpId = ++searchJumpGeneration;
-    if (item.deferredId) {
-      if (activeOptionsTab() !== item.tabName) setActiveTab(item.tabName);
-      try { await window.dsqHydrateFeaturePanelsForTab?.(item.tabName); } catch {}
-      if (jumpId !== searchJumpGeneration || activeOptionsTab() !== item.tabName) return;
-      const resolved = $(item.deferredId);
-      if (!resolved) { showSettingsToast("That setting could not be loaded. Open its section and retry."); return; }
-      item = { ...item, target: resolved, card: resolved.closest(".card"), control: resolved.matches("input, select, textarea, button") ? resolved : null };
+    const ids = item.candidateIds || item.controlIds || [];
+    const resolveControl = () => ids.map(id => $(id)).find(node => node?.isConnected && node.closest(".tab-page") && !node.matches("[data-dsq-feature-panel]"));
+    let resolved = resolveControl();
+    const destination = resolved?.closest(".tab-page")?.dataset.page ||
+      ids.map(id => window.dsqDeferredFeaturePanelTabForControl?.(id)).find(Boolean) || item.tabName;
+    if (activeOptionsTab() !== destination) setActiveTab(destination);
+    if (destination !== "features") {
+      try { await window.dsqHydrateFeaturePanelsForTab?.(destination); } catch {}
+      if (jumpId !== searchJumpGeneration || activeOptionsTab() !== destination) return;
+      resolved = resolveControl();
+      if (!resolved && item.deferredId) { showSettingsToast("That setting could not be loaded. Open its section and retry."); return; }
+      if (resolved) item = { ...item, tabName: resolved.closest(".tab-page").dataset.page, target: resolved, card: resolved.closest(".card"), control: resolved.matches("input, select, textarea, button") ? resolved : null };
+      else item = { ...item, tabName: destination };
     }
     // Search navigation must reveal disabled features even in the enabled-only view.
     if (typeof settingsShowEnabledOnly !== "undefined" && settingsShowEnabledOnly) {
@@ -2840,7 +2862,9 @@ function setupSettingsSearch() {
           node.dataset.featureId === item.featureId);
         if (row) return row;
       }
-      return item.target?.isConnected ? item.target : (item.card?.isConnected ? item.card : null);
+      const fresh = resolveControl();
+      const node = fresh || (item.target?.isConnected ? item.target : (item.card?.isConnected ? item.card : null));
+      return node?.closest(".tab-page")?.dataset.page === item.tabName ? node : null;
     };
     const openDetails = node => {
       let details = node?.closest?.("details") || null;
@@ -2853,9 +2877,9 @@ function setupSettingsSearch() {
     document.querySelectorAll(".ds-search-target").forEach(target => target.classList.remove("ds-search-target"));
 
     const jump = (attempt = 0) => {
-      if (jumpId !== searchJumpGeneration) return;
+      if (jumpId !== searchJumpGeneration || activeOptionsTab() !== item.tabName) return;
       const target = resolveTarget();
-      if (target?.isConnected) openDetails(target);
+      if (target?.isConnected) { expandSettingsCardForTarget(target); openDetails(target); }
       if (!target?.isConnected || !target.getClientRects().length) {
         if (attempt < 5) window.setTimeout(() => jump(attempt + 1), 75);
         return;
@@ -2873,7 +2897,7 @@ function setupSettingsSearch() {
         const nextTop = Math.max(0, window.scrollY + target.getBoundingClientRect().top - topMargin);
         window.scrollTo({ top: nextTop, behavior: "instant" });
       } else {
-        target.scrollIntoView({ behavior: isNativeSelect ? "auto" : "smooth", block: "center", inline: "nearest" });
+        target.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
       }
       if (attempt === 0 && compact) {
         // The keyboard can take another frame or two to disappear. Verify
@@ -3004,6 +3028,7 @@ function setupSettingsSearch() {
     if (!$("settingsSearchBody")?.hidden && ["enabled", "recent"].includes($("settingsDiscoveryView")?.value)) renderDebounced();
   };
   input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && input.value.trim()) render();
     if (event.key === "Enter" && lastMatches.length) {
       event.preventDefault();
       const item = lastMatches[0]?.item;

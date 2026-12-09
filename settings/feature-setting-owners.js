@@ -1,8 +1,10 @@
 // Small feature -> Settings ownership map. Values remain untouched when omitted.
 window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
+  "auto-images": ["showAutoImageInlineButton", "autoImageEveryReply"],
   "auto-voice": ["quickPanelShowAutoVoice"],
   "archive-website-link": ["showArchiveWebsiteLinks"],
   "accessibility": ["qolInterfaceScale", "chatTextScale", "chatLineSpacing", "settingsReadingFont", "settingsReadingSize", "settingsReadingLineSpacing", "settingsReadingLetterSpacing", "settingsReadingContrast", "settingsReadingLargerControls"],
+  "composer-control": ["enableContinueQueue"],
   "chat-width-controls": ["enableChatWidthControls", "chatStreamWidth", "chatBubbleMaxWidth", "chatComposerWidth"],
   "list-fill": ["autoFillListings", "autoFillTargetCards", "autoFillMaxClicks"],
   "pagination-tools": ["paginationTopJumpBox", "paginationQuickJumpMenu"],
@@ -10,7 +12,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "story-reading-layout": ["storyReadingLayout"],
   "chat-list": ["showRandomChatButton", "randomChatUseLastHomeFilters", "randomChatIncludeOpened", "randomChatIncludeLater", "randomChatIncludeFavorites", "chatListTwoColumns", "chatListPopoutShortcut", "chatListRenameShortcut"],
   "creator-tools-integration": ["creatorToolsIntegrationEnabled", "creatorToolsDiagnostics"],
-  "sidebar": ["sidebarRenameChats","sidebarCreationTabs","sidebarGroupDiscover","sidebarGroupPersonas","sidebarAnalyticsShortcut","sidebarCreationButtons","sidebarOrder","redesignedSidebarEnabled","sidebarDefaultLanding","sidebarRememberMenus","sidebarRememberCreationCategory","sidebarCompactNavigation","sidebarDedicatedCreate","hideSidebarDiscover","hideSidebarDiscoverLorebooks","hideSidebarDiscoverRulebooks","hideSidebarMyRulebooks","hideSidebarCreateRulebook","hideSidebarCreatePersona","hideSidebarCreatorAnalytics","showQolSidebarButton", "qolSidebarButtonPlacement", "hideSidebarLogo", "hideSidebarHome", "hideSidebarChats", "hideSidebarPersonas", "restorePersonasSidebarPosition", "hideSidebarNewBadges", "hideSidebarCreateMenu", "hideSidebarCreateChatbot", "hideSidebarCreateLorebook", "hideSidebarCreateGroup", "hideSidebarCreateVoice", "hideSidebarMyCreationsMenu", "hideSidebarMyChatbots", "hideSidebarMyLorebooks", "hideSidebarMyGroups", "hideSidebarMyVoices", "hideSidebarFavorites", "hideSidebarRecommendations", "hideSidebarLeaderboard", "hideSidebarBlockedCreators", "hideSidebarSubscribe", "hideSidebarHelp", "hideSidebarSocialDiscord", "hideSidebarSocialX", "hideSidebarSocialReddit", "hideSidebarFooterTerms", "hideSidebarFooterPrivacy", "hideSidebarFooterRefunds", "hideSidebarFooterReporting", "hideSidebarFooterGuidelines", "hideSidebarFooterSupport", "hideSidebarFooterAffiliates", "hideSidebarAppDownloadGooglePlay", "hideSidebarAppDownloadAppStore", "hideSidebarAppDownloadGeneric", "hideSidebarWebVersion", "hideSidebarSignOut", "hideSidebarSocialLinks", "hideSidebarFooterLinks", "hideSidebarAppDownload"],
+  "sidebar": ["confirmSidebarSignOut","sidebarRenameChats","sidebarCreationTabs","sidebarGroupDiscover","sidebarGroupPersonas","sidebarAnalyticsShortcut","sidebarCreationButtons","sidebarOrder","redesignedSidebarEnabled","sidebarDefaultLanding","sidebarRememberMenus","sidebarRememberCreationCategory","sidebarCompactNavigation","sidebarDedicatedCreate","hideSidebarDiscover","hideSidebarDiscoverLorebooks","hideSidebarDiscoverRulebooks","hideSidebarMyRulebooks","hideSidebarCreateRulebook","hideSidebarCreatePersona","hideSidebarCreatorAnalytics","showQolSidebarButton", "qolSidebarButtonPlacement", "hideSidebarLogo", "hideSidebarHome", "hideSidebarChats", "hideSidebarPersonas", "restorePersonasSidebarPosition", "hideSidebarNewBadges", "hideSidebarCreateMenu", "hideSidebarCreateChatbot", "hideSidebarCreateLorebook", "hideSidebarCreateGroup", "hideSidebarCreateVoice", "hideSidebarMyCreationsMenu", "hideSidebarMyChatbots", "hideSidebarMyLorebooks", "hideSidebarMyGroups", "hideSidebarMyVoices", "hideSidebarFavorites", "hideSidebarRecommendations", "hideSidebarLeaderboard", "hideSidebarBlockedCreators", "hideSidebarSubscribe", "hideSidebarHelp", "hideSidebarSocialDiscord", "hideSidebarSocialX", "hideSidebarSocialReddit", "hideSidebarFooterTerms", "hideSidebarFooterPrivacy", "hideSidebarFooterRefunds", "hideSidebarFooterReporting", "hideSidebarFooterGuidelines", "hideSidebarFooterSupport", "hideSidebarFooterAffiliates", "hideSidebarAppDownloadGooglePlay", "hideSidebarAppDownloadAppStore", "hideSidebarAppDownloadGeneric", "hideSidebarWebVersion", "hideSidebarSignOut", "hideSidebarSocialLinks", "hideSidebarFooterLinks", "hideSidebarAppDownload"],
   "top-bar": ["hideTopBarLanguage", "hideTopBarNotifications", "hideTopBarTheme", "topBarProfilePillMode", "topBarProfilePillPersonaPrefix", "topBarProfilePillCustomText"],
   "auto-afk": ["autoAfkEnabled", "autoAfkMinutes", "autoAfkChats", "autoAfkHome", "autoAfkProfiles", "autoAfkProtectActive", "autoAfkResetOnActivate", "autoAfkAction", "autoAfkHours"],
   "smart-filter-presets": ["enableSmartFilterPresets"],
@@ -20,7 +22,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "bot-editor-snippets": ["botEditorShowCharButton", "botEditorShowUserButton", "botEditorShowContinueButton", "botEditorShowNoControlButton", "botEditorShowCustomSnippets"],
   "my-creations-filters": ["showBlockButtonOnMyCreations", "enableMyCreationsFilters", "rememberMyCreationsView", "autoLoadMyCreations", "myCreationsAutoLoadPages"],
   "bot-organizer": ["enableBotOrganizer", "botOrganizerExplorerFolders", "botOrganizerShowCardMeta", "botOrganizerBulkTools", "botCollections"],
-  "chat-tags": ["wrapGroupChatPicker", "showChatTags", "showChatTagLinks", "showChatTagAddButtons"],
+  "chat-tags": ["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks", "showChatTagAddButtons"],
   "creation-audit": ["enableCreationAudit", "creationAuditQuickStatus"],
   "character-token-optimizer": ["enableCharacterTokenOptimizer"],
   "recommendation-helpers": ["enableRecommendationHelpers", "recommendationHideFavoriteBots", "recommendationHideOwnBots", "recommendationOnlyUnopened", "recommendationOnlyLorebook", "recommendationSessionHideButtons", "recommendationRandomButton", "recommendationHideLaterBots", "recommendationHideNotInterested", "recommendationPreferFavoriteCreators", "recommendationShowReasonBadges", "recommendationPreferredTags", "recommendationAvoidTags", "recommendationAvoidWords"],
@@ -38,7 +40,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "rulebook-public-qol": ["saveRulebooksEnabled", "rulebookTrackHistory", "rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
   "chat-pins": ["enableChatPins"],
   "bulk-chat-research": ["showBulkChatResearchExport"],
-  "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],
+  "chat-export": ["showChatExportButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeNativeMemories", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportDefaultFormat", "chatExportHtmlLayout"],
   "daily-message-limit": ["dailyMessageLimitTrackerEnabled", "dailyMessageLimitShowDetailed"],
   "model-selector": ["customizeModelQuickMenu", "modelQuickFavoritesOnly", "modelFavoriteNames", "modelHiddenNames", "expandModelSelectorDescriptions", "hideModelUpgradeButtons"],
   "generation-profiles": ["enableGenerationProfiles"],
@@ -49,12 +51,12 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "showMessageTokenEstimate", "enableContextWindowWarning", "contextWarningShowMeter",
     "contextWarningThreshold", "contextWarningManualLimit", "contextWarningBrowserNotifications"
   ],
-  "personas": ["showPersonaLimitIndicator"],
+  "personas": ["showPersonaLimitIndicator", "enableAutoPersonaAssignment", "autoPersonaRules", "rememberLastPersonaPerBot"],
   "selection-memory": ["enableSelectionRemember"],
   "chat-continuation": ["enableChatContinuationAssistant"],
   "command-palette": [
     "enableCommandPalette",
-    "commandPaletteShortcut",
+    "commandPaletteShortcut", "commandPalettePinnedShortcuts",
     "commandPaletteShowSavedItems"
   ],
   "translation": [
@@ -92,6 +94,8 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   ],
   "reply-instructions": [
     "enableReplyInstructions",
+    "enableConversationStyleProfiles",
+    "enableStoryDashboard",
     "replyInstructionText",
     "replyInstructionSendMode",
     "replyInstructionOocWrapper",
@@ -164,6 +168,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "keepChatHeaderVisibleWhileTyping",
     "chatTopBarInlineCreator",
     "hideChatTopBarRatingButton",
+    "hideChatReplyRatingButton",
     "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton",
     "hideChatTopBarContextDot",
@@ -210,6 +215,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "showCopyBotInfoButtons",
     "showQuickBotPreview",
     "showSctOwnedActions",
+    "showSctAssociationLookup",
     "showSctReferenceActions",
     "enablePrivateReviews",
     "scCreatorsCompatibility",

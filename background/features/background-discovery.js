@@ -531,6 +531,59 @@ async function fetchCharacterIndexMetadata(message) {
   };
 }
 
+function exactRatingSearchFailed(result) {
+  const code = result?.code;
+  const error = result?.error;
+  return (error != null && error !== false && error !== "") ||
+    ((typeof code === "number" || typeof code === "string") && Number(code) >= 400);
+}
+
+// Count only aggregate evidence from the already parsed exact-lookup response.
+// Missing result rows and mismatched/malformed hits are unknown, not no-match.
+function exactRatingLookupSummary(ids, results, durationMs, batchFailed) {
+  const summary = {
+    requested: ids.length, matched: null, validScores: null, zeroScores: null,
+    missingScores: null, invalidScores: null, unmatched: null, failedSearches: null,
+    unknownSearches: ids.length, durationMs,
+    outcome: batchFailed ? "failed" : "unknown"
+  };
+  if (batchFailed || !Array.isArray(results)) return summary;
+  let matched = 0, validScores = 0, zeroScores = 0, missingScores = 0;
+  let invalidScores = 0, unmatched = 0, failedSearches = 0, unknownSearches = 0;
+  for (let index = 0; index < ids.length; index += 1) {
+    const result = results[index];
+    if (!result || typeof result !== "object" || Array.isArray(result)) { unknownSearches++; continue; }
+    if (exactRatingSearchFailed(result)) {
+      failedSearches++; continue;
+    }
+    if (!Array.isArray(result.hits)) { unknownSearches++; continue; }
+    if (!result.hits.length) {
+      if (Number(result.found) > 0) unknownSearches++;
+      else unmatched++;
+      continue;
+    }
+    const doc = result.hits[0]?.document;
+    if (!doc || typeof doc !== "object" || Array.isArray(doc) || normalizeExactMessageBotId(doc.character_id) !== ids[index]) {
+      unknownSearches++; continue;
+    }
+    matched++;
+    const score = doc.rating_score;
+    if (score == null) missingScores++;
+    else if (typeof score === "number" && Number.isFinite(score)) {
+      validScores++;
+      if (score === 0) zeroScores++;
+    } else invalidScores++;
+  }
+  // If every search is unobservable, do not imply measured zero counts.
+  if (unknownSearches === ids.length) return summary;
+  return {
+    ...summary, matched, validScores, zeroScores, missingScores, invalidScores,
+    unmatched, failedSearches, unknownSearches,
+    outcome: failedSearches === ids.length ? "failed" :
+      failedSearches || unknownSearches ? "partial" : "completed"
+  };
+}
+
 async function fetchExactMessageCounts(message) {
   const rawIds = Array.isArray(message?.ids) ? message.ids : [];
   const ids = [...new Set(rawIds.map(normalizeExactMessageBotId).filter(Boolean))].slice(0, EXACT_MESSAGE_MAX_IDS);
@@ -545,6 +598,9 @@ async function fetchExactMessageCounts(message) {
     per_page: 1
   }));
 
+  const startedAt = Date.now();
+  let diagnosticResults = null;
+  let batchFailed = false;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   const network = qolBackgroundNetworkStart("exact-message-counts", "POST", EXACT_MESSAGE_TYPESENSE_URL, { botCount: ids.length });
@@ -563,11 +619,14 @@ async function fetchExactMessageCounts(message) {
     });
 
     if (!response.ok) {
+      batchFailed = true;
       qolBackgroundNetworkEnd(network, { status: response.status, ok: false, outcome: "http" });
       return { ok: false, status: response.status, error: `Typesense returned HTTP ${response.status}.`, counts: [] };
     }
 
     const data = await response.json();
+    diagnosticResults = data?.results;
+    batchFailed = exactRatingSearchFailed(data);
     qolBackgroundNetworkEnd(network, { status: response.status, ok: true, outcome: "success" });
     const counts = [];
     const found = new Set();
@@ -594,6 +653,7 @@ async function fetchExactMessageCounts(message) {
       missing: ids.filter(id => !found.has(id))
     };
   } catch (error) {
+    batchFailed = true;
     qolBackgroundNetworkEnd(network, { status: 0, ok: false, outcome: error?.name === "AbortError" ? "timeout" : "network-error" });
     return {
       ok: false,
@@ -603,5 +663,12 @@ async function fetchExactMessageCounts(message) {
     };
   } finally {
     clearTimeout(timeout);
+    // Diagnostics must never change the lookup result or trigger another read.
+    try {
+      if (qolDiagnosticHasSubscribers("normal")) {
+        const summary = exactRatingLookupSummary(ids, diagnosticResults, Math.max(0, Date.now() - startedAt), batchFailed);
+        qolBackgroundTrace("feature-event", "exact-message-counts", { event: "rating-lookup-summary", ...summary });
+      }
+    } catch {}
   }
 }

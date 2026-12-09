@@ -203,7 +203,7 @@ function buildExportPayload(scopes, result) {
       ? result[PERSONA_ORG_KEY]
       : { meta: {} };
   }
-  if (has("ooc")) payload.oocTemplates = normalizeOocTemplates(result[OOC_TEMPLATES_KEY] || settings.oocTemplates);
+  if (has("ooc")) payload.oocTemplates = normalizeOocTemplates(granularSettingsIndexCache.has("oocTemplates") && Array.isArray(settings.oocTemplates) ? settings.oocTemplates : result[OOC_TEMPLATES_KEY] || settings.oocTemplates);
   if (has("generationProfiles")) payload.generationProfiles = normalizeGenerationProfiles(result[GENERATION_PROFILES_KEY]);
   if (has("smartFilterPresets")) payload.smartFilterPresets = normalizeSmartFilterPresets(result[SMART_FILTER_PRESETS_KEY]);
   if (has("smartFilterPins")) payload.smartFilterPinnedPresets = normalizeSmartFilterPins(result[SMART_FILTER_PINNED_KEY], result[SMART_FILTER_PRESETS_KEY]);

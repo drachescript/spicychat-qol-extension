@@ -880,7 +880,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       description: meta.description || fields.description };
   }
 
-  async function fetchProfileApi(botId, card, forceAuth = false, includePublicMeta = false, requireGreeting = true, preview = false) {
+  function strictPersonaRuleFields(sc) {
+    const fields = {characterId:publicMetadataFromApiCharacter(sc).characterId};
+    const textFields={name:sc?.name ?? sc?.character_name ?? sc?.characterName, title:sc?.title ?? sc?.subtitle ?? sc?.headline, description:sc?.description ?? sc?.short_description ?? sc?.shortDescription ?? sc?.title};
+    for (const [key,text] of Object.entries(textFields)) if (typeof text === 'string') fields[key] = text;
+    const tags=sc?.tags ?? sc?.tag_names ?? sc?.tagNames ?? sc?.categories;
+    if (typeof tags==='string') fields.tags=tags;
+    else if (Array.isArray(tags) && tags.every(tag=>typeof tag==='string'||typeof(tag?.name??tag?.label??tag?.title)==='string')) fields.tags=tags.map(tag=>typeof tag==='string'?tag:tag.name??tag.label??tag.title);
+    return fields;
+  }
+  async function fetchProfileApi(botId, card, forceAuth = false, includePublicMeta = false, requireGreeting = true, preview = false, ruleMetadataOnly = false) {
     const auth = await discoverSpicychatAuth(forceAuth);
     let mainError = null;
 
@@ -907,6 +916,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         try { return previewFieldsFromApiCharacter(sc, botId, card); }
         catch { return null; }
       }
+      if (ruleMetadataOnly) return strictPersonaRuleFields(sc);
       return includePublicMeta ? { ...fields, ...publicMetadataFromApiCharacter(sc) } : fields;
     } catch (error) {
       DS.diagNetworkEnd?.(mainNet, { status: Number(error?.httpStatus || 0), ok: false, outcome: error?.name === "AbortError" ? "timeout" : "main-world-failed" });
@@ -951,6 +961,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const fields = fieldsFromApiCharacter(sc, definitionVisibleFromCard(card));
     if (requireGreeting && !fields.greeting) throw new Error("character API returned no greeting");
     if (preview) { try { return previewFieldsFromApiCharacter(sc, botId, card); } catch { return null; } }
+    if (ruleMetadataOnly) return strictPersonaRuleFields(sc);
     return includePublicMeta ? { ...fields, ...publicMetadataFromApiCharacter(sc) } : fields;
   }
 
@@ -985,14 +996,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return fetchProfileApi(id, null);
   };
 
-  DS.fetchPublicCharacterFieldsDetailed = async function fetchPublicCharacterFieldsDetailed(botId) {
+  DS.fetchPublicCharacterFieldsDetailed = async function fetchPublicCharacterFieldsDetailed(botId, {ruleMetadataOnly=false} = {}) {
     const id = String(botId || "").trim().toLowerCase();
     if (!id) return { ok: false, status: "invalid-id", httpStatus: 0, fields: null };
     try { window.DSCardTokenBridgeLoader?.ensure?.(); } catch {}
 
     const attempt = async forceAuth => {
       try {
-        const fields = await fetchProfileApi(id, null, forceAuth, true, false);
+        const fields = await fetchProfileApi(id, null, forceAuth, true, false, false, ruleMetadataOnly);
         const returnedId = String(fields?.characterId || "").trim().toLowerCase();
         if (returnedId && returnedId !== id) {
           return { ok: false, status: "id-mismatch", httpStatus: 200, fields: null, reason: "Character API returned a different character ID." };
@@ -1002,7 +1013,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const value = fields?.[key];
           return Array.isArray(value) ? value.length > 0 : !!String(value || "").trim();
         });
-        if (!hasCharacterSignal) {
+        if (!hasCharacterSignal && !(ruleMetadataOnly && returnedId === id && Object.keys(fields || {}).length > 1)) {
           return { ok: false, status: "api-empty", httpStatus: 200, fields: {}, reason: "Character API returned HTTP 200 with an empty character object." };
         }
         if (!returnedId) return { ok: false, status: "identity-unverified", httpStatus: 200, fields: null, reason: "Character API returned fields but no verifiable character ID." };
@@ -1194,7 +1205,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  async function mainWorldConversationListRequest({ limit = 25, lastId = "", botId = "" } = {}) {
+  async function mainWorldConversationListRequest({ limit = 25, lastId = "", botId = "", expectedAccountId = "" } = {}) {
     const scopedBot = String(botId || "").trim().toLowerCase();
     if (scopedBot && (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(scopedBot) ||
         location.pathname !== '/chats' ||
@@ -1263,6 +1274,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               requestId,
               lastId: String(lastId || "").trim().toLowerCase(),
               botId: scopedBot,
+              expectedAccountId: String(expectedAccountId || ""),
               limit: Math.max(1, Math.min(100, Number(limit) || 25)),
               authToken: isolatedToken,
               guestUserId: auth?.guest || "",
@@ -1278,7 +1290,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     let response = await requestOnce(false);
     const firstIsolatedToken = String(response?.__isolatedToken || "");
-    if (!response?.ok && Number(response?.httpStatus || 0) === 401) {
+    if (!expectedAccountId && !response?.ok && Number(response?.httpStatus || 0) === 401) {
       state.auth = null;
       state.authCheckedAt = 0;
       response = await requestOnce(true, firstIsolatedToken);
@@ -1308,22 +1320,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return mainWorldConversationListRequest(options);
   };
 
-  // Research-only native Memory reader. Uses the captured MAIN-world session
+  // Explicit Research or current-chat export Memory reader. Uses the captured MAIN-world session
   // already serving Chat Export, without weakening the statistics-only probe.
-  DS.researchReadConversationMemories = async (conversationId, runId, lastId = '') => {
+  DS.researchReadConversationMemories = async (conversationId, runId, lastId = '', scope = 'research') => {
     const id = String(conversationId || '').toLowerCase();
     const cursor = String(lastId || '').trim().toLowerCase();
     const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
     if (cursor && (!cursor.startsWith(id + '.') || !uuid.test(cursor.slice(id.length + 1))))
       return {ok:false,status:'invalid-memory-cursor'};
     if (!uuid.test(id)) return {ok:false,status:'invalid-conversation-id'};
-    if (location.pathname !== '/chats' ||
-        new URLSearchParams(location.search).get('ds-research-export') !== '1')
-      return {ok:false,status:'export-route-changed'};
+    const path = location.pathname;
+    const routeAllowed = () => {
+      if (scope === 'chat-export') { const parts=location.pathname.split('/').filter(Boolean); return location.pathname===path && parts.at(-3)==='chat' && uuid.test(parts.at(-2)||'') && parts.at(-1)?.toLowerCase()===id; }
+      return scope === 'research' && location.pathname === '/chats' && new URLSearchParams(location.search).get('ds-research-export') === '1';
+    };
+    if (!routeAllowed()) return {ok:false,status:'export-route-changed'};
     try {window.DSCardTokenBridgeLoader?.ensure?.();} catch {}
     if (!await waitForMainBridge(3000)) return {ok:false,status:'bridge-unavailable'};
     if (!mainBridgeHasCapturedAuth()) await waitForMainBridgeCapturedAuth(4500);
     if (!mainBridgeHasCapturedAuth()) return {ok:false,status:'auth-unavailable'};
+    if (!routeAllowed()) return {ok:false,status:'export-route-changed'};
     const requestId = readId(`dsrm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,12)}`);
     const requestEvent = 'ds-qol-research-memory-request-v1';
     const responseEvent = 'ds-qol-research-memory-response-v1';
@@ -1337,11 +1353,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const onResponse = event => {
         const detail=bridgeResponse(event);
         if (detail?.requestId !== requestId || detail?.conversationId !== id) return;
-        const {requestId:_requestId, ...result} = detail;finish(result);
+        const {requestId:_requestId, ...result} = detail;finish(routeAllowed()?result:{ok:false,status:'export-route-changed'});
       };
       const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),22500);
       window.addEventListener(responseEvent,onResponse);
-      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:bridgePayload({requestId,conversationId:id,runId,lastId:cursor})}));}
+      try {window.dispatchEvent(new CustomEvent(requestEvent,{detail:bridgePayload({requestId,conversationId:id,runId,lastId:cursor,scope})}));}
       catch {finish({ok:false,status:'bridge-dispatch-failure'});}
     });
   };

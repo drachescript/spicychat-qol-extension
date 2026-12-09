@@ -12,31 +12,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       input.match(/\/(?:chatbot|chat)\/([0-9a-f-]{36})/i)?.[1] || '';
     return UUID.test(id) ? id.toLowerCase() : '';
   }
-  function hasUserMessageInCurrentChat() {
-    // SpicyChat currently uses the asymmetric right-hand user bubble. Do not
-    // infer participation from seeing the bot greeting or merely opening a chat.
-    return !!document.querySelector('[id^="message-"] .bg-blumine-6,[id^="message-"] .dark\\:bg-blumine-3');
-  }
-  let lastConfirmedChat = '';
-  let saving = false;
   DS.applyPreviouslyChattedIndicator = function applyPreviouslyChattedIndicator() {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !settings.enablePreviouslyChattedIndicator) {
       document.querySelectorAll('.' + BADGE).forEach(node => node.remove()); return;
-    }
-    const onChat = location.pathname.match(/^\/chat\/([0-9a-f-]{36})(?:\/|$)/i);
-    if (onChat && !document.hidden && hasUserMessageInCurrentChat()) {
-      const id = onChat[1].toLowerCase();
-      if (id !== lastConfirmedChat && !saving) {
-        lastConfirmedChat = id;
-        const meta = DS.state.openedChatMeta ||= {};
-        if (!meta[id]?.hasConfirmedUserMessage) {
-          meta[id] = { ...(meta[id] || {}), hasConfirmedUserMessage: true };
-          DS.state.openedChats?.add(id);
-          saving = true;
-          Promise.resolve(DS.saveOpenedChats?.()).finally(() => { saving = false; });
-        }
-      }
     }
     const anchors = document.querySelectorAll('a[href*="/chatbot/"], a[href*="/chat/"]');
     // Only touch existing card anchors; no global DOM mutation observer.

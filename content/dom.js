@@ -295,7 +295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     else if (myCreationsLorebooks || path === "/lorebook") routeType = "lorebook-listing";
     else if (myCreationsRulebooks || path === "/rulebook" || path === "/rulebooks") routeType = "rulebook-listing";
     else if (personaPage) routeType = "persona";
-    else if (home || favoriteBots || publicCreator || /^\/(?:search|discover|recommended(?:-bots)?|trending)(?:\/|$)/i.test(path)) routeType = "listing";
+    else if (home || favoriteBots || publicCreator || /^\/(?:search(?:-chatbot)?|discover|recommended(?:-bots)?|trending)(?:\/|$)/i.test(path)) routeType = "listing";
 
     pageStateCacheHref = href;
     pageStateCache = {
@@ -804,6 +804,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return s.enabled===true && !DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.() && DS.canStartForegroundWork?.()!==false &&
       s[mode==='native'?'showSctOwnedActions':'showSctReferenceActions']===true;
   }
+  const sctLookupEnabled = () => DS.state?.settings?.enabled===true && DS.state?.settings?.showSctAssociationLookup===true && !DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.() && DS.canStartForegroundWork?.()!==false;
   DS.getPrivateReviewPublicTags = card => [...new Set([...(card?.querySelectorAll('[data-testid="CharacterCardTagRow"] button[aria-label], [data-testid="CharacterCardTagRow"] [data-tag-name]')||[])].map(n=>(n.getAttribute('data-tag-name')||n.getAttribute('aria-label')||'').trim()).filter(Boolean))].slice(0,12);
   DS.isPrivateReviewBotCard = (card,anchor,id) => {if(!card?.matches('[data-testid="CharacterCard"],[data-testid="ChatbotCard"]')||!sctUuid.test(id||'')||DS.isChatListPage?.()||DS.isGroupChatCard?.(card)||DS.isNativePickerSurface?.(card)||DS.containsNativePickerSurface?.(card))return false;const p=sctLinkPath(anchor);return p.toLowerCase()==='/chatbot/'+id.toLowerCase()||p.toLowerCase()==='/chat/'+id.toLowerCase()&&anchor.matches('[data-testid="CharacterCardMedia-ImageLink"],[data-testid="CharacterCardHeader-TitleLink"]');};
   DS.sctQuickAccessUrl = function sctQuickAccessUrl(record) {
@@ -813,9 +814,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.removeSctQuickAccess = () => { for(const link of sctLinks)link.remove(); sctLinks.clear(); };
   DS.applySctQuickAccess = function applySctQuickAccess() {
     const path=sctPath(), mode=sctOwnedRoutes[path]?'native':'reference';
-    if(!sctEnabled(mode)&&!(reviewEnabled()&&(path==='/lorebooks/explore'||path==='/rulebooks/explore'||['lorebook','rulebook'].includes(sctOwnedRoutes[path])))){DS.removeSctQuickAccess();return;}
+    if(!sctEnabled(mode)&&!(mode==='native'&&sctLookupEnabled())&&!(reviewEnabled()&&(path==='/lorebooks/explore'||path==='/rulebooks/explore'||['lorebook','rulebook'].includes(sctOwnedRoutes[path])))){DS.removeSctQuickAccess();return;}
     const allowed=mode==='native'||path==='/rulebooks/explore'||path==='/lorebooks/explore'||path==='/'||path==='/discover'||/^\/creator\/[^/]+$/i.test(path);
-    if(!allowed||(!sctEnabled(mode)&&!reviewEnabled())){DS.removeSctQuickAccess();return;}
+    if(!allowed||(!sctEnabled(mode)&&!(mode==='native'&&sctLookupEnabled())&&!reviewEnabled())){DS.removeSctQuickAccess();return;}
     const rulebook=path==='/rulebooks/explore'||sctOwnedRoutes[path]==='rulebook';
     const cards=rulebook?document.querySelectorAll(mode==='native'?'[data-testid="RulebookDraftsList"] article[data-rulebook-id]':'[data-testid="RulebookListCard"][data-rulebook-id]'):
       (mode==='reference'&&!path.includes('lorebook')) && typeof DS.collectCards==='function'
@@ -830,6 +831,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!review){review=document.createElement('button');review.type='button';review.className='ds-sct-resource-review';review.dataset.dsOwned='1';review.textContent='Private review';review.style.cssText='position:relative;z-index:3;align-self:flex-start;margin:4px;padding:5px 8px;border:1px solid #64748b;border-radius:6px;color:inherit;font-size:12px';
           review.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();const now=sctResolve(card);if(!reviewEnabled()||!now||DS.sctQuickAccessUrl(now)!==review.dataset.identity||review.dataset.route!==location.href)return;const identity=review.dataset.identity, route=review.dataset.route;const meta=now.kind==='rulebook'?DS.getPublicRulebookCardMeta?.(card):null;DS.openPrivateReview?.({kind:now.kind,id:now.id,name:meta?.name||card.querySelector('[data-testid="CharacterCardHeader-TitleLink"]')?.textContent||now.id,creator:meta?.creators?.[0]||''},()=>card.isConnected&&DS.sctQuickAccessUrl(sctResolve(card))===identity&&location.href===route);});card.append(review);}
         if(review.dataset.identity!==href)review.dataset.identity=href;if(review.dataset.route!==location.href)review.dataset.route=location.href;live.add(review);sctLinks.add(review);
+      }
+      if(record.mode==='native'&&sctLookupEnabled()){
+        let lookup=card.querySelector(':scope > .ds-sct-association-lookup');
+        if(!lookup){
+          lookup=document.createElement('button');lookup.type='button';lookup.className='ds-sct-association-lookup';lookup.dataset.dsOwned='1';lookup.textContent='Check SCT association';
+          lookup.style.cssText='position:relative;z-index:3;align-self:flex-start;max-width:100%;margin:4px;padding:5px 8px;border:1px solid #64748b;border-radius:6px;color:inherit;font-size:12px';
+          lookup.addEventListener('click',async event=>{
+            event.preventDefault();event.stopPropagation();
+            const now=sctResolve(card);
+            if(!event.isTrusted||!sctLookupEnabled()||now?.mode!=='native'||DS.sctQuickAccessUrl(now)!==lookup.dataset.identity||lookup.dataset.route!==location.href||lookup.disabled)return;
+            lookup.disabled=true;
+            try {const result=await chrome.runtime.sendMessage({type:'DS_OPEN_SCT_ASSOCIATION_LOOKUP',kind:now.kind,nativeId:now.id});if(!result?.ok)throw Error();}
+            catch {if(lookup.isConnected)lookup.textContent='Check unavailable — use SCT';}
+            finally {lookup.disabled=false;}
+          });card.append(lookup);
+        }
+        if(lookup.dataset.identity!==href)lookup.dataset.identity=href;if(lookup.dataset.route!==location.href)lookup.dataset.route=location.href;live.add(lookup);sctLinks.add(lookup);
       }
       if(!sctEnabled(record.mode))continue;
       let link=card.querySelector(':scope > .ds-sct-quick-access');

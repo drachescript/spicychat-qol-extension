@@ -86,8 +86,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.getCurrentChatScope?.()?.key || location.pathname; // True conversation scope; legacy bot-keyed details remain untouched.
   }
 
+  function persistedChatId() {
+    const scope = DS.getCurrentChatScope?.();
+    return scope?.persisted && /^conversation:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(scope.key) ? scope.key : "";
+  }
+
+  function keeperError(code, message) {
+    return Object.assign(new Error(message), { keeperCode: code });
+  }
+  function requireSavedChat(expected = "") {
+    const id = persistedChatId();
+    if (!id) throw keeperError("unsaved-chat", "Start or reopen a saved conversation before keeping details.");
+    if (expected && id !== expected) throw keeperError("conversation-changed", "Conversation changed. Reopen Context Keeper before saving.");
+    return id;
+  }
+  function keeperFailureCode(error) {
+    const code = error?.keeperCode;
+    return ["unsaved-chat", "conversation-changed", "conflict", "invalid-patch", "storage-read", "storage-write", "connection", "unconfirmed"].includes(code) ? code : "unconfirmed";
+  }
+  function logKeeperFailure(message, error) {
+    const code = keeperFailureCode(error);
+    // Support reports aggregate area/severity only; expose a bounded reason,
+    // never chat content, storage values, native IDs or raw error strings.
+    DS.runtimeLog?.("warn", `context-keeper:${code}`, message);
+  }
+
   function normalizeCategory(category) {
-    const value = String(category || "other").toLowerCase();
+    const raw=String(category||"other").trim();
+    if(/^custom:[\p{L}\p{N}][\p{L}\p{N} _-]{0,59}$/u.test(raw))return raw;
+    const value = raw.toLowerCase();
     if (Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, value)) return value;
     return value === "plan" ? "plans" : "other";
   }
@@ -150,13 +177,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Never overwrite unrelated chats with a stale whole-object copy.
   const readSnapshots = new WeakMap();
   async function readStore() {
+    const id = currentChatId();
     const result = await DS.storageGet?.([KEY]);
+    if (currentChatId() !== id) throw keeperError("conversation-changed", "Conversation changed while reading Context Keeper.");
     const original = result?.[KEY] && typeof result[KEY] === "object" ? result[KEY] : {};
     // Every normal Context Keeper operation edits the CURRENT conversation.
     // Do not re-normalize hundreds of unrelated chat histories just to open
     // this manager, save one fact, or check a settled reply. The background
     // compare-and-set still receives the raw previous value for this chat.
-    const id = currentChatId();
     const store = normalize({ [id]: original[id] });
     readSnapshots.set(store, { normalized: JSON.parse(JSON.stringify(store)), raw: { [id]: original[id] } });
     return store;
@@ -186,7 +214,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // A single background queue covers all tabs. Its compare-and-set rejects
   // edits based on an outdated snapshot of the SAME conversation, while
   // merging changes to DIFFERENT conversations safely. No silent rebase of
-  // fact history or automatic retries after an actual conflict.
+  // fact history. Only an explicit additive Keep operation may retry once
+  // after a definite conflict, using a fresh snapshot.
   let writeChain = Promise.resolve();
   function writeStore(store, label = "Updated Context Keeper", { recordChange = true } = {}) {
     const snapshot = readSnapshots.get(store);
@@ -201,9 +230,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!patches.length) return Promise.resolve(false);
     const originChat = currentChatId();
     const work = writeChain.catch(() => {}).then(() => new Promise((resolve, reject) => {
+      try {
+        requireSavedChat(originChat);
+        if (patches.some(patch => patch.chatId !== originChat)) throw keeperError("conversation-changed", "Conversation changed before saving.");
+      } catch (error) { reject(error); return; }
       chrome.runtime.sendMessage({ type: "DS_CONTEXT_KEEPER_MUTATE", patches, recordChange }, response => {
-        if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
-        if (!response?.ok) return reject(new Error(response?.error || "Context Keeper save not confirmed."));
+        if (chrome.runtime.lastError) return reject(keeperError("connection", "Context Keeper storage connection unavailable."));
+        if (!response?.ok) return reject(keeperError(response?.code || "unconfirmed", response?.error || "Context Keeper save not confirmed."));
         resolve(response);
       });
     })).then(async response => {
@@ -322,24 +355,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .filter(token => token.length > 2 && !STOP_WORDS.has(token)));
   }
 
-  function isSimilarText(a, b) {
-    const left = clean(a).toLowerCase();
-    const right = clean(b).toLowerCase();
-    if (!left || !right) return false;
-    if (left === right) return true;
-    if (left.length > 35 && right.length > 35 && (left.includes(right) || right.includes(left))) return true;
-
-    const aTokens = tokens(left);
-    const bTokens = tokens(right);
-    if (!aTokens.size || !bTokens.size) return false;
-    let common = 0;
-    for (const token of aTokens) if (bTokens.has(token)) common++;
-    const union = aTokens.size + bTokens.size - common;
-    const jaccard = union ? common / union : 0;
-    const smallerCoverage = common / Math.min(aTokens.size, bTokens.size);
-    return jaccard >= 0.64 || (common >= 5 && smallerCoverage >= 0.78);
-  }
-
   // Deliberately narrow, review-only hints. These are NOT semantic certainty:
   // avoid making automatic changes based on language heuristics.
   const CONFLICT_CUES = [
@@ -361,22 +376,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return aWords.filter(word => bWords.has(word)).length >= 2;
   }
 
+  // Similar wording is not proof that two story facts mean the same thing.
+  // Keep non-identical details for review (including changed subjects,
+  // chronology, attribution and negation). Only whitespace-normalized exact
+  // text is safe to suppress without a semantic judgment.
   function isSafeDuplicateFact(a, b) {
     const left = clean(a), right = clean(b);
-    if (!left || !right) return false;
-    if (left.toLowerCase() === right.toLowerCase()) return true;
-    if (possibleConflict(left, right)) return false;
-    // Keep changed quantities and negative statements for review rather than
-    // treating high vocabulary overlap as proof that two facts are identical.
-    const negative = /\b(?:not|never|no longer|cannot|can't|won't|don't|doesn't|didn't|isn't|wasn't)\b/i;
-    if (negative.test(left) !== negative.test(right)) return false;
-    const quantities = value => (value.match(/\b\d+(?:[.,]\d+)?\b/g) || []).join('|');
-    if (quantities(left) !== quantities(right)) return false;
-    // Even close wording can describe a real change over time. Preserve it
-    // for manual review rather than silently folding it into the old fact.
-    const changedState = /\b(?:no longer|used to|previously|formerly|now|afterwards|since then|became|stopped|started|changed|again)\b/i;
-    if (changedState.test(left) || changedState.test(right)) return false;
-    return isSimilarText(left, right);
+    return !!left && left === right;
   }
 
   function possibleConflicts(details) {
@@ -474,10 +480,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return "keep";
   }
 
+  // Match the explicit directive forms recorded by Research Export. Do not
+  // treat commands as canon, and do not remove prose merely mentioning OOC.
+  function automaticStoryText(text) {
+    return String(text || "").split(/\r?\n/).map(line => {
+      if (/^\s*(?:\/cmd\b(?::|\s|$)|OOC\s*:)/i.test(line)) return "";
+      // Remove only clearly delimited inline instructions. If a leading
+      // bracketed directive is incomplete, leave that line out of auto-capture.
+      const stripped = line.replace(/\[\s*OOC\s*:[^\]]*\]|\(\s*OOC\s*:[^)]*\)/gi, " ");
+      return /^\s*[[(]\s*OOC\s*:/i.test(stripped) ? "" : stripped;
+    }).join("\n");
+  }
+
   function scanRoots(messageRoots, minScore = 5, limit = 60, automatic = false) {
     const candidates = [];
     for (const root of messageRoots || []) {
-      for (const sentence of splitSentences(messageText(root))) {
+      const text = messageText(root);
+      // /cmd and explicitly marked OOC lines are instructions, not settled
+      // story facts. Leave them available to manual review, not auto-recall.
+      const source = automatic ? automaticStoryText(text) : text;
+      for (const sentence of splitSentences(source)) {
         const score = scoreSentence(sentence);
         if (score < minScore) continue;
         const category = categoryFor(sentence);
@@ -520,7 +542,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function trimAutomaticDetails(details, maxAutomatic) {
     const list = Array.isArray(details) ? details : [];
-    const auto = list.filter(detail => detail?.source === "auto");
+    // A user pin overrides automatic retention. Pinned facts do not consume
+    // the cap for disposable automatic candidates, even when under review.
+    const auto = list.filter(detail => detail?.source === "auto" && !detail.pinned);
     if (auto.length <= maxAutomatic) return list;
     const keepAutoIds = new Set([...auto]
       .sort((a, b) =>
@@ -528,7 +552,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         detailPriority(b) - detailPriority(a) || Number(b.createdAt || 0) - Number(a.createdAt || 0))
       .slice(0, maxAutomatic)
       .map(detail => detail.id));
-    return list.filter(detail => detail?.source !== "auto" || keepAutoIds.has(detail.id));
+    return list.filter(detail => detail?.source !== "auto" || detail.pinned || keepAutoIds.has(detail.id));
   }
 
   async function runAutomaticCapture() {
@@ -536,8 +560,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const cfg = DS.state?.settings || {};
     if (!cfg.enabled || !cfg.enableContextKeeper || cfg.contextKeeperAutoCapture !== true || !DS.isSingleChatPage?.()) return;
     autoState.running = true;
-    const scanChatId = currentChatId();
+    const scanChatId = persistedChatId();
     try {
+      if (!scanChatId) return;
       const messageRoots = roots();
       const messageCount = messageRoots.length;
       if (!messageCount) return;
@@ -629,7 +654,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       clearTimeout(autoState.timer);
       autoState.timer = null;
     }
-    if (!cfg.enabled || !cfg.enableContextKeeper || cfg.contextKeeperAutoCapture !== true || !DS.isSingleChatPage?.()) {
+    if (!cfg.enabled || !cfg.enableContextKeeper || cfg.contextKeeperAutoCapture !== true || !DS.isSingleChatPage?.() || !persistedChatId()) {
       clearTimeout(autoState.timer);
       autoState.timer = null;
       return;
@@ -637,7 +662,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clearTimeout(autoState.timer);
     autoState.timer = setTimeout(() => {
       autoState.timer = null;
-      runAutomaticCapture().catch(error => DS.runtimeLog?.("warn", "context-keeper", "Automatic capture failed", error));
+      runAutomaticCapture().catch(error => logKeeperFailure("Automatic capture failed", error));
     }, 1200);
   }
 
@@ -656,40 +681,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function addDetail(text, { category = "", source = "manual", score = 0, enabled = true, messageId = "", role = "", expectedChatId = "" } = {}) {
     const value = clean(text).slice(0, MAX_DETAIL);
     if (!value) return false;
-    if (expectedChatId && currentChatId() !== expectedChatId)
-      throw new Error("Conversation changed before this message could be kept.");
-    const store = await readStore();
-    const id = currentChatId();
-    if (expectedChatId && id !== expectedChatId)
-      throw new Error("Conversation changed while preparing to keep this message.");
-    const entry = store[id] || { details: [], lastRecapAt: 0, lastRecapMessageCount: 0 };
-    if (entry.details.some(detail => detail.enabled !== false && !detail.supersededBy && isSafeDuplicateFact(detail.text, value))) return false;
-    entry.details.push({
-      id: `detail-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      text: value,
-      category: normalizeCategory(category || categoryFor(value)),
-      source,
-      score: Number(score) || scoreSentence(value),
-      enabled: enabled !== false,
-      messageId: clean(messageId).slice(0, 160),
-      role: clean(role).slice(0, 40),
-      createdAt: Date.now()
-    });
-    if (expectedChatId && currentChatId() !== expectedChatId)
-      throw new Error("Conversation changed before saving this message.");
-    store[id] = entry;
-    await writeStore(store);
-    return true;
+    const id = requireSavedChat(expectedChatId);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      requireSavedChat(id);
+      const store = await readStore();
+      requireSavedChat(id);
+      const entry = store[id] || { details: [], lastRecapAt: 0, lastRecapMessageCount: 0 };
+      if (entry.details.some(detail => detail.enabled !== false && !detail.supersededBy && isSafeDuplicateFact(detail.text, value))) return false;
+      entry.details.push({
+        id: `detail-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text: value,
+        category: normalizeCategory(category || categoryFor(value)),
+        source,
+        score: Number(score) || scoreSentence(value),
+        enabled: enabled !== false,
+        messageId: clean(messageId).slice(0, 160),
+        role: clean(role).slice(0, 40),
+        createdAt: Date.now()
+      });
+      requireSavedChat(id);
+      store[id] = entry;
+      try {
+        if (!await writeStore(store)) throw keeperError("unconfirmed", "Context Keeper save not confirmed.");
+        return true;
+      } catch (error) {
+        // Only retry a proven pre-write conflict. Never replay an ambiguous
+        // write acknowledgement or rebase an edit/delete/import operation.
+        if (source !== "message" || attempt !== 0 || error?.keeperCode !== "conflict") throw error;
+        requireSavedChat(id);
+      }
+    }
   }
 
   async function addManyDetails(values, { source = "manual", expectedChatId = "" } = {}) {
+    requireSavedChat(expectedChatId);
     // Explicit Archive restore callers pin the exact conversation. A route
     // change during the asynchronous storage read must not import into a
     // newly opened conversation, even if the bot ID happens to be identical.
     if (expectedChatId && currentChatId() !== expectedChatId)
       throw new Error("Conversation changed before Context Keeper import.");
     const store = await readStore();
-    const id = expectedChatId || currentChatId();
+    const id = requireSavedChat(expectedChatId);
     if (expectedChatId && currentChatId() !== expectedChatId)
       throw new Error("Conversation changed during Context Keeper import.");
     const entry = store[id] || { details: [], lastRecapAt: 0, lastRecapMessageCount: 0 };
@@ -960,13 +992,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const bulkInclude = make("button", { type: "button" }, "Include selected");
     const bulkReview = make("button", { type: "button" }, "Mark selected reviewed");
     const bulkDelete = make("button", { type: "button", className: "ds-danger" }, "Delete selected");
+    const customFolder = make("button", {type:"button"}, "Move selected to custom folder…");
     const bulkCategory = make("select", { "aria-label": "Move selected continuity details to category" });
     bulkCategory.append(make("option", { value: "" }, "Move selected to…"));
     for (const [key, label] of Object.entries(CATEGORY_LABELS)) bulkCategory.append(make("option", { value: key }, label));
     const exportJson = make("button", { type: "button" }, "Export JSON");
     const importJson = make("button", { type: "button" }, "Import JSON…");
     const selectedDetails = new Set();
-    savedTools.append(selectAll, selectNone, evolveSelected, consolidateSelected, reviewConflicts, bulkPin, bulkUnpin, bulkExclude, bulkInclude, bulkReview, bulkCategory, bulkDelete, exportJson, importJson, enableAll, removeDisabled, removeAll, copyRecap);
+    savedTools.append(selectAll, selectNone, evolveSelected, consolidateSelected, reviewConflicts, bulkPin, bulkUnpin, bulkExclude, bulkInclude, bulkReview, bulkCategory, customFolder, bulkDelete, exportJson, importJson, enableAll, removeDisabled, removeAll, copyRecap);
     savedFilters.append(savedSearch, categoryFilter, sourceFilter, reviewFilter);
     const savedList = make("div", { className: "ds-tool-list" });
     // Large conversations can contain hundreds of facts. Keep the manager
@@ -1006,6 +1039,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     function renderSaved() {
+      const custom=[...new Set(entry.details.map(d=>d.category).filter(v=>String(v).startsWith("custom:")))].sort();
+      for(const select of [categoryFilter,manualCategory,bulkCategory]){const before=select.value;for(const opt of [...select.options])if(opt.value.startsWith("custom:"))opt.remove();for(const name of custom)select.append(make("option",{value:name},name.slice(7)));if([...select.options].some(o=>o.value===before))select.value=before;}
       savedList.replaceChildren();
       savedPagination.hidden = true;
       const ids = new Set(entry.details.map(item => item.id));
@@ -1040,7 +1075,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       shownDetails.forEach(detail => {
         const card = make("div", { className: "ds-tool-item" });
         const meta = make("div", { className: "ds-context-item-meta" });
-        const badge = make("span", { className: "ds-context-category" }, detail.category || "other");
+        const badge = make("span", { className: "ds-context-category" }, (detail.category||"other").replace(/^custom:/,""));
         const sourceBadge = make("span", { className: "ds-context-source" }, `source: ${detail.source || "manual"}${detail.role ? ` · ${detail.role}` : ""}`);
         const selectLabel = make("label", { className: "ds-context-include" });
         const checked = make("input", { type: "checkbox", checked: selectedDetails.has(detail.id) });
@@ -1180,7 +1215,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             await refreshEntry();
           } else {
             add.disabled = true;
-            add.textContent = "Already saved/similar";
+            add.textContent = "Already saved";
           }
         });
         card.append(badge, value, add);
@@ -1303,6 +1338,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     bulkInclude.addEventListener("click", () => bulkEdit("include"));
     bulkReview.addEventListener("click", () => bulkEdit("review"));
     bulkDelete.addEventListener("click", () => bulkEdit("delete"));
+    customFolder.addEventListener("click",()=>{if(!selectedRows().length){status.textContent="Select continuity details first.";return;}const name=window.prompt("Custom folder name (letters, numbers, spaces, _ or -)","");if(name===null)return;const category=normalizeCategory("custom:"+name.trim());if(!category.startsWith("custom:")){status.textContent="Invalid folder name.";return;}void bulkEdit("category",category);});
     bulkCategory.addEventListener("change", () => { if (bulkCategory.value) void bulkEdit("category", bulkCategory.value); bulkCategory.value = ""; });
     exportJson.addEventListener("click", () => {
       const chosen = selectedDetails.size ? selectedRows() : entry.details;
@@ -1452,7 +1488,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       top.forEach(item => { item.added = true; });
       await refreshEntry();
       renderSuggestions();
-      status.textContent = `Added ${result.added} top suggestion${result.added === 1 ? "" : "s"}${result.skipped ? `; ${result.skipped} already saved/similar` : ""}.`;
+      status.textContent = `Added ${result.added} top suggestion${result.added === 1 ? "" : "s"}${result.skipped ? `; ${result.skipped} already saved` : ""}.`;
     });
     insert.addEventListener("click", async () => {
       if (await insertRecap(entry.details)) modal.remove();
@@ -1501,7 +1537,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // React frequently replaces native message toolbars before the background
   // save responds. Keep feedback OUTSIDE those transient nodes so users can
-  // distinguish a confirmed save, an existing similar fact and a failed save.
+  // distinguish a confirmed save, an existing exact fact and a failed save.
   let keepNoticeTimer = 0;
   function showKeepNotice(message, isError = false) {
     const host = document.body || document.documentElement;
@@ -1549,7 +1585,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (button.dataset.dsKeepSaving === "1") return;
         clearTimeout(resultTimer);
         resultTimer = 0;
-        const chatId = currentChatId();
+        const chatId = persistedChatId();
+        if (!chatId) {
+          showKeepNotice("Start or reopen a saved conversation before keeping this message.", true);
+          return;
+        }
         const current = messageText(root);
         if (!current) {
           showKeepNotice("Context Keeper couldn't read this message. Nothing was saved.", true);
@@ -1573,12 +1613,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           button.classList.add("ds-context-kept");
           showKeepNotice(added
             ? "Message saved to Context Keeper."
-            : "This message or a similar detail is already in Context Keeper.");
+            : "This exact detail is already in Context Keeper.");
         } catch (error) {
           if (currentChatId() !== chatId) return;
           button.textContent = "Not saved";
-          showKeepNotice("Context Keeper couldn't confirm this save. Try again or check Context Keeper.", true);
-          DS.runtimeLog?.("warn", "context-keeper", "Message Keep save not confirmed", error);
+          const code = keeperFailureCode(error);
+          const notice = code === "conflict" ? "Context Keeper changed in another tab. Try Keep again."
+            : code === "connection" ? "Context Keeper storage is disconnected. Reload the chat and try again."
+            : code === "storage-write" ? "Context Keeper could not write to local storage. Check storage and try again."
+            : code === "conversation-changed" ? "Conversation changed. Reopen the chat before keeping details."
+            : "Context Keeper couldn't confirm this save. Check Context Keeper before trying again.";
+          showKeepNotice(notice, true);
+          logKeeperFailure("Message Keep save not confirmed", error);
         } finally {
           button.disabled = false;
           delete button.dataset.dsKeepSaving;
@@ -1702,6 +1748,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   DS.runContextKeeperToolbarRepair = inspectedRoots => {
     if (messageButtonsWanted() && !document.hidden && DS.canStartForegroundWork?.() !== false) ensureMessageButtons(inspectedRoots);
+  };
+  DS.readContextKeeperDashboardSnapshot = async function(){
+    const id=requireSavedChat();const store=await readStore();requireSavedChat(id);
+    return (store[id]?.details||[]).filter(d=>!d.supersededBy).slice(-40).map(({category,source,text,enabled,needsReview})=>({category,source,text,enabled,needsReview}));
   };
   DS.openContextKeeper = openManager;
   DS.addContextKeeperDetails = addManyDetails;

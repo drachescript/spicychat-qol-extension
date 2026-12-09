@@ -1,6 +1,6 @@
 {
   "schema": "sqol-custom-feature-catalog/v1",
-  "version": "0.3.12",
+  "version": "0.3.20",
   "sourceBranch": "qol-custom",
   "status": "experimental-unverified",
   "featureCount": 141,
@@ -117,7 +117,6 @@
     "content/chat-format-compatibility.js",
     "content/chat-index.js",
     "content/chat-lorebook-recall.js",
-    "content/chat-lorebook-suggestions.js",
     "content/chat-picture-core.js",
     "content/chat-picture-editor-core.js",
     "content/chat-picture-override-core.js",
@@ -131,7 +130,6 @@
     "content/core-settings-defaults.js",
     "content/core-storage-writers.js",
     "content/core.js",
-    "content/creation-bulk-input.js",
     "content/creator-editor-privacy-guard.js",
     "content/creator-favorites.js",
     "content/creator-following.js",
@@ -212,7 +210,6 @@
     "content/runtime-plan.js",
     "content/saved-chat-actions.js",
     "content/saved-lists-overlay.js",
-    "content/story-reading-layout.js",
     "content/tab-diagnostics.js",
     "content/tab-state-control.js",
     "content/tag-aliases.js",
@@ -221,6 +218,7 @@
     "content/ui-layout-fixes.js",
     "content/update-toast.js",
     "content/your-stats-native.js",
+    "shared/persona-rules.js",
     "shared/platform-capabilities.js"
   ],
   "features": [
@@ -609,7 +607,8 @@
       "backgroundFiles": [],
       "backgroundServices": [],
       "settingKeys": [
-        "showAutoImageInlineButton"
+        "showAutoImageInlineButton",
+        "autoImageEveryReply"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -1034,7 +1033,8 @@
         "showSctOwnedActions",
         "showSctReferenceActions",
         "enablePrivateReviews",
-        "scCreatorsCompatibility"
+        "scCreatorsCompatibility",
+        "showSctAssociationLookup"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -1388,7 +1388,8 @@
         "chatExportIncludeAvatars",
         "chatExportIncludeImageLinks",
         "chatExportDefaultFormat",
-        "chatExportHtmlLayout"
+        "chatExportHtmlLayout",
+        "chatExportIncludeNativeMemories"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -1897,7 +1898,8 @@
         "showChatTagLinks",
         "showChatTagAddButtons",
         "wrapGroupChatPicker",
-        "showChatTags"
+        "showChatTags",
+        "groupLastSpeakerFirst"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -1941,7 +1943,8 @@
         "chatOpenWindowShortcut",
         "chatGenerationSettingsShortcut",
         "keepChatHeaderVisibleWhileTyping",
-        "hideChatPlayingAsPersona"
+        "hideChatPlayingAsPersona",
+        "hideChatReplyRatingButton"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -2038,7 +2041,8 @@
       "settingKeys": [
         "commandPaletteShortcut",
         "commandPaletteShowSavedItems",
-        "enableCommandPalette"
+        "enableCommandPalette",
+        "commandPalettePinnedShortcuts"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -2067,7 +2071,9 @@
       "settingsScripts": [],
       "backgroundFiles": [],
       "backgroundServices": [],
-      "settingKeys": [],
+      "settingKeys": [
+        "enableContinueQueue"
+      ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
       "blockers": [
@@ -2391,7 +2397,10 @@
       "settingsScripts": [
         "settings/feature-panels/daily-message-limit.js"
       ],
-      "backgroundFiles": [],
+      "backgroundFiles": [
+        "shared/your-stats-actions.js",
+        "background/features/background-stats-actions.js"
+      ],
       "backgroundServices": [],
       "settingKeys": [
         "dailyMessageLimitTrackerEnabled",
@@ -3889,7 +3898,9 @@
       "runtimeScripts": [
         "content/personas.js"
       ],
-      "requiredHelpers": [],
+      "requiredHelpers": [
+        "shared/persona-rules.js"
+      ],
       "cssFiles": [],
       "settingsScripts": [
         "settings/feature-panels/personas.js"
@@ -3897,7 +3908,10 @@
       "backgroundFiles": [],
       "backgroundServices": [],
       "settingKeys": [
-        "showPersonaLimitIndicator"
+        "showPersonaLimitIndicator",
+        "enableAutoPersonaAssignment",
+        "autoPersonaRules",
+        "rememberLastPersonaPerBot"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -4239,7 +4253,9 @@
       "backgroundFiles": [],
       "backgroundServices": [],
       "settingKeys": [
-        "enableReplyInstructions"
+        "enableReplyInstructions",
+        "enableConversationStyleProfiles",
+        "enableStoryDashboard"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -4700,7 +4716,8 @@
         "hideSidebarSignOut",
         "hideSidebarSocialLinks",
         "hideSidebarFooterLinks",
-        "hideSidebarAppDownload"
+        "hideSidebarAppDownload",
+        "confirmSidebarSignOut"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",

@@ -17,12 +17,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function composerField() {
+    // V2 has a native textarea, a text mirror and sometimes a hidden sizing
+    // instrument. Never select the latter or a textarea in an unrelated tool.
+    const box = document.querySelector('[data-testid="ChatV2MessageBox"]');
+    if (box) {
+      const toolkit = [...box.querySelectorAll(".sai-wysiwyg-editor[contenteditable='true']")].find(visible);
+      if (toolkit) return toolkit;
+      const field = box.querySelector('textarea[data-testid="ChatV2MessageBox-Textarea-Input"]');
+      return visible(field) ? field : null;
+    }
     const toolkit = [...document.querySelectorAll(".sai-wysiwyg-editor[contenteditable='true']")]
       .find(el => visible(el) && !el.closest("div[id^='message-']"));
     if (toolkit) return toolkit;
     const fields = [...document.querySelectorAll("textarea, [contenteditable='true']")]
-      .filter(el => visible(el) && !el.closest("div[id^='message-'], #ds-qol-panel"));
+      .filter(el => visible(el) && !el.closest("div[id^='message-'], #ds-qol-panel, [data-ds-owned='1']") &&
+        !el.matches('[aria-hidden="true"], [data-testid="MarkdownTextarea-AutosizeMeasure"]'));
     return fields.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || null;
+  }
+
+  function nativeToolbarAnchor(field) {
+    const box = field?.closest('[data-testid="ChatV2MessageBox"]');
+    if (!box) return null;
+    const row = box.querySelector('[data-testid="ChatV2MessageBox-Controls"]')?.parentElement;
+    if (!row?.contains(field) || !row.parentElement || !box.contains(row.parentElement)) return null;
+    // Place the formatting row before the optional queue controls, never in
+    // the native flex row, input frame, mirror or native control columns.
+    return Array.from(row.parentElement.children).find(node =>
+      node === row || node.id === 'ds-qol-auto-image-control' || node.id === 'ds-qol-continue-queue');
   }
 
   function controlRow(field) {
@@ -147,6 +168,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function cleanup() {
     document.getElementById(ID)?.remove();
     DS.state.formattingToolbarWasActive = false;
+    savedSelection = null;
   }
 
   DS.applyFormattingToolbar = function applyFormattingToolbar() {
@@ -157,19 +179,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     DS.state.formattingToolbarWasActive = true;
     const field = composerField();
-    const row = controlRow(field);
-    if (!field || !row) return;
+    const isV2 = !!field?.closest('[data-testid="ChatV2MessageBox"]');
+    const anchor = isV2 ? nativeToolbarAnchor(field) : null;
+    const row = isV2 ? anchor?.parentElement : controlRow(field);
+    if (!field || !row) { cleanup(); return; }
+    // The native quick bar offers actions and quotes. Keep our wrappers as
+    // fallbacks only on composers without that control or if explicitly hidden.
+    const nativeQuickBar = settings.hideNativeChatQuickFormatting !== true &&
+      !!document.querySelector('[data-testid="ChatV2MessageBox-Controls"] :is(button[data-testid="chat-quick-bar-folded-button"], .chatV2QuickBar-folded, .chatV2QuickBar-expanded)');
     const definitions = [];
-    if (settings.formatToolbarAsterisk !== false) definitions.push(["asterisk", "*", "Wrap in *asterisks*", "*", "*"]);
-    if (settings.formatToolbarBold !== false) definitions.push(["bold", "**", "Wrap in **bold**", "**", "**"]);
+    if (!nativeQuickBar && settings.formatToolbarAsterisk !== false) definitions.push(["asterisk", "*", "Wrap in *asterisks*", "*", "*"]);
+    if (!nativeQuickBar && settings.formatToolbarBold !== false) definitions.push(["bold", "**", "Wrap in **bold**", "**", "**"]);
     if (settings.formatToolbarBoldItalic) definitions.push(["boldItalic", "***", "Wrap in ***bold italic***", "***", "***"]);
     if (settings.formatToolbarStrike) definitions.push(["strike", "~~", "Wrap in ~~strikethrough~~", "~~", "~~"]);
-    if (settings.formatToolbarParens !== false) definitions.push(["parens", "( )", "Wrap in parentheses", "(", ")"]);
-    if (settings.formatToolbarQuotes !== false) definitions.push(["quotes", '" "', "Wrap in quotes", '"', '"']);
+    if (!nativeQuickBar && settings.formatToolbarParens !== false) definitions.push(["parens", "( )", "Wrap in parentheses", "(", ")"]);
+    if (!nativeQuickBar && settings.formatToolbarQuotes !== false) definitions.push(["quotes", '" "', "Wrap in quotes", '"', '"']);
     if (settings.formatToolbarBackticks) definitions.push(["backticks", "` `", "Wrap in backticks / alternate dialogue", "`", "`"]);
     if (settings.formatToolbarBrackets) definitions.push(["brackets", "[ ]", "Wrap in square brackets", "[", "]"]);
     if (settings.formatToolbarBraces) definitions.push(["braces", "{ }", "Wrap in braces", "{", "}"]);
     definitions.push(...customDefinitions(settings.formatToolbarCustomWrappers));
+
+    if (!definitions.length) { cleanup(); return; }
 
     const signature = definitions.map(([key]) => key).join("|");
 
@@ -178,10 +208,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       toolbar = document.createElement("div");
       toolbar.id = ID;
       toolbar.className = "ds-formatting-toolbar";
-      row.appendChild(toolbar);
+      toolbar.dataset.dsOwned = "1";
+    }
+    toolbar.classList.toggle("ds-formatting-toolbar-v2", isV2);
+    if (isV2) {
+      if (toolbar.parentElement !== row || toolbar.nextElementSibling !== anchor) anchor.before(toolbar);
     } else if (toolbar.parentElement !== row && row !== toolbar && !toolbar.contains(row)) {
-      // SpicyChat can rebuild/move the composer row. Move the existing toolbar
-      // instead of destroying/recreating it so it does not visibly blink.
       row.appendChild(toolbar);
     }
 

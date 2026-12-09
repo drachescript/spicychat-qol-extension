@@ -249,6 +249,7 @@ async function closeQuickDislikeTab(tabId, event = "quickDislikeOrphanClosed", d
   if (!Number.isFinite(id)) return false;
   const result = await tabsRemove(id);
   quickDislikeWorkerTabIds.delete(id);
+  quickDislikeRequireReloadTabs.delete(id);
   if (Number(quickDislikePersistentWorkerTabId) === id) quickDislikePersistentWorkerTabId = null;
   for (const [runId, workerTabId] of quickDislikeBulkWorkerTabs.entries()) {
     if (Number(workerTabId) === id) quickDislikeBulkWorkerTabs.delete(runId);
@@ -287,11 +288,12 @@ async function cleanupStaleQuickDislikeWorkers() {
     const confirmed = !!(info.botId && history.bots[info.botId]);
     const legacy = !info.jobId || !info.botId || !info.startedAt;
     const persistentIdle = !!info.persistent && !priorSession && !activeJob;
-    if (persistentIdle && age < QUICK_DISLIKE_PERSISTENT_IDLE_MAX_AGE_MS) {
+    const idleMaxAge = info.bulkRunId ? QUICK_DISLIKE_PERSISTENT_IDLE_MAX_AGE_MS : 120000;
+    if (persistentIdle && age < idleMaxAge) {
       quickDislikePersistentWorkerTabId = tabId;
       continue;
     }
-    const stale = age >= (info.persistent ? QUICK_DISLIKE_PERSISTENT_IDLE_MAX_AGE_MS : QUICK_DISLIKE_ABSOLUTE_MAX_AGE_MS) ||
+    const stale = age >= (info.persistent ? idleMaxAge : QUICK_DISLIKE_ABSOLUTE_MAX_AGE_MS) ||
       (priorSession && age >= QUICK_DISLIKE_INTERRUPTED_GRACE_MS);
     if ((confirmed && !info.persistent) || (legacy && !info.persistent) || (!activeJob && stale) || (activeJob && age >= QUICK_DISLIKE_ABSOLUTE_MAX_AGE_MS)) {
       const event = confirmed ? "quickDislikeConfirmedHelperClosed" : (priorSession ? "quickDislikeInterruptedGcClosed" : "quickDislikeGcClosed");
@@ -473,7 +475,7 @@ async function submitQuickDislikeUsingNativeUi(message, botId) {
     stageMs.readyMs = Date.now() - stageStartedAt;
     if (!ready) return (result = { ok: false, status: "native-rating-page-not-ready", requestSent: false, stageMs });
     stageStartedAt = Date.now();
-    const response = await tabsSendMessageWithTimeout(tabId, { type: "DS_QUICK_DISLIKE_RUN" }, 25000);
+    const response = await tabsSendMessageWithTimeout(tabId, { type: "DS_QUICK_DISLIKE_RUN", botId, jobId }, 35000);
     stageMs.nativeMs = Date.now() - stageStartedAt;
     if (!response || response.__dsTimeout) {
       return (result = { ok: false, status: "native-rating-result-unknown", requestSent: true,
@@ -486,10 +488,16 @@ async function submitQuickDislikeUsingNativeUi(message, botId) {
     }
     return (result = { ...response, stageMs, nativeUiConfirmed: response.nativeUiConfirmed === true });
   } finally {
-    // Single-card attempts never need a retained helper. Bulk runs can keep
-    // a verified helper; any failed, canceled or unknown outcome releases it.
-    // Cleanup must not replace the original result or resend an uncertain vote.
-    if (!runId || !(result?.ok && result.nativeUiConfirmed === true)) {
+    // Keep one dedicated helper for successful ratings and confirmed unavailable
+    // bots; the idle GC or bulk release closes it. Failed or ambiguous writes
+    // still release the helper and are never blindly repeated.
+    const verified = result?.ok && (result.nativeUiConfirmed === true ||
+      ["unavailable-private-or-deleted", "unavailable-creator-blocked"].includes(result.status));
+    const safePrewriteFailure = !result?.ok && result?.requestSent === false &&
+      !result.networkAmbiguous && !["bulk-canceled","native-rating-worker-closed","not-worker","worker-identity-mismatch"].includes(result.status);
+    // A failed read can reuse the same tab after a full navigation, never a stale dialog.
+    if (safePrewriteFailure) quickDislikeRequireReloadTabs.add(tabId);
+    if (!verified && !safePrewriteFailure) {
       try { await closeFinishedQuickDislikeAttempt(tabId, botId, result?.status || "worker-error"); } catch {}
     }
   }

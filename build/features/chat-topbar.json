@@ -16,7 +16,8 @@
     "chatOpenWindowShortcut",
     "chatGenerationSettingsShortcut",
     "keepChatHeaderVisibleWhileTyping",
-    "hideChatPlayingAsPersona"
+    "hideChatPlayingAsPersona",
+    "hideChatReplyRatingButton"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

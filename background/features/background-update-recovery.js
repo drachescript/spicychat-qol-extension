@@ -179,23 +179,29 @@ async function getOptionsSourceTab() {
   return tab;
 }
 
-function sendTabMessage(tabId, message, timeoutMs = 900) {
+function sendTabMessage(tabId, message, timeoutMs = 900, captureOutcome = false) {
   return new Promise(resolve => {
     let settled = false;
-    const finish = value => {
+    const finish = (value, outcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(value || null);
+      resolve(captureOutcome ? { response: value || null, outcome } : value || null);
     };
-    const timer = setTimeout(() => finish(null), Math.max(250, Number(timeoutMs || 900)));
+    const timer = setTimeout(() => finish(null, "timeout"), Math.max(250, Number(timeoutMs || 900)));
     try {
       chrome.tabs.sendMessage(tabId, message, response => {
-        try { if (chrome.runtime.lastError) return finish(null); } catch {}
-        finish(response || null);
+        try {
+          const error=chrome.runtime.lastError;
+          if(error){
+            const noReceiver=/receiving end does not exist|no matching message handler|no receiver/i.test(String(error.message||""));
+            return finish(null,noReceiver?"no-receiver":"messaging-error");
+          }
+        } catch { return finish(null,"messaging-error"); }
+        finish(response || null,response?.ok?"answered":response?"rejected":"empty-response");
       });
     } catch {
-      finish(null);
+      finish(null,"messaging-error");
     }
   });
 }
@@ -219,9 +225,10 @@ async function getReachableDiagnosticContext() {
   // An update can leave dozens of OLD page content-script contexts. Pinging is
   // read-only and cheap, but only a confirmed current-version handler may be
   // asked for expensive page statistics. A stale badge is not a runtime test.
-  const pinged = await Promise.all(candidates.map(async tab => ({
-    tab, ping: await sendTabMessage(tab.id, { type: "DS_TAB_DIAGNOSTIC_PING" }, androidWebView ? 900 : 650)
-  })));
+  const pinged = await Promise.all(candidates.map(async tab => {
+    const result=await sendTabMessage(tab.id,{type:"DS_TAB_DIAGNOSTIC_PING"},androidWebView?900:650,true);
+    return {tab,ping:result.response,pingOutcome:result.outcome};
+  }));
   const responsive = pinged.filter(row => row.ping?.ok);
   const current = responsive.filter(row => currentRuntimePing(row.ping, expectedVersion));
   for (const row of current) if (staleTabs[String(row.tab.id)]) { await clearStaleRuntimeTab(row.tab.id); delete staleTabs[String(row.tab.id)]; }
@@ -254,6 +261,12 @@ async function getReachableDiagnosticContext() {
     tabsPinged: pinged.length,
     pingsAnswered: responsive.length,
     tabsNoPingReply: pinged.length - responsive.length,
+    pingNoReceiver: pinged.filter(row=>row.pingOutcome==='no-receiver').length,
+    pingTimeouts: pinged.filter(row=>row.pingOutcome==='timeout').length,
+    pingMessagingErrors: pinged.filter(row=>row.pingOutcome==='messaging-error').length,
+    pingEmptyReplies: pinged.filter(row=>row.pingOutcome==='empty-response').length,
+    pingRejectedReplies: pinged.filter(row=>row.pingOutcome==='rejected').length,
+    excludedDedicatedWorkerTabs: tabs.filter(tab=>tab?.id&&isDedicatedWorkerTab(tab)).length,
     currentVersionPings: current.length,
     mismatchedVersionPings: mismatched.length,
     lightProbesAttempted: lights.length,

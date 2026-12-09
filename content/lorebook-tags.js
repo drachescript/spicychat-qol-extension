@@ -149,7 +149,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const creator = payload.creator_username || payload.creatorUsername || payload.creator?.username || payload.creator?.name || "";
     const entryCount = Number(payload.num_entries ?? payload.numEntries ?? payload.entries_count ?? payload.entriesCount ?? (Array.isArray(payload.entries) ? payload.entries.length : 0)) || 0;
     return {
-      id: clean(payload.id || payload.lorebook_id || payload.lorebookId || id),
+      id: clean(payload.id || payload.uuid || payload.lorebook_id || payload.lorebookId || id),
       name: clean(payload.name || payload.title || ""),
       description: clean(payload.description || ""),
       creator: clean(creator),
@@ -177,7 +177,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }).filter(Boolean))];
   }
 
-  function normalizeLorebookEntry(value, index = 0) {
+  // Native evidence is additive; no UUID is inferred from a position or from text.
+  const evidenceUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function evidenceIdentity(row, keys) {
+    const values = keys.map(k => row?.[k]).filter(v => v != null && v !== "");
+    return values.length && values.every(v => typeof v === "string" && evidenceUuid.test(v) && v.toLowerCase() === values[0].toLowerCase()) ? values[0].toLowerCase() : null;
+  }
+  function evidenceTimestamp(row, keys) {
+    const values = keys.map(k => row?.[k]).filter(v => v != null && v !== "");
+    return values.length && values.every(v => (typeof v === "string" && v.length <= 128 || typeof v === "number" && Number.isFinite(v)) && v === values[0]) ? values[0] : null;
+  }
+  function normalizeLorebookEntry(value, index = 0, nativeEvidence = null) {
     const entry = value && typeof value === "object" ? value : {};
     const id = clean(entry.id || entry.entry_id || entry.entryId || entry.uuid || entry._id || "");
     const versionRaw = entry.version ?? entry.revision ?? entry.rev ?? "";
@@ -185,15 +195,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const content = String(entry.content ?? entry.text ?? entry.value ?? entry.body ?? "");
     const keywords = normalizeEntryKeywordList(entry.keywords ?? entry.keyword ?? entry.keys ?? entry.triggers ?? entry.key ?? []);
     const secondaryKeywords = normalizeEntryKeywordList(entry.secondaryKeywords ?? entry.secondary_keywords ?? entry.secondary_keys ?? []);
+    const entryNativeId = nativeEvidence ? evidenceIdentity(entry, ["id", "entry_id", "entryId", "uuid", "_id"]) : null;
+    const hasParent = entry.lorebookId != null && entry.lorebookId !== "" || entry.lorebook_id != null && entry.lorebook_id !== "";
+    const entryParent = nativeEvidence ? evidenceIdentity(entry, ["lorebookId", "lorebook_id"]) : null;
+    const parentId = entryParent || (!hasParent ? nativeEvidence?.bookId : null) || null;
+    const creation = nativeEvidence ? evidenceTimestamp(entry, ["createdAt", "created_at"]) : null;
+    const modification = nativeEvidence ? evidenceTimestamp(entry, ["updatedAt", "updated_at"]) : null;
     return {
       id: id || `index:${index}`,
+      ...(nativeEvidence ? {
+        nativeEvidence: {
+          entryId: entryNativeId,
+          lorebookId: parentId,
+          entryIdSource: entryNativeId ? "native-response" : "unknown",
+          lorebookIdSource: entryParent ? "native-entry-parent" : parentId ? "native-response-parent" : "unknown",
+          createdAt: creation,
+          updatedAt: modification,
+          createdAtSource: creation !== null ? "native-response" : "unknown",
+          updatedAtSource: modification !== null ? "native-response" : "unknown"
+        },
+        observation: { observedAt: nativeEvidence.observedAt, source: "native-api-response", sourceArrayPosition: index, pageIndex: nativeEvidence.pageIndex }
+      } : entry.nativeEvidence ? {nativeEvidence: entry.nativeEvidence, ...(entry.observation ? {observation:entry.observation} : {})} : {}),
+      lorebookId: clean(entry.lorebookId ?? entry.lorebook_id ?? "") || null,
+      sortPriority: (typeof entry.sortPriority === "number" && Number.isFinite(entry.sortPriority)) || typeof entry.sortPriority === "string" && entry.sortPriority !== "" ? entry.sortPriority : null,
       name: clean(entry.name || entry.title || entry.label || entry.comment || ""),
       keywords,
       secondaryKeywords,
       content,
       version: typeof versionRaw === "number" ? versionRaw : clean(versionRaw),
-      createdAt: clean(entry.createdAt || entry.created_at || entry.created || ""),
-      updatedAt: clean(entry.updatedAt || entry.updated_at || entry.modifiedAt || entry.modified_at || ""),
+      createdAt: nativeEvidence ? creation ?? "" : clean(entry.createdAt || entry.created_at || entry.created || ""),
+      updatedAt: nativeEvidence ? modification ?? "" : clean(entry.updatedAt || entry.updated_at || entry.modifiedAt || entry.modified_at || ""),
       priority: typeof priorityRaw === "number" ? priorityRaw : clean(priorityRaw),
       status: clean(entry.status || entry.state || ""),
       enabled: entry.enabled !== false && entry.disabled !== true,
@@ -220,16 +251,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return candidates.find(Array.isArray) || [];
   }
 
-  function normalizeLorebookRecoveryCopy(value, id = "") {
+  function normalizeLorebookRecoveryCopy(value, id = "", pageIndex = null) {
     const payload = lorebookPayload(value);
     if (!payload || typeof payload !== "object") return null;
     const meta = normalizeLorebookMeta(payload, id);
     if (!meta?.id) return null;
-    const entries = lorebookEntryArray(payload).map((entry, index) => normalizeLorebookEntry(entry, index));
+    const observedAt = new Date().toISOString();
+    const bookId = evidenceIdentity(payload, ["id", "uuid", "lorebookId", "lorebook_id"]);
+    const entries = lorebookEntryArray(payload).map((entry, index) => normalizeLorebookEntry(entry, index, {bookId, observedAt, pageIndex}));
+    meta.nativeEvidence = { lorebookId: bookId, lorebookIdSource: bookId ? "native-response" : "unknown" };
     return {
       schema: "spicychat-qol-lorebook-recovery-copy",
       version: 1,
       savedAt: Date.now(),
+      observedAt,
+      entryOrderSource: "native-api-response-order",
       lorebook: meta,
       entries
     };
@@ -395,10 +431,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         requestedCursors.add(JSON.stringify([cursor, lastEntryId]));
         const api = await DS.fetchLorebookArchiveData(id, page === 0, { lastSortPriority: cursor, lastEntryId, ...(page === 0 ? {authWaitMs:20000, onAuthWait:()=>progress?.("Waiting for authenticated SpicyChat traffic…")} : {}) });
         const payload = lorebookPayload(api?.data);
-        const copy = normalizeLorebookRecoveryCopy(payload, id);
+        const copy = normalizeLorebookRecoveryCopy(payload, id, page);
         if (!copy?.lorebook?.id) throw new Error("Current Lorebook data could not be normalized.");
-        const returnedId = clean(payload?.id || payload?.uuid || payload?.lorebook_id || "").toLowerCase();
-        if (returnedId && returnedId !== id) throw new Error("Live Lorebook endpoint returned a different Lorebook ID.");
+        const claimedBookIds = [payload?.id, payload?.uuid, payload?.lorebook_id, payload?.lorebookId].filter(v => v != null && v !== "");
+        if (claimedBookIds.length && copy.lorebook?.nativeEvidence?.lorebookId !== id) {
+          const error = Error("Live Lorebook endpoint returned conflicting or different Lorebook identity; previous backup kept.");
+          error.code = "lorebook-changing"; throw error;
+        }
         if (!meta) meta = copy.lorebook;
         else if ((meta.creatorId && copy.lorebook.creatorId && meta.creatorId !== copy.lorebook.creatorId) ||
                  (meta.updatedAt && copy.lorebook.updatedAt && meta.updatedAt !== copy.lorebook.updatedAt) ||
@@ -423,7 +462,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         let added = 0;
         for (const entry of copy.entries || []) {
           const realId = String(entry.id || '').toLowerCase();
-          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realId)) throw Error("Live Lorebook entry has no stable ID; refusing an unverified backup.");
+          if (entry.nativeEvidence?.entryId !== realId || entry.nativeEvidence?.lorebookId && entry.nativeEvidence.lorebookId !== id || entry.lorebookId&&!entry.nativeEvidence?.lorebookId || !evidenceUuid.test(realId)) {
+            const parentMismatch=!!entry.nativeEvidence?.lorebookId&&entry.nativeEvidence.lorebookId!==id || !!entry.lorebookId&&!entry.nativeEvidence?.lorebookId;
+            const error=Error(parentMismatch?"Live Lorebook entry belongs to a different Lorebook; refusing an unverified backup.":"Live Lorebook entry has no stable ID; reading the native editor instead.");
+            error.code=parentMismatch?"lorebook-changing":"lorebook-entry-identity-unverified";
+            // The response's exact book identity, revision and count are
+            // useful even when individual row identities are not. Never pass
+            // partial rows or inferred IDs into the verified editor fallback.
+            if(!parentMismatch&&copy.lorebook?.nativeEvidence?.lorebookId===id&&meta?.id?.toLowerCase()===id)error.partialLorebook={...meta,entryCount:expected};
+            const raw=lorebookEntryArray(payload)[entry.observation?.sourceArrayPosition]||{};
+            const fields=["id","entry_id","entryId","uuid","_id"].map(key=>({key,status:raw[key]==null||raw[key]===""?"missing":typeof raw[key]==="string"&&evidenceUuid.test(raw[key])?"uuid":"other"}));
+            DS.diagEvent?.("lorebook-backup","entry-identity-unverified",{fields,reason:parentMismatch?"parent-mismatch":entry.nativeEvidence?.entryId?"normalized-id-mismatch":"missing-or-conflicting-id",page,hasVerifiedBookMetadata:!!error.partialLorebook});
+            throw error;
+          }
           if (seen.has(realId)) continue;
           seen.add(realId);
           entries.push({...entry, id: realId});
@@ -478,6 +529,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ...(captureSummary?{captureSummary}:{}),
         fetchedAt: new Date().toISOString(),
         source: "current-live-api",
+        entryOrderSource: "native-api-response-order",
         completeness: { details: true, entries: true, entryCountVerified: entries.length === expected },
         lorebook: { ...meta, entryCount: expected },
         entries

@@ -338,6 +338,7 @@ $("startFirstRunSetup")?.addEventListener("click", () => {
 });
 $("dismissFirstRunNotice")?.addEventListener("click", dismissFirstRunNotice);
 $("addOocTemplate")?.addEventListener("click", addOocTemplate);
+$("addDefaultOocTemplates")?.addEventListener("click", addDefaultOocTemplates);
 $("addBotEditorSnippet")?.addEventListener("click", addBotEditorSnippet);
 $("addBlockedBot")?.addEventListener("click", () => addManagedBot("blocked"));
 $("addNotInterestedBot")?.addEventListener("click", () => addManagedBot("notInterested"));

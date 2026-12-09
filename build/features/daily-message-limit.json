@@ -15,5 +15,13 @@
   "settingsIsolated": false,
   "stylesIsolated": true,
   "backgroundIsolated": true,
-  "browserVerified": false
+  "browserVerified": false,
+  "backgroundFiles": [
+    "shared/your-stats-actions.js",
+    "background/features/background-stats-actions.js"
+  ],
+  "backgroundImportModes": {
+    "shared/your-stats-actions.js": "feature-gated",
+    "background/features/background-stats-actions.js": "feature-gated"
+  }
 }

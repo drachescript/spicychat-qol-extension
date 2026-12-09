@@ -36,12 +36,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function modalCandidates() {
     return Array.from(document.querySelectorAll(
-      "[role='dialog'], div.fixed, div[class*='fixed'][class*='left-1/2'], div[class*='fixed'][class*='top-1/2']"
+      "[data-testid='ModalGenerationSettings-Panel'], [data-testid='ModalGenerationSettings'], [role='dialog'], div.fixed, div[class*='fixed'][class*='left-1/2'], div[class*='fixed'][class*='top-1/2']"
     )).filter(isVisible);
   }
 
   function findGenerationSettingsModal() {
     return modalCandidates().find(modal => {
+      if (modal.matches('[data-testid="ModalGenerationSettings-Panel"], [data-testid="ModalGenerationSettings"]') && nativePresetsAvailable(modal)) return true;
       const modalText = lower(modal.textContent);
       const ranges = modal.querySelectorAll("input[type='range']");
       if (!ranges.length) return false;
@@ -350,14 +351,46 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  function nativePresetsAvailable(modal) {
+    return !!modal?.querySelector('[data-testid="PresetsManager-Header"], [data-testid="AccordionItem-presets"]');
+  }
+
   async function buildTools(modal) {
-    if (!modal || modal.querySelector(`#${TOOL_ID}`)) return;
+    if (!modal) return;
+    const native = nativePresetsAvailable(modal);
+    const existing = modal.querySelector(`#${TOOL_ID}`);
+    if (existing?.dataset.mode === (native ? "migration" : "legacy")) return;
+    existing?.remove();
+    if (native) {
+      const profiles = await readProfiles();
+      if (!Object.keys(profiles).length || !modal.isConnected || !nativePresetsAvailable(modal) ||
+          modal.querySelector(`#${TOOL_ID}`) || !DS.state?.settings?.enabled || !DS.state?.settings?.enableGenerationProfiles ||
+          !DS.isSingleChatPage?.() || DS.shouldDeferToSaiToolkit?.("generation-profiles")) return;
+      const host = document.createElement("section");
+      host.id = TOOL_ID; host.dataset.mode = "migration"; host.className = "ds-generation-profile-tools";
+      const title = document.createElement("strong"); title.textContent = "Saved legacy QoL profiles";
+      const note = document.createElement("p"); note.textContent = "Use SpicyChat's native Presets for new profiles. Your old QoL profiles are preserved. Export them to review and recreate manually; nothing is automatically applied or deleted.";
+      const button = document.createElement("button"); button.type = "button"; button.textContent = "Export legacy profiles (JSON)";
+      const status = document.createElement("div"); status.className = "ds-generation-profile-status"; status.setAttribute("aria-live", "polite");
+      button.addEventListener("click", async () => {
+        try {
+          const current = await readProfiles();
+          const result = await DS.downloadTextFile?.(JSON.stringify({schema:"dsq-generation-profiles-review-v1", exportedAt:new Date().toISOString(), generationProfiles:current}, null, 2), "generation-profiles.json", "application/json;charset=utf-8", {requestPermission:true});
+          showStatus(host, result?.ok ? "Legacy profiles exported. No profiles changed." : "Download not confirmed. Your profiles remain saved.", result?.ok ? "success" : "error");
+        } catch { showStatus(host, "Export failed. Your profiles remain saved.", "error"); }
+      });
+      host.append(title, note, button, status);
+      const container = findSettingsContainer(modal) || modal.querySelector('[data-testid="ModalGenerationSettings-Panel"]');
+      if (container?.isConnected) container.append(host);
+      return;
+    }
 
     const container = findSettingsContainer(modal);
     if (!container) return;
 
     const host = document.createElement("section");
     host.id = TOOL_ID;
+    host.dataset.mode = "legacy";
     host.className = "ds-generation-profile-tools";
     DS.setSafeMarkup(host, `
       <div class="ds-generation-profile-heading">
@@ -442,7 +475,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
 
     // Capability changes or native modal remounts can occur during profile reads.
-    if (!modal.isConnected || !container.isConnected || modal.querySelector(`#${TOOL_ID}`) ||
+    if (!modal.isConnected || !container.isConnected || nativePresetsAvailable(modal) || modal.querySelector(`#${TOOL_ID}`) ||
         !DS.state?.settings?.enabled || !DS.state?.settings?.enableGenerationProfiles ||
         !DS.isSingleChatPage?.() || DS.shouldDeferToSaiToolkit?.("generation-profiles")) return;
     container.appendChild(host);
@@ -469,7 +502,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (!(node instanceof Element)) return false;
           const nodeText = lower(node.textContent);
           return node.matches?.("[role='dialog'], .fixed") ||
-            node.querySelector?.("input[type='range']") ||
+            node.matches?.('[data-testid="PresetsManager-Header"], [data-testid="AccordionItem-presets"]') ||
+            nativePresetsAvailable(node) || node.querySelector?.("input[type='range']") ||
             nodeText.includes("generation settings");
         })
       );

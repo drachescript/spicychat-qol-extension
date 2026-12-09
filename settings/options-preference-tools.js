@@ -7,7 +7,12 @@ const SETTINGS_ADDITIONAL_PRESETS = Object.freeze({
   archive: ["trackOpenedChats", "trackFavoriteBots", "showLaterBotButtons", "botBackupToolsEnabled", "botArchiveOnProfileVisit", "lorebookBackupToolsEnabled", "showChatExportButton"],
   research: ["showChatExportButton", "showBulkChatResearchExport", "chatExportIncludeBotInfo", "chatExportIncludeGenerationDetails"],
   roleplay: ["showFormattingToolbar", "enableSavedTextSnippets", "showChatSearch", "enableMessageBookmarks", "enableChatSceneNotes"],
-  privacy: ["protectDraftDuringMessageRemoval", "hideTabNotificationBadge", "hideFloatingPremiumPopups", "hideAdvertBanners"]
+  privacy: ["protectDraftDuringMessageRemoval", "hideTabNotificationBadge", "hideFloatingPremiumPopups", "hideAdvertBanners"],
+  organize: ["showChatListTools", "enableChatOrganizer", "enableChatPins", "showChatSearch"],
+  discovery: ["expandLongCardDescriptions", "showLaterBotButtons"],
+  creatorBasics: ["lorebookEntryManager", "lorebookProtectEntryDrafts", "lorebookBackupToolsEnabled", "botBackupToolsEnabled"],
+  modelDetails: ["showGenerationMetadata", "showGenerationModel", "showGenerationSettings"],
+  accessibility: ["reduceQolAnimations", "showScrollToTopButton", "showScrollToBottomButton"]
 });
 function settingsPreferenceLabel(key) {
   const control = $(key);
@@ -22,7 +27,8 @@ function settingsPreferencePresetPlan(name) {
   // present a partially enabled managed preset as usable on the Android wrapper.
   if (name === "managed-sct" && (environment?.mobile || environment?.desktop === false || environment?.capabilities?.backgroundWorkers === false || isSettingOwnedByExcludedFeature("creatorToolsIntegrationEnabled"))) return null;
   const preset = name === "managed-sct" ? { creatorToolsIntegrationEnabled: true, enableCharacterTokenOptimizer: true, botBackupToolsEnabled: true, lorebookBackupToolsEnabled: true, lorebookProtectEntryDrafts: true, protectDraftDuringMessageRemoval: true, enableLocalChangeHistory: true } : name === "both" ? { ...PRESET_VALUES.recommended, ...PRESET_VALUES.creator } : PRESET_VALUES[name];
-  const extra = SETTINGS_ADDITIONAL_PRESETS[name];
+  const goals = typeof name === "string" && name.startsWith('goals:') ? name.slice(6).split(',') : null;
+  const extra = goals ? (goals.every(g=>Object.hasOwn(SETTINGS_ADDITIONAL_PRESETS,g)) ? goals.flatMap(g=>SETTINGS_ADDITIONAL_PRESETS[g]) : null) : SETTINGS_ADDITIONAL_PRESETS[name];
   if (!preset && !extra) return null;
   const keys = preset ? Object.keys(preset).filter(k => preset[k] === true) : extra;
   return [...new Set(["enabled", ...keys])].filter(key =>
@@ -45,7 +51,7 @@ function previewSettingsPreferencePreset(name) {
   settingsPresetReviewedKeys = plan.join("\n");
   review.hidden = false;
   review.open = true;
-  $("settingsPresetReviewSummary").textContent = `${name === "managed-sct" ? "Creator Tools — Managed Installation" : name[0].toUpperCase()+name.slice(1)}: ${plan.length} settings to enable. No existing features will be disabled. ${name === "managed-sct" ? "Lightweight creation and compatibility settings only. Authorize the SCT connection, heartbeat, diagnostic sharing, synthetic worker and Inspector separately. Existing enabled settings and hidden-tab preferences are preserved; review expensive features manually." : name === "creator" ? "Editor and local backup tools; no automatic listing loading, guideline acceptance or external connection." : name === "privacy" ? "These are local interface controls, not a privacy guarantee or a change to SpicyChat data handling." : name === "archive" ? "Local backup tools only; no public Archive submission is enabled." : ""}`;
+  $("settingsPresetReviewSummary").textContent = `${name.startsWith("goals:") ? "Your selected goals" : name === "managed-sct" ? "Creator Tools — Managed Installation" : name[0].toUpperCase()+name.slice(1)}: ${plan.length} settings to enable. No existing features will be disabled. ${name === "managed-sct" ? "Lightweight creation and compatibility settings only. Authorize the SCT connection, heartbeat, diagnostic sharing, synthetic worker and Inspector separately. Existing enabled settings and hidden-tab preferences are preserved; review expensive features manually." : name === "creator" ? "Editor and local backup tools; no automatic listing loading, guideline acceptance or external connection." : name === "privacy" ? "These are local interface controls, not a privacy guarantee or a change to SpicyChat data handling." : name === "archive" ? "Local backup tools only; no public Archive submission is enabled." : ""}`;
   const costs = { performanceDiagnostics: "local timing collection; extra diagnostic overhead", botArchiveOwnEditorBackups: "local editor revision storage", lorebookBackupsEnabled: "local backup storage", personaFullBackupEnabled: "retrieves Persona data only when backup is requested", showLorebookConnections: "may retrieve public relationship metadata", enableCreatorTriggerPreview: "local preview and applicable native metadata", enableRulebookDiagnostics: "local chat diagnostics", creatorToolsIntegrationEnabled: "local integration; connection requires authorization", creatorToolsDiagnostics: "local operation metadata; forwarding separately authorized", importOpenedFromChatsPage: "may retrieve chat-list data", trackOpenedChats: "local browsing records", trackFavoriteBots: "local saved records" };
   list.replaceChildren(...plan.map(key => makeElement("li", { text: settingsPreferenceLabel(key) + (costs[key] ? ` — ${costs[key]}` : "") })));
   $("settingsPresetConfirm").disabled = !plan.length;
@@ -168,6 +174,11 @@ function renderSettingsPerformanceCenter() {
   return snapshot;
 }
 function setupSettingsPreferenceTools() {
+  $("settingsPreviewGoals")?.addEventListener('click',()=>{
+    const selected=Array.from(document.querySelectorAll('#settingsGoalChoices input[data-ds-goal]:checked')).map(el=>el.dataset.dsGoal);
+    if (!selected.length) {$("presetStatus").textContent='Choose at least one goal.';return;}
+    previewSettingsPreferencePreset('goals:'+selected.join(','));
+  });
   $("settingsPreviewPreset")?.addEventListener("click", () => previewSettingsPreferencePreset($("settingsExtraPreset").value));
   $("settingsPresetConfirm")?.addEventListener("click", async event => {
     const button = event.currentTarget, name = settingsPresetReviewName;

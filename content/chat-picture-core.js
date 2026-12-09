@@ -91,7 +91,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pictureLibrary = (Array.isArray(input.pictureLibrary) ? input.pictureLibrary : [])
       .slice(0, 30).map(value => {
         const item = cleanItem(value);
-        return item ? { ...item, id: String(value.id || "").slice(0, 90) } : null;
+        return item ? { ...item, id: String(value.id || "").slice(0, 90),
+          ...(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(value.characterId||''))?{characterId:String(value.characterId).toLowerCase(),expression:String(value.expression||'').trim().slice(0,60),defaultForCharacter:value.defaultForCharacter===true}:{}) } : null;
       }).filter(item => item?.id);
     return { global: cleanItem(input.global), chats, galleries, suppressedChats, avatarSizes, avatarSideCopies, viewModes,
       portraits: cleanChatPictures(input.portraits), personaPictures: cleanChatPictures(input.personaPictures), pictureLibrary };
@@ -108,7 +109,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (error || !result || typeof result !== "object") reject(new Error("Could not read saved pictures. Try again."));
+        if (error || !result || typeof result !== "object" || Array.isArray(result) || result.ok===false) reject(new Error("Could not read saved pictures. Try again."));
         else resolve(result[STORE_KEY]);
       };
       const timer = setTimeout(() => finish(true), 8000);
@@ -210,7 +211,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function availableTabs(settings = DS.state?.settings || {}) {
     if (!settings.enabled) return [];
     return [...tabs.values()].filter(tab =>
-      DS.featureBuildProfile?.isInstalled?.(tab.featureId) !== false && !!settings[tab.settingKey]);
+      DS.featureBuildProfile?.isInstalled?.(tab.featureId) !== false && (!!settings[tab.settingKey] || (tab.id==="generation"&&settings.autoImageEveryReply===true)));
   }
   const kit = Object.freeze({
     key: STORE_KEY, getStore: () => mediaStore, loadStore, saveStore,
@@ -227,6 +228,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   try {
     chrome.storage?.onChanged?.addListener((changes, areaName) => {
       if (areaName !== "local" || !changes?.[STORE_KEY]) return;
+      if (changes[STORE_KEY].newValue===undefined || !changes[STORE_KEY].newValue || typeof changes[STORE_KEY].newValue!=='object' || Array.isArray(changes[STORE_KEY].newValue)) {mediaLoaded=false;mediaRevision++;return;}
       mediaRevision++;
       readFailures = 0; readRetryAfter = 0;
       mediaStore = cleanStore(changes[STORE_KEY].newValue);

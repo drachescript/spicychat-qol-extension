@@ -27,6 +27,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Normalize manifest formatting
+        run: |
+          python3 scripts/test_normalize_manifest.py
+          python3 scripts/normalize_manifest.py
+          python3 scripts/normalize_manifest.py --check
+
       - name: Test split/conditional background imports
         run: python3 build/test_background_imports.py
 
@@ -42,8 +48,44 @@ jobs:
           python3 build/verify_runtime.py
           python3 build/export-custom-package-index.py
 
+      - name: Commit validated format-only repair
+        id: format_repair
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git diff --name-only)" != "manifest.json" ]]; then
+            exit 0
+          fi
+          # Semantic deduplication belongs to the original audited PR.
+          if ! python3 - <<'PY'
+          from pathlib import Path
+          from subprocess import check_output
+          from scripts.normalize_manifest import canonical_bytes
+          if canonical_bytes(check_output(["git", "show", "HEAD:manifest.json"])) != Path("manifest.json").read_bytes():
+              raise SystemExit("Manifest has semantic changes; use the audited ownership PR.")
+          PY
+          then
+            exit 0
+          fi
+          python3 scripts/release_version.py
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Newer main superseded this repair."
+            echo "handled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- manifest.json
+          git commit -m "chore: normalize manifest JSON formatting"
+          git push origin HEAD:refs/heads/main
+          echo "handled=true" >> "$GITHUB_OUTPUT"
+          gh workflow run dev-build.yml --ref main -f repair_triggered=true
+
       # Only reviewed feature contracts, matching maps and their generated index may change.
       - name: Open a reviewable PR when declarations changed
+        if: steps.format_repair.outputs.handled != 'true'
         id: repair_pr
         uses: peter-evans/create-pull-request@v7
         with:

@@ -7,7 +7,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const SNAPSHOT_KEY = "nativeChatAppearanceLockV1";
   const STYLE_ID = "ds-rc88-chat-stability-style";
-  const INLINE_TOOLS_ID = "ds-rc88-composer-inline-tools";
   const USER_BUBBLE_ATTR = "data-ds-native-user-appearance";
   const MAX_SCAN_DELAY = 180;
 
@@ -17,8 +16,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     scanTimer: null,
     observer: null,
     storedSettings: null,
-    captureBound: new WeakSet(),
-    composerPaddingBefore: new WeakMap()
+    captureBound: new WeakSet()
   };
 
   function settings() {
@@ -29,20 +27,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
   }
 
-  function shortcutToolsWanted(cfg = settings()) {
-    return !!(
-      cfg.showAsteriskButton ||
-      (cfg.showFormattingToolbar && (cfg.formatToolbarAsterisk !== false || cfg.formatToolbarBackticks))
-    );
-  }
-
   function observerWanted(cfg = settings()) {
     if (cfg.deepSleepDisabledFeatures === false) return true;
-    return !!(cfg.persistSpicyChatUserAppearance || shortcutToolsWanted(cfg));
+    return !!(cfg.persistSpicyChatUserAppearance);
   }
 
   function onChatRoute() {
     return /^\/chat\/[^/]+/i.test(location.pathname || "");
+  }
+
+  function modernAppearance() {
+    return !!document.querySelector('[data-testid="ChatAppearanceScope"][data-chat-appearance-vars="true"]');
   }
 
   function normalizeHex(value) {
@@ -115,13 +110,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       [${USER_BUBBLE_ATTR}="1"] [data-ds-native-normal-text="1"] q{color:${snap.userText}!important}` : ""}
     ` : "";
     style.textContent = `
-      #${INLINE_TOOLS_ID}{display:flex;align-items:center;gap:4px;flex:0 0 auto;z-index:6;pointer-events:auto;white-space:nowrap}
-      #${INLINE_TOOLS_ID}[data-ds-placement="inside-right"]{position:absolute;right:7px;top:50%;bottom:auto;transform:translateY(-50%)}
-      #${INLINE_TOOLS_ID}[data-ds-placement="outside-left"],#${INLINE_TOOLS_ID}[data-ds-placement="outside-right"]{position:static;align-self:flex-end;margin-bottom:2px}
-      #${INLINE_TOOLS_ID}>*{margin:0!important;flex:0 0 auto!important;position:static!important;inset:auto!important;transform:none!important;display:inline-flex!important}
-      #${INLINE_TOOLS_ID} button{width:27px!important;height:27px!important;min-width:27px!important;padding:0!important;border-radius:8px!important}
       ${appearanceRules}
-      @media(max-width:700px){#${INLINE_TOOLS_ID}[data-ds-placement="inside-right"]{right:4px}#${INLINE_TOOLS_ID}{gap:3px}#${INLINE_TOOLS_ID} button{width:25px!important;height:25px!important;min-width:25px!important;font-size:12px!important}}
     `;
   }
 
@@ -171,7 +160,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function captureAppearancePanel(panel, source = "native") {
-    if (!(panel instanceof Element) || !settings().persistSpicyChatUserAppearance) return;
+    if (!(panel instanceof Element) || modernAppearance() || !settings().persistSpicyChatUserAppearance) return;
     const background = controlForLabel(panel, "background color", 'input[type="color"]');
     const normalTextColor = controlForLabel(panel, "normal text color", 'input[type="color"]');
     const normalTextMode = controlForLabel(panel, "normal text", "select");
@@ -198,7 +187,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function bindAppearanceCapture() {
-    if (!settings().persistSpicyChatUserAppearance) return;
+    if (modernAppearance() || !settings().persistSpicyChatUserAppearance) return;
     const panel = findAppearancePanel();
     if (!panel || state.captureBound.has(panel)) return;
     state.captureBound.add(panel);
@@ -230,7 +219,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function applyAppearanceToMessages() {
-    if (!settings().persistSpicyChatUserAppearance || !onChatRoute()) {
+    if (modernAppearance() || !settings().enabled || !settings().persistSpicyChatUserAppearance || !onChatRoute()) {
+      document.getElementById(STYLE_ID)?.remove();
       document.querySelectorAll(`[${USER_BUBBLE_ATTR}]`).forEach(node => {
         node.removeAttribute(USER_BUBBLE_ATTR);
         node.querySelectorAll("[data-ds-native-normal-text]").forEach(child => child.removeAttribute("data-ds-native-normal-text"));
@@ -251,112 +241,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (!span.querySelector("em,code,.ds-alternate-dialogue")) span.setAttribute("data-ds-native-normal-text", "1");
       });
     });
-  }
-
-  function findComposer() {
-    const textarea = document.querySelector('textarea[placeholder="Message..."],textarea[placeholder*="Message"]');
-    if (!(textarea instanceof HTMLTextAreaElement)) return null;
-    const bubble = textarea.closest("div.grow.border-1") || textarea.parentElement?.parentElement;
-    const row = bubble?.closest("div.flex.items-end.gap-sm.w-full") || bubble?.parentElement?.parentElement;
-    return bubble instanceof HTMLElement && row instanceof HTMLElement ? { textarea, bubble, row } : null;
-  }
-
-  function composerShortcutCandidates(row) {
-    if (!(row instanceof Element)) return [];
-    const selectors = [
-      ".ds-chat-asterisk-shortcut-wrapper",
-      ".ds-chat-backtick-shortcut-wrapper",
-      "[data-ds-composer-shortcut='asterisk']",
-      "[data-ds-composer-shortcut='backtick']"
-    ];
-    const found = new Set();
-    for (const selector of selectors) row.querySelectorAll(selector).forEach(node => found.add(node));
-    for (const button of row.querySelectorAll("button")) {
-      const label = `${button.getAttribute("aria-label") || ""} ${button.getAttribute("title") || ""}`.toLowerCase();
-      if (!/(asterisk|backtick)/.test(label)) continue;
-      const wrapper = button.closest(".inline-flex") || button;
-      if (wrapper.id === INLINE_TOOLS_ID || wrapper.closest?.(`#${INLINE_TOOLS_ID}`)) continue;
-      found.add(wrapper);
-    }
-    return [...found].filter(node => node instanceof HTMLElement);
-  }
-
-  function stabilizeComposerTools() {
-    if (!onChatRoute()) return;
-    const composer = findComposer();
-    if (!composer) return;
-    const tools = composerShortcutCandidates(composer.row);
-    let holder = document.getElementById(INLINE_TOOLS_ID);
-    if (!tools.length && !holder) return;
-    if (!holder) {
-      holder = document.createElement("div");
-      holder.id = INLINE_TOOLS_ID;
-      holder.setAttribute("data-ds-owned", "1");
-    }
-    for (const tool of tools) {
-      if (tool === holder || holder.contains(tool)) continue;
-      holder.appendChild(tool);
-    }
-    const count = holder.children.length;
-    if (!count) {
-      holder.remove();
-      const before = state.composerPaddingBefore.get(composer.textarea);
-      if (before != null) composer.textarea.style.paddingRight = before;
-      return;
-    }
-
-    const cfg = settings();
-    const requestedPlacement = ["inside-right", "outside-left", "outside-right"].includes(cfg.composerShortcutPlacement)
-      ? cfg.composerShortcutPlacement
-      : "inside-right";
-    const ua = String(navigator.userAgent || "");
-    const firefoxAndroid = /Android/i.test(ua) && /(?:Firefox|Fennec|Focus)\//i.test(ua);
-    // Gecko's mobile caret must not be combined with QoL's live-resized
-    // right padding inside the textarea. Keep optional tools accessible
-    // alongside the composer instead of overlaying its text area.
-    // SpicyChat V2 measures textarea height in an off-screen clone. Adding
-    // padding to just the visible textarea changes its wrapping without updating
-    // that clone, so multiline text/caret positions and autosized height diverge.
-    // Keep the shortcut beside (not over) V2's native composer. Explicit
-    // outside placements are still honored; older composers keep inside-right.
-    const v2AutosizedComposer = composer.textarea.matches(
-      '[data-testid="ChatV2MessageBox-Textarea-Input"], .chatV2MarkdownTextarea-input'
-    );
-    const placement = requestedPlacement === "inside-right" && (firefoxAndroid || v2AutosizedComposer)
-      ? "outside-right"
-      : requestedPlacement;
-    holder.setAttribute("data-ds-placement", placement);
-    if (v2AutosizedComposer && requestedPlacement === "inside-right") {
-      holder.setAttribute("data-ds-native-autosize-guard", "1");
-    } else {
-      holder.removeAttribute("data-ds-native-autosize-guard");
-    }
-
-    if (placement === "inside-right") {
-      composer.bubble.style.position = composer.bubble.style.position || "relative";
-      if (holder.parentElement !== composer.bubble) composer.bubble.appendChild(holder);
-      if (!state.composerPaddingBefore.has(composer.textarea)) state.composerPaddingBefore.set(composer.textarea, composer.textarea.style.paddingRight || "");
-      const measureAndReserve = () => {
-        if (!holder?.isConnected || !composer.textarea?.isConnected) return;
-        const measured = Math.ceil(holder.getBoundingClientRect?.().width || 0);
-        const childWidth = [...holder.children].reduce((sum, child) => sum + Math.ceil(child.getBoundingClientRect?.().width || 0), 0);
-        const estimated = Math.max(42, 14 + childWidth + Math.max(0, count - 1) * 4);
-        composer.textarea.style.paddingRight = `${Math.max(estimated, measured + 14)}px`;
-      };
-      measureAndReserve();
-      requestAnimationFrame(measureAndReserve);
-      setTimeout(measureAndReserve, 180);
-    } else {
-      const before = state.composerPaddingBefore.get(composer.textarea);
-      if (before != null) composer.textarea.style.paddingRight = before;
-      if (placement === "outside-left") {
-        if (holder.parentElement !== composer.row || holder.nextElementSibling !== composer.bubble) composer.row.insertBefore(holder, composer.bubble);
-      } else {
-        const afterBubble = composer.bubble.nextSibling;
-        if (holder.parentElement !== composer.row || holder.previousElementSibling !== composer.bubble) composer.row.insertBefore(holder, afterBubble);
-      }
-    }
-    ensureStyle();
   }
 
   function syncObserver() {
@@ -388,7 +272,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     } else if (document.querySelector(`[${USER_BUBBLE_ATTR}]`)) {
       applyAppearanceToMessages();
     }
-    if (shortcutToolsWanted(cfg) || document.getElementById(INLINE_TOOLS_ID)) stabilizeComposerTools();
     syncObserver();
   }
 

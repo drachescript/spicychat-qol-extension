@@ -356,7 +356,6 @@ async function addFavoriteCreator() {
   renderBotManager("opened");
   await persistFavoriteCreatorsNow();
   showSettingsToast(`Saved @${handle} as a favorite creator.`);
-  loadChangelog();
 }
 
 function renderFollowedCreators() {

@@ -10,6 +10,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const STYLE_ID = "ds-creator-writing-style";
   const BROWSER_AI_TIMEOUT_MS = 45000;
   const IS_OPERA = /\bOPR\//i.test(String(navigator.userAgent || ""));
+  const buttonsByField = new Map();
   let activeField = null;
   let activeAiRun = null;
 
@@ -34,7 +35,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function editableFields() {
     return [...document.querySelectorAll("textarea, input[type='text']")].filter(field => {
       if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) return false;
-      if (field.disabled || field.readOnly || field.closest(`#${MODAL_ID}, #ds-qol-panel, [data-ds-owned='1']`)) return false;
+      if (field.disabled || field.readOnly || field.closest(`#${MODAL_ID}, #ds-qol-panel, [data-ds-owned='1'], [hidden], [aria-hidden='true'], [inert]`) || field.getAttribute('data-testid') === 'MarkdownTextarea-AutosizeMeasure') return false;
+      if (!field.getClientRects().length || getComputedStyle(field).visibility === 'hidden') return false;
       if (field.closest("[class*='search'], [role='search']")) return false;
       const max = Number(field.maxLength || 0);
       return field instanceof HTMLTextAreaElement || max >= 80 || clean(field.value).length >= 40;
@@ -346,23 +348,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     runLocal();
   }
 
+  function fieldAnchor(field) {
+    return field.closest('.markdownFormField,[data-testid$="-MarkdownField"]') ||
+      field.closest('.markdownFormField-box,.chatV2MarkdownTextarea') ||
+      field.closest('[data-field-name]') || field;
+  }
+
   function attachButton(field) {
-    if (field.dataset.dsCreatorWritingReady === "1") return;
-    field.dataset.dsCreatorWritingReady = "1";
-    field.spellcheck = true;
-    const button = document.createElement("button");
-    button.type = "button";
+    const anchor = fieldAnchor(field);
+    const old = buttonsByField.get(field);
+    if (old?.isConnected && old.parentElement === anchor.parentElement) return;
+    old?.remove();
+    if (!anchor.parentElement) return;
+    field.dataset.dsCreatorWritingReady = '1';
+    const button = document.createElement('button');
+    button.type = 'button';
     button.className = BUTTON_CLASS;
-    button.textContent = "Review writing";
-    button.title = "Spell/grammar/phrasing review for this field";
-    button.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); openModal(field); });
-    const generate = field.parentElement?.parentElement?.querySelector?.("button[data-testid^='generate-']") || field.parentElement?.querySelector?.("button[data-testid^='generate-']");
-    if (generate?.parentElement) generate.insertAdjacentElement("afterend", button);
-    else field.insertAdjacentElement("beforebegin", button);
+    button.dataset.dsOwned = '1';
+    button.textContent = 'Review writing';
+    button.title = 'Spell/grammar/phrasing review for this field';
+    button.style.alignSelf = 'flex-end';
+    button.addEventListener('click', event => {
+      event.preventDefault(); event.stopPropagation();
+      if (field.isConnected && !field.disabled && !field.readOnly) openModal(field);
+    });
+    anchor.insertAdjacentElement('beforebegin', button);
+    buttonsByField.set(field, button);
   }
 
   function cleanup() {
     cancelActiveAiRun("cleanup");
+    buttonsByField.clear();
     document.querySelectorAll(`.${BUTTON_CLASS}`).forEach(el => el.remove());
     document.querySelectorAll("[data-ds-creator-writing-ready]").forEach(el => delete el.dataset.dsCreatorWritingReady);
     document.getElementById(MODAL_ID)?.remove();
@@ -373,7 +389,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const settings = DS.state.settings || {};
     if (!settings.enabled || !settings.enableCreatorWritingAssistant || !isCreatorPage()) return cleanup();
     ensureStyle();
-    editableFields().forEach(attachButton);
+    const fields = new Set(editableFields());
+    for (const [field, button] of buttonsByField) {
+      if (!fields.has(field) || !button.isConnected) {
+        button.remove(); buttonsByField.delete(field);
+        delete field.dataset.dsCreatorWritingReady;
+      }
+    }
+    // Clear stale decorations left by older versions or a replaced runtime.
+    const known = new Set(buttonsByField.values());
+    for (const button of document.querySelectorAll(`.${BUTTON_CLASS}`)) {
+      if (!known.has(button)) button.remove();
+    }
+    fields.forEach(attachButton);
   };
   DS.removeCreatorWritingAssistant = cleanup;
 })();

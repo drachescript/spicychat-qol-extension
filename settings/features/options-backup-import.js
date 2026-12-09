@@ -130,13 +130,14 @@ function normalizeChatOrganization(value) {
     const key = String(keyRaw || "").trim();
     if (!key || !raw || typeof raw !== "object") continue;
     const collections = uniqueClean(raw.collections || []);
-    if (!collections.length) continue;
+    const smartExcluded = uniqueClean(Array.isArray(raw.smartExcluded)?raw.smartExcluded:[]).filter(name=>!collections.includes(name));
+    if (!collections.length && !smartExcluded.length) continue;
     out[key] = {
       key,
       title: String(raw.title || "").replace(/\s+/g, " ").trim().slice(0, 200),
       url: String(raw.url || "").trim().slice(0, 1200),
       botId: String(raw.botId || "").trim().slice(0, 120),
-      collections,
+      collections, smartExcluded,
       updatedAt: Number(raw.updatedAt) || 0
     };
   }
@@ -154,6 +155,7 @@ function mergeChatOrganizations(current, incoming) {
       ...raw,
       collections: uniqueClean([...(previous.collections || []), ...(raw.collections || [])])
     };
+    meta[key].smartExcluded=uniqueClean([...(previous.smartExcluded||[]),...(raw.smartExcluded||[])]).filter(name=>!meta[key].collections.includes(name));
   }
   return { meta };
 }

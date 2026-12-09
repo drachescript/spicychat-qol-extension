@@ -35,7 +35,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function currentPath() {
-    return String(location.pathname || "").replace(/^\/[a-z]{2}(?=\/)/i, "").replace(/\/+$/, "") || "/";
+    return DS.normalizedRoutePath?.() || String(location.pathname || "").replace(/^\/[a-z]{2}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?(?=\/)/i, "").replace(/\/+$/, "") || "/";
   }
 
   function pageKind() {
@@ -552,6 +552,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       currentLiveFetch: true,
       completeness: snapshot?.completeness || { details: true, entries: true },
       source: snapshot?.source || "current-live-api",
+      entryOrderSource: snapshot?.entryOrderSource ?? null,
       ...(snapshot?.captureSummary?{captureSummary:snapshot.captureSummary}:{}),
       lorebook: {
         ...lorebook,

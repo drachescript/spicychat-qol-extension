@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS = {
   hideOpenedChats: false,
   showQuickPanel: false,
   quickPanelEnabledByDefaultInTab: false,
+  popupShowNsfwStatus: true,
   popupShowOpenedCount: false,
   popupShowBlockedCount: false,
   popupShowStorageDetails: false
@@ -332,8 +333,12 @@ async function load() {
     summaryParts.push(`${blockedCount} blocked bots`);
   }
 
-  summaryParts.push(`NSFW toggle: ${settings.globalNsfwMode}`);
-  document.getElementById("summary").textContent = `${summaryParts.join(". ")}.`;
+  if (settings.popupShowNsfwStatus !== false) {
+    summaryParts.push(`NSFW toggle: ${settings.globalNsfwMode}`);
+  }
+  const summary = document.getElementById("summary");
+  summary.textContent = summaryParts.length ? `${summaryParts.join(". ")}.` : "";
+  summary.hidden = summaryParts.length === 0;
 
 
   const notice = result[RELEASE_NOTICE_KEY];

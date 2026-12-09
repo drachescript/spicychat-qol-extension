@@ -1,197 +1,97 @@
-// Automatic conversation images are an independent Lite feature.
-// This module does not require Auto Voice to be installed.
+// Native conversation image generation. No background, portrait or gallery dependency.
 if (!window.__DSQ_TAB_GATE__?.paused) {
 (() => {
-  "use strict";
-  const DS = window.DragonScriptQoL;
+  'use strict';
+  const DS=window.DragonScriptQoL;
   if (!DS) return;
-
-  // Auto Conversation Images. Independent of Auto Voice and the composer.
-  // Intentionally reuses the native image button; never edits or sends chat text.
-  const IMAGE_PREF_PREFIX = "dsQolAutoImageV1:";
-  const IMAGE_WRAPPER_CLASS = "ds-qol-auto-image-wrap";
-  const IMAGE_PANEL_ID = "ds-qol-auto-image-panel";
-  const IMAGE_MIN_GAP_MS = 120000;
-  const imageState = { route: "", ready: false, enabled: false, every: 5, seen: "", count: 0,
-    lastNode: null, lastClick: 0, running: false, pending: null, token: 0 };
-
-  function imageRoute() { return String(location.pathname || "").replace(/\/+$/, ""); }
-  function imagePrefKey(route = imageRoute()) { return `${IMAGE_PREF_PREFIX}${encodeURIComponent(route)}`; }
-  function imageChatAvailable() { return !!(DS.state?.settings?.enabled && DS.isSingleChatPage?.()); }
-  function nativeImageButton() { return document.querySelector('button[data-testid="ImageGenerationButton"][aria-label="generate-image"]'); }
-  function lastAiImageMessage() {
-    const buttons = document.querySelectorAll('[id^="message-"] button[data-testid="ChatBar-ListenButton"]');
-    const button = buttons[buttons.length - 1];
-    const root = button?.closest?.('[id^="message-"]') || null;
-    return root && root.isConnected ? root : null;
-  }
-  function seedImages() {
-    const root = lastAiImageMessage(); imageState.lastNode = root; imageState.seen = root?.id || "";
-  }
-  async function restoreImagePrefs(route, token) {
-    try {
-      const response = await DS.storageGet?.([imagePrefKey(route)]);
-      if (imageState.route !== route || imageState.token !== token) return;
-      const stored = response?.[imagePrefKey(route)] || {};
-      imageState.enabled = stored.enabled === true;
-      imageState.every = [3, 5, 10, 20].includes(Number(stored.every)) ? Number(stored.every) : 5;
-    } catch { imageState.enabled = false; }
-    if (imageState.route === route && imageState.token === token) {
-      imageState.ready = true; updateImageButton();
+  const ID='ds-qol-auto-image-control', PREFIX='dsQolAutoImageV1:';
+  const BOX='[data-testid="ChatV2MessageBox"]', LIST='[data-testid="ChatMessageList"]';
+  const IMAGE='button[data-testid="ChatV2MessageBox-ImageGenerationButton"][aria-label="generate-image"]';
+  const CONTINUE='button[data-testid="ReplyActionRow-ContinueButton"][aria-label="Continue"]';
+  const INPUT='[data-testid="ChatV2MessageBox-Textarea-Input"]';
+  const INTERVALS=[1,3,5,10,20], SETTLE=850;
+  const s={route:'',token:0,ready:false,override:null,enabled:false,every:1,global:false,last:null,seen:new Set(),count:0,pending:null,timer:0,clicking:false,status:'',forced:false,suspended:false,armed:false,saving:false};
+  let panel=null;
+  function path(){return String(location.pathname||'').replace(/\/+$/,'');}
+  function route(){const p=DS.getPageState?.();return p?.isSingleChatPage&&p.chatId&&p.conversationId?path():'';}
+  function key(r=s.route){return PREFIX+encodeURIComponent(r);}
+  function configured(){return DS.state?.settings?.enabled===true&&DS.featureBuildProfile?.isInstalled?.('auto-images')!==false&&!!route()&&!DS.isQolWorkerTab?.()&&!DS.state?.qolBackgroundWorker&&!DS.isQolPausedForTab?.();}
+  function foreground(){return configured()&&!document.hidden&&DS.canStartForegroundWork?.()!==false&&document.hasFocus();}
+  function nativeBox(){const boxes=document.querySelectorAll(BOX);return boxes.length===1?boxes[0]:null;}
+  function nativeButton(){const b=nativeBox()?.querySelectorAll(IMAGE);return b?.length===1?b[0]:null;}
+  function visible(el){if(!el?.isConnected||!el.getClientRects().length||el.closest('[hidden],[aria-hidden="true"],[inert]'))return false;const css=getComputedStyle(el);return css.visibility!=='hidden'&&css.display!=='none'&&css.pointerEvents!=='none'&&css.opacity!=='0';}
+  function usable(el){return visible(el)&&!el.disabled&&!el.matches(':disabled,[aria-disabled="true"]')&&!el.closest('[aria-busy="true"]');}
+  // QoL's Hide native image button setting is presentation only. The native
+  // control remains mounted; permit the explicit Auto IMG feature to use it.
+  // Do not treat site-hidden, disabled, inert or independently hidden controls
+  // as available. Only inspect the exact native button and its own ancestors.
+  const IMAGE_HIDE_REASONS=new Set(['chat-ui:image','chat-ui:image-tooltip']);
+  function imageAvailable(button){
+    if(!usable(button)||button.closest('[aria-disabled="true"],[data-disabled="true"],[data-disabled="1"]'))return false;
+    for(let node=button;node;node=node.parentElement){
+      const css=getComputedStyle(node);
+      if(css.display==='none'||css.visibility==='hidden'||css.visibility==='collapse'||Number(css.opacity)===0||css.contentVisibility==='hidden')return false;
     }
-  }
-  function resetImageRoute() {
-    clearTimeout(imageState.pending); imageState.pending = null;
-    document.getElementById(IMAGE_PANEL_ID)?.remove();
-    document.querySelectorAll(`.${IMAGE_WRAPPER_CLASS}`).forEach(el => el.remove());
-    imageState.route = imageRoute(); imageState.token++;
-    imageState.ready = false; imageState.enabled = false; imageState.every = 5;
-    imageState.count = 0; imageState.lastClick = 0; imageState.running = false;
-    seedImages();
-    void restoreImagePrefs(imageState.route, imageState.token);
-  }
-  async function saveImagePrefs() {
-    if (!imageState.ready) return;
-    const route = imageState.route;
-    const data = { enabled: imageState.enabled, every: imageState.every };
-    try {
-      await DS.storageSet?.({ [imagePrefKey(route)]: data });
-      if (route === imageState.route) updateImageButton();
-    } catch { DS.setQuickStatus?.("Auto image settings could not be saved."); }
-  }
-  function updateImageButton() {
-    const button = document.querySelector(`.${IMAGE_WRAPPER_CLASS} button`);
-    if (!button) return;
-    button.textContent = imageState.ready ? (imageState.enabled ? `Img ${imageState.every}` : "Img") : "Img…";
-    button.title = imageState.ready ? (imageState.enabled ? `Auto images on · every ${imageState.every} new replies` : "Auto images off") : "Loading auto image settings";
-    button.setAttribute("aria-pressed", imageState.enabled ? "true" : "false");
-  }
-  function closeImagePanel() { document.getElementById(IMAGE_PANEL_ID)?.remove(); }
-  function runNativeImage({ manual = false } = {}) {
-    if (!DS.canStartForegroundWork()) return false;
-    const button = nativeImageButton();
-    if (!imageChatAvailable() || !button?.isConnected || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
-    if (!manual && (!imageState.enabled || !imageState.ready || (typeof document.hasFocus === "function" && !document.hasFocus()))) return false;
-    if (document.querySelector('[role="dialog"][aria-modal="true"], [data-state="open"][role="dialog"]')) return false;
-    const now = Date.now();
-    if (imageState.running || now - imageState.lastClick < IMAGE_MIN_GAP_MS) return false;
-    imageState.running = true;
-    imageState.lastClick = now;
-    // HTMLElement.click() dispatches the button action but does not type, focus,
-    // or submit the composer. No synthetic keyboard/mouse events are sent.
-    try {
-      button.click();
-      DS.setQuickStatus?.("Requested a conversation image through SpicyChat's image button.");
-      return true;
-    } catch (error) {
-      imageState.lastClick = 0;
-      DS.runtimeLog?.("warn", "auto-image", "Native image button failed", error);
-      return false;
-    } finally {
-      imageState.running = false;
-    }
-  }
-  function scheduleNativeImage() {
-    if (!DS.canStartForegroundWork()) return;
-    const ownership = DS.foregroundWorkToken();
-    if (imageState.pending || !imageState.enabled) return;
-    const route = imageState.route;
-    imageState.pending = setTimeout(() => {
-      imageState.pending = null;
-      if (!DS.foregroundWorkCurrent(ownership) || route !== imageState.route || !imageState.enabled || document.hidden) return;
-      runNativeImage();
-    }, 850);
-  }
-  function openImagePanel(anchorButton) {
-    closeImagePanel();
-    if (!imageState.ready) return;
-    const panel = document.createElement("div"); panel.id = IMAGE_PANEL_ID;
-    Object.assign(panel.style, { position: "fixed", zIndex: "2147483000", width: "min(310px,calc(100vw - 24px))",
-      background: "#1c1d20", color: "#fff", border: "1px solid #51535b", borderRadius: "12px", padding: "12px",
-      boxShadow: "0 8px 28px #0008", fontSize: "13px", display: "grid", gap: "9px" });
-    const heading = document.createElement("strong"); heading.textContent = "Automatic conversation images";
-    const label = document.createElement("label"); label.style.display = "flex"; label.style.gap = "8px";
-    const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.checked = imageState.enabled;
-    label.append(checkbox, document.createTextNode("Generate images automatically in this chat"));
-    const selectLabel = document.createElement("label"); selectLabel.textContent = "After new AI replies: ";
-    const select = document.createElement("select");
-    for (const n of [3, 5, 10, 20]) { const opt = document.createElement("option"); opt.value = String(n); opt.textContent = String(n); select.append(opt); }
-    select.value = String(imageState.every); selectLabel.append(select);
-    const note = document.createElement("small");
-    note.textContent = "Off by default · current chat only · uses SpicyChat's native image button · at most one request per 2 minutes. Never types or sends messages. Image availability and limits still depend on SpicyChat.";
-    const actions = document.createElement("div"); actions.style.display = "flex"; actions.style.gap = "8px";
-    const manual = document.createElement("button"); manual.type = "button"; manual.textContent = "Generate now";
-    const close = document.createElement("button"); close.type = "button"; close.textContent = "Close";
-    for (const btn of [manual, close]) Object.assign(btn.style, { border: "1px solid #666", color: "inherit", padding: "5px 9px", borderRadius: "6px", background: "#37383d" });
-    checkbox.addEventListener("change", () => { imageState.enabled = checkbox.checked; imageState.count = 0; seedImages(); clearTimeout(imageState.pending); imageState.pending = null; void saveImagePrefs(); });
-    select.addEventListener("change", () => { imageState.every = Number(select.value) || 5; imageState.count = 0; seedImages(); void saveImagePrefs(); });
-    manual.addEventListener("click", () => { if (!runNativeImage({ manual: true })) DS.setQuickStatus?.("Image generation unavailable, busy, or cooling down."); });
-    close.addEventListener("click", closeImagePanel);
-    actions.append(manual, close); panel.append(heading, label, selectLabel, note, actions);
-    document.body.append(panel);
-    const rect = anchorButton.getBoundingClientRect();
-    const width = Math.min(310, window.innerWidth-24);
-    panel.style.left = `${Math.max(12, Math.min(window.innerWidth-width-12, rect.left))}px`;
-    panel.style.top = `${Math.max(12, Math.min(window.innerHeight-panel.offsetHeight-12, rect.top-panel.offsetHeight-8))}px`;
-  }
-  function ensureImageButton() {
-    if (DS.state?.settings?.showAutoImageInlineButton !== true || DS.featureBuildProfile?.isInstalled?.("auto-images") === false) {
-      document.querySelectorAll(`.${IMAGE_WRAPPER_CLASS}`).forEach(el => el.remove());
-      return;
-    }
-    const native = nativeImageButton();
-    if (!native) return;
-    if (document.querySelector(`.${IMAGE_WRAPPER_CLASS}`)?.isConnected) return;
-    const container = native.closest(".inline-flex.max-w-full") || native.parentElement;
-    if (!container?.parentElement) return;
-    const wrapper = document.createElement("div"); wrapper.className = IMAGE_WRAPPER_CLASS;
-    const btn = document.createElement("button"); btn.type = "button";
-    btn.setAttribute("aria-label", "Automatic image generation settings");
-    Object.assign(btn.style, { minWidth: "38px", height: "32px", borderRadius: "9px", border: "1px solid #6668", background: "transparent", color: "inherit", fontSize: "11px", cursor: "pointer" });
-    btn.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); openImagePanel(btn); });
-    wrapper.append(btn); container.insertAdjacentElement("afterend", wrapper); updateImageButton();
-  }
-  DS.openAutoImageSettings = function openAutoImageSettings() {
-    if (!imageChatAvailable() || !imageState.ready) return false;
-    // Settings can be opened from Custom Pictures or an optional Mini Panel
-    // shortcut without showing the extra inline IMG button.
-    const anchor = document.querySelector(`.${IMAGE_WRAPPER_CLASS} button`) || nativeImageButton();
-    if (!anchor) return false;
-    openImagePanel(anchor);
     return true;
-  };
-
-  DS.customPictureKit?.registerTab("generation", "Image generation", "auto-images", "showAutoImageInlineButton", section => {
-    const heading=document.createElement("h3"); heading.textContent="Native image generation";
-    const note=document.createElement("p"); note.textContent="Automatic images use SpicyChat's native generator. Local picture overrides do not change the server reference.";
-    section.append(heading,note);
-    const button=document.createElement("button"); button.type="button"; button.textContent="Open image settings";
-    button.addEventListener("click",() => { if (!DS.openAutoImageSettings?.()) DS.setQuickStatus?.("Image controls are not ready on this chat."); });
-    section.append(button);
-  });
-
-  DS.applyAutoImage = function applyAutoImage() {
-    if (!imageChatAvailable()) {
-      if (imageState.route) { imageState.route = ""; imageState.token++; clearTimeout(imageState.pending); imageState.pending = null; }
-      closeImagePanel(); document.querySelectorAll(`.${IMAGE_WRAPPER_CLASS}`).forEach(el => el.remove());
-      return;
+  }
+  function nativeImageAction(button,action){
+    const box=nativeBox(),tools=button?.closest('[data-testid="ChatV2MessageBox-Tools"]');
+    if(!box||!button||!tools||!box.contains(tools)||button!==nativeButton()||!button.isConnected)return false;
+    if(button.disabled||button.matches(':disabled')||button.closest('[hidden],[aria-hidden="true"],[inert],[aria-disabled="true"],[aria-busy="true"],[data-disabled="true"],[data-disabled="1"]'))return false;
+    if(imageAvailable(button)){action();return true;}
+    if(DS.state.settings.hideChatImageButton!==true)return false;
+    const hidden=[];
+    for(let node=button;node&&node!==tools;node=node.parentElement){
+      if(!node.classList.contains('ds-hidden')&&node.dataset.dsHidden!=='1')continue;
+      if(!node.classList.contains('ds-hidden')||node.dataset.dsHidden!=='1'||!IMAGE_HIDE_REASONS.has(node.dataset.dsReason))return false;
+      if(node!==button&&(node.querySelectorAll('button').length!==1||node.querySelector('textarea,input,[contenteditable="true"],[role="textbox"]')))return false;
+      hidden.push({node,reason:node.dataset.dsReason});
     }
-    if (imageState.route !== imageRoute()) resetImageRoute();
-    ensureImageButton();
-    // Disabled state is intentionally idle: no message queries or recurring scans.
-    if (!imageState.ready || !imageState.enabled) return;
-    const newest = lastAiImageMessage();
-    if (!newest) return;
-    if (!imageState.seen) { imageState.lastNode = newest; imageState.seen = newest.id; return; }
-    if (newest.id === imageState.seen) return;
-    const older = imageState.lastNode;
-    // A full React rerender or loading earlier messages must not generate an image.
-    const trulyAppended = older?.isConnected && !!(older.compareDocumentPosition(newest) & Node.DOCUMENT_POSITION_FOLLOWING);
-    imageState.seen = newest.id; imageState.lastNode = newest;
-    if (!trulyAppended) return;
-    imageState.count += 1;
-    if (imageState.count >= imageState.every) { imageState.count = 0; scheduleNativeImage(); }
-  };
-
+    if(!hidden.length)return false;
+    // Temporarily remove only the QoL-owned presentation class, never native
+    // attributes or site CSS. Verify remaining native visibility, then invoke
+    // the original click handler. Restore in the same synchronous task, with
+    // no timer, repaint request, setting change or replacement DOM button.
+    try{
+      for(const {node} of hidden)node.classList.remove('ds-hidden');
+      if(button!==nativeButton()||!imageAvailable(button))return false;
+      action();return true;
+    }finally{
+      for(const {node,reason} of hidden)if(node.dataset.dsHidden==='1'&&node.dataset.dsReason===reason)node.classList.add('ds-hidden');
+    }
+  }
+  function latest(){const lists=document.querySelectorAll(LIST);const item=lists.length===1?lists[0].lastElementChild:null;if(!item?.matches('[data-testid="ChatMessageItem"]')||!/^message-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.id))return null;return item;}
+  function reply(item){const body=item?.querySelector('[data-testid="ChatMessageContentV2"][data-chat-side="bot"], [data-chat-bubble-side="bot"] [data-testid="ChatMessageContentV2"]');if(!body||!body.textContent.trim()||!usable(item.querySelector(CONTINUE))||item.querySelector('textarea,[contenteditable="true"],[aria-busy="true"],[data-testid="ChatBubbleRequestErrorAlert"]'))return null;return body.textContent;}
+  function remember(id){if(!id)return;s.seen.add(id);if(s.seen.size>512)s.seen.delete(s.seen.values().next().value);}
+  function clearCandidate(){if(s.timer)clearTimeout(s.timer);s.timer=0;s.pending=null;}
+  function seed(){clearCandidate();s.armed=false;s.last=latest();remember(s.last?.id);s.count=0;}
+  function setStatus(text){s.status=text;paint();}
+  function prefs(){s.global=DS.state.settings.autoImageEveryReply===true;s.enabled=s.override?s.override.enabled:s.global;s.every=s.override?s.override.every:1;}
+  async function restore(r,t){try{const result=await DS.storageGet([key(r)],{strict:true});if(s.route!==r||s.token!==t||route()!==r)return;const value=result?.[key(r)];if(!result||typeof result!=='object'||(value!=null&&(typeof value!=='object'||Array.isArray(value)||('enabled' in value&&typeof value.enabled!=='boolean'))))throw Error('Invalid image preference');s.override=typeof value?.enabled==='boolean'?{enabled:value.enabled,every:INTERVALS.includes(Number(value.every))?Number(value.every):1}:null;prefs();s.ready=true;seed();setStatus(s.enabled?'Waiting for next reply':'Off');mount();}catch{if(s.route!==r||s.token!==t)return;s.enabled=false;s.ready=false;setStatus('Settings unavailable');}}
+  function reset(){clearCandidate();s.token++;s.route=route();s.ready=false;s.override=null;s.enabled=false;s.every=1;s.last=null;s.seen.clear();s.count=0;s.status='Loading…';s.forced=false;s.suspended=false;s.saving=false;s.armed=false;const r=s.route;if(r)void restore(r,s.token);}
+  async function save(override){if(!s.ready||s.saving||!foreground())return;const r=s.route,t=s.token;s.saving=true;s.override=override;prefs();seed();setStatus('Saving…');try{const ok=await DS.storageSet({[key(r)]:override||{}},{immediate:true});if(ok!==true)throw Error('Save not confirmed');if(s.route===r&&s.token===t)setStatus(s.enabled?'Waiting for next reply':'Off');}catch{if(s.route===r&&s.token===t){s.enabled=false;clearCandidate();setStatus('Save unconfirmed · stopped');DS.setQuickStatus?.('Automatic image preference could not be saved.');}}finally{if(s.route===r&&s.token===t){s.saving=false;paint();}}}
+  function blocked(){if(!foreground()||s.route!==route()||!s.ready||s.saving)return 'Chat inactive';if(DS.state.bulkChatHistoryLoadActive)return 'History loading';if(DS.isContinueQueueRunning?.())return 'Continue queue active';if(document.querySelector(INPUT)?.value?.trim())return 'Draft present';if(Array.from(document.querySelectorAll('[role="dialog"],[aria-modal="true"]')).some(visible))return 'Dialog open';if(Array.from(document.querySelectorAll('[data-testid="ChatBubbleRequestErrorAlert"],[data-testid="ChatSendErrorBanner"],[role="alert"],[data-sonner-toast]')).some(el=>visible(el)&&(/limit|quota|failed|error|try again|too many requests/i.test(el.textContent||'')||el.matches('[data-testid="ChatBubbleRequestErrorAlert"],[data-testid="ChatSendErrorBanner"]'))))return 'Native error or limit';return '';}
+  function clickImage(item,manual=false){const reason=blocked();if(reason){setStatus('Skipped · '+reason);return false;}if(!manual&&(!s.enabled||latest()!==item||!reply(item)))return false;const button=nativeButton();if(s.clicking)return false;s.clicking=true;try{if(!nativeImageAction(button,()=>button.click())){setStatus('Skipped · Native image button unavailable');return false;}setStatus('Image requested · native');return true;}catch{setStatus('Native image click failed');return false;}finally{s.clicking=false;}}
+  function schedule(item){if(!s.pending||s.pending.item!==item||s.timer)return;const text=reply(item);if(!text)return;const owner=DS.foregroundWorkToken?.(), token=s.token;const id=item.id;s.timer=setTimeout(()=>{s.timer=0;if(s.token!==token||s.route!==route()||!s.enabled||(!s.override&&DS.state.settings.autoImageEveryReply!==true)||!foreground()||DS.foregroundWorkCurrent?.(owner)===false||!s.pending||s.pending.item!==item||latest()!==item||item.id!==id){clearCandidate();return;}const now=reply(item);if(!now){return;}if(now!==text){schedule(item);return;}clearCandidate();s.armed=false;if(++s.count>=s.every){s.count=0;clickImage(item);}else setStatus(`${s.count}/${s.every} completed replies`);},SETTLE);}
+  function paint(){if(!panel)return;const select=panel.querySelector('select'),toggle=panel.querySelector('[data-toggle]'),label=panel.querySelector('[role="status"]'),inherit=panel.querySelector('[data-inherit]');if(select.value!==String(s.every))select.value=String(s.every);const selectDisabled=!s.ready||s.enabled||s.saving,toggleDisabled=!s.ready||s.saving,inheritDisabled=!s.ready||!s.override||s.saving;if(select.disabled!==selectDisabled)select.disabled=selectDisabled;if(toggle.disabled!==toggleDisabled)toggle.disabled=toggleDisabled;if(inherit.disabled!==inheritDisabled)inherit.disabled=inheritDisabled;const title=s.enabled?'Stop IMG':'Start IMG';if(toggle.textContent!==title)toggle.textContent=title;if(toggle.getAttribute('aria-pressed')!==String(s.enabled))toggle.setAttribute('aria-pressed',String(s.enabled));const text=s.status||'Off';if(label.textContent!==text)label.textContent=text;if(label.title!==text)label.title=text;}
+  function makePanel(){const p=document.createElement('div');p.id=ID;p.className='ds-continue-queue';p.dataset.dsOwned='1';const select=document.createElement('select');select.setAttribute('aria-label','Generate an image after this many new AI replies');Object.assign(select.style,{font:'inherit',color:'inherit',background:'transparent',border:'1px solid currentColor',borderRadius:'5px',minHeight:'24px',maxWidth:'100%'});for(const n of INTERVALS){const o=document.createElement('option');o.value=String(n);o.textContent=n===1?'Every reply':`Every ${n} replies`;select.append(o);}const button=(text,aria)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.setAttribute('aria-label',aria);return b;};const toggle=button('Start IMG','Start or stop automatic native chat images');toggle.dataset.toggle='1';toggle.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(e.isTrusted)void save({enabled:!s.enabled,every:Number(select.value)||1});});const now=button('IMG now','Request one native chat image');now.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(e.isTrusted){clearCandidate();clickImage(latest(),true);}});const inherit=button('Default','Use global automatic image setting');inherit.dataset.inherit='1';inherit.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(e.isTrusted)void save(null);});select.addEventListener('change',()=>{if(!s.enabled)void save({enabled:false,every:Number(select.value)||1});});const label=document.createElement('span');label.setAttribute('role','status');label.setAttribute('aria-live','polite');p.append(select,toggle,now,inherit,label);return p;}
+  function mount(){if(!configured()||!(s.forced||s.enabled||DS.state.settings.showAutoImageInlineButton||DS.state.settings.autoImageEveryReply)){panel?.remove();return;}const box=nativeBox(),row=box?.querySelector('[data-testid="ChatV2MessageBox-Controls"]')?.parentElement;if(!row?.querySelector(INPUT)||!row.parentElement){panel?.remove();return;}if(!panel)panel=makePanel();const queue=document.getElementById('ds-qol-continue-queue');const anchor=queue?.parentElement===row.parentElement?queue:row;if(panel.parentElement!==anchor.parentElement||panel.nextElementSibling!==anchor)anchor.before(panel);paint();}
+  DS.removeAutoImage=()=>{clearCandidate();panel?.remove();panel=null;s.token++;s.route='';s.ready=false;s.enabled=false;s.last=null;s.seen.clear();s.suspended=false;s.saving=false;s.armed=false;};
+  DS.openAutoImageSettings=()=>{if(!configured())return false;if(s.route!==route()||(!s.ready&&s.status==='Settings unavailable'))reset();s.forced=true;mount();return !!panel?.isConnected;};
+  // Preserve the existing quick-panel/picture-kit entry as a shortcut only.
+  DS.customPictureKit?.registerTab('generation','Image generation','auto-images','showAutoImageInlineButton',section=>{const b=document.createElement('button');b.type='button';b.textContent='Show native Auto IMG controls';b.addEventListener('click',()=>DS.openAutoImageSettings());section.append(b);});
+  function suspend(){clearCandidate();s.armed=false;s.suspended=true;s.count=0;}
+  document.addEventListener('visibilitychange',()=>{suspend();if(!document.hidden)DS.applyAutoImage();});
+  window.addEventListener('focus',()=>DS.applyAutoImage());
+  window.addEventListener('blur',suspend);
+  window.addEventListener('pagehide',()=>DS.removeAutoImage());
+  DS.androidLifecycle?.subscribe?.(()=>{if(DS.canStartForegroundWork?.()===false)suspend();});
+  // Only an actual foreground user chat action arms a new reply. This prevents
+  // initial/historical hydration, route transitions and unrelated DOM appends
+  // from spending image allowance. No network instrumentation is needed.
+  function arm(){if(!s.ready||s.saving||!s.enabled||!foreground()||DS.isContinueQueueRunning?.())return;clearCandidate();s.suspended=false;s.last=latest();remember(s.last?.id);s.armed=!!s.last;}
+  document.addEventListener('click',e=>{const target=e.target;if(target?.closest?.(IMAGE)&&!s.clicking){if(s.pending){clearCandidate();s.armed=false;setStatus('Manual image requested');}return;}if(!e.isTrusted)return;const action=target?.closest?.('button[aria-label="send-message"],'+CONTINUE+',button[data-testid="ReplyActionRow-RegenerateButton"][aria-label="Regenerate"]');if(action&&usable(action)&&(nativeBox()?.contains(action)||latest()?.contains(action)))arm();},true);
+  document.addEventListener('keydown',e=>{if(e.isTrusted&&e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&e.target?.matches?.(INPUT)&&e.target.value?.trim())arm();},true);
+  DS.applyAutoImage=()=>{if(!configured()){if(s.route||panel)DS.removeAutoImage();return;}if(s.route!==route())reset();if(!s.ready){mount();return;}if(s.global!==(DS.state.settings.autoImageEveryReply===true)){prefs();seed();setStatus(s.enabled?'Waiting for next reply':'Off');}mount();if(!s.enabled||s.saving)return;if(!foreground()||DS.state.bulkChatHistoryLoadActive||DS.isContinueQueueRunning?.()){if(!s.suspended)setStatus(DS.isContinueQueueRunning?.()?'Paused · Continue queue':'Paused · chat inactive');suspend();return;}if(s.suspended){s.suspended=false;seed();setStatus('Waiting for next reply');return;}const item=latest();if(!item)return;if(!s.last){s.last=item;remember(item.id);return;}if(item===s.last&&s.seen.has(item.id)){if(s.pending)schedule(item);return;}const old=s.last,wasSeen=s.seen.has(item.id);const appended=old.isConnected&&!!(old.compareDocumentPosition(item)&Node.DOCUMENT_POSITION_FOLLOWING);clearCandidate();s.last=item;remember(item.id);if(wasSeen||!appended){s.armed=false;return;}if(!s.armed)return;if(item.querySelector('[data-chat-side="user"],[data-chat-bubble-side="user"]'))return;s.pending={item};setStatus('Waiting for reply completion');schedule(item);};
 })();
 }

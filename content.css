@@ -93,13 +93,18 @@
 }
 
 textarea.ds-composer-forced-enabled {
-  opacity: 1 !important;
   cursor: text !important;
   pointer-events: auto !important;
-  color: inherit !important;
 }
 
-textarea.ds-composer-forced-enabled::placeholder {
+/* V2 displays formatted text in its native mirror. Forcing the real input
+   to inherit a visible color paints a second text layer over that mirror. */
+textarea.ds-composer-forced-enabled:not(.chatV2MarkdownTextarea-input, .chatV2MarkdownTextarea *) {
+  color: inherit !important;
+  opacity: 1 !important;
+}
+
+textarea.ds-composer-forced-enabled:not(.chatV2MarkdownTextarea-input, .chatV2MarkdownTextarea *)::placeholder {
   opacity: 0.75 !important;
 }
 
@@ -2205,6 +2210,18 @@ html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] :is([data-testid
   flex: 0 0 auto;
 }
 
+/* Separate wrapping row: cannot steal native editor width or cover Send. */
+.ds-formatting-toolbar.ds-formatting-toolbar-v2 {
+  display: flex;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 2px 3px;
+  position: static;
+}
+
 .ds-formatting-button {
   min-width: 26px;
   height: 28px;
@@ -2348,6 +2365,7 @@ html[data-ds-wrap-group-picker] [data-testid="ChatMessageList"] :is([data-testid
 .ds-report-link-image-host > .ds-report-link-button:focus-visible { background: rgba(53,89,160,.96) !important; }
 .ds-report-link-image-host > .ds-report-link-button.ds-report-link-saved { background: rgba(28,95,65,.92) !important; font-size: 17px !important; }
 .ds-report-link-image-host > .ds-report-link-button:disabled { opacity: .72 !important; cursor: progress !important; }
+@media (pointer: coarse) { .ds-report-link-image-host > .ds-report-link-button { width: 36px !important; height: 36px !important; touch-action: manipulation; } }
 
 /* Native tag checkboxes stay mounted and retain their native handlers. */
 .ds-grouped-tag-rows { display: flex !important; flex-direction: column !important; }
@@ -2425,3 +2443,29 @@ article[data-rulebook-id] :has(> .ds-rulebook-save-button) {
 .ds-bot-rating-score { font-size: 11px; line-height: 1.3; color: inherit; opacity: .85; overflow-wrap: anywhere; flex: 0 0 auto; }
 
 .ds-card-rating-body { height: auto !important; min-height: 180px !important; overflow: visible !important; }
+
+/* Only the existing manual group picker is reordered visually. Native DOM,
+   handlers and keyboard focus order remain intact. */
+[data-testid="ChatMessageList"] div:has(> [data-testid="GroupChatCharacterSelector-NextButton"]) > [data-testid="GroupChatCharacterSelector-MemberButton"][data-ds-last-group-speaker="1"] { order: -1 !important; }
+
+/* Discovery beta: reuse the full-card-description preference without applying homepage selectors to the horizontal grid. */
+html[data-ds-full-card-descriptions] [data-testid="Discover"] [data-testid^="DiscoverChatbotCardView-"][role="button"] [data-testid$="-Meta"] {height:auto!important;min-height:88px;overflow:visible!important}
+html[data-ds-full-card-descriptions] [data-testid="Discover"] [data-testid^="DiscoverChatbotCardView-"][role="button"] [data-testid$="-Meta"] > p {display:block!important;overflow:visible!important;white-space:normal!important;overflow-wrap:anywhere;-webkit-line-clamp:unset!important;line-clamp:unset!important}
+html[data-ds-full-card-descriptions] [data-testid="Discover"] [data-testid^="DiscoverChatbotCardView-"][role="button"] [data-testid$="-Art"] p[data-testid^="Chatbot-"] {white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
+html[data-ds-full-card-descriptions] [data-testid="Discover"] a[data-testid^="DiscoverChatCardView-"] span.font-medium > span.truncate {white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
+
+/* Experimental system font presentation. No requests are blocked. */
+/* Native mirrored editors must retain matching font metrics across their
+   textarea, text mirror and hidden autosize measurement. */
+html.ds-qol-system-fonts body :is(p,h1,h2,h3,h4,h5,h6,label,textarea,input[type="text"],input[type="search"]):not([class*="icon"]):not([class*="Icon"]):not(.chatV2MarkdownTextarea, .chatV2MarkdownTextarea *, .chatV2MarkdownTextarea-input, .chatV2MarkdownTextarea-mirror, [data-testid="MarkdownTextarea-AutosizeMeasure"]),
+html.ds-qol-system-fonts body [id^="message-"] :is(p,em,strong):not(.chatV2MarkdownTextarea, .chatV2MarkdownTextarea *) {font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif !important;}
+
+/* Continue queue: a compact in-flow row, outside the native input/action flex row. */
+.ds-continue-queue{display:flex;align-items:center;gap:4px;flex-wrap:wrap;box-sizing:border-box;width:100%;max-width:100%;min-width:0;padding:0 2px 3px;font-size:11px;line-height:1.2;color:inherit;position:static}
+.ds-continue-queue input,.ds-continue-queue button{box-sizing:border-box;font:inherit;color:inherit;border:1px solid currentColor;border-radius:5px;background:transparent;padding:2px 5px;min-height:24px;flex:0 0 auto}
+.ds-continue-queue input{width:42px;max-width:42px;padding-inline:3px}
+.ds-continue-queue button{cursor:pointer;white-space:nowrap}
+.ds-continue-queue button[hidden]{display:none!important}
+.ds-continue-queue [role=status]{flex:1 1 60px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
+.ds-continue-queue [role=status]:empty{display:none}
+@media (pointer:coarse){.ds-continue-queue input,.ds-continue-queue button{min-height:32px}}

@@ -2,6 +2,7 @@
 // Feature/event-owned registration; invoked in original order by background-events.js.
 function registerQolBackgroundInstalled() {
 chrome.runtime.onInstalled.addListener(details => {
+  DSQCommunityFeedback.installed(details);
   dsqSctWake();
   dsqSctManagedWake(details?.reason==='update'?'update':'install');
   rememberReleaseNotice(details)

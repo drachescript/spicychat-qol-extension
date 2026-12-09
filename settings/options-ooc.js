@@ -30,7 +30,8 @@ function normalizeOocTemplates(input) {
   if (!items.length) {
     items = [
       { id: DEFAULT_OOC_TEMPLATE_ID, name: "Roleplay quality", text: DEFAULT_OOC_TEMPLATE, builtIn: true },
-      { id: HARD_OOC_TEMPLATE_ID, name: "Hard no-control + formatting", text: HARD_OOC_TEMPLATE, builtIn: true }
+      { id: HARD_OOC_TEMPLATE_ID, name: "Hard no-control + formatting", text: HARD_OOC_TEMPLATE, builtIn: true },
+      ...ISSUE_OOC_TEMPLATES.map(item => ({ ...item }))
     ];
   }
 
@@ -178,3 +179,19 @@ function addOocTemplate() {
 }
 
 
+
+// Explicit opt-in for existing installations; never re-add intentionally removed
+// presets on load or replace edited presets with the built-in text.
+function addDefaultOocTemplates() {
+  const current = oocTemplatesFromPage();
+  const defaults = DEFAULT_SETTINGS.oocTemplates;
+  const existingIds = new Set(current.map(item => item.id));
+  const existingText = new Set(current.map(item => item.text.trim()));
+  const missing = defaults.filter(item => !existingIds.has(item.id) && !existingText.has(item.text.trim()));
+  if (!missing.length) {
+    showSettingsToast("All default OOCs are already present.");
+    return;
+  }
+  renderOocTemplates([...current, ...missing.map(item => ({ ...item }))]);
+  showSettingsToast(`Added ${missing.length} missing default OOC${missing.length === 1 ? "" : "s"}. Existing presets kept.`);
+}

@@ -4,7 +4,8 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [
-    "showAutoImageInlineButton"
+    "showAutoImageInlineButton",
+    "autoImageEveryReply"
   ],
   "requiredHelpers": [
     "content/chat-picture-core.js",

@@ -6,7 +6,8 @@
   "settingsKeys": [
     "commandPaletteShortcut",
     "commandPaletteShowSavedItems",
-    "enableCommandPalette"
+    "enableCommandPalette",
+    "commandPalettePinnedShortcuts"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

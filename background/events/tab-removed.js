@@ -15,6 +15,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   if (Number(tabId) === Number(tabCleanupWorkerTabId)) tabCleanupWorkerTabId = null;
   tabCleanupWorkerTabIds.delete(Number(tabId));
   quickDislikeWorkerTabIds.delete(Number(tabId));
+  if(typeof quickDislikeRequireReloadTabs!=="undefined")quickDislikeRequireReloadTabs.delete(Number(tabId));
   if (Number(quickDislikePersistentWorkerTabId) === Number(tabId)) quickDislikePersistentWorkerTabId = null;
   for (const [runId, workerTabId] of quickDislikeBulkWorkerTabs.entries()) {
     if (Number(workerTabId) === Number(tabId)) quickDislikeBulkWorkerTabs.delete(runId);

@@ -1,6 +1,8 @@
 
 function settingBackupScopeForKey(key) {
   if (SETTINGS_BACKUP_OVERRIDES[key]) return SETTINGS_BACKUP_OVERRIDES[key];
+  if (/^(?:chatTextReplacement|chatWordCensor|replyInstruction)/.test(key) || ["enableChatTextReplacements","enableChatWordCensor","enableReplyInstructions","oocTemplates"].includes(key)) return "settingsWriting";
+  if (["enableAutoPersonaAssignment","autoPersonaRules","rememberLastPersonaPerBot","autoAcceptPersonaChange"].includes(key)) return "settingsPersonas";
   const element = $(key);
   const page = element?.closest?.(".tab-page[data-page]")?.dataset?.page || "";
   for (const [scope, def] of Object.entries(SETTINGS_BACKUP_GROUPS)) {

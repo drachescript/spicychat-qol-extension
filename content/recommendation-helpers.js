@@ -126,7 +126,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (settings.recommendationHideNotInterested && isNotInterested(id)) return "recommendation: Not Interested";
     if (settings.recommendationAvoidTags && hasConfiguredTag(card, settings.recommendationAvoidTags, context.recommendationLookup?.avoidedTags)) return "recommendation: avoided tag";
     if (settings.recommendationAvoidWords && avoidedWord(card, settings.recommendationAvoidWords)) return "recommendation: avoided word";
-    if (!context.ignoreOpened && settings.recommendationOnlyUnopened && id && DS.state.openedChats?.has(id)) return "recommendation: already opened";
+    if (!context.ignoreOpened && settings.recommendationOnlyUnopened && id && (DS.state.openedChats?.has(id) || DS.isTemporarilyOpened?.(id))) return "recommendation: already opened";
     if (settings.recommendationOnlyLorebook && !DS.cardHasLorebook?.(card)) return "recommendation: no Lorebook";
     if (settings.recommendationHideOwnBots) {
       const handle = cardHandle(card);

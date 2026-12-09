@@ -13,7 +13,8 @@
     "chatExportIncludeAvatars",
     "chatExportIncludeImageLinks",
     "chatExportDefaultFormat",
-    "chatExportHtmlLayout"
+    "chatExportHtmlLayout",
+    "chatExportIncludeNativeMemories"
   ],
   "requiredHelpers": [],
   "settingsFiles": [

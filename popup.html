@@ -237,7 +237,7 @@
 
   <p class="hint" id="miniPanelHint"></p>
 
-  <p class="hint" id="summary"></p>
+  <p class="hint" id="summary" hidden></p>
   <div class="storage-details" id="storageDetails" hidden></div>
 
   <button id="blockCurrentBot">
@@ -264,6 +264,13 @@
     <p id="reportLinkStatus" class="hint" role="status"></p>
   </details>
 
+  <details id="communityFeedbackPopup" class="report-collector">
+    <summary>Community &amp; Feedback</summary>
+    <button type="button" data-community-rate hidden>Rate SpicyChat QoL</button>
+    <p><a href="https://forms.gle/CbtA8BFHSc24MSxk9" target="_blank" rel="noopener noreferrer">Community Survey</a> · <a href="https://discord.gg/XTMdWvuVSU" target="_blank" rel="noopener noreferrer">Discord</a></p>
+    <a href="options.html#help" target="_blank" rel="noopener noreferrer">All feedback, privacy &amp; support links</a>
+    <p class="hint" data-community-reminder-status role="status"></p>
+  </details>
   <button id="options">
     Open settings
   </button>
@@ -272,5 +279,6 @@
 
   <script src="popup.js"></script>
   <script src="popup/popup-version.js"></script>
+  <script src="settings/community-feedback.js"></script>
 </body>
 </html>

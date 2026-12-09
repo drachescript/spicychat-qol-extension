@@ -130,9 +130,23 @@ async function dsqLorebookImportMessage(m,s) {
 // Bulk read leases share the import job transaction. Reserved keys cannot collide
 // with UUID job keys, and no source, account identifier or entry data is exposed.
 async function dsqLorebookBulkBackupLease(m,s) {
-  const u=new URL(s.url||s.tab?.url||'');
   const id=String(m.bookId||'').toLowerCase(), runId=String(m.runId||'');
-  if(s.id!==chrome.runtime.id||s.frameId!==0||!s.tab?.id||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||!/^\/(?:[a-z]{2}\/)?my-creations\/lorebooks\/?$/i.test(u.pathname)||!DSQ_LI_UUID.test(id)||!DSQ_LI_UUID.test(runId))throw Error('Invalid bulk Lorebook backup context.');
+  const fail=reason=>{try{qolBackgroundTrace('lorebook-import','bulk-backup-context',{reason});}catch{}throw Error('Invalid bulk Lorebook backup context ('+reason+'). Open My Creations → Lorebooks, then retry.');};
+  if(s.id!==chrome.runtime.id||s.frameId!==0||!Number.isInteger(s.tab?.id)||s.tab.id<0)fail('sender');
+  if(!DSQ_LI_UUID.test(id)||!DSQ_LI_UUID.test(runId))fail('identity');
+  const parse=value=>{try{return new URL(value);}catch{return null;}};
+  const trusted=u=>u?.protocol==='https:'&&['spicychat.ai','www.spicychat.ai'].includes(u.hostname)&&!u.port&&!u.username&&!u.password;
+  const listing=u=>trusted(u)&&/^\/(?:[a-z]{2}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?\/)?my-creations\/lorebooks\/?$/i.test(u.pathname);
+  const sender=parse(s.url||s.tab?.url||'');
+  if(!trusted(sender))fail('origin');
+  // A SPA can report the document's original URL rather than its current route.
+  // Only recover from this mismatch through a browser-owned tab lookup. Do not
+  // trust a route supplied by the message, a cross-origin sender or a pending navigation.
+  const snapshot=parse(s.tab?.url||'');
+  if(!listing(sender)||!listing(snapshot)||snapshot.origin!==sender.origin||s.tab?.pendingUrl&&s.tab.pendingUrl!==s.tab.url){
+    const live=await tabsGet(s.tab.id), current=parse(live?.url||'');
+    if(!listing(current)||current.origin!==sender.origin||live?.pendingUrl&&live.pendingUrl!==live.url)fail('route');
+  }
   const db=await dsqLorebookImportOpen(), key='bulk-backup:'+id;
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('jobs','readwrite'), jobs=tx.objectStore('jobs');
@@ -179,9 +193,13 @@ async function dsqLorebookCaptureMessage(m,s) {
     // exact normalized row content share storage even if page order shifts.
     incoming=await Promise.all(m.entries.map(async row=>{
       if(!row||!DSQ_LI_UUID.test(row.id)||seen.has(row.id)||typeof row.content!=='string'||row.content.length>24000||typeof row.name!=='string'||!Array.isArray(row.keywords))throw Error('Invalid capture row');
-      seen.add(row.id);const json=JSON.stringify(row);if(json.length>64000)throw Error('Capture row too large');
+      seen.add(row.id);
+      // Observation time/position belong to a capture, not to immutable entry content.
+      const {observation,...stableRow}=row;
+      const evidence=observation && observation.source==='native-api-response' && typeof observation.observedAt==='string' && observation.observedAt.length<=64 && Number.isSafeInteger(observation.sourceArrayPosition) && observation.sourceArrayPosition>=0 && observation.sourceArrayPosition<5000 && (observation.pageIndex===null || Number.isSafeInteger(observation.pageIndex)&&observation.pageIndex>=0&&observation.pageIndex<120) ? {source:observation.source,observedAt:observation.observedAt,sourceArrayPosition:observation.sourceArrayPosition,pageIndex:observation.pageIndex} : null;
+      const json=JSON.stringify(stableRow);if(json.length>64000)throw Error('Capture row too large');
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(json))),x=>x.toString(16).padStart(2,'0')).join('');
-      return {id:row.id,key:key+':row:'+row.id+':'+digest,row};
+      return {id:row.id,key:key+':row:'+row.id+':'+digest,row:stableRow,observation:evidence};
     }));
   }
   // A cache scope has one writer. Normal live export continues if cache
@@ -202,15 +220,15 @@ async function dsqLorebookCaptureMessage(m,s) {
         if(!Number.isInteger(m.total)||m.total<0||m.total>5000)throw Error('Invalid capture total');
         const prior=b.draft?.keys||[];
         prune([...(b.complete?.keys||[]),...prior]);
-        b.draft={runId,tabId:s.tab.id,documentId:s.documentId||'',until:now+180000,total:m.total,keys:[],ids:[],prior,startedAt:now};
+        b.draft={runId,tabId:s.tab.id,documentId:s.documentId||'',until:now+180000,total:m.total,keys:[],ids:[],observations:[],prior,startedAt:now};
         save();result={acquired:true,previouslySaved:prior.length,previousComplete:b.complete?.keys?.length||0};return;
       }
       if(action==='capture-read'){
         const c=b.complete;if(!c){result={snapshot:null};return;}
         const rows=Array(c.keys.length);let pending=c.keys.length;
-        const finish=()=>{result={snapshot:{schema:'spicychat-qol-lorebook-recovery-copy',version:1,savedAt:c.at,fetchedAt:new Date(c.at).toISOString(),source:'saved-verified-capture',completeness:{details:true,entries:true,entryCountVerified:true},lorebook:c.meta,entries:rows}};};
+        const finish=()=>{result={snapshot:{schema:'spicychat-qol-lorebook-recovery-copy',version:1,savedAt:c.at,fetchedAt:new Date(c.at).toISOString(),source:'saved-verified-capture',entryOrderSource:'native-api-response-order',completeness:{details:true,entries:true,entryCountVerified:true},lorebook:c.meta,entries:rows}};};
         if(!pending){finish();return;}
-        c.keys.forEach((k,i)=>{const r=st.get(k);r.onsuccess=()=>{if(!r.result||r.result.id!==c.ids[i]){fail(Error('Saved capture is missing an entry'));return;}rows[i]=r.result;if(!--pending)finish();};});return;
+        c.keys.forEach((k,i)=>{const r=st.get(k);r.onsuccess=()=>{if(!r.result||r.result.id!==c.ids[i]){fail(Error('Saved capture is missing an entry'));return;}rows[i]=c.observations?.[i]?{...r.result,observation:c.observations[i]}:r.result;if(!--pending)finish();};});return;
       }
       if(action==='capture-clear'){
         if(active)throw Error('A capture is still active. Finish it before clearing its cache.');
@@ -227,13 +245,13 @@ async function dsqLorebookCaptureMessage(m,s) {
         for(const x of incoming){if(ids.has(x.id))throw Error('Duplicate capture entry ID');ids.add(x.id);
           if(known.has(x.key))reused++;else{st.put(x.row,x.key);known.add(x.key);}
           if(!previous.has(x.id))added++;else if(previous.get(x.id)!==x.key)changed++;
-          d.keys.push(x.key);d.ids.push(x.id);}
+          d.keys.push(x.key);d.ids.push(x.id);(d.observations??=Array(d.keys.length-1).fill(null)).push(x.observation);}
         b.known=[...known];d.until=now+180000;save();result={reused,added,changed,saved:d.keys.length};return;
       }
       if(action==='capture-finish'){
         if(d.keys.length!==d.total||!m.meta||String(m.meta.id||'').toLowerCase()!==id||m.meta.entryCount!==d.total||typeof m.meta.name!=='string')throw Error('Capture not complete');
         const oldIds=new Set(b.complete?.ids||[]),newIds=new Set(d.ids);let removed=0;for(const x of oldIds)if(!newIds.has(x))removed++;
-        b.complete={keys:d.keys,ids:d.ids,meta:m.meta,at:now};b.draft=null;prune(b.complete.keys);save();result={verified:d.total,removed};return;
+        b.complete={keys:d.keys,ids:d.ids,observations:d.observations??null,meta:m.meta,at:now};b.draft=null;prune(b.complete.keys);save();result={verified:d.total,removed};return;
       }
       throw Error('Unknown Lorebook capture operation');
     }catch(e){fail(e);}};

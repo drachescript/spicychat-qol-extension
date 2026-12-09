@@ -71,6 +71,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     duplicateTabFocusExisting: ["realBrowserTabs"],
     duplicateTabKeepMode: ["realBrowserTabs"],
     pauseQolInHiddenTabs: ["realBrowserTabs"],
+    adaptiveTabLifecycle: ["realBrowserTabs"],
+    adaptiveTabLifecyclePace: ["realBrowserTabs"],
     hideTabNotificationBadge: ["realBrowserTabs"],
     autoReadNotifications: ["realBrowserTabs", "backgroundWorkers"],
     botEditorSaveChatNewTab: ["realBrowserTabs"],

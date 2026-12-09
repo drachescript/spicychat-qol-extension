@@ -604,7 +604,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!active.length) return "";
 
     const parts = [];
-    if (snap.story?.code) parts.push(`Storydate ${snap.story.code}`);
+    if (snap.story?.code && !DS.getMountedNativeStoryClock?.()) parts.push(`Storydate ${snap.story.code}`);
     for (const item of active) parts.push(`${item.key}=${cleanSingle(item.value)}`);
     const prefix = "[OOC: Current RP state — keep these current details consistent unless the story changes them: ";
     const suffix = "]";

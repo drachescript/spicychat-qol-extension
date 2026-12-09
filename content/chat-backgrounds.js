@@ -95,7 +95,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.state?.settings?.chatBackgroundUseAvatar ? avatarFromChatHeader() : null;
   }
 
+  let backgroundSurfaces = new Set();
+  function syncBackgroundSurfaces(enabled) {
+    const next = new Set();
+    if (enabled) {
+      const page = document.querySelector('[data-testid="ChatPage"]');
+      const scroll = page?.querySelector('[data-chat-scroll-area="chat"]');
+      // The latest native theme can paint an opaque wrapper at any level
+      // between the scroller and the app root. Clear only that ancestor path.
+      // Never touch bubbles, composer, navigation, dialogs or sibling panels.
+      if (page && scroll && page.contains(scroll)) {
+        for (let node = scroll; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+          next.add(node); if (node.id === 'root') break;
+        }
+      }
+    }
+    for (const node of backgroundSurfaces) if (!next.has(node)) node.removeAttribute('data-ds-chat-background-surface');
+    for (const node of next) if (!node.hasAttribute('data-ds-chat-background-surface')) node.setAttribute('data-ds-chat-background-surface','1');
+    backgroundSurfaces = next;
+  }
   function removeLayer() {
+    syncBackgroundSurfaces(false);
     invalidateLayer();
     document.getElementById("ds-chat-background-layer")?.remove();
     document.documentElement.classList.remove("ds-chat-custom-background", "ds-chat-bubble-alpha");
@@ -128,6 +148,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       layer.setAttribute("data-ds-owned", "1");
       document.body?.prepend(layer);
     }
+    syncBackgroundSurfaces(true);
     const settings = DS.state?.settings || {};
     const key = chatKey();
     const isSameImage = item === lastLayerItem ||

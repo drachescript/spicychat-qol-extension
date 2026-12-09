@@ -4,7 +4,9 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [
-    "enableReplyInstructions"
+    "enableReplyInstructions",
+    "enableConversationStyleProfiles",
+    "enableStoryDashboard"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

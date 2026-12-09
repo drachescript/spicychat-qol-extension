@@ -82,8 +82,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return `OOC ${index + 1}`;
   }
 
-  function appendOocActions(menu) {
-    const templates = DS.getOocTemplates?.() || [];
+  function appendOocActions(menu, templates = DS.getOocTemplates?.() || []) {
 
     // One preset should be one tap on mobile/compact controls. A chooser only
     // adds friction when there is nothing to choose from.
@@ -101,14 +100,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const title = document.createElement("div");
     title.className = "ds-android-qol-menu-label";
-    title.textContent = "OOC";
+    title.textContent = `OOC · ${templates.length} presets`;
     group.appendChild(title);
 
     templates.forEach((template, index) => {
       group.appendChild(actionButton(
         shortOocLabel(template, index),
         `Insert ${template?.name || `OOC ${index + 1}`}`,
-        () => DS.insertOocTemplate?.(index)
+        () => {
+          // Match the displayed preset, not a stale index if sync reordered it.
+          const current = DS.getOocTemplates?.() || [];
+          const match = current.findIndex(item => item.id === template.id && item.text === template.text);
+          if (match < 0) { DS.setQuickStatus?.("OOC presets changed. Reopen the menu."); return; }
+          DS.insertOocTemplate?.(match);
+        }
       ));
     });
 
@@ -165,6 +170,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     else DS.setQuickStatus?.("Could not find the model picker.");
   }
 
+  function positionMenu(menu, button) {
+    const rect = button.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop || 0, leftEdge = viewport?.offsetLeft || 0;
+    const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
+    const below = Math.max(0, top + height - rect.bottom - 14);
+    const above = Math.max(0, rect.top - top - 14);
+    const useAbove = below < 180 && above > below;
+    menu.style.maxHeight = `${Math.max(64, Math.min(520, useAbove ? above : below))}px`;
+    menu.style.width = `${Math.max(120, Math.min(280, width - 16))}px`;
+    const menuRect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(leftEdge+8, Math.min(leftEdge+width-menuRect.width-8, rect.right-menuRect.width))}px`;
+    menu.style.top = `${Math.max(top+8, useAbove ? rect.top-menuRect.height-6 : rect.bottom+6)}px`;
+  }
+
+  async function refreshMenuOoc(menu, button, slot) {
+    const route = location.pathname;
+    const before = DS.state?.settings?.oocTemplates;
+    try {
+      const key = DS.settingStorageKey("oocTemplates");
+      const saved = await DS.storageGet([key, DS.OOC_TEMPLATES_KEY]);
+      if (!menu.isConnected || route !== location.pathname || DS.state?.settings?.oocTemplates !== before) return;
+      const value = Array.isArray(saved[key]) ? saved[key] : saved[DS.OOC_TEMPLATES_KEY];
+      if (Array.isArray(value)) {
+        const templates = DS.normalizeOocTemplates(value);
+        DS.state.settings.oocTemplates = templates;
+        if (DS.state.persistedSettings) DS.state.persistedSettings.oocTemplates = templates;
+        slot.replaceChildren(); appendOocActions(slot, templates);
+        positionMenu(menu, button);
+      }
+    } catch { /* Keep the already loaded presets if storage is unavailable. */ }
+  }
+
   function buildMenu(button) {
     closeMenu();
     const s = DS.state?.settings || {};
@@ -172,8 +210,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     menu.id = MENU_ID;
     menu.className = "ds-android-qol-menu";
 
+    let oocSlot = null;
     if (s.androidTopBarOoc !== false) {
-      appendOocActions(menu);
+      oocSlot = document.createElement("div");
+      oocSlot.className = "ds-android-qol-ooc-slot";
+      appendOocActions(oocSlot);
+      menu.append(oocSlot);
     }
     if (s.androidTopBarAsterisk !== false) {
       menu.appendChild(actionButton("* Action", "Wrap the composer selection in asterisks", () => DS.wrapComposerText?.("*", "*")));
@@ -189,6 +231,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (s.androidTopBarPersona !== false) {
       menu.appendChild(actionButton("Persona", "Open Change Persona", () => { openPersona(); }));
     }
+    if ((s.enableConversationStyleProfiles || s.enableStoryDashboard) && typeof DS.openStoryStyleChooser === "function") {
+      if (s.enableConversationStyleProfiles) menu.appendChild(actionButton("Conversation style", "Open conversation-specific style settings", () => DS.openConversationStyle?.()));
+      if (s.enableStoryDashboard) menu.appendChild(actionButton("Story Dashboard", "Open conversation story tools", () => DS.openStoryDashboard?.()));
+    }
     if (DS.hasCustomPictures?.() && typeof DS.openCustomPicturesMenu === "function") {
       menu.appendChild(actionButton("Custom Pictures", "Open enabled custom picture tools", () => {
         Promise.resolve(DS.openCustomPicturesMenu()).catch(() => DS.setQuickStatus?.("Could not open Custom Pictures."));
@@ -199,12 +245,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     document.body.appendChild(menu);
-    const rect = button.getBoundingClientRect();
-    const menuRect = menu.getBoundingClientRect();
-    const left = Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, rect.right - menuRect.width));
-    menu.style.left = `${left}px`;
-    menu.style.top = `${Math.min(window.innerHeight - menuRect.height - 8, rect.bottom + 6)}px`;
+    positionMenu(menu, button);
     button.setAttribute("aria-expanded", "true");
+    if (oocSlot) void refreshMenuOoc(menu, button, oocSlot);
   }
 
   // The mobile compact control must live in the same chat-header action row
@@ -258,6 +301,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       placement.host.insertBefore(button, placement.before);
     }
     button.dataset.dsMenuAnchor = placement.anchor;
+    DS.refreshCustomPictureControl?.();
   }
 
   function cleanup() {

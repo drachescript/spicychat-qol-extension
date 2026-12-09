@@ -652,7 +652,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       section("Token information (as shown on card)", snapshot.tokenInfo);
       const count = DS.getExactBotMessageCount?.(id), score = DS.getBotRatingScore?.(id), date = DS.getBotCreatedAt?.(id);
       section("Exact message count", Number.isFinite(count) ? count.toLocaleString() : "Unavailable");
-      section("Public rating score", Number.isFinite(score) ? score : "Unavailable");
+      section("Public rating score", Number.isFinite(score) ? (score >= 0 && score <= 1 ? `${Number((score * 100).toFixed(2))}%` : String(score)) : "Unavailable");
       section("Creation date", Number.isFinite(date) && date > 0 ? fmtDate(date) : "Unavailable");
       section("Greeting", data?.greeting || (data ? "Not available" : "Not loaded"));
       (data?.alternatives || []).forEach((value,i) => section(`Alternative greeting ${i+1}`, value));

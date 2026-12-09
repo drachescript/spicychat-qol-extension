@@ -14,6 +14,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (DS.isQolPausedForTab?.() || !DS.state?.settings?.enabled || !DS.isSingleChatPage?.()) return;
     const settings = DS.state.settings;
     try {
+      if (settings.enableContinueQueue || document.getElementById("ds-qol-continue-queue")) DS.applyContinueQueue?.();
+      if (settings.showAutoImageInlineButton || settings.autoImageEveryReply || document.getElementById("ds-qol-auto-image-control")) DS.applyAutoImage?.();
       if (settings.replaceChatImageWithOocButton) DS.applyEssentialOocShortcut?.();
       // Message mounts should not rebuild the Mini Panel/OOC template picker.
       // Critical Settings/route passes still reconcile it when preferences change.

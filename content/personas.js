@@ -3,6 +3,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   "use strict";
 
   const DS = window.DragonScriptQoL;
+  if (!DS) return;
   let personaPickerLightweightLastRun = 0;
   let lastPersonaPickerRoot = null;
   let lastPersonaPickerOptions = null;
@@ -292,8 +293,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.applyPersonaDescriptionExpansion = function applyPersonaDescriptionExpansion() {
     const settings = DS.state.settings || {};
-    const picker = findPersonaPicker();
-    const enabled = !!(settings.enabled && settings.expandPersonaDescriptions && (isPersonasListPage() || picker));
+    const picker = isPersonasListPage() ? findPersonaPicker() : null;
+    const enabled = !!(settings.enabled && settings.expandPersonaDescriptions && isPersonasListPage() && !picker);
 
     if (!enabled) {
       cleanupPersonaDescriptionExpansion();
@@ -965,7 +966,227 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!findPersonaPicker();
   };
 
+  let personaAssignmentRoute = '';
+  let personaAssignmentConsumed = false;
+  let personaAssignmentEpoch = 0;
+  function syncPersonaAssignmentRoute() {
+    const route = location.pathname;
+    if (route !== personaAssignmentRoute) {
+      personaAssignmentRoute = route;
+      personaAssignmentConsumed = false;
+      personaAssignmentMetadataRetries=0; personaAssignmentRetryAt=0;
+      personaAssignmentEpoch++;
+    }
+    return route;
+  }
+  const {parse:parseAutoPersonaRules,match:matchAutoPersonaRule,normalize:ruleNorm,uuid:personaAssignmentUUID}=globalThis.DSQPersonaRules || {parse:()=>[],match:()=>null,normalize:v=>String(v??'').trim().toLowerCase(),uuid:/^[0-9a-f-]{36}$/i};
+  function freshPickerScope() {
+    const page = DS.getPageState?.() || {};
+    if (page.isSingleChatPage && !page.conversationId && personaAssignmentUUID.test(page.chatId || '')) return page.chatId.toLowerCase();
+    if (page.isBotProfilePage && personaAssignmentUUID.test(page.botId || '')) return page.botId.toLowerCase();
+    return '';
+  }
+  // An unsaved native greeting has a placeholder message ID. Do not infer
+  // freshness merely from one message: saved greeting-only chats also exist.
+  function freshGreetingScope(botId) {
+    const page = DS.getPageState?.() || {};
+    if (!page.isSingleChatPage || page.conversationId || !botId) return false;
+    const root = document.querySelector('[data-testid="ChatPage"]');
+    const bot = root?.querySelector(`[data-testid="Chatbot-${botId}"]`);
+    const list = bot?.querySelector('[data-testid="ChatMessageList"]');
+    const messages = list?.querySelectorAll('[data-testid="ChatMessageItem"]');
+    return !!(messages?.length === 1 && messages[0].id === 'message-undefined' &&
+      bot.querySelector('[data-testid="ChatHeroPersonaPill-Button"]') &&
+      root.querySelector('[data-testid="ChatTopMenu-MoreButton"]'));
+  }
+  const nativePickerSelector = '[data-testid="ChoosePersona"]';
+  const startButtonSelector = '[data-testid="ChoosePersona-StartChatButton"]';
+  function automaticPicker() {
+    const picker = document.querySelector(nativePickerSelector);
+    return picker?.isConnected && picker.getClientRects().length && picker.querySelector(startButtonSelector) ? picker : null;
+  }
+  let automaticPersonaBusy = false;
+  let manualPersonaSwitchBusy = false;
+  let personaAssignmentAttempt = 0;
+  let personaAssignmentScheduled = false;
+  let personaAssignmentMetadataRetries = 0;
+  let personaAssignmentRetryAt = 0;
+  const autoPersonaAllowed = () => DS.canStartForegroundWork?.() !== false && !DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.() && !DS.state?.qolBackgroundWorker && !DS.state?.quickDislikeWorker && !DS.state?.recommendationWorker && !DS.state?.listingRefillWorker && !DS.state?.bulkChatHistoryLoadActive && !(document.wasDiscarded && document.hidden);
+  function readNativeRuleFields(botId) {
+    let fields=null;
+    const receive=event=>{try { const value=JSON.parse(event.detail);if(ruleNorm(value.characterId)===botId)fields=value; } catch {}};
+    window.addEventListener('ds-qol-native-persona-rule-result-v1',receive);
+    try { window.dispatchEvent(new CustomEvent('ds-qol-native-persona-rule-read-v1',{detail:botId})); }
+    finally { window.removeEventListener('ds-qol-native-persona-rule-result-v1',receive); }
+    return fields;
+  }
+  DS.scheduleAutomaticPersonaAssignment = function scheduleAutomaticPersonaAssignment() {
+    if (!DS.state?.persistedSettingsReady || !DS.state.settings?.enabled || !DS.state.settings.enableAutoPersonaAssignment || !autoPersonaAllowed()) return;
+    syncPersonaAssignmentRoute();
+    if (personaAssignmentConsumed || automaticPersonaBusy || manualPersonaSwitchBusy || personaAssignmentScheduled || Date.now()<personaAssignmentRetryAt || !freshPickerScope()) return;
+    personaAssignmentScheduled=true;
+    // Do not wake the heavyweight cosmetic/slow pass for this small task.
+    queueMicrotask(()=>{personaAssignmentScheduled=false;void DS.applyAutomaticPersonaAssignment();});
+  };
+  window.addEventListener('ds-qol-native-persona-rule-ready-v1',()=>DS.scheduleAutomaticPersonaAssignment());
+  document.addEventListener('visibilitychange',()=>DS.scheduleAutomaticPersonaAssignment());
+  function cancelDeferredPersonaRetry(event) {
+    if(event.isTrusted && personaAssignmentRetryAt && location.pathname===personaAssignmentRoute && !automaticPersonaBusy){personaAssignmentConsumed=true;personaAssignmentRetryAt=0;}
+  }
+  // A user interaction while waiting for the bounded read retry wins too.
+  for(const name of ['pointerdown','keydown']) document.addEventListener(name,cancelDeferredPersonaRetry,true);
+  DS.applyAutomaticPersonaAssignment = async function applyAutomaticPersonaAssignment() {
+    const routeKey = syncPersonaAssignmentRoute();
+    const s = DS.state?.settings || {};
+    if (!s.enabled || !s.enableAutoPersonaAssignment || !autoPersonaAllowed() || automaticPersonaBusy || manualPersonaSwitchBusy || Date.now()<personaAssignmentRetryAt) return;
+    const botId = freshPickerScope();
+    const initialPicker = automaticPicker();
+    if (!botId || personaAssignmentConsumed || (!initialPicker && !freshGreetingScope(botId))) return;
+    const engine=globalThis.DSQPersonaRules;
+    if (!engine || !engine.isValid(s.autoPersonaRules)) return;
+    const rules = parseAutoPersonaRules(s.autoPersonaRules);
+    if ((!rules.length && !s.rememberLastPersonaPerBot) || (initialPicker && !initialPicker.querySelector('label input[type="radio"][value]'))) return;
+    // Never open another menu behind an unrelated native dialog or while a
+    // user has a nonempty composer draft. A picker already open is allowed.
+    const composer = document.querySelector('[data-testid="ChatV2MessageBox-Textarea-Input"], [data-testid="ChatComposer"] textarea, [data-testid="ChatComposer"] [contenteditable="true"]');
+    if (!initialPicker && (!isVisible(document.querySelector('[data-testid="ChatTopMenu-MoreButton"][aria-label="chat-dropdown"]')) || document.querySelector('[role="dialog"]') || String(composer?.value ?? composer?.textContent ?? '').trim())) return;
+    automaticPersonaBusy = true;
+    personaAssignmentConsumed = true;
+    const epoch = personaAssignmentEpoch;
+    const attempt = ++personaAssignmentAttempt;
+    let manual = false;
+    const foregroundToken = DS.foregroundWorkToken?.();
+    let stage = 'resolving';
+    let outcome = 'no-match';
+    const cancel = event => { if (event.isTrusted) manual = true; };
+    // Real interactions anywhere in the page win over a pending automatic
+    // switch, including typing, manual menu actions and dismissing the picker.
+    for (const name of ['pointerdown','keydown']) document.addEventListener(name,cancel,true);
+    const valid = () => !manual && !manualPersonaSwitchBusy && DS.foregroundWorkCurrent?.(foregroundToken) !== false && autoPersonaAllowed() && location.pathname === routeKey && personaAssignmentRoute === routeKey && personaAssignmentEpoch === epoch && personaAssignmentAttempt === attempt && freshPickerScope() === botId && DS.state?.settings?.enabled && DS.state.settings.enableAutoPersonaAssignment && DS.state.settings.autoPersonaRules === s.autoPersonaRules && DS.state.settings.rememberLastPersonaPerBot === s.rememberLastPersonaPerBot && DS.canStartForegroundWork?.() !== false;
+    const wait = (check, ms=5000) => waitFor(() => !valid() ? {aborted:true} : check(), ms, 100);
+    const selected = picker => [...picker.querySelectorAll('input[type="radio"][value]')].filter(input=>input.checked).map(input=>input.value).join('|');
+    const initial = initialPicker ? selected(initialPicker) : '';
+    const stillInitial = () => !initialPicker || (initialPicker.isConnected && automaticPicker() === initialPicker && initial === selected(initialPicker));
+    try {
+      let decision=engine.resolve(rules,botId,null);
+      let metadataSource='not-required';
+      if(decision.unresolved){
+        const native=readNativeRuleFields(botId);
+        if(native){decision=engine.resolve(rules,botId,native);metadataSource='native-response';}
+      }
+      if (decision.unresolved && typeof DS.fetchPublicCharacterFieldsDetailed === 'function' && valid()) {
+        const result = await DS.fetchPublicCharacterFieldsDetailed(botId,{ruleMetadataOnly:true});
+        if (result?.ok && ruleNorm(result.fields?.characterId) === botId) {decision=engine.resolve(rules,botId,result.fields);metadataSource='direct-read';}
+        else if (valid() && !initialPicker && !['unavailable','restricted','id-mismatch','identity-unverified','rate-limited'].includes(result?.status) && personaAssignmentMetadataRetries<1){
+          // One bounded retry before touching any native menu; never retry a write.
+          personaAssignmentMetadataRetries++;personaAssignmentConsumed=false;personaAssignmentRetryAt=Date.now()+1500;
+          setTimeout(()=>{if(location.pathname===routeKey)DS.scheduleAutomaticPersonaAssignment();},1600);
+        }
+      }
+      (DS.state.runtimePerformance||(DS.state.runtimePerformance={})).lastAutoPersonaMetadataSource=metadataSource;
+      if(decision.unresolved){outcome='metadata-unresolved';return;}
+      if(!valid()||!stillInitial()){outcome='cancelled';return;}
+      let rule=decision.rule, historyFallback=false,nativeHistoryScope=null;
+      if(!rule&&s.rememberLastPersonaPerBot){
+        const identity=await DS.readObservedAccountScope?.();if(!valid()||!stillInitial())return;
+        let observed={state:'none'};
+        if(identity){
+          try{const data=await DS.storageGet('dsqNativePersonaHistoryV1',{strict:true});const group=data.dsqNativePersonaHistoryV1?.accounts?.[identity.scope];observed=engine.nativeHistoryChoice(group,botId);}catch{outcome='history-storage-unavailable';return;}
+          const check=await DS.readObservedAccountScope?.();if(!valid()||!stillInitial()||check?.scope!==identity.scope)return;
+          if(observed.state==='review'){outcome='native-history-review-required';return;}
+          if(observed.state==='observed'){rule={persona:observed.persona};historyFallback=true;nativeHistoryScope=identity.scope;}
+        }
+        // Desktop Your Stats remains a fallback only if no conflicting native
+        // association was observed. Never start a new native account request.
+        if(!rule&&!DS.isNativeAndroidStorage?.()&&typeof DS.readPersonaHistoryAccount==='function'){
+          const account=await DS.readPersonaHistoryAccount({cachedOnly:true});if(!valid()||!stillInitial()||typeof account!=='string'||!account||account.length>160||/[\s\x00-\x1f\x7f]/.test(account))return;
+          const normalized=personaAssignmentUUID.test(account)?account.toLowerCase():account;
+          const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+normalized));
+          const accountKey=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+          const result=await chrome.runtime.sendMessage({type:'DSQ_PERSONA_LAST',botId,accountKey});
+          if(!result?.ok||!personaAssignmentUUID.test(result.persona||'')||!valid()||!stillInitial()||await DS.readPersonaHistoryAccount({cachedOnly:true})!==account)return;
+          rule={persona:result.persona};historyFallback=true;
+        }
+      }
+      if (!rule || !valid() || !stillInitial()) return;
+      let picker=initialPicker;
+      if (!picker) {
+        if (!freshGreetingScope(botId) || automaticPicker()) {outcome='surface-changed';return;}
+        const active=DS.readNativeActivePersona?.();
+        const wantedId=personaAssignmentUUID.test(rule.persona);
+        const saved=(DS.state.savedPersonas||[]).filter(p=>ruleNorm(p.id)===ruleNorm(rule.persona));
+        const targetName=wantedId?(saved.length===1?saved[0].name:''):rule.persona;
+        if (targetName && active && ruleNorm(active.name)===ruleNorm(targetName)) {outcome='already-active';return;}
+        if (historyFallback && saved.length===1 && rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(saved[0].id),ruleNorm(saved[0].name)].includes(ruleNorm(r.persona)))) return;
+        stage='menu';
+        const menu=document.querySelector('[data-testid="ChatTopMenu-MoreButton"][aria-label="chat-dropdown"]');
+        if(!isVisible(menu)) {outcome='menu-unavailable';return;}
+        if(menu.getAttribute('aria-expanded')!=='true') DS.realClick(menu,{scroll:false});
+        const item=await wait(()=>{
+          if (!freshGreetingScope(botId)) return {aborted:true};
+          const button=document.querySelector('[role="menu"] button[role="menuitem"][aria-label="Change Persona"]');
+          return isVisible(button)?button:null;
+        },3000);
+        if(!item||item.aborted||!valid()||!freshGreetingScope(botId)){outcome='menu-not-ready';return;}
+        stage='opening-picker';
+        DS.realClick(item,{scroll:false});
+        const opened=await wait(()=>{DS.acceptPersonaChangeModal?.();return automaticPicker();},15000);
+        if(!opened||opened.aborted||!valid()){outcome='picker-not-ready';return;}
+        picker=opened;
+      }
+      stage='selecting';
+      const ready=await wait(()=>picker.isConnected&&picker.querySelector('label input[type="radio"][value]')&&picker,5000);
+      if(!ready||ready.aborted||!valid()||automaticPicker()!==picker){outcome='picker-changed';return;}
+      // Read directly from this native picker, including mobile rows outside
+      // the viewport. Do not depend on a previously cached desktop picker.
+      const choices=[...picker.querySelectorAll('label')].filter(label=>label.getClientRects().length&&label.querySelector('input[type=radio][value]')).map(label=>({label,persona:DS.extractPersonaFromModalLabel(label)})).filter(item=>item.persona);
+      const exactId=personaAssignmentUUID.test(rule.persona);
+      const matching=choices.filter(item=>ruleNorm(exactId?item.persona.id:item.persona.name)===ruleNorm(rule.persona));
+      if(matching.length!==1){outcome='target-not-unique-or-unavailable';return;}
+      const target=matching[0];
+      if(nativeHistoryScope){const current=await DS.readObservedAccountScope?.();if(current?.scope!==nativeHistoryScope||!valid()||!stillInitial()||automaticPicker()!==picker)return;}
+      if(historyFallback&&rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(target.persona.id),ruleNorm(target.persona.name)].includes(ruleNorm(r.persona))))return;
+      const input=target.label.querySelector('input[type="radio"]');
+      if(!input||input.disabled||!valid()){outcome='target-not-ready';return;}
+      const targetValue=input.value;
+      if(!input.checked) input.click();
+      // Wait for the native controlled selection, then submit exactly once.
+      // Let the native controlled radio state settle; no fixed foreground delay.
+      const confirmedSelection=await wait(()=>{
+        if(automaticPicker()!==picker)return {aborted:true};
+        const button=picker.querySelector(startButtonSelector);
+        return selected(picker)===targetValue&&isVisible(button)?button:null;
+      },3000);
+      if(!confirmedSelection||confirmedSelection.aborted||!valid()||selected(picker)!==targetValue){outcome='selection-not-confirmed';return;}
+      stage='submitting';
+      confirmedSelection.click();
+      // Do not retry a native submit on a slow response. The active name is
+      // the positive readback, not just the disappearance of the picker.
+      const completed=await waitFor(()=>{
+        if(manual||!autoPersonaAllowed()||DS.foregroundWorkCurrent?.(foregroundToken)===false)return {aborted:true};
+        const page=DS.getPageState?.()||{};
+        if(location.pathname!==routeKey&&!(page.isSingleChatPage&&ruleNorm(page.chatId)===botId&&page.conversationId))return {aborted:true};
+        if(automaticPicker())return null;
+        const active=DS.readNativeActivePersona?.();
+        return active&&ruleNorm(active.name)===ruleNorm(target.persona.name)?active:null;
+      },7000,150);
+      outcome=completed&&!completed.aborted?'verified':'submitted-unverified';
+    } catch {outcome='error';} finally {
+      for (const name of ['pointerdown','keydown']) document.removeEventListener(name,cancel,true);
+      automaticPersonaBusy=false;
+      // A retained Android tab can lose foreground ownership during a read.
+      // Resume only a read-only attempt; never replay a native menu/submit.
+      if(DS.androidLifecycle?.managed && !manual && stage==='resolving' && (DS.foregroundWorkCurrent?.(foregroundToken)===false || !autoPersonaAllowed()) && location.pathname===routeKey && personaAssignmentEpoch===epoch){
+        personaAssignmentConsumed=false; personaAssignmentRetryAt=0;
+      }
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+      perf.lastAutoPersonaStage=stage;perf.lastAutoPersonaOutcome=manual?'manual-cancelled':outcome;
+      perf.lastAutoPersonaVisibility=document.hidden?'hidden':'visible';
+      if(!personaAssignmentConsumed && DS.androidLifecycle?.managed && autoPersonaAllowed()) DS.scheduleAutomaticPersonaAssignment();
+    }
+  };
   DS.applyPersonaPickerLightweight = async function applyPersonaPickerLightweight() {
+    syncPersonaAssignmentRoute();
     const settings = DS.state?.settings || {};
     const picker = findPersonaPicker();
     if (!picker) {
@@ -973,6 +1194,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       lastPersonaPickerSignature = '';
       return false;
     }
+
+    void DS.applyAutomaticPersonaAssignment();
 
     // The native picker can animate/re-render while it is open. Keep QoL's
     // modal-specific work bounded so those native updates do not wake the full
@@ -1205,7 +1428,7 @@ async function clickPersonaConfirmButton() {
     // QoL switch can still use the original native button and confirmation.
     const hiddenByQol = document.documentElement.getAttribute("data-ds-hide-chat-persona-pill") === "1" &&
       hero?.isConnected && !hero.disabled && !hero.closest('[hidden],[aria-hidden="true"]');
-    if (isVisible(hero) || hiddenByQol) {
+    if (!isVisible(findChatDropdownButton()) && (isVisible(hero) || hiddenByQol)) {
       hero.click();
       // Native change confirmation is intentionally respected unless the
       // user's existing auto-accept option is enabled.
@@ -1224,7 +1447,7 @@ async function clickPersonaConfirmButton() {
       return null;
     }
 
-    DS.realClick(dropdown);
+    if (dropdown.getAttribute("aria-expanded") !== "true") DS.realClick(dropdown);
 
     const changePersonaButton = await waitFor(
       () => findMenuButtonByLabel("Change Persona"),
@@ -1238,7 +1461,7 @@ async function clickPersonaConfirmButton() {
 
     DS.realClick(changePersonaButton);
 
-    picker = await waitFor(() => findPersonaPicker(), 5000);
+    picker = await waitFor(() => { DS.acceptPersonaChangeModal?.(); return findPersonaPicker(); }, 15000);
 
     if (!picker) {
       DS.setQuickStatus?.("Could not find persona picker.");
@@ -1264,11 +1487,23 @@ async function clickPersonaConfirmButton() {
   DS.openPersonaPicker = openPersonaPicker;
 
   DS.switchToPersona = async function switchToPersona(personaIdOrName) {
+    syncPersonaAssignmentRoute();
+    personaAssignmentConsumed = true;
+    personaAssignmentAttempt++;
+    manualPersonaSwitchBusy = true;
+    try {
     if (!DS.isSingleChatPage()) {
       DS.setQuickStatus?.("Open a chat first.");
       return false;
     }
 
+    // Only QoL-owned Persona switches can be guarded; never intercept or
+    // alter the native picker or attempt to rewrite a native conversation.
+    const scope=DS.getCurrentChatScope?.();
+    if(DS.state.settings?.enableStoryDashboard&&scope?.persisted&&/^[0-9a-f-]{36}$/i.test(scope.botId)&&/^[0-9a-f-]{36}$/i.test(scope.conversationId)){
+      const key=`qolConversationPersonaReferenceV1:${scope.botId.toLowerCase()}/${scope.conversationId.toLowerCase()}`;
+      try{const data=await DS.storageGet([key],{strict:true});if(DS.getCurrentChatScope?.()?.key!==scope.key)return false;if(data[key]?.locked===true){DS.setQuickStatus?.('This conversation has a QoL Persona switch guard. Start a new conversation or disable the guard in Story Dashboard.');return false;}}catch{DS.setQuickStatus?.('Could not verify the conversation Persona guard. Reopen this chat and try again.');return false;}
+    }
     const wanted = DS.normalize(personaIdOrName);
     const persona = (DS.state.savedPersonas || []).find(item => {
       return (
@@ -1330,6 +1565,7 @@ async function clickPersonaConfirmButton() {
     }
     DS.setQuickStatus?.(`Persona change requested for ${persona.name}. Check the native chat to confirm.`);
     return !findPersonaPicker();
+    } finally { manualPersonaSwitchBusy = false; }
   };
 
   function personaOptionLabel(persona, index) {
@@ -1469,8 +1705,10 @@ async function clickPersonaConfirmButton() {
   };
 
   DS.applyPersonas = async function applyPersonas() {
+    syncPersonaAssignmentRoute();
     if (!DS.state.settings.enabled) return;
 
+    void DS.applyAutomaticPersonaAssignment();
     await DS.scanPersonasFromPage?.();
     await DS.applyPersonaPickerOrganization?.();
     DS.acceptPersonaChangeModal?.();

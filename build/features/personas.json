@@ -4,9 +4,14 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [
-    "showPersonaLimitIndicator"
+    "showPersonaLimitIndicator",
+    "enableAutoPersonaAssignment",
+    "autoPersonaRules",
+    "rememberLastPersonaPerBot"
   ],
-  "requiredHelpers": [],
+  "requiredHelpers": [
+    "shared/persona-rules.js"
+  ],
   "settingsIsolated": false,
   "stylesIsolated": false,
   "backgroundIsolated": false,

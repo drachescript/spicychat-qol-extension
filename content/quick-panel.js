@@ -744,7 +744,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.addEventListener("pointercancel", stopDragging, listenerOptions);
 
     const refreshForComposer = event => {
-      if (!panelMayMove(panel)) return;
+      if (!panelMayMove(panel) || DS.deferAdaptivePresentation?.()) return;
       const target = event?.target;
       if (!target || target.closest?.("#ds-qol-panel")) return;
       if (!target.matches?.("textarea, input[placeholder*='Message'], [contenteditable='true']")) return;
@@ -760,7 +760,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.addEventListener("focusin", refreshForComposer, listenerOptions);
 
     window.addEventListener("resize", () => {
-      if (!panelMayMove(panel)) return;
+      if (!panelMayMove(panel) || DS.deferAdaptivePresentation?.()) return;
       applyQuickPanelPosition(panel);
       fitPanelToVisibleContent(panel);
     }, { signal: listenerController.signal });
@@ -783,6 +783,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
+  DS.cancelHiddenQuickPanelUpdates = function cancelHiddenQuickPanelUpdates() {
+    if (!DS.deferAdaptivePresentation?.()) return;
+    const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+    for (const key of ["quickPanelRenderQuietTimer", "quickPanelTrailingUpdateTimer"]) {
+      if (!DS.state[key]) continue;
+      clearTimeout(DS.state[key]); DS.state[key] = 0;
+      perf.adaptiveLifecyclePanelTimersCancelled = (perf.adaptiveLifecyclePanelTimersCancelled || 0) + 1;
+    }
+  };
+  function deferHiddenPanel() {
+    if (!DS.deferAdaptivePresentation?.()) return false;
+    const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+    perf.adaptiveLifecyclePanelDeferrals = (perf.adaptiveLifecyclePanelDeferrals || 0) + 1;
+    DS.cancelHiddenQuickPanelUpdates();
+    return true;
+  }
+
   DS.createQuickPanel = function createQuickPanel() {
     const { settings } = DS.state;
 
@@ -795,6 +812,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    if (deferHiddenPanel()) return;
     const existing = getSingleQuickPanel();
     if (existing) {
       if (existing.dataset.dsPanelReady === "1") {
@@ -975,6 +993,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           <button id="ds-qol-soundscape-toggle" type="button">Play</button>
         </div>
 
+        <div class="ds-qol-row" id="ds-qol-opened-manual-row" style="display:none"><button id="ds-qol-mark-opened" type="button">Mark as seen permanently</button></div>
         <div class="ds-qol-row" id="ds-qol-chat-row">
           <button id="ds-qol-copy-chat" type="button">Copy chat</button>
           <button id="ds-qol-export-chat" type="button">Export chat</button>
@@ -1002,6 +1021,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
 
     panel.querySelector("#ds-qol-options")?.addEventListener("click", openOptionsPage);
+    panel.querySelector("#ds-qol-mark-opened")?.addEventListener("click", async event=>{
+      const btn=event.currentTarget;btn.disabled=true;
+      try {const ok=await DS.confirmCurrentOpened?.('manual');DS.setQuickStatus?.(ok?'Marked as seen.':'Could not mark this chat.');}catch{DS.setQuickStatus?.('Could not mark this chat.');}finally{btn.disabled=false;DS.updateQuickPanel?.({bypassThrottle:true});}
+    });
 
     panel.querySelector("#ds-qol-fill-listing")?.addEventListener("click", async () => {
       if (DS.state.autoFillRunning) {
@@ -1237,9 +1260,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       wantsCharacterProfile ? (DS.hasCurrentCharacterQolProfile?.() ? 1 : 0) : 0,
       autoVoiceEnabled ? 1 : 0,
       nativeVoiceAvailable ? 1 : 0,
-      onSingleChatPage && settings.quickPanelShowImageGenerator ? (document.querySelector('[data-testid="ImageGenerationButton"]') ? 1 : 0) : 0,
+      onSingleChatPage && settings.quickPanelShowImageGenerator ? (document.querySelector('[data-testid="ChatV2MessageBox"] button[data-testid="ChatV2MessageBox-ImageGenerationButton"][aria-label="generate-image"]') ? 1 : 0) : 0,
       `${sound.playing ? 1 : 0}:${sound.activeId || ""}:${(sound.scenes || []).map(scene => `${scene.id}:${scene.name}`).join(",")}`,
-      `${story.code || ""}:${story.pending || 0}`,
+      `${story.code || ""}:${story.pending || 0}:${wantsStory ? DS.getMountedNativeStoryClock?.()?.label || '' : ''}`,
       `${rpState.count || 0}:${rpState.pending || 0}:${(rpState.items || []).map(item => `${item.id || item.key}:${item.updatedAt || 0}:${item.includeInContext === false ? 0 : 1}`).join(",")}`,
       `${refill.running ? 1 : 0}:${refill.stopping ? 1 : 0}:${refill.visible || 0}:${refill.hidden || 0}:${refill.pagesLoaded || 0}:${refill.lastError || ""}`,
       visibleChats,
@@ -1351,7 +1374,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "showPerCharacterChatHistory",
       "showQuickNewChatButton",
       "enableBulkMemoryManager",
-      "showAsteriskButton",
       "autoPairAsterisks",
       "showFormattingToolbar",
       "showChatSearch",
@@ -1484,6 +1506,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       removeAllQuickPanels();
       return false;
     }
+    if (deferHiddenPanel()) return false;
     const panel = getSingleQuickPanel();
     if (!panel) {
       // React can remove the panel with a larger native subtree on navigation.
@@ -1687,7 +1710,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     setShown(document.getElementById("ds-qol-creator-trigger-row"), showCreatorPreview, "flex");
     const showImageGen = onSingleChatPage && settings.quickPanelShowImageGenerator === true &&
       shortcutAvailable("auto-images", true, typeof DS.openAutoImageSettings === "function") &&
-      !!document.querySelector('[data-testid="ImageGenerationButton"]');
+      !!document.querySelector('[data-testid="ChatV2MessageBox"] button[data-testid="ChatV2MessageBox-ImageGenerationButton"][aria-label="generate-image"]');
     setShown(document.getElementById("ds-qol-image-gen-row"), showImageGen, "flex");
     const showRulebook = onSingleChatPage && settings.quickPanelShowRulebookDiagnostics === true &&
       shortcutAvailable("chat-rulebook-metadata", !!settings.enableRulebookDiagnostics, typeof DS.applyRulebookDiagnostics === "function") &&
@@ -1702,8 +1725,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const storyDayButton = document.getElementById("ds-qol-story-day");
     if (storyDayButton) {
       const snap = DS.getStoryDaySnapshot?.();
-      setText(storyDayButton, snap ? `Storydate ${snap.code}` : "Storydate");
-      storyDayButton.title = snap ? `Day ${snap.day}${snap.phase && snap.phase !== "unknown" ? ` · ${snap.phase}` : ""}${snap.pending ? ` · ${snap.pending} suggestion${snap.pending === 1 ? "" : "s"}` : ""}` : "Open Internal Day Tracker";
+      const nativeClock = DS.getMountedNativeStoryClock?.();
+      setText(storyDayButton, nativeClock ? `Native: ${nativeClock.label}` : snap ? `Storydate ${snap.code}` : "Storydate");
+      storyDayButton.title = nativeClock ? "Mounted native Story Clock. Click to open the independent local tracker." : snap ? `Day ${snap.day}${snap.phase && snap.phase !== "unknown" ? ` · ${snap.phase}` : ""}${snap.pending ? ` · ${snap.pending} suggestion${snap.pending === 1 ? "" : "s"}` : ""}` : "Open Internal Day Tracker";
     }
     setShown(document.getElementById("ds-qol-story-day-row"), showStoryDay, "flex");
 
@@ -1807,6 +1831,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     setShown(document.getElementById("ds-qol-copy-chat"), showExport);
     setShown(document.getElementById("ds-qol-export-chat"), showExport);
     setShown(document.getElementById("ds-qol-chat-row"), showExport, "flex");
+    setShown(document.getElementById("ds-qol-opened-manual-row"), !!(onSingleChatPage&&settings.trackOpenedChats&&DS.confirmCurrentOpened&&!DS.state.openedChats.has(page.chatId)), "flex");
 
     const sort = document.getElementById("ds-qol-chat-sort");
     const storedSortMode = settings.chatListSortMode || "default";
@@ -1883,7 +1908,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       fitPanelToVisibleContent(panel);
 
       requestAnimationFrame(() => {
-        if (!panelMayMove(panel)) return;
+        if (!panelMayMove(panel) || DS.deferAdaptivePresentation?.()) return;
         if (applyOverlapAutoCollapse(panel)) {
           panel.dataset.dsLayoutSignature = "";
           applyQuickPanelPosition(panel);

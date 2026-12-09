@@ -21,7 +21,7 @@
   const label=document.createElement('label');label.textContent='Persona/tag → folder rules (one per line)';
   const rules=document.createElement('textarea');rules.id='smartChatFolderRules';rules.rows=4;rules.placeholder='persona: Your persona name or ID => Persona folder\ntag: Fantasy => Fantasy';
   label.append(rules);card.append(label);
-  const note=document.createElement('p');note.className='hint';note.textContent='Rules use saved persona and bot-tag metadata, never chat messages. Persona IDs are safest. After changing rules, preview and apply them again before auto-refresh resumes.';card.append(note);
+  const note=document.createElement('p');note.className='hint';note.textContent='Rules use saved persona and bot-tag metadata, never chat messages. Persona IDs are safest. After changing rules, preview and apply them again before auto-refresh resumes. Applied manual batches can save an account-verified continuation cursor; Resume saved batch checks the current account and rules. When verification is unavailable, continuation is session-only. Existing folder membership storage is unchanged.';card.append(note);
   (window.__DSQ_FEATURE_SETTINGS_READERS__ ||= {}).smartChatFolderRules=()=>String(rules.value||'').slice(0,7000);
   (window.__DSQ_FEATURE_SETTINGS_LOADERS__ ||= {}).smartChatFolderRules=data=>{rules.value=String(data.smartChatFolderRules||'').slice(0,7000);};
   host.replaceWith(card);

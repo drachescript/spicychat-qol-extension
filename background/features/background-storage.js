@@ -477,7 +477,35 @@ async function setLargeStorageValues(values) {
   return { ok: true, keys: changed };
 }
 
+let dsqSettingsReadInFlight = null;
+let dsqSettingsReadEpoch = 0;
+function dsqInvalidateSharedSettingsRead() {
+  dsqSettingsReadEpoch++;
+  dsqSettingsReadInFlight = null;
+}
+function dsqSettingsKeysChanged(keys) {
+  return keys.some(key => key === "settings" || key === GRANULAR_SETTINGS_INDEX_KEY || key === GRANULAR_SETTINGS_MIGRATION_KEY || key === GRANULAR_SETTINGS_REVISION_KEY || !!settingNameFromStorageKey(key));
+}
 async function storageGet(keys) {
+  if (!(Array.isArray(keys) && keys.length === 1 && keys[0] === "settings")) return dsqReadStorageUnshared(keys);
+  // Share only an outstanding exact settings read. Never retain saved bot lists,
+  // metadata, account records or a completed settings snapshot in the worker.
+  let job = dsqSettingsReadInFlight;
+  if (!job) {
+    job = { epoch: dsqSettingsReadEpoch, joins: 0, started: performance.now() };
+    dsqSettingsReadInFlight = job;
+    job.promise = dsqReadStorageUnshared(keys).finally(() => {
+      if (dsqSettingsReadInFlight === job) dsqSettingsReadInFlight = null;
+      if (job.joins) qolBackgroundTrace("storage", "shared-settings-read", { action: "coalesced", requests: job.joins + 1, avoidedLogicalReads: job.joins, durationMs: Math.round(performance.now() - job.started) });
+    });
+  } else job.joins++;
+  const result = await job.promise;
+  // If a settings write was observed while the read was pending, do not
+  // hand the invalidated snapshot to later callers.
+  if (job.epoch !== dsqSettingsReadEpoch) return dsqReadStorageUnshared(keys);
+  return typeof structuredClone === "function" ? structuredClone(result) : JSON.parse(JSON.stringify(result));
+}
+async function dsqReadStorageUnshared(keys) {
   const largeKeys = largeStorageRequestedKeys(keys);
   let largeData = {};
   if (largeKeys.length) {
@@ -533,7 +561,12 @@ async function storageSet(values) {
     payload[GRANULAR_SETTINGS_REVISION_KEY] = Date.now();
   }
   if (!Object.keys(payload).length) return true;
-  return new Promise(resolve => chrome.storage.local.set(payload, () => resolve(!chrome.runtime.lastError)));
+  const settingsTouched = dsqSettingsKeysChanged(Object.keys(payload));
+  if (settingsTouched) dsqInvalidateSharedSettingsRead();
+  return new Promise(resolve => chrome.storage.local.set(payload, () => {
+    if (settingsTouched) dsqInvalidateSharedSettingsRead();
+    resolve(!chrome.runtime.lastError);
+  }));
 }
 
 function botStatusDeltaEntries(value) {
@@ -697,7 +730,7 @@ async function dsqChatExportCheckpoint(message, sender) {
     }));
   }
   const db = await dsqOpenChatExportDatabase();
-  const write = action === 'commit' || action === 'clear' || action==='append';
+  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short';
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['jobs','pages'], write ? 'readwrite' : 'readonly');
     const jobs = tx.objectStore('jobs'), pages = tx.objectStore('pages');
@@ -724,6 +757,29 @@ async function dsqChatExportCheckpoint(message, sender) {
           if (!old || old.jobId !== message.jobId || old.revision !== message.revision) throw Error('Checkpoint changed; reopen export before clearing');
           pages.delete(IDBKeyRange.bound([scope.key,0],[scope.key,Number.MAX_SAFE_INTEGER]));
           jobs.delete(scope.key); result = {}; return;
+        }
+        if(action==='replace-short'){
+          // Keep the old snapshot until the replacement page and job can be
+          // published in the same transaction. Revision checks prevent races.
+          const next=message.job, page=message.page;
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||old.rawUniqueCount>200||!['api-exhausted','api-chain-start'].includes(old.reason)||!next||typeof next.jobId!=='string'||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||next.pages!==1||!['api-exhausted','api-chain-start'].includes(next.reason)||next.cursor||!Array.isArray(page?.rawIds)||!Array.isArray(page.messages)||!page.rawIds.length||page.rawIds.length>200||page.rawRows!==page.rawIds.length||next.rawUniqueCount!==page.rawIds.length||next.rawRowsSeen!==page.rawRows||next.linksChecked!==page.rawIds.length-1||next.chainBreaks||next.missingRawIds||next.duplicateRawRows||next.headChanged||next.countChanged)throw Error('Invalid or stale short capture replacement');
+          const ids=new Set(page.rawIds), active=new Set();let standard=0;
+          if(ids.size!==page.rawIds.length||page.rawIds.some(id=>typeof id!=='string'||!id)||!Array.isArray(page.linkEvidence)||JSON.stringify(next.headIds)!==JSON.stringify(page.rawIds.slice(0,20)))throw Error('Invalid replacement IDs');
+          const links=new Map(page.linkEvidence);
+          for(let i=0;i+1<page.rawIds.length;i++)if(links.get(page.rawIds[i])!==page.rawIds[i+1])throw Error('Invalid replacement chain');
+          if(links.get(page.rawIds.at(-1)))throw Error('Replacement chain does not end');
+          if(next.reason==='api-chain-start'&&!links.has(page.rawIds.at(-1)))throw Error('Missing explicit root evidence');
+          for(const row of page.messages){if(!ids.has(row.id)||active.has(row.id))throw Error('Invalid replacement message identity');active.add(row.id);if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
+          if(next.allActiveCount!==active.size||next.standardCount!==standard)throw Error('Invalid replacement counts');
+          const publish=()=>{pages.delete(IDBKeyRange.bound([scope.key,0],[scope.key,Number.MAX_SAFE_INTEGER]));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put({...next,checkpointAt:Date.now()},scope.key);result={revision:next.revision};};
+          if(next.reason==='api-chain-start'){publish();return;}
+          // An empty terminal page without an explicit root must agree with
+          // the oldest saved ID. Never replace on an unexplained truncation.
+          const oldestPage=old.pageSegments?.[0]?.last||old.pages;
+          const read=pages.get([scope.key,oldestPage]);read.onsuccess=()=>{
+            if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==page.rawIds.at(-1)){abort(Error('Replacement root differs from saved capture'));return;}
+            publish();
+          };return;
         }
         if(action==='append'){
           const next=message.job, batch=message.appendPages;
@@ -874,7 +930,7 @@ function dsqQuotaSanitize(raw,account,now=Date.now()){
   const restriction=raw.status===429||code==='SC-001-5201'?'yes':'no';
   const outcome=restriction==='yes'?'failed':raw.outcome;
   return {account,id:raw.id.toLowerCase(),at:raw.at,startedAt:raw.startedAt,status:raw.status,outcome,code,restriction,headers,
-    source:'network',requestedModel:dsqStatsModel(raw.requestedModel),actualModel:dsqStatsModel(raw.actualModel),responseWords:Number.isSafeInteger(raw.responseWords)&&raw.responseWords>=0&&raw.responseWords<=1000000?raw.responseWords:null,conversationKey:dsqRecoveryKey(raw.conversationKey),requestKey:dsqRecoveryKey(raw.requestKey),responseKey:dsqRecoveryKey(raw.responseKey),
+    source:'network',requestedModel:dsqStatsModel(raw.requestedModel),actualModel:dsqStatsModel(raw.actualModel),responseEngine:dsqStatsModel(raw.responseEngine),responseWords:Number.isSafeInteger(raw.responseWords)&&raw.responseWords>=0&&raw.responseWords<=1000000?raw.responseWords:null,conversationKey:dsqRecoveryKey(raw.conversationKey),requestKey:dsqRecoveryKey(raw.requestKey),responseKey:dsqRecoveryKey(raw.responseKey),
     kind:['normal','regeneration','continuation','unknown'].includes(raw.kind)?raw.kind:'unknown',
     reason:outcome==='unconfirmed'&&['stream-not-observed','body-not-observed','response-unavailable','unrecognized-response','network-failure'].includes(raw.reason)?raw.reason:null,
     tier:['free','paid_minimal','paid_basic','paid_premium'].includes(raw.tier)?raw.tier:null,
@@ -939,7 +995,7 @@ function dsqRecoveryPending(rows,now){const by=new Map();for(const r of rows||[]
 // These projections deliberately contain no account, conversation, request or response IDs.
 function dsqQuotaNetworkEvidence(row){
  if(row?.source!=='network')return null;
- return {at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,reason:row.reason??null,code:row.code??null,tier:row.tier??null,tierEvidence:row.tierEvidence??null};
+ return {at:row.at,startedAt:row.startedAt,status:row.status,outcome:row.outcome,reason:row.reason??null,code:row.code??null,tier:row.tier??null,tierEvidence:row.tierEvidence??null,requestedModel:row.requestedModel??null,actualModel:row.actualModel??null,responseEngine:row.responseEngine??null};
 }
 function dsqQuotaRecoveredRow(account,p,old,exact){
  return {account,id:p.id,startedAt:p.startedAt,at:exact.at,status:0,outcome:'success',restriction:'no',kind:p.kind,source:'history-recovered',reason:null,conversationKey:p.conversationKey,requestKey:p.requestKey,responseKey:exact.responseKey,tier:p.tier||old?.tier||null,tierEvidence:p.tier?'native-header-near-request':old?.tierEvidence||(old?.tier?'legacy-unverified':null),historyEvidence:{at:exact.at,match:'exact-native-request'},networkEvidence:dsqQuotaNetworkEvidence(old),...(old?.previousNetworkEvidence?{previousNetworkEvidence:old.previousNetworkEvidence}:{})};
@@ -951,7 +1007,7 @@ function dsqQuotaLateNetwork(prior,row){
  if(!dsqQuotaSameResponse(prior,row)&&!(prior.id===row.id&&prior.startedAt===row.startedAt&&prior.conversationKey===row.conversationKey&&prior.requestKey===row.requestKey&&(!row.responseKey||row.responseKey===prior.responseKey)))return null;
  const evidence=dsqQuotaNetworkEvidence(row);
  if(prior.lateNetworkEvidence?.outcome==='success'||(prior.lateNetworkEvidence&&row.outcome!=='success'))return null;
- return {...prior,historyEvidence:prior.historyEvidence||{at:prior.at,match:'legacy-recovery'},networkEvidence:prior.networkEvidence||prior.lateNetworkEvidence||null,lateNetworkEvidence:evidence};
+ return {...prior,historyEvidence:prior.historyEvidence||{at:prior.at,match:'legacy-recovery'},networkEvidence:prior.networkEvidence||prior.lateNetworkEvidence||null,lateNetworkEvidence:evidence,requestedModel:prior.requestedModel||row.requestedModel||null,actualModel:prior.actualModel||row.actualModel||null,responseEngine:prior.responseEngine||row.responseEngine||null};
 }
 function dsqQuotaMergeAliasEvidence(dest,source){
  const same=dsqQuotaSameResponse(dest,source)||(dest.id===source.id&&dest.startedAt===source.startedAt&&dest.conversationKey===source.conversationKey&&dest.requestKey===source.requestKey&&(!dest.responseKey||!source.responseKey||dest.responseKey===source.responseKey));

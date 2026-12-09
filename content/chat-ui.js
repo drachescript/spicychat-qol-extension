@@ -12,15 +12,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const OOC_SHORTCUT_CLASS = "ds-chat-ooc-shortcut";
   const OOC_WRAPPER_CLASS = "ds-chat-ooc-shortcut-wrapper";
-  const ASTERISK_SHORTCUT_CLASS = "ds-chat-asterisk-shortcut";
-  const ASTERISK_WRAPPER_CLASS = "ds-chat-asterisk-shortcut-wrapper";
-  let asteriskRepairListenersInstalled = false;
   let asteriskAutoPairInstalled = false;
-
-  function restoreAsteriskShortcuts() {
-    DS.qsa(`.${ASTERISK_WRAPPER_CLASS}`).forEach(wrapper => wrapper.remove());
-    DS.qsa(`.${ASTERISK_SHORTCUT_CLASS}`).forEach(button => button.remove());
-  }
 
   function isVisibleElement(element) {
     if (!element || !document.contains(element)) return false;
@@ -81,197 +73,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       field.focus({ preventScroll: true });
       field.setSelectionRange(selectionStart, selectionEnd);
     } catch {}
-  }
-
-  function wrapTextControlInAsterisks(field, savedSelection = null) {
-    const value = String(field.value || "");
-    let start = Number.isFinite(field.selectionStart) ? field.selectionStart : value.length;
-    let end = Number.isFinite(field.selectionEnd) ? field.selectionEnd : start;
-
-    if (
-      savedSelection &&
-      savedSelection.field === field &&
-      savedSelection.value === value
-    ) {
-      start = savedSelection.start;
-      end = savedSelection.end;
-    }
-
-    start = Math.max(0, Math.min(value.length, start));
-    end = Math.max(start, Math.min(value.length, end));
-
-    const selected = value.slice(start, end);
-    const replacement = selected ? `*${selected}*` : "**";
-    const nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
-
-    if (selected) {
-      // Keep the original words selected inside the new asterisks so another
-      // formatting action can still operate on the same text if desired.
-      setNativeTextValue(field, nextValue, replacement, start + 1, end + 1);
-    } else {
-      // No selection: insert a pair and leave the cursor between them.
-      setNativeTextValue(field, nextValue, replacement, start + 1, start + 1);
-    }
-  }
-
-  function wrapContentEditableInAsterisks(field) {
-    field.focus({ preventScroll: true });
-    const selection = window.getSelection?.();
-    let range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-
-    if (!range || !field.contains(range.commonAncestorContainer)) {
-      range = document.createRange();
-      range.selectNodeContents(field);
-      range.collapse(false);
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-    }
-
-    const selected = range.collapsed ? "" : range.toString();
-    range.deleteContents();
-    const textNode = document.createTextNode(selected ? `*${selected}*` : "**");
-    range.insertNode(textNode);
-
-    const nextRange = document.createRange();
-    if (selected) {
-      nextRange.setStart(textNode, 1);
-      nextRange.setEnd(textNode, textNode.data.length - 1);
-    } else {
-      nextRange.setStart(textNode, 1);
-      nextRange.collapse(true);
-    }
-    selection?.removeAllRanges();
-    selection?.addRange(nextRange);
-
-    try {
-      field.dispatchEvent(new InputEvent("input", {
-        bubbles: true,
-        inputType: "insertReplacementText",
-        data: textNode.data
-      }));
-    } catch {
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }
-
-  function createAsteriskShortcut(original) {
-    const button = original.cloneNode(false);
-
-    button.removeAttribute("data-testid");
-    button.removeAttribute("id");
-    button.removeAttribute("data-ds-hidden");
-    button.removeAttribute("data-ds-reason");
-    button.classList.remove("ds-hidden");
-    button.classList.add(ASTERISK_SHORTCUT_CLASS);
-    button.style.removeProperty("display");
-    button.type = "button";
-    button.setAttribute("aria-label", "Wrap selected text in asterisks");
-    button.title = "Wrap selected text in *asterisks*";
-    button.textContent = "*";
-
-    let savedSelection = null;
-
-    button.addEventListener("pointerdown", event => {
-      const field = composerFieldNear(button);
-      if (field && (field.tagName === "TEXTAREA" || field.tagName === "INPUT")) {
-        savedSelection = {
-          field,
-          value: String(field.value || ""),
-          start: Number.isFinite(field.selectionStart) ? field.selectionStart : 0,
-          end: Number.isFinite(field.selectionEnd) ? field.selectionEnd : 0
-        };
-      } else {
-        savedSelection = null;
-      }
-
-      // Keep the chat text selection from collapsing when the toolbar button
-      // itself is pressed, which is especially important on touch devices.
-      event.preventDefault();
-    });
-
-    button.addEventListener("click", event => {
-      event.preventDefault();
-      event.stopPropagation();
-
-      const field = savedSelection?.field && document.contains(savedSelection.field)
-        ? savedSelection.field
-        : composerFieldNear(button);
-
-      if (!field) {
-        DS.setQuickStatus?.("Could not find the chat message box.");
-        return;
-      }
-
-      if (field.tagName === "TEXTAREA" || field.tagName === "INPUT") {
-        wrapTextControlInAsterisks(field, savedSelection);
-      } else if (field.isContentEditable) {
-        wrapContentEditableInAsterisks(field);
-      }
-
-      savedSelection = null;
-    });
-
-    return button;
-  }
-
-  function wantsDedicatedAsteriskButton(settings = DS.state?.settings || {}) {
-    if (!settings.enabled || !settings.showAsteriskButton || !DS.isSingleChatPage?.()) return false;
-    // Do not show two identical * controls when the compact formatting toolbar
-    // already provides the action wrapper. The dedicated button automatically
-    // returns if the toolbar or its * wrapper is disabled.
-    return !(settings.showFormattingToolbar && settings.formatToolbarAsterisk !== false);
-  }
-
-  function asteriskShortcutHealthy() {
-    const shortcut = DS.qs?.(`.${ASTERISK_SHORTCUT_CLASS}`);
-    if (!shortcut || !shortcut.isConnected || !isVisibleElement(shortcut)) return false;
-
-    const wrapper = shortcut.closest?.(`.${ASTERISK_WRAPPER_CLASS}`);
-    if (!wrapper || !wrapper.isConnected) return false;
-
-    const field = composerFieldNear(shortcut);
-    if (!field) return false;
-
-    const controlRow = findComposerControlsRow(field);
-    return !!controlRow && wrapper.parentElement === controlRow;
-  }
-
-  function runAsteriskRepair() {
-    const settings = DS.state?.settings || {};
-    if (!wantsDedicatedAsteriskButton(settings)) {
-      restoreAsteriskShortcuts();
-      return;
-    }
-    ensureAsteriskShortcut();
-  }
-
-  // Native composer mounts and removed QoL shortcuts are already observed by
-  // the main page observer. Only request a bounded repair, not a second deep
-  // observer or three timers per keystroke.
-  DS.requestAsteriskShortcutRepair = function () {
-    if (wantsDedicatedAsteriskButton()) DS.requestForegroundCheck?.("asterisk-shortcut", 80);
-  };
-  DS.registerForegroundCheck?.("asterisk-shortcut", {
-    wanted: () => wantsDedicatedAsteriskButton(),
-    initialDelay: 100, interval: 5000, minInterval: 150,
-    run: () => { if (!asteriskShortcutHealthy()) runAsteriskRepair(); }
-  });
-
-  function installAsteriskRepairListeners() {
-    if (asteriskRepairListenersInstalled) return;
-    asteriskRepairListenersInstalled = true;
-    document.addEventListener("input", event => {
-      if (!wantsDedicatedAsteriskButton()) return;
-      const target = event.target;
-      if (!target?.matches?.('textarea, input[type="text"], [contenteditable="true"]') ||
-          target.closest?.("#ds-qol-panel, [id^='message-']")) return;
-      // The normal case is a connected shortcut; native removals are handled
-      // by the shared observer. No composer-wide geometry scan on each input.
-      if (!DS.qs?.(`.${ASTERISK_SHORTCUT_CLASS}`)?.isConnected) DS.requestAsteriskShortcutRepair();
-    }, true);
-    document.addEventListener("click", event => {
-      if (event.target?.closest?.(`.${ASTERISK_SHORTCUT_CLASS}`)) DS.requestAsteriskShortcutRepair();
-    }, true);
   }
 
   function isComposerTypingField(field) {
@@ -362,7 +163,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       event.preventDefault();
 
       if (field.isContentEditable) {
-        if (autoPairContentEditable(field)) scheduleAsteriskShortcutRepair();
+        autoPairContentEditable(field);
         return;
       }
 
@@ -375,7 +176,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const replacement = `*${selected}*`;
         const nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
         setNativeTextValue(field, nextValue, replacement, start + 1, end + 1);
-        scheduleAsteriskShortcutRepair();
+
         return;
       }
 
@@ -386,14 +187,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         try {
           field.setSelectionRange(start + 1, start + 1);
         } catch {}
-        scheduleAsteriskShortcutRepair();
+
         return;
       }
 
       const replacement = "**";
       const nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
       setNativeTextValue(field, nextValue, replacement, start + 1, start + 1);
-      scheduleAsteriskShortcutRepair();
+
     }, true);
   }
 
@@ -572,111 +373,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     chatEnterBehaviorInstalled = true;
     document.addEventListener("keydown", event => handleConfiguredEnter(event, "keydown"), true);
     document.addEventListener("beforeinput", event => handleConfiguredEnter(event, "beforeinput"), true);
-  }
-
-  function findComposerControlsRow(field) {
-    if (!field) return null;
-
-    // The current SpicyChat composer has three direct branches: left-side
-    // controls, the message field, and Send. Find that shared shell from the
-    // textbox instead of deriving placement from Plus/Image, because those
-    // native controls can themselves be hidden by QoL.
-    for (let shell = field.parentElement; shell && shell !== document.body; shell = shell.parentElement) {
-      const directChildren = Array.from(shell.children || []);
-      if (directChildren.length < 2) continue;
-
-      const fieldBranch = directChildren.find(child => child === field || child.contains(field));
-      if (!fieldBranch) continue;
-
-      const controlsBranch = directChildren.find(child => {
-        if (child === fieldBranch) return false;
-        return !!child.querySelector?.(
-          'button[aria-label="Plus-button"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], .ds-chat-ooc-shortcut, .ds-chat-asterisk-shortcut'
-        );
-      });
-
-      if (controlsBranch) return controlsBranch;
-    }
-
-    return null;
-  }
-
-  function ensureAsteriskShortcut() {
-    const field = composerFieldNear(document.body);
-    if (!field) return;
-
-    const controlRow = findComposerControlsRow(field);
-    if (!controlRow) return;
-
-    const anchorSelectors = [
-      'button[aria-label="generate-image"]',
-      'button[data-testid="ImageGenerationButton"]',
-      'button[aria-label="Plus-button"]',
-      'button[aria-label*="voice" i]'
-    ];
-
-    let original = null;
-    for (const selector of anchorSelectors) {
-      original = DS.qsa(selector, controlRow).find(button =>
-        !button.classList.contains(OOC_SHORTCUT_CLASS) &&
-        !button.classList.contains(ASTERISK_SHORTCUT_CLASS) &&
-        !button.closest("#ds-qol-panel")
-      ) || null;
-      if (original) break;
-    }
-
-    // If all native left-side controls disappeared during a React rerender,
-    // use an existing shortcut as the visual template until they return.
-    original ||= DS.qs(`.${OOC_SHORTCUT_CLASS}`, controlRow);
-    original ||= DS.qs(`.${ASTERISK_SHORTCUT_CLASS}`);
-    if (!original) return;
-
-    const existingWrappers = DS.qsa(`.${ASTERISK_WRAPPER_CLASS}`);
-    let shortcutWrapper = existingWrappers.find(
-      candidate => candidate.parentElement === controlRow
-    ) || null;
-
-    existingWrappers.forEach(candidate => {
-      if (candidate !== shortcutWrapper) candidate.remove();
-    });
-
-    if (!shortcutWrapper) {
-      shortcutWrapper = document.createElement("div");
-      shortcutWrapper.className = `inline-flex max-w-full ${ASTERISK_WRAPPER_CLASS}`;
-      shortcutWrapper.setAttribute("data-tooltip-content", "Asterisks");
-      shortcutWrapper.appendChild(createAsteriskShortcut(original));
-    } else if (!shortcutWrapper.querySelector(`.${ASTERISK_SHORTCUT_CLASS}`)) {
-      shortcutWrapper.appendChild(createAsteriskShortcut(original));
-    }
-
-    // Keep the shortcut as a DIRECT child of the composer control row. In
-    // 0.1.8.65 it could be inserted inside the Plus wrapper; hiding Plus then
-    // hid the asterisk button with it after the next composer refresh.
-    const oocWrapper = Array.from(controlRow.children).find(
-      child => child.classList?.contains(OOC_WRAPPER_CLASS)
-    );
-
-    if (oocWrapper) {
-      if (oocWrapper.nextElementSibling !== shortcutWrapper) {
-        oocWrapper.insertAdjacentElement("afterend", shortcutWrapper);
-      }
-      return;
-    }
-
-    const nativeControlBranch = Array.from(controlRow.children).find(child =>
-      child !== shortcutWrapper &&
-      !!child.querySelector?.(
-        'button[aria-label="Plus-button"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"]'
-      )
-    );
-
-    if (nativeControlBranch) {
-      if (nativeControlBranch.nextElementSibling !== shortcutWrapper) {
-        nativeControlBranch.insertAdjacentElement("afterend", shortcutWrapper);
-      }
-    } else if (shortcutWrapper.parentElement !== controlRow) {
-      controlRow.appendChild(shortcutWrapper);
-    }
   }
 
   DS.restoreSendMessageControl = function restoreSendMessageControl() {
@@ -919,7 +615,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         settings.hideNativeChatQuickFormatting ||
         settings.hideChatImageButton ||
         settings.replaceChatImageWithOocButton ||
-        settings.showAsteriskButton ||
         settings.autoPairAsterisks ||
         settings.chatEnterKeyBehavior !== "site-default" ||
         settings.hideChatVoiceButton ||
@@ -943,7 +638,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             "chat-ui:voice"
           ].forEach(reason => DS.restoreChatUiReason(reason));
           DS.removeEssentialOocShortcut?.();
-          restoreAsteriskShortcuts();
           DS.state.oocShortcutMode = "off";
           DS.restoreSendMessageControl();
         }
@@ -997,13 +691,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.applyEssentialOocShortcut?.();
       } else if (DS.qs(`.${OOC_SHORTCUT_CLASS}, .${OOC_WRAPPER_CLASS}, [data-ds-ooc-image-wrapper='1']`)) {
         DS.removeEssentialOocShortcut?.();
-      }
-
-      if (wantsDedicatedAsteriskButton(settings)) {
-        installAsteriskRepairListeners();
-        ensureAsteriskShortcut();
-      } else {
-        restoreAsteriskShortcuts();
       }
 
       if (settings.autoPairAsterisks) {

@@ -5,7 +5,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const DS = window.DragonScriptQoL;
 
   function isLorebookEntriesPage() {
-    return /^\/lorebook\/edit\/[^/]+\/entries\/?$/i.test(location.pathname);
+    return /^\/lorebook\/edit\/[^/]+\/entries\/?$/i.test(DS.normalizedRoutePath?.() || location.pathname);
   }
 
   function cleanText(value) {
@@ -38,9 +38,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = findEntriesRoot();
     if (!root) return [];
 
-    return DS.qsa("button[type='button']", root)
-      .filter(button => !button.dataset.testid)
-      .filter(button => !!findEntryText(button));
+    // Native rows now have EntryListItem IDs. Only fall back to legacy
+    // unlabelled buttons when the native list is not available.
+    const native = DS.qsa("[data-testid='EntryListItem']", root);
+    return native.length ? native : DS.qsa("button[type='button']:not([data-testid])", root);
   }
 
   function setExpanded(text, toggle, expanded) {

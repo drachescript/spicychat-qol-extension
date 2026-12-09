@@ -21,7 +21,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.qsa("[data-ds-ooc-image-wrapper='1']").forEach(wrapper => {
       const original = wrapper.querySelector(
-        'button[data-ds-ooc-original-image="1"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"]'
+        'button[data-ds-ooc-original-image="1"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[data-testid="ChatV2MessageBox-ImageGenerationButton"]'
       );
 
       if (original) {
@@ -126,7 +126,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function nativeImageForOoc(button) {
     const wrapper = button?.closest?.("[data-ds-ooc-image-wrapper='1']") || button?.parentElement;
     return wrapper?.querySelector?.(
-      'button[data-ds-ooc-original-image="1"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"]'
+      'button[data-ds-ooc-original-image="1"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[data-testid="ChatV2MessageBox-ImageGenerationButton"]'
     ) || null;
   }
 
@@ -229,7 +229,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // fallback row must not capture OOC permanently ahead of Image/Suggest.
       const nativeControls = children.find(child => child !== fieldBranch &&
         !child.matches?.(".ds-chat-ooc-controls-fallback") &&
-        child.querySelector?.('button[aria-label="Plus-button"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[aria-label="autogenerate"]')
+        child.querySelector?.('button[aria-label="Plus-button"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[data-testid="ChatV2MessageBox-ImageGenerationButton"], button[aria-label="autogenerate"]')
       );
       const fallbackControls = children.find(child => child.matches?.(".ds-chat-ooc-controls-fallback"));
       const isMobileComposer = shell.classList.contains("items-end") && shell.classList.contains("w-full");
@@ -271,7 +271,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // The OOC shortcut is always its own button; Image is controlled only by
     // the independent Hide image generation setting.
     DS.qsa("[data-ds-ooc-image-wrapper='1']").forEach(wrapper => {
-      const nativeImage = wrapper.querySelector('button[data-ds-ooc-original-image="1"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"]');
+      const nativeImage = wrapper.querySelector('button[data-ds-ooc-original-image="1"], button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[data-testid="ChatV2MessageBox-ImageGenerationButton"]');
       if (nativeImage?.hasAttribute("data-ds-ooc-original-image")) {
         nativeImage.style.removeProperty("display");
         nativeImage.removeAttribute("data-ds-ooc-original-image");
@@ -297,7 +297,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
 
     if (!holder) {
-      const template = controls.querySelector('button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[aria-label="autogenerate"], button[aria-label="Plus-button"]')
+      const template = controls.querySelector('button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[data-testid="ChatV2MessageBox-ImageGenerationButton"], button[aria-label="autogenerate"], button[aria-label="Plus-button"]')
         || legacyButton;
       holder = document.createElement("div");
       holder.className = `inline-flex max-w-full ${OOC_WRAPPER_CLASS}`;
@@ -320,7 +320,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // React may remove Suggest while typing; OOC stays in the same left lane.
     const suggestion = controls.querySelector('button[aria-label="autogenerate"]');
     const suggestionWrapper = suggestion?.closest?.('[data-tooltip-content="Suggest"]') || suggestion?.parentElement;
-    const image = controls.querySelector('button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"]');
+    const image = controls.querySelector('button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"], button[data-testid="ChatV2MessageBox-ImageGenerationButton"]');
     const imageWrapper = image?.closest?.('[data-tooltip-content="Image"]') || image?.parentElement;
     const plus = controls.querySelector('button[aria-label="Plus-button"]');
     const plusWrapper = plus?.closest?.(".relative") || plus?.parentElement;
