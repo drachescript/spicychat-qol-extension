@@ -114,7 +114,7 @@ def syntax():
 
 def prepare():
     for path in ("scripts/test_normalize_manifest.py", "scripts/test_release_version.py",
-                 "scripts/test_build_package_selection.py", "build/test_background_imports.py",
+                 "scripts/test_build_package_selection.py", "scripts/test_github_read.py", "build/test_background_imports.py",
                  "build/test_sync_feature_asset_ownership.py", "scripts/test_ci_pipeline.py"):
         py(path)
     metadata()
