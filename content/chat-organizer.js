@@ -73,15 +73,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const key = DS.CHAT_ORGANIZER_KEY || "chatOrganization";
     const changed = [...new Set([...Object.keys(original.meta), ...Object.keys(wanted.meta)])].filter(k => JSON.stringify(original.meta[k]||null)!==JSON.stringify(wanted.meta[k]||null));
     if (!changed.length&&!configuration) return;
-    const ownership=DS.foregroundWorkToken?.();
+    const ownership=DS.foregroundWorkToken?.(), expectedFolders=String(DS.state.settings?.chatCollections||"");
     const commit=async()=>{
       if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.()) throw Error('Conversation list changed; reopen the folder controls.');
-      const fresh=await DS.storageGet(configuration?[key,"settings"]:[key],{strict:true});
+      const fresh=await DS.storageGet([key,"settings"],{strict:true});
+      if(!fresh?.settings||String(fresh.settings.chatCollections||"")!==expectedFolders||fresh.settings.enableChatOrganizer!==true)throw Error("Folder settings changed; reopen the folder controls.");
       const current=strictFolderStore(fresh[key],original);
       if(configuration && (!fresh.settings || String(fresh.settings.chatCollections||"")!==configuration.expected))throw Error("Folder configuration changed; no changes saved.");
+      if(configuration?.removedFolder){const related=row=>(row?.collections||[]).includes(configuration.removedFolder);const currentIds=Object.keys(current.meta).filter(id=>related(current.meta[id]));if(currentIds.some(id=>!related(original.meta[id])))throw Error("Another tab added a conversation to this folder. Reopen and retry.");}
       for(const id of changed) if(JSON.stringify(current.meta[id]||null)!==JSON.stringify(original.meta[id]||null)) throw Error('A selected conversation folder changed in another tab. Reopen the folder controls and retry.');
       for(const id of changed){if(wanted.meta[id]) current.meta[id]=wanted.meta[id];else delete current.meta[id];}
-      if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.()) throw Error('Conversation list changed; nothing saved.');
+      if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.() || !DS.state.settings?.enableChatOrganizer || String(DS.state.settings.chatCollections||"")!==expectedFolders) throw Error('Conversation list or folder settings changed; nothing saved.');
       if(configuration){
         if(await DS.storageSet({[key]:current,settingsPatch:{chatCollections:configuration.next}},{immediate:true})!==true)throw Error('Combined folder save was not confirmed.');
         return;
@@ -261,7 +263,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function addSelectedToFolder(entries) {
     if (!selectedKeys.size) return;
-    const guard=DS.makeRouteWorkGuard?.();
+    const guard=DS.makeRouteWorkGuard?.(), selection=[...selectedKeys];
     let folders = configuredFolders();
     if (!folders.length) {
       const raw = window.prompt("Create a chat folder first:", "");
@@ -270,12 +272,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       folders = await saveConfiguredFolders([name]);
     }
     const folder = await chooseFolder("Add selected chats to which folder?", folders);
-    if (!folder || guard?.active()===false || !bulkMode || !DS.isChatListPage?.() || document.hidden || !DS.state.settings.enableChatOrganizer) return;
+    if (!folder || !configuredFolders().includes(folder) || selection.length!==selectedKeys.size || selection.some(key=>!selectedKeys.has(key)) || guard?.active()===false || !bulkMode || !DS.isChatListPage?.() || document.hidden || !DS.state.settings.enableChatOrganizer) return;
 
     const byKey = new Map(collectEntries().map(item => [item.key, item]));
     const next = normalizeStore(store());
     let assigned=0;
-    for (const key of selectedKeys) {
+    for (const key of selection) {
       const entry = byKey.get(key);
       if(!entry || exactFolderKey(entry.href)!==key)continue;
       const previous = next.meta[key] || {};
@@ -297,17 +299,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function removeSelectedFromFolder(entries) {
     if (!selectedKeys.size) return;
-    const guard=DS.makeRouteWorkGuard?.();
+    const guard=DS.makeRouteWorkGuard?.(), selection=[...selectedKeys];
     const folders = configuredFolders();
     const folder = folderFilter !== "all" && folderFilter !== "__unfoldered__"
       ? folderFilter
       : await chooseFolder("Remove selected chats from which folder?", folders);
-    if (!folder || guard?.active()===false || !bulkMode || !DS.isChatListPage?.() || document.hidden || !DS.state.settings.enableChatOrganizer) return;
+    if (!folder || !configuredFolders().includes(folder) || selection.length!==selectedKeys.size || selection.some(key=>!selectedKeys.has(key)) || guard?.active()===false || !bulkMode || !DS.isChatListPage?.() || document.hidden || !DS.state.settings.enableChatOrganizer) return;
 
     const next = normalizeStore(store());
     const byKey=new Map(collectEntries().map(item=>[item.key,item]));
     let changed = 0;
-    for (const key of selectedKeys) {
+    for (const key of selection) {
       const entry=byKey.get(key); if(!entry || exactFolderKey(entry.href)!==key)continue;
       if (!assignedFolders(entry,next).includes(folder)) continue;
       folderChanges(next,entry,new Map([[folder,false]]),new Set(configuredFolders()));
@@ -341,7 +343,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       item.smartExcluded=(item.smartExcluded||[]).filter(name=>!item.collections.includes(name));
       item.updatedAt = Date.now();
     }
-    await saveStore(next,{expected:String(DS.state.settings?.chatCollections||""),next:unique(manualFolders().map(name=>name===oldName?nextName:name)).join("\n")});
+    await saveStore(next,{expected:String(DS.state.settings?.chatCollections||""),next:unique(manualFolders().map(name=>name===oldName?nextName:name)).join("\n"),removedFolder:oldName});
     folderFilter = nextName;
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-rename" });
   }
@@ -358,7 +360,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Smart rule names are independent; don't discard their explicit exclusions.
       if (!item.collections.length && !item.smartExcluded?.length) delete next.meta[key];
     }
-    await saveStore(next,{expected:String(DS.state.settings?.chatCollections||""),next:manualFolders().filter(name=>name!==folder).join("\n")});
+    await saveStore(next,{expected:String(DS.state.settings?.chatCollections||""),next:manualFolders().filter(name=>name!==folder).join("\n"),removedFolder:folder});
     folderFilter = "all";
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-delete" });
   }

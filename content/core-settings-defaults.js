@@ -621,6 +621,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     chatExportIncludeRulebook: false,
     chatExportIncludeRulebookState: false,
     chatExportIncludeNativeMemories: false,
+    showAutoImageInlineButton: false,
     autoImageEveryReply: false,
     enableRulebookDiagnostics: false,
     storyReadingLayout: false,

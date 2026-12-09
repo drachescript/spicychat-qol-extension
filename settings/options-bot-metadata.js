@@ -191,7 +191,7 @@ const BOT_VERSION_LABELS = {
 const BOT_ARCHIVE_LABELS = {
   name: "Name",
   title: "Title",
-  description: "Description",
+  description: "Public title / description (archived field)",
   greeting: "Greeting",
   personality: "Personality",
   scenario: "Scenario",
@@ -208,7 +208,7 @@ const BOT_ARCHIVE_LABELS = {
 const BOT_SNAPSHOT_LABELS = {
   name: "Name",
   title: "Title",
-  description: "Description",
+  description: "Public title / description (archived field)",
   greeting: "Greeting",
   personality: "Personality",
   scenario: "Scenario",

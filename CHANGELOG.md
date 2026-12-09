@@ -3,6 +3,9 @@
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
 ## 0.3.21
+### Automatic image generation
+- Find **Auto Image Generation** in Settings → Writing & Generation. Enable its chat controls to generate a picture after every AI reply or at a chosen interval, or request one with IMG now.
+- Added an experimental 1–10 image queue. It waits for each new image and stops if the result cannot be confirmed. Group chats use the native participant picker manually. Normal image allowances apply. <!-- qol-setting:showAutoImageInlineButton -->
 ### Smoother chatting and browsing
 - The compact mobile Bot Organizer no longer watches the page while Bot Organizer is turned off.
 - Reduced unnecessary background picture refreshes while you type, scroll or wait for a reply. Custom Pictures changes you make yourself still apply directly. <!-- qol-setting:enableChatBackgrounds -->
@@ -25,6 +28,8 @@ Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHAN
 - Added suggestions for Discovery tags based on your observed chat history. Suggestions never change your saved filters or blocked tags automatically.
 
 ### Personas and Story Dashboard
+- Made Persona sorting and the Persona picker smoother for large collections. Avoid rebuilding unchanged dropdowns or moving cards that are already in order. <!-- qol-setting:enablePersonaOrganizer -->
+- Storydate and RP State Tracker now protect saved progress when another tab changes a conversation. Failed reads do not replace saved state with empty data.
 - Full Persona Backup now shares its reader with Persona Organizer, so backing up Personas no longer needs the organizer interface.
 - Disabled Persona Organizer tools stop watching storage and menus until they are needed again.
 - Preview Persona rules across up to 100 previously observed bots at a time, including competing matches and which rule takes priority. Nothing is applied automatically. <!-- qol-setting:autoPersonaRules -->
@@ -38,8 +43,11 @@ Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHAN
 - Protect picture changes against conflicting edits from another tab. Picture removal and reassignment use in-page confirmations.
 
 ### Lorebooks, Memory and folders
+- Chat folder edits now check that selected chats and folder settings are still current before saving. Renaming or deleting a folder stops if another tab added chats to it. <!-- qol-setting:enableChatOrganizer -->
+- Fixed outdated Context Keeper reads after switching chats or changing saved facts. Local Lorebook Recall pauses in recognized Group Chats until individual chatbot attachments can be verified. <!-- qol-setting:enableContextKeeper -->
 - Fixed Local Lorebook Recall when used without other reply tools. Recall and reply helpers stop watching chats when they are turned off.
 - Fixed bot backups and imports mixing up Title, Description, Personality and Scenario. The public title is no longer copied into Description, and missing fields are not guessed. Create fresh backups if older ones contain mixed-up text. <!-- qol-setting:botBackupToolsEnabled -->
+- Clarified public Title labels in saved bot metadata without changing existing backups.
 - Fixed Lorebook backup/import controls showing the wrong Details or Entries state when switching editor tabs.
 - Fixed stale Memory Pack edits and deletions. In-page confirmations do not block other tabs, and native memories are not deleted. <!-- qol-setting:enableBulkMemoryManager -->
 - Restored support for more than 10,000 Smart Folder assignments and more than ten memberships per conversation, without silently dropping saved data. <!-- qol-setting:enableChatOrganizer -->

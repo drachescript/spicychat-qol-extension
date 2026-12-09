@@ -147,6 +147,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function fillSelect(select, options, selected) {
+    if(select.options.length===options.length&&options.every(([value,label],i)=>select.options[i].value===value&&select.options[i].textContent===label)){
+      const value=options.some(([v])=>v===selected)?selected:options[0]?.[0]||"";if(select.value!==value)select.value=value;return;
+    }
     select.replaceChildren();
     for (const [value, label] of options) {
       const option = document.createElement("option");
@@ -169,9 +172,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (changed) await saveOrg();
   }
 
+  let rankSource=null,rankSize=-1,rankMap=new Map();
   function rankFor(id) {
-    const index = org.order.indexOf(String(id || ""));
-    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+    if(rankSource!==org.order||rankSize!==org.order.length){rankSource=org.order;rankSize=org.order.length;rankMap=new Map(org.order.map((value,index)=>[String(value),index]));}
+    return rankMap.get(String(id||""))??Number.MAX_SAFE_INTEGER;
   }
 
   function currentPageOrderedIds(entries = entriesOnPage()) {
@@ -1184,6 +1188,10 @@ ${description}`);
         }
         return Number(a.target.dataset.dsPersonaOriginalIndex || 0) - Number(b.target.dataset.dsPersonaOriginalIndex || 0);
       });
+      // Keep existing non-card siblings and avoid moving an already sorted grid.
+      const wanted=group.map(entry=>entry.target), members=new Set(wanted);
+      const actual=[...parent.children].filter(node=>members.has(node));
+      if(actual.length===wanted.length&&actual.every((node,i)=>node===wanted[i]))continue;
       group.forEach(entry => parent.appendChild(entry.target));
     }
   }
@@ -1357,7 +1365,8 @@ ${description}`);
     return [...root.querySelectorAll("label")]
       .map(label => ({ label, input: label.querySelector("input[type='radio'][value]") }))
       .filter(item => item.input && cleanText(item.input.value))
-      .filter(item => typeof DS.extractPersonaFromModalLabel !== "function" || !!DS.extractPersonaFromModalLabel(item.label));
+      .map(item=>({...item,persona:typeof DS.extractPersonaFromModalLabel==='function'?DS.extractPersonaFromModalLabel(item.label):null}))
+      .filter(item => typeof DS.extractPersonaFromModalLabel !== "function" || !!item.persona);
   }
 
   function cleanupPickerOrganization() {
@@ -1555,8 +1564,11 @@ ${description}`);
       return;
     }
 
+    const route=location.href, picker=DS.findNativePersonaPicker?.();
+    if(!picker)return;
     await ensureLoaded();
     if (!DS.state?.settings?.enabled || !DS.state?.settings?.enablePersonaOrganizer) { cleanupPickerOrganization(); return; }
+    if(location.href!==route||DS.findNativePersonaPicker?.()!==picker)return;
     const rawItems = pickerLabels();
     if (!rawItems.length) return;
     DS.state.personaOrganizerWasActive = true;
@@ -1567,11 +1579,11 @@ ${description}`);
     const byParent = new Map();
     for (const item of rawItems) {
       const id = cleanText(item.input.value);
-      const persona = typeof DS.extractPersonaFromModalLabel === "function" ? DS.extractPersonaFromModalLabel(item.label) : null;
+      const persona = item.persona;
       if (!byParent.has(item.label.parentElement)) byParent.set(item.label.parentElement, []);
       const group = byParent.get(item.label.parentElement);
       if (item.label.parentElement.matches('[data-testid="ChoosePersona-PersonaOptions"]') || !item.label.dataset.dsPersonaPickerOriginalIndex) {
-        item.label.dataset.dsPersonaPickerOriginalIndex = String(group.length);
+        if(item.label.dataset.dsPersonaPickerOriginalIndex!==String(group.length))item.label.dataset.dsPersonaPickerOriginalIndex = String(group.length);
       }
       group.push({ ...item, id, persona });
       addPickerMeta(item.label, id, settings);
