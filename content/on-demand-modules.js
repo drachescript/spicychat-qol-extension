@@ -224,7 +224,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Module scripts run in the content script's isolated world (not a <script>
   // tag in SpicyChat's MAIN world). Every resource is declared in the manifest.
   function ensure(name) {
-    if (contextInvalidated || !has(name)) return Promise.resolve(false);
+    if (contextInvalidated || typeof name !== "string" || !Object.hasOwn(MODULES, name) || !has(name)) return Promise.resolve(false);
     if (jobs.has(name)) return jobs.get(name);
     if (failed.has(name)) return Promise.resolve(false);
     const path = MODULES[name];
@@ -235,9 +235,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const promise = Promise.resolve().then(() => {
       if (contextInvalidated) return false;
       if (DS.isExtensionContextValid?.() === false) return invalidateLoader();
-      const runtime = globalThis.chrome?.runtime;
-      if (!runtime?.getURL) { failed.set(name,"Module URL resolver unavailable"); return false; }
-      return import(runtime.getURL(path)).then(() => true);
+      if (!globalThis.chrome?.runtime?.getURL) { failed.set(name,"Module URL resolver unavailable"); return false; }
+      // Only paths in the frozen, own-property module registry reach this call.
+      // Keep the canonical WebExtension URL resolver visible to AMO lint.
+      return import(chrome.runtime.getURL(path)).then(() => true);
     }).then(ok => {
       if (!ok || contextInvalidated) return false;
       // This also wraps late-loaded creator tools with the existing Private /
