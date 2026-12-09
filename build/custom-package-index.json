@@ -1955,7 +1955,9 @@
       "settings": [],
       "styles": [],
       "background": [],
-      "helpers": [],
+      "helpers": [
+        "content/persona-reader.js"
+      ],
       "settingsKeys": [],
       "fullyIndependent": false
     },
@@ -1970,7 +1972,9 @@
         "content/styles/persona-manager.css"
       ],
       "background": [],
-      "helpers": [],
+      "helpers": [
+        "content/persona-reader.js"
+      ],
       "settingsKeys": [],
       "fullyIndependent": false
     },
@@ -2008,7 +2012,8 @@
       "styles": [],
       "background": [],
       "helpers": [
-        "shared/persona-rules.js"
+        "shared/persona-rules.js",
+        "content/persona-reader.js"
       ],
       "settingsKeys": [],
       "fullyIndependent": false
