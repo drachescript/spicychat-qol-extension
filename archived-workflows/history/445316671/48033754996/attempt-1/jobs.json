@@ -1,0 +1,634 @@
+[
+  {
+    "id": 147365128426,
+    "run_id": 48033754996,
+    "workflow_name": "Toolchain setup performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033754996",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6Vo6g",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128426",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033754996/job/147365128426",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:43Z",
+    "name": "Toolchain / v6 / first",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Inspect runner Node and Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:52:03Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:52:03Z",
+        "completed_at": "2026-12-08T09:52:08Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 4,
+        "started_at": "2026-12-08T09:52:08Z",
+        "completed_at": "2026-12-08T09:52:08Z"
+      },
+      {
+        "name": "Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:52:08Z",
+        "completed_at": "2026-12-08T09:52:12Z"
+      },
+      {
+        "name": "Verify supported toolchain and benchmark full build",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:52:12Z",
+        "completed_at": "2026-12-08T09:52:40Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:52:40Z",
+        "completed_at": "2026-12-08T09:52:40Z"
+      },
+      {
+        "name": "Post Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:40Z",
+        "completed_at": "2026-12-08T09:52:40Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:52:40Z",
+        "completed_at": "2026-12-08T09:52:40Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:52:40Z",
+        "completed_at": "2026-12-08T09:52:40Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128426",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009721,
+    "runner_name": "GitHub Actions 1000009721",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365128858,
+    "run_id": 48033754996,
+    "workflow_name": "Toolchain setup performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033754996",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6Vqmg",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128858",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033754996/job/147365128858",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:02Z",
+    "name": "Toolchain / native / repeat",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:57Z"
+      },
+      {
+        "name": "Inspect runner Node and Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:57Z",
+        "completed_at": "2026-12-08T09:51:57Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:57Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 4,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 5,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Verify supported toolchain and benchmark full build",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 7,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128858",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009722,
+    "runner_name": "GitHub Actions 1000009722",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365128880,
+    "run_id": 48033754996,
+    "workflow_name": "Toolchain setup performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033754996",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6VqsA",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128880",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033754996/job/147365128880",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:44Z",
+    "name": "Toolchain / v6 / repeat",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Inspect runner Node and Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:52:00Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 4,
+        "started_at": "2026-12-08T09:52:00Z",
+        "completed_at": "2026-12-08T09:52:00Z"
+      },
+      {
+        "name": "Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:52:00Z",
+        "completed_at": "2026-12-08T09:52:02Z"
+      },
+      {
+        "name": "Verify supported toolchain and benchmark full build",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:52:02Z",
+        "completed_at": "2026-12-08T09:52:41Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:52:41Z",
+        "completed_at": "2026-12-08T09:52:41Z"
+      },
+      {
+        "name": "Post Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:41Z",
+        "completed_at": "2026-12-08T09:52:42Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:52:42Z",
+        "completed_at": "2026-12-08T09:52:42Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:52:42Z",
+        "completed_at": "2026-12-08T09:52:42Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128880",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009726,
+    "runner_name": "GitHub Actions 1000009726",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365128927,
+    "run_id": 48033754996,
+    "workflow_name": "Toolchain setup performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033754996",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6Vq3w",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128927",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033754996/job/147365128927",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:33Z",
+    "name": "Toolchain / v4 / repeat",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:55Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Inspect runner Node and Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 5,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Verify supported toolchain and benchmark full build",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:52:32Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:52:32Z",
+        "completed_at": "2026-12-08T09:52:32Z"
+      },
+      {
+        "name": "Post Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:32Z",
+        "completed_at": "2026-12-08T09:52:32Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:52:32Z",
+        "completed_at": "2026-12-08T09:52:32Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:52:32Z",
+        "completed_at": "2026-12-08T09:52:32Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128927",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009724,
+    "runner_name": "GitHub Actions 1000009724",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365129013,
+    "run_id": 48033754996,
+    "workflow_name": "Toolchain setup performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033754996",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6VrNQ",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365129013",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033754996/job/147365129013",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:37Z",
+    "name": "Toolchain / v4 / first",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Inspect runner Node and Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:52:01Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:52:01Z",
+        "completed_at": "2026-12-08T09:52:05Z"
+      },
+      {
+        "name": "Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 5,
+        "started_at": "2026-12-08T09:52:05Z",
+        "completed_at": "2026-12-08T09:52:05Z"
+      },
+      {
+        "name": "Verify supported toolchain and benchmark full build",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:52:05Z",
+        "completed_at": "2026-12-08T09:52:34Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:52:34Z",
+        "completed_at": "2026-12-08T09:52:34Z"
+      },
+      {
+        "name": "Post Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:34Z",
+        "completed_at": "2026-12-08T09:52:35Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:52:35Z",
+        "completed_at": "2026-12-08T09:52:35Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:52:35Z",
+        "completed_at": "2026-12-08T09:52:35Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365129013",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009723,
+    "runner_name": "GitHub Actions 1000009723",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365129150,
+    "run_id": 48033754996,
+    "workflow_name": "Toolchain setup performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033754996",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6Vrvg",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365129150",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033754996/job/147365129150",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:00Z",
+    "name": "Toolchain / native / first",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Inspect runner Node and Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:57Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:57Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 4,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Run actions/setup-node@v6",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 5,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Verify supported toolchain and benchmark full build",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 7,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365129150",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009725,
+    "runner_name": "GitHub Actions 1000009725",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

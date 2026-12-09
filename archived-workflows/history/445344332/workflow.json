@@ -1,0 +1,12 @@
+{
+  "id": 445344332,
+  "node_id": "W_kwDOTRHTdM4ai2pM",
+  "name": "Reproducibility and local Git safety lab (no publication)",
+  "path": ".github/workflows/build-performance-reproducibility.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:17:46.000Z",
+  "updated_at": "2026-12-08T10:17:46.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445344332",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-reproducibility.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Reproducibility%20and%20local%20Git%20safety%20lab%20(no%20publication)/badge.svg"
+}

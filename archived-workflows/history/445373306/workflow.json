@@ -1,0 +1,12 @@
+{
+  "id": 445373306,
+  "node_id": "W_kwDOTRHTdM4ai9t6",
+  "name": "Locked integrated pipeline comparison (no publication)",
+  "path": ".github/workflows/build-performance-locked-integration.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:44:35.000Z",
+  "updated_at": "2026-12-08T10:44:35.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445373306",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-locked-integration.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Locked%20integrated%20pipeline%20comparison%20(no%20publication)/badge.svg"
+}

@@ -1,0 +1,326 @@
+[
+  {
+    "id": 147377860761,
+    "run_id": 48037482103,
+    "workflow_name": "Android Compatibility Notification Lab",
+    "head_branch": "android-compatibility-notification-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48037482103",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiUGewmQ",
+    "head_sha": "b580be0e5adfa04233cf63a82ccf8fbf5d7d9595",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147377860761",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48037482103/job/147377860761",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T10:13:35Z",
+    "started_at": "2026-12-08T10:13:37Z",
+    "completed_at": "2026-12-08T10:13:52Z",
+    "name": "release-evidence",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T10:13:38Z",
+        "completed_at": "2026-12-08T10:13:39Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T10:13:39Z",
+        "completed_at": "2026-12-08T10:13:45Z"
+      },
+      {
+        "name": "Verify proposed capability contract",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T10:13:45Z",
+        "completed_at": "2026-12-08T10:13:48Z"
+      },
+      {
+        "name": "Rehearse successful published-release gate",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T10:13:48Z",
+        "completed_at": "2026-12-08T10:13:51Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T10:13:51Z",
+        "completed_at": "2026-12-08T10:13:51Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9,
+        "started_at": "2026-12-08T10:13:51Z",
+        "completed_at": "2026-12-08T10:13:51Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147377860761",
+    "labels": [
+      "ubuntu-24.04"
+    ],
+    "runner_id": 1000009800,
+    "runner_name": "GitHub Actions 1000009800",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147378029018,
+    "run_id": 48037482103,
+    "workflow_name": "Android Compatibility Notification Lab",
+    "head_branch": "android-compatibility-notification-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48037482103",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiUGpB2g",
+    "head_sha": "b580be0e5adfa04233cf63a82ccf8fbf5d7d9595",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147378029018",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48037482103/job/147378029018",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T10:13:53Z",
+    "started_at": "2026-12-08T10:13:54Z",
+    "completed_at": "2026-12-08T10:14:07Z",
+    "name": "review (v0.3.18, 15159ab754c26acd1017966cab135f728eacf7f6) / review",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T10:13:55Z",
+        "completed_at": "2026-12-08T10:13:56Z"
+      },
+      {
+        "name": "Check out exact Android lab tools",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T10:13:56Z",
+        "completed_at": "2026-12-08T10:13:58Z"
+      },
+      {
+        "name": "Resolve and verify event source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T10:13:58Z",
+        "completed_at": "2026-12-08T10:13:59Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T10:13:59Z",
+        "completed_at": "2026-12-08T10:14:00Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T10:14:00Z",
+        "completed_at": "2026-12-08T10:14:01Z"
+      },
+      {
+        "name": "Verify archives and produce conservative compatibility decision",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T10:14:01Z",
+        "completed_at": "2026-12-08T10:14:04Z"
+      },
+      {
+        "name": "Prepare review summary without approving native changes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T10:14:04Z",
+        "completed_at": "2026-12-08T10:14:04Z"
+      },
+      {
+        "name": "Run actions/upload-artifact@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T10:14:04Z",
+        "completed_at": "2026-12-08T10:14:05Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T10:14:05Z",
+        "completed_at": "2026-12-08T10:14:05Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T10:14:05Z",
+        "completed_at": "2026-12-08T10:14:05Z"
+      },
+      {
+        "name": "Post Check out exact Android lab tools",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-12-08T10:14:05Z",
+        "completed_at": "2026-12-08T10:14:06Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-12-08T10:14:06Z",
+        "completed_at": "2026-12-08T10:14:06Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147378029018",
+    "labels": [
+      "ubuntu-24.04"
+    ],
+    "runner_id": 1000009804,
+    "runner_name": "GitHub Actions 1000009804",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147378029033,
+    "run_id": 48037482103,
+    "workflow_name": "Android Compatibility Notification Lab",
+    "head_branch": "android-compatibility-notification-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48037482103",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiUGpB6Q",
+    "head_sha": "b580be0e5adfa04233cf63a82ccf8fbf5d7d9595",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147378029033",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48037482103/job/147378029033",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T10:13:53Z",
+    "started_at": "2026-12-08T10:13:55Z",
+    "completed_at": "2026-12-08T10:14:20Z",
+    "name": "review (v0.3.19, 9db8b0eaabaea6802ce98caebe21f42101f4d5fe) / review",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T10:13:56Z",
+        "completed_at": "2026-12-08T10:13:58Z"
+      },
+      {
+        "name": "Check out exact Android lab tools",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T10:13:58Z",
+        "completed_at": "2026-12-08T10:14:04Z"
+      },
+      {
+        "name": "Resolve and verify event source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T10:14:04Z",
+        "completed_at": "2026-12-08T10:14:09Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T10:14:09Z",
+        "completed_at": "2026-12-08T10:14:11Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T10:14:11Z",
+        "completed_at": "2026-12-08T10:14:12Z"
+      },
+      {
+        "name": "Verify archives and produce conservative compatibility decision",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T10:14:12Z",
+        "completed_at": "2026-12-08T10:14:14Z"
+      },
+      {
+        "name": "Prepare review summary without approving native changes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T10:14:14Z",
+        "completed_at": "2026-12-08T10:14:14Z"
+      },
+      {
+        "name": "Run actions/upload-artifact@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T10:14:14Z",
+        "completed_at": "2026-12-08T10:14:16Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T10:14:16Z",
+        "completed_at": "2026-12-08T10:14:16Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T10:14:16Z",
+        "completed_at": "2026-12-08T10:14:16Z"
+      },
+      {
+        "name": "Post Check out exact Android lab tools",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-12-08T10:14:16Z",
+        "completed_at": "2026-12-08T10:14:17Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-12-08T10:14:17Z",
+        "completed_at": "2026-12-08T10:14:17Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147378029033",
+    "labels": [
+      "ubuntu-24.04"
+    ],
+    "runner_id": 1000009803,
+    "runner_name": "GitHub Actions 1000009803",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

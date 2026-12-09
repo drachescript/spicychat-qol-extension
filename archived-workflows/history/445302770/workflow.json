@@ -1,0 +1,12 @@
+{
+  "id": 445302770,
+  "node_id": "W_kwDOTRHTdM4aisfy",
+  "name": "Build dependency cache lab (no publication)",
+  "path": ".github/workflows/build-performance-cache.yml",
+  "state": "active",
+  "created_at": "2026-12-08T09:39:38.000Z",
+  "updated_at": "2026-12-08T09:39:38.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445302770",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-cache.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Build%20dependency%20cache%20lab%20(no%20publication)/badge.svg"
+}

@@ -1,0 +1,54 @@
+[
+  {
+    "id": 143666747876,
+    "run_id": 46938607923,
+    "workflow_name": "One-time authorized branch cleanup",
+    "head_branch": "maintenance/one-time-branch-cleanup",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/46938607923",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAhczSZ5A",
+    "head_sha": "299757697832c89ddf07706fc83af5b7e1cd6cf9",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/143666747876",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/46938607923/job/143666747876",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-02T18:19:51Z",
+    "started_at": "2026-12-02T18:19:53Z",
+    "completed_at": "2026-12-02T18:20:24Z",
+    "name": "cleanup",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-02T18:19:54Z",
+        "completed_at": "2026-12-02T18:19:54Z"
+      },
+      {
+        "name": "Delete reviewed obsolete branch refs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-02T18:19:54Z",
+        "completed_at": "2026-12-02T18:20:22Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-02T18:20:22Z",
+        "completed_at": "2026-12-02T18:20:23Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/143666747876",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000008817,
+    "runner_name": "GitHub Actions 1000008817",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

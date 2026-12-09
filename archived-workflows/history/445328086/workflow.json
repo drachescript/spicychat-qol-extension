@@ -1,0 +1,12 @@
+{
+  "id": 445328086,
+  "node_id": "W_kwDOTRHTdM4aiyrW",
+  "name": "Android Compatibility Notification Lab",
+  "path": ".github/workflows/android-compatibility-notification-lab.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:02:35.000Z",
+  "updated_at": "2026-12-08T10:02:35.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445328086",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/android-compatibility-notification-lab.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Android%20Compatibility%20Notification%20Lab/badge.svg"
+}

@@ -1,0 +1,12 @@
+{
+  "id": 445390957,
+  "node_id": "W_kwDOTRHTdM4ajCBt",
+  "name": "Export verified lint dependency lock (no publication)",
+  "path": ".github/workflows/export-verified-lint-lock.yml",
+  "state": "active",
+  "created_at": "2026-12-08T11:01:37.000Z",
+  "updated_at": "2026-12-08T11:01:37.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445390957",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/export-verified-lint-lock.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Export%20verified%20lint%20dependency%20lock%20(no%20publication)/badge.svg"
+}

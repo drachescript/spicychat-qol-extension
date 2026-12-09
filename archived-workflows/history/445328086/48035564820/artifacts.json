@@ -1,0 +1,22 @@
+[
+  {
+    "id": 16156926179,
+    "node_id": "MDg6QXJ0aWZhY3QxNjE1NjkyNjE3OQ==",
+    "name": "cross-repository-compatibility-report",
+    "size_in_bytes": 5909,
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/artifacts/16156926179",
+    "archive_download_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/artifacts/16156926179/zip",
+    "expired": false,
+    "digest": "sha256:f4484ae59f9f1a192f669262f5ed5e73652cadf946b8f22417da59ab5e15aa94",
+    "created_at": "2026-12-08T10:02:56Z",
+    "updated_at": "2026-12-08T10:02:56Z",
+    "expires_at": "2026-12-11T10:02:56Z",
+    "workflow_run": {
+      "id": 48035564820,
+      "repository_id": 1293013876,
+      "head_repository_id": 1293013876,
+      "head_branch": "android-compatibility-notification-lab",
+      "head_sha": "cb4f04ffdf15098ecd11ad4621ea1aa70b4ba2d1"
+    }
+  }
+]

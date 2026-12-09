@@ -1,0 +1,12 @@
+{
+  "id": 445284652,
+  "node_id": "W_kwDOTRHTdM4aioEs",
+  "name": "Build validation performance lab (no publication)",
+  "path": ".github/workflows/build-performance-validation.yml",
+  "state": "active",
+  "created_at": "2026-12-08T09:21:47.000Z",
+  "updated_at": "2026-12-08T09:21:47.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445284652",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-validation.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Build%20validation%20performance%20lab%20(no%20publication)/badge.svg"
+}

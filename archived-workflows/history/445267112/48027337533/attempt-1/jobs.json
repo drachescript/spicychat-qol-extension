@@ -1,0 +1,1106 @@
+[
+  {
+    "id": 147343209441,
+    "run_id": 48027337533,
+    "workflow_name": "Build performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48027337533",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiTlbz4Q",
+    "head_sha": "1b512126679c905b71c86a2ca846c2cae2150c2c",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147343209441",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48027337533/job/147343209441",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:14:20Z",
+    "started_at": "2026-12-08T09:14:21Z",
+    "completed_at": "2026-12-08T09:15:29Z",
+    "name": "ubuntu-latest / syntax workers 1",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:14:22Z",
+        "completed_at": "2026-12-08T09:14:23Z"
+      },
+      {
+        "name": "Disable checkout line ending conversion",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:14:23Z",
+        "completed_at": "2026-12-08T09:14:23Z"
+      },
+      {
+        "name": "Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:14:23Z",
+        "completed_at": "2026-12-08T09:14:25Z"
+      },
+      {
+        "name": "Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:14:25Z",
+        "completed_at": "2026-12-08T09:14:25Z"
+      },
+      {
+        "name": "Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:14:25Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Normalize manifest formatting",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Validate version and changelog",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Test safe extension packaging rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Test canonical release version and package names",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Test split/conditional background imports",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Test audited asset-registration repair rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Synchronize audited feature asset ownership",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Verify Full modular build metadata",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Validate Full extension runtime graph",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Check runtime JavaScript syntax",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:38Z"
+      },
+      {
+        "name": "Build Chrome and Firefox development ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-12-08T09:14:38Z",
+        "completed_at": "2026-12-08T09:14:39Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-12-08T09:14:39Z",
+        "completed_at": "2026-12-08T09:14:39Z"
+      },
+      {
+        "name": "Validate development package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 18,
+        "started_at": "2026-12-08T09:14:39Z",
+        "completed_at": "2026-12-08T09:14:39Z"
+      },
+      {
+        "name": "Cold Firefox development lint (fresh isolated npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 19,
+        "started_at": "2026-12-08T09:14:39Z",
+        "completed_at": "2026-12-08T09:14:59Z"
+      },
+      {
+        "name": "Warm Firefox development lint (same npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 20,
+        "started_at": "2026-12-08T09:14:59Z",
+        "completed_at": "2026-12-08T09:15:11Z"
+      },
+      {
+        "name": "Read validated release version",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 21,
+        "started_at": "2026-12-08T09:15:11Z",
+        "completed_at": "2026-12-08T09:15:11Z"
+      },
+      {
+        "name": "Build Chrome and Firefox release ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 22,
+        "started_at": "2026-12-08T09:15:11Z",
+        "completed_at": "2026-12-08T09:15:12Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 23,
+        "started_at": "2026-12-08T09:15:12Z",
+        "completed_at": "2026-12-08T09:15:13Z"
+      },
+      {
+        "name": "Validate release package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 24,
+        "started_at": "2026-12-08T09:15:13Z",
+        "completed_at": "2026-12-08T09:15:13Z"
+      },
+      {
+        "name": "Lint Firefox stable package with warm npm cache",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 25,
+        "started_at": "2026-12-08T09:15:13Z",
+        "completed_at": "2026-12-08T09:15:25Z"
+      },
+      {
+        "name": "Compare stable and development payloads and verify source hashes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 26,
+        "started_at": "2026-12-08T09:15:25Z",
+        "completed_at": "2026-12-08T09:15:26Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 27,
+        "started_at": "2026-12-08T09:15:26Z",
+        "completed_at": "2026-12-08T09:15:26Z"
+      },
+      {
+        "name": "Post Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 52,
+        "started_at": "2026-12-08T09:15:26Z",
+        "completed_at": "2026-12-08T09:15:26Z"
+      },
+      {
+        "name": "Post Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 53,
+        "started_at": "2026-12-08T09:15:26Z",
+        "completed_at": "2026-12-08T09:15:26Z"
+      },
+      {
+        "name": "Post Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 54,
+        "started_at": "2026-12-08T09:15:26Z",
+        "completed_at": "2026-12-08T09:15:26Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 55,
+        "started_at": "2026-12-08T09:15:26Z",
+        "completed_at": "2026-12-08T09:15:26Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147343209441",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009671,
+    "runner_name": "GitHub Actions 1000009671",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147343209737,
+    "run_id": 48027337533,
+    "workflow_name": "Build performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48027337533",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiTlb1CQ",
+    "head_sha": "1b512126679c905b71c86a2ca846c2cae2150c2c",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147343209737",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48027337533/job/147343209737",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:14:20Z",
+    "started_at": "2026-12-08T09:14:21Z",
+    "completed_at": "2026-12-08T09:15:23Z",
+    "name": "ubuntu-latest / syntax workers 4",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:14:22Z",
+        "completed_at": "2026-12-08T09:14:23Z"
+      },
+      {
+        "name": "Disable checkout line ending conversion",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:14:23Z",
+        "completed_at": "2026-12-08T09:14:23Z"
+      },
+      {
+        "name": "Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:14:23Z",
+        "completed_at": "2026-12-08T09:14:25Z"
+      },
+      {
+        "name": "Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:14:25Z",
+        "completed_at": "2026-12-08T09:14:25Z"
+      },
+      {
+        "name": "Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:14:25Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Normalize manifest formatting",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Validate version and changelog",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:26Z"
+      },
+      {
+        "name": "Test safe extension packaging rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T09:14:26Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Test canonical release version and package names",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Test split/conditional background imports",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Test audited asset-registration repair rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Synchronize audited feature asset ownership",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Verify Full modular build metadata",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Validate Full extension runtime graph",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:27Z"
+      },
+      {
+        "name": "Check runtime JavaScript syntax",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:14:27Z",
+        "completed_at": "2026-12-08T09:14:31Z"
+      },
+      {
+        "name": "Build Chrome and Firefox development ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-12-08T09:14:31Z",
+        "completed_at": "2026-12-08T09:14:33Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-12-08T09:14:33Z",
+        "completed_at": "2026-12-08T09:14:33Z"
+      },
+      {
+        "name": "Validate development package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 18,
+        "started_at": "2026-12-08T09:14:33Z",
+        "completed_at": "2026-12-08T09:14:33Z"
+      },
+      {
+        "name": "Cold Firefox development lint (fresh isolated npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 19,
+        "started_at": "2026-12-08T09:14:33Z",
+        "completed_at": "2026-12-08T09:14:52Z"
+      },
+      {
+        "name": "Warm Firefox development lint (same npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 20,
+        "started_at": "2026-12-08T09:14:52Z",
+        "completed_at": "2026-12-08T09:15:04Z"
+      },
+      {
+        "name": "Read validated release version",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 21,
+        "started_at": "2026-12-08T09:15:04Z",
+        "completed_at": "2026-12-08T09:15:04Z"
+      },
+      {
+        "name": "Build Chrome and Firefox release ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 22,
+        "started_at": "2026-12-08T09:15:04Z",
+        "completed_at": "2026-12-08T09:15:06Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 23,
+        "started_at": "2026-12-08T09:15:06Z",
+        "completed_at": "2026-12-08T09:15:06Z"
+      },
+      {
+        "name": "Validate release package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 24,
+        "started_at": "2026-12-08T09:15:06Z",
+        "completed_at": "2026-12-08T09:15:06Z"
+      },
+      {
+        "name": "Lint Firefox stable package with warm npm cache",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 25,
+        "started_at": "2026-12-08T09:15:06Z",
+        "completed_at": "2026-12-08T09:15:19Z"
+      },
+      {
+        "name": "Compare stable and development payloads and verify source hashes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 26,
+        "started_at": "2026-12-08T09:15:19Z",
+        "completed_at": "2026-12-08T09:15:20Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 27,
+        "started_at": "2026-12-08T09:15:20Z",
+        "completed_at": "2026-12-08T09:15:20Z"
+      },
+      {
+        "name": "Post Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 52,
+        "started_at": "2026-12-08T09:15:20Z",
+        "completed_at": "2026-12-08T09:15:20Z"
+      },
+      {
+        "name": "Post Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 53,
+        "started_at": "2026-12-08T09:15:20Z",
+        "completed_at": "2026-12-08T09:15:20Z"
+      },
+      {
+        "name": "Post Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 54,
+        "started_at": "2026-12-08T09:15:20Z",
+        "completed_at": "2026-12-08T09:15:20Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 55,
+        "started_at": "2026-12-08T09:15:20Z",
+        "completed_at": "2026-12-08T09:15:21Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147343209737",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009672,
+    "runner_name": "GitHub Actions 1000009672",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147343209750,
+    "run_id": 48027337533,
+    "workflow_name": "Build performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48027337533",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiTlb1Fg",
+    "head_sha": "1b512126679c905b71c86a2ca846c2cae2150c2c",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147343209750",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48027337533/job/147343209750",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:14:20Z",
+    "started_at": "2026-12-08T09:14:23Z",
+    "completed_at": "2026-12-08T09:16:34Z",
+    "name": "windows-latest / syntax workers 1",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:14:24Z",
+        "completed_at": "2026-12-08T09:14:25Z"
+      },
+      {
+        "name": "Disable checkout line ending conversion",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:14:25Z",
+        "completed_at": "2026-12-08T09:14:28Z"
+      },
+      {
+        "name": "Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:14:28Z",
+        "completed_at": "2026-12-08T09:14:36Z"
+      },
+      {
+        "name": "Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:14:36Z",
+        "completed_at": "2026-12-08T09:14:37Z"
+      },
+      {
+        "name": "Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:14:37Z",
+        "completed_at": "2026-12-08T09:14:43Z"
+      },
+      {
+        "name": "Normalize manifest formatting",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:14:43Z",
+        "completed_at": "2026-12-08T09:14:44Z"
+      },
+      {
+        "name": "Validate version and changelog",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:14:44Z",
+        "completed_at": "2026-12-08T09:14:45Z"
+      },
+      {
+        "name": "Test safe extension packaging rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T09:14:45Z",
+        "completed_at": "2026-12-08T09:14:46Z"
+      },
+      {
+        "name": "Test canonical release version and package names",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9,
+        "started_at": "2026-12-08T09:14:46Z",
+        "completed_at": "2026-12-08T09:14:46Z"
+      },
+      {
+        "name": "Test split/conditional background imports",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-12-08T09:14:46Z",
+        "completed_at": "2026-12-08T09:14:46Z"
+      },
+      {
+        "name": "Test audited asset-registration repair rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-12-08T09:14:46Z",
+        "completed_at": "2026-12-08T09:14:46Z"
+      },
+      {
+        "name": "Synchronize audited feature asset ownership",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:14:46Z",
+        "completed_at": "2026-12-08T09:14:47Z"
+      },
+      {
+        "name": "Verify Full modular build metadata",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:14:47Z",
+        "completed_at": "2026-12-08T09:14:47Z"
+      },
+      {
+        "name": "Validate Full extension runtime graph",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:14:47Z",
+        "completed_at": "2026-12-08T09:14:47Z"
+      },
+      {
+        "name": "Check runtime JavaScript syntax",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:14:47Z",
+        "completed_at": "2026-12-08T09:15:14Z"
+      },
+      {
+        "name": "Build Chrome and Firefox development ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-12-08T09:15:14Z",
+        "completed_at": "2026-12-08T09:15:17Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-12-08T09:15:17Z",
+        "completed_at": "2026-12-08T09:15:17Z"
+      },
+      {
+        "name": "Validate development package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 18,
+        "started_at": "2026-12-08T09:15:17Z",
+        "completed_at": "2026-12-08T09:15:18Z"
+      },
+      {
+        "name": "Cold Firefox development lint (fresh isolated npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 19,
+        "started_at": "2026-12-08T09:15:18Z",
+        "completed_at": "2026-12-08T09:15:51Z"
+      },
+      {
+        "name": "Warm Firefox development lint (same npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 20,
+        "started_at": "2026-12-08T09:15:51Z",
+        "completed_at": "2026-12-08T09:16:07Z"
+      },
+      {
+        "name": "Read validated release version",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 21,
+        "started_at": "2026-12-08T09:16:07Z",
+        "completed_at": "2026-12-08T09:16:08Z"
+      },
+      {
+        "name": "Build Chrome and Firefox release ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 22,
+        "started_at": "2026-12-08T09:16:08Z",
+        "completed_at": "2026-12-08T09:16:11Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 23,
+        "started_at": "2026-12-08T09:16:11Z",
+        "completed_at": "2026-12-08T09:16:11Z"
+      },
+      {
+        "name": "Validate release package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 24,
+        "started_at": "2026-12-08T09:16:11Z",
+        "completed_at": "2026-12-08T09:16:11Z"
+      },
+      {
+        "name": "Lint Firefox stable package with warm npm cache",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 25,
+        "started_at": "2026-12-08T09:16:11Z",
+        "completed_at": "2026-12-08T09:16:27Z"
+      },
+      {
+        "name": "Compare stable and development payloads and verify source hashes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 26,
+        "started_at": "2026-12-08T09:16:27Z",
+        "completed_at": "2026-12-08T09:16:29Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 27,
+        "started_at": "2026-12-08T09:16:29Z",
+        "completed_at": "2026-12-08T09:16:29Z"
+      },
+      {
+        "name": "Post Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 52,
+        "started_at": "2026-12-08T09:16:29Z",
+        "completed_at": "2026-12-08T09:16:29Z"
+      },
+      {
+        "name": "Post Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 53,
+        "started_at": "2026-12-08T09:16:29Z",
+        "completed_at": "2026-12-08T09:16:29Z"
+      },
+      {
+        "name": "Post Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 54,
+        "started_at": "2026-12-08T09:16:29Z",
+        "completed_at": "2026-12-08T09:16:32Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 55,
+        "started_at": "2026-12-08T09:16:32Z",
+        "completed_at": "2026-12-08T09:16:32Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147343209750",
+    "labels": [
+      "windows-latest"
+    ],
+    "runner_id": 1000009673,
+    "runner_name": "GitHub Actions 1000009673",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147343209837,
+    "run_id": 48027337533,
+    "workflow_name": "Build performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48027337533",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiTlb1bQ",
+    "head_sha": "1b512126679c905b71c86a2ca846c2cae2150c2c",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147343209837",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48027337533/job/147343209837",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:14:20Z",
+    "started_at": "2026-12-08T09:14:22Z",
+    "completed_at": "2026-12-08T09:15:53Z",
+    "name": "windows-latest / syntax workers 4",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:14:23Z",
+        "completed_at": "2026-12-08T09:14:24Z"
+      },
+      {
+        "name": "Disable checkout line ending conversion",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:14:24Z",
+        "completed_at": "2026-12-08T09:14:25Z"
+      },
+      {
+        "name": "Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:14:25Z",
+        "completed_at": "2026-12-08T09:14:33Z"
+      },
+      {
+        "name": "Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:14:33Z",
+        "completed_at": "2026-12-08T09:14:33Z"
+      },
+      {
+        "name": "Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:14:33Z",
+        "completed_at": "2026-12-08T09:14:38Z"
+      },
+      {
+        "name": "Normalize manifest formatting",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:14:38Z",
+        "completed_at": "2026-12-08T09:14:39Z"
+      },
+      {
+        "name": "Validate version and changelog",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T09:14:39Z",
+        "completed_at": "2026-12-08T09:14:39Z"
+      },
+      {
+        "name": "Test safe extension packaging rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-12-08T09:14:39Z",
+        "completed_at": "2026-12-08T09:14:40Z"
+      },
+      {
+        "name": "Test canonical release version and package names",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9,
+        "started_at": "2026-12-08T09:14:40Z",
+        "completed_at": "2026-12-08T09:14:40Z"
+      },
+      {
+        "name": "Test split/conditional background imports",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-12-08T09:14:40Z",
+        "completed_at": "2026-12-08T09:14:40Z"
+      },
+      {
+        "name": "Test audited asset-registration repair rules",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-12-08T09:14:40Z",
+        "completed_at": "2026-12-08T09:14:41Z"
+      },
+      {
+        "name": "Synchronize audited feature asset ownership",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:14:41Z",
+        "completed_at": "2026-12-08T09:14:41Z"
+      },
+      {
+        "name": "Verify Full modular build metadata",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:14:41Z",
+        "completed_at": "2026-12-08T09:14:41Z"
+      },
+      {
+        "name": "Validate Full extension runtime graph",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14,
+        "started_at": "2026-12-08T09:14:41Z",
+        "completed_at": "2026-12-08T09:14:41Z"
+      },
+      {
+        "name": "Check runtime JavaScript syntax",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15,
+        "started_at": "2026-12-08T09:14:41Z",
+        "completed_at": "2026-12-08T09:14:47Z"
+      },
+      {
+        "name": "Build Chrome and Firefox development ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-12-08T09:14:47Z",
+        "completed_at": "2026-12-08T09:14:50Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-12-08T09:14:50Z",
+        "completed_at": "2026-12-08T09:14:51Z"
+      },
+      {
+        "name": "Validate development package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 18,
+        "started_at": "2026-12-08T09:14:51Z",
+        "completed_at": "2026-12-08T09:14:51Z"
+      },
+      {
+        "name": "Cold Firefox development lint (fresh isolated npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 19,
+        "started_at": "2026-12-08T09:14:51Z",
+        "completed_at": "2026-12-08T09:15:19Z"
+      },
+      {
+        "name": "Warm Firefox development lint (same npm cache)",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 20,
+        "started_at": "2026-12-08T09:15:19Z",
+        "completed_at": "2026-12-08T09:15:31Z"
+      },
+      {
+        "name": "Read validated release version",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 21,
+        "started_at": "2026-12-08T09:15:31Z",
+        "completed_at": "2026-12-08T09:15:31Z"
+      },
+      {
+        "name": "Build Chrome and Firefox release ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 22,
+        "started_at": "2026-12-08T09:15:31Z",
+        "completed_at": "2026-12-08T09:15:34Z"
+      },
+      {
+        "name": "Verify modular runtime in Chrome and Firefox ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 23,
+        "started_at": "2026-12-08T09:15:34Z",
+        "completed_at": "2026-12-08T09:15:34Z"
+      },
+      {
+        "name": "Validate release package structure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 24,
+        "started_at": "2026-12-08T09:15:34Z",
+        "completed_at": "2026-12-08T09:15:34Z"
+      },
+      {
+        "name": "Lint Firefox stable package with warm npm cache",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 25,
+        "started_at": "2026-12-08T09:15:34Z",
+        "completed_at": "2026-12-08T09:15:46Z"
+      },
+      {
+        "name": "Compare stable and development payloads and verify source hashes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 26,
+        "started_at": "2026-12-08T09:15:46Z",
+        "completed_at": "2026-12-08T09:15:48Z"
+      },
+      {
+        "name": "Verify current Custom ownership and experimental Core + OOC package",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 27,
+        "started_at": "2026-12-08T09:15:48Z",
+        "completed_at": "2026-12-08T09:15:48Z"
+      },
+      {
+        "name": "Post Set up Node.js for syntax and Firefox checks",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 52,
+        "started_at": "2026-12-08T09:15:48Z",
+        "completed_at": "2026-12-08T09:15:48Z"
+      },
+      {
+        "name": "Post Set up Python",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 53,
+        "started_at": "2026-12-08T09:15:48Z",
+        "completed_at": "2026-12-08T09:15:48Z"
+      },
+      {
+        "name": "Post Check out repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 54,
+        "started_at": "2026-12-08T09:15:48Z",
+        "completed_at": "2026-12-08T09:15:50Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 55,
+        "started_at": "2026-12-08T09:15:50Z",
+        "completed_at": "2026-12-08T09:15:50Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147343209837",
+    "labels": [
+      "windows-latest"
+    ],
+    "runner_id": 1000009674,
+    "runner_name": "GitHub Actions 1000009674",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

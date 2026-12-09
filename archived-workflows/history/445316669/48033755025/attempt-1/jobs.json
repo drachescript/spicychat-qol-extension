@@ -1,0 +1,370 @@
+[
+  {
+    "id": 147365127718,
+    "run_id": 48033755025,
+    "workflow_name": "Artifact transport performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033755025",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6VmJg",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365127718",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033755025/job/147365127718",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:13Z",
+    "name": "Synthetic ZIP-like payload / compression 0",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:52:05Z"
+      },
+      {
+        "name": "Generate synthetic non-extension payload",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:52:05Z",
+        "completed_at": "2026-12-08T09:52:05Z"
+      },
+      {
+        "name": "Upload synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:52:05Z",
+        "completed_at": "2026-12-08T09:52:07Z"
+      },
+      {
+        "name": "Download synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:52:07Z",
+        "completed_at": "2026-12-08T09:52:10Z"
+      },
+      {
+        "name": "Verify downloaded fixture bytes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:52:10Z",
+        "completed_at": "2026-12-08T09:52:10Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:52:10Z",
+        "completed_at": "2026-12-08T09:52:10Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:10Z",
+        "completed_at": "2026-12-08T09:52:10Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365127718",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009716,
+    "runner_name": "GitHub Actions 1000009716",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365128130,
+    "run_id": 48033755025,
+    "workflow_name": "Artifact transport performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033755025",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6Vnwg",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128130",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033755025/job/147365128130",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:03Z",
+    "name": "Synthetic ZIP-like payload / compression 9",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Generate synthetic non-extension payload",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Upload synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:52:00Z"
+      },
+      {
+        "name": "Download synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:52:00Z",
+        "completed_at": "2026-12-08T09:52:01Z"
+      },
+      {
+        "name": "Verify downloaded fixture bytes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:52:01Z",
+        "completed_at": "2026-12-08T09:52:01Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:52:01Z",
+        "completed_at": "2026-12-08T09:52:01Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:01Z",
+        "completed_at": "2026-12-08T09:52:01Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128130",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009718,
+    "runner_name": "GitHub Actions 1000009718",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365128140,
+    "run_id": 48033755025,
+    "workflow_name": "Artifact transport performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033755025",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6VnzA",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128140",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033755025/job/147365128140",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:01Z",
+    "name": "Synthetic ZIP-like payload / compression 1",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:55Z",
+        "completed_at": "2026-12-08T09:51:56Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:57Z"
+      },
+      {
+        "name": "Generate synthetic non-extension payload",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:57Z",
+        "completed_at": "2026-12-08T09:51:57Z"
+      },
+      {
+        "name": "Upload synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:51:57Z",
+        "completed_at": "2026-12-08T09:51:58Z"
+      },
+      {
+        "name": "Download synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:51:58Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Verify downloaded fixture bytes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128140",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009717,
+    "runner_name": "GitHub Actions 1000009717",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147365128378,
+    "run_id": 48033755025,
+    "workflow_name": "Artifact transport performance lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48033755025",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiT6Voug",
+    "head_sha": "1e4b8c4ba617460252f0522d954aa47c005b8a9d",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147365128378",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48033755025/job/147365128378",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T09:51:53Z",
+    "started_at": "2026-12-08T09:51:55Z",
+    "completed_at": "2026-12-08T09:52:05Z",
+    "name": "Synthetic ZIP-like payload / compression 6",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T09:51:56Z",
+        "completed_at": "2026-12-08T09:51:57Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T09:51:57Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Generate synthetic non-extension payload",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:51:59Z"
+      },
+      {
+        "name": "Upload synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T09:51:59Z",
+        "completed_at": "2026-12-08T09:52:01Z"
+      },
+      {
+        "name": "Download synthetic transport fixture",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T09:52:01Z",
+        "completed_at": "2026-12-08T09:52:03Z"
+      },
+      {
+        "name": "Verify downloaded fixture bytes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T09:52:03Z",
+        "completed_at": "2026-12-08T09:52:03Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T09:52:03Z",
+        "completed_at": "2026-12-08T09:52:03Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T09:52:03Z",
+        "completed_at": "2026-12-08T09:52:03Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147365128378",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009719,
+    "runner_name": "GitHub Actions 1000009719",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

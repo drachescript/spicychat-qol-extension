@@ -1,0 +1,12 @@
+{
+  "id": 445316673,
+  "node_id": "W_kwDOTRHTdM4aiv5B",
+  "name": "Package performance lab (no publication)",
+  "path": ".github/workflows/build-performance-packaging.yml",
+  "state": "active",
+  "created_at": "2026-12-08T09:51:52.000Z",
+  "updated_at": "2026-12-08T09:51:52.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445316673",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-packaging.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Package%20performance%20lab%20(no%20publication)/badge.svg"
+}

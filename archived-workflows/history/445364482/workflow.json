@@ -1,0 +1,12 @@
+{
+  "id": 445364482,
+  "node_id": "W_kwDOTRHTdM4ai7kC",
+  "name": "Integrated regression and deterministic level six lab (no publication)",
+  "path": ".github/workflows/build-performance-regression.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:36:39.000Z",
+  "updated_at": "2026-12-08T10:36:39.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445364482",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-regression.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Integrated%20regression%20and%20deterministic%20level%20six%20lab%20(no%20publication)/badge.svg"
+}

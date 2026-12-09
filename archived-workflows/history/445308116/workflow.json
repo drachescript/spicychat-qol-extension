@@ -1,0 +1,12 @@
+{
+  "id": 445308116,
+  "node_id": "W_kwDOTRHTdM4aitzU",
+  "name": "Shared build performance lab (no publication)",
+  "path": ".github/workflows/build-performance-shared.yml",
+  "state": "active",
+  "created_at": "2026-12-08T09:44:36.000Z",
+  "updated_at": "2026-12-08T09:44:36.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445308116",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-shared.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Shared%20build%20performance%20lab%20(no%20publication)/badge.svg"
+}

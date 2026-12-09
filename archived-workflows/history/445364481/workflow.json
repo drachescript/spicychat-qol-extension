@@ -1,0 +1,12 @@
+{
+  "id": 445364481,
+  "node_id": "W_kwDOTRHTdM4ai7kB",
+  "name": "Dependency lock and cache integrity lab (no publication)",
+  "path": ".github/workflows/build-performance-dependencies.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:36:39.000Z",
+  "updated_at": "2026-12-08T10:36:39.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445364481",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-dependencies.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Dependency%20lock%20and%20cache%20integrity%20lab%20(no%20publication)/badge.svg"
+}

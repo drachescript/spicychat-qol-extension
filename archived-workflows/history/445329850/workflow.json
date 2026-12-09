@@ -1,0 +1,12 @@
+{
+  "id": 445329850,
+  "node_id": "W_kwDOTRHTdM4aizG6",
+  "name": "Paired combined build performance lab (no publication)",
+  "path": ".github/workflows/build-performance-paired.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:04:33.000Z",
+  "updated_at": "2026-12-08T10:04:33.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445329850",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-paired.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Paired%20combined%20build%20performance%20lab%20(no%20publication)/badge.svg"
+}

@@ -1,0 +1,286 @@
+[
+  {
+    "id": 147380354758,
+    "run_id": 48038211492,
+    "workflow_name": "Reproducibility and local Git safety lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48038211492",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiUI2-xg",
+    "head_sha": "58eaa981d125ee1c5af51f11633974d9983cfcd6",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147380354758",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48038211492/job/147380354758",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T10:17:47Z",
+    "started_at": "2026-12-08T10:17:49Z",
+    "completed_at": "2026-12-08T10:17:55Z",
+    "name": "local-git",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T10:17:50Z",
+        "completed_at": "2026-12-08T10:17:50Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T10:17:51Z",
+        "completed_at": "2026-12-08T10:17:52Z"
+      },
+      {
+        "name": "Test tag compare-and-swap against temporary local bare repository",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T10:17:52Z",
+        "completed_at": "2026-12-08T10:17:52Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T10:17:52Z",
+        "completed_at": "2026-12-08T10:17:53Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-12-08T10:17:53Z",
+        "completed_at": "2026-12-08T10:17:53Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147380354758",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009820,
+    "runner_name": "GitHub Actions 1000009820",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147380355059,
+    "run_id": 48038211492,
+    "workflow_name": "Reproducibility and local Git safety lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48038211492",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiUI2_8w",
+    "head_sha": "58eaa981d125ee1c5af51f11633974d9983cfcd6",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147380355059",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48038211492/job/147380355059",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T10:17:47Z",
+    "started_at": "2026-12-08T10:17:49Z",
+    "completed_at": "2026-12-08T10:18:42Z",
+    "name": "reproducibility (ubuntu-latest)",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T10:17:49Z",
+        "completed_at": "2026-12-08T10:17:50Z"
+      },
+      {
+        "name": "Run git config --global core.autocrlf false",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T10:17:50Z",
+        "completed_at": "2026-12-08T10:17:50Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T10:17:50Z",
+        "completed_at": "2026-12-08T10:17:52Z"
+      },
+      {
+        "name": "Run actions/setup-python@v5",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T10:17:52Z",
+        "completed_at": "2026-12-08T10:17:52Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T10:17:52Z",
+        "completed_at": "2026-12-08T10:17:53Z"
+      },
+      {
+        "name": "Validate and compare deterministic ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T10:17:53Z",
+        "completed_at": "2026-12-08T10:18:40Z"
+      },
+      {
+        "name": "Post Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-12-08T10:18:40Z",
+        "completed_at": "2026-12-08T10:18:40Z"
+      },
+      {
+        "name": "Post Run actions/setup-python@v5",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-12-08T10:18:40Z",
+        "completed_at": "2026-12-08T10:18:40Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T10:18:40Z",
+        "completed_at": "2026-12-08T10:18:40Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T10:18:40Z",
+        "completed_at": "2026-12-08T10:18:40Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147380355059",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000009821,
+    "runner_name": "GitHub Actions 1000009821",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  },
+  {
+    "id": 147380355224,
+    "run_id": 48038211492,
+    "workflow_name": "Reproducibility and local Git safety lab (no publication)",
+    "head_branch": "build-performance-lab",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/48038211492",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAiUI3AmA",
+    "head_sha": "58eaa981d125ee1c5af51f11633974d9983cfcd6",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/147380355224",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/48038211492/job/147380355224",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-08T10:17:47Z",
+    "started_at": "2026-12-08T10:17:49Z",
+    "completed_at": "2026-12-08T10:20:25Z",
+    "name": "reproducibility (windows-latest)",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-08T10:17:50Z",
+        "completed_at": "2026-12-08T10:17:50Z"
+      },
+      {
+        "name": "Run git config --global core.autocrlf false",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-08T10:17:50Z",
+        "completed_at": "2026-12-08T10:17:52Z"
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-08T10:17:52Z",
+        "completed_at": "2026-12-08T10:18:00Z"
+      },
+      {
+        "name": "Run actions/setup-python@v5",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-12-08T10:18:00Z",
+        "completed_at": "2026-12-08T10:18:00Z"
+      },
+      {
+        "name": "Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-12-08T10:18:00Z",
+        "completed_at": "2026-12-08T10:18:04Z"
+      },
+      {
+        "name": "Validate and compare deterministic ZIPs",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-12-08T10:18:04Z",
+        "completed_at": "2026-12-08T10:20:21Z"
+      },
+      {
+        "name": "Post Run actions/setup-node@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-12-08T10:20:21Z",
+        "completed_at": "2026-12-08T10:20:21Z"
+      },
+      {
+        "name": "Post Run actions/setup-python@v5",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-12-08T10:20:21Z",
+        "completed_at": "2026-12-08T10:20:21Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-08T10:20:21Z",
+        "completed_at": "2026-12-08T10:20:23Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-08T10:20:23Z",
+        "completed_at": "2026-12-08T10:20:23Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/147380355224",
+    "labels": [
+      "windows-latest"
+    ],
+    "runner_id": 1000009822,
+    "runner_name": "GitHub Actions 1000009822",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

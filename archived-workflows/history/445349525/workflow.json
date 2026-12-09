@@ -1,0 +1,12 @@
+{
+  "id": 445349525,
+  "node_id": "W_kwDOTRHTdM4ai36V",
+  "name": "Integrated build candidate lab (no publication)",
+  "path": ".github/workflows/build-performance-candidate.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:22:30.000Z",
+  "updated_at": "2026-12-08T10:22:30.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445349525",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-candidate.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Integrated%20build%20candidate%20lab%20(no%20publication)/badge.svg"
+}

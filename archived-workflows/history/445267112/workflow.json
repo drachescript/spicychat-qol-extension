@@ -1,0 +1,12 @@
+{
+  "id": 445267112,
+  "node_id": "W_kwDOTRHTdM4aijyo",
+  "name": "Build performance lab (no publication)",
+  "path": ".github/workflows/build-performance-lab.yml",
+  "state": "active",
+  "created_at": "2026-12-08T09:05:28.000Z",
+  "updated_at": "2026-12-08T09:05:28.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445267112",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-lab.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Build%20performance%20lab%20(no%20publication)/badge.svg"
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "id": 16158080103,
+    "node_id": "MDg6QXJ0aWZhY3QxNjE1ODA4MDEwMw==",
+    "name": "cross-repository-review-v0.3.19",
+    "size_in_bytes": 8313,
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/artifacts/16158080103",
+    "archive_download_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/artifacts/16158080103/zip",
+    "expired": false,
+    "digest": "sha256:82d257865549f5c6dbe3d3204475f2791ba80fafe7bad29300bc3527f7711e86",
+    "created_at": "2026-12-08T10:14:16Z",
+    "updated_at": "2026-12-08T10:14:16Z",
+    "expires_at": "2026-12-11T10:14:15Z",
+    "workflow_run": {
+      "id": 48037482103,
+      "repository_id": 1293013876,
+      "head_repository_id": 1293013876,
+      "head_branch": "android-compatibility-notification-lab",
+      "head_sha": "b580be0e5adfa04233cf63a82ccf8fbf5d7d9595"
+    }
+  },
+  {
+    "id": 16157595645,
+    "node_id": "MDg6QXJ0aWZhY3QxNjE1NzU5NTY0NQ==",
+    "name": "cross-repository-review-v0.3.18",
+    "size_in_bytes": 8213,
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/artifacts/16157595645",
+    "archive_download_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/artifacts/16157595645/zip",
+    "expired": false,
+    "digest": "sha256:2cf5627ed5f6e4664e671445e85bf8bffd02ba04d7ecce1b9c9119dbb8eb3e48",
+    "created_at": "2026-12-08T10:14:05Z",
+    "updated_at": "2026-12-08T10:14:05Z",
+    "expires_at": "2026-12-11T10:14:04Z",
+    "workflow_run": {
+      "id": 48037482103,
+      "repository_id": 1293013876,
+      "head_repository_id": 1293013876,
+      "head_branch": "android-compatibility-notification-lab",
+      "head_sha": "b580be0e5adfa04233cf63a82ccf8fbf5d7d9595"
+    }
+  }
+]

@@ -1,0 +1,54 @@
+[
+  {
+    "id": 144282274725,
+    "run_id": 47114655229,
+    "workflow_name": "Remove merged temporary CI branch",
+    "head_branch": "ci/full-background-registry",
+    "run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/runs/47114655229",
+    "run_attempt": 1,
+    "node_id": "CR_kwDOTRHTdM8AAAAhl-TLpQ",
+    "head_sha": "403907aaa849762ae3c1bd6b9c736c57b5592b7c",
+    "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/jobs/144282274725",
+    "html_url": "https://github.com/drachescript/spicychat-qol-extension/actions/runs/47114655229/job/144282274725",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-03T13:20:25Z",
+    "started_at": "2026-12-03T13:20:27Z",
+    "completed_at": "2026-12-03T13:20:31Z",
+    "name": "cleanup",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-03T13:20:27Z",
+        "completed_at": "2026-12-03T13:20:27Z"
+      },
+      {
+        "name": "Delete only verified merged branch",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-03T13:20:27Z",
+        "completed_at": "2026-12-03T13:20:29Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-03T13:20:29Z",
+        "completed_at": "2026-12-03T13:20:29Z"
+      }
+    ],
+    "check_run_url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/check-runs/144282274725",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_id": 1000008987,
+    "runner_name": "GitHub Actions 1000008987",
+    "runner_group_id": 0,
+    "runner_group_name": "GitHub Actions"
+  }
+]

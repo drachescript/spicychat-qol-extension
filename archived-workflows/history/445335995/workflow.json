@@ -1,0 +1,12 @@
+{
+  "id": 445335995,
+  "node_id": "W_kwDOTRHTdM4ai0m7",
+  "name": "Release safety simulation lab (no publication)",
+  "path": ".github/workflows/build-performance-release-safety.yml",
+  "state": "active",
+  "created_at": "2026-12-08T10:10:03.000Z",
+  "updated_at": "2026-12-08T10:10:03.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445335995",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-release-safety.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Release%20safety%20simulation%20lab%20(no%20publication)/badge.svg"
+}

@@ -1,0 +1,12 @@
+{
+  "id": 438675542,
+  "node_id": "W_kwDOTRHTdM4aJahW",
+  "name": "One-time authorized branch cleanup",
+  "path": ".github/workflows/one-time-branch-cleanup.yml",
+  "state": "active",
+  "created_at": "2026-12-02T18:19:50.000Z",
+  "updated_at": "2026-12-02T18:19:50.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/438675542",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/one-time-branch-cleanup.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/One-time%20authorized%20branch%20cleanup/badge.svg"
+}

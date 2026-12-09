@@ -1,0 +1,12 @@
+{
+  "id": 439647520,
+  "node_id": "W_kwDOTRHTdM4aNH0g",
+  "name": "Remove merged temporary CI branch",
+  "path": ".github/workflows/remove-merged-ci-branch.yml",
+  "state": "active",
+  "created_at": "2026-12-03T13:20:24.000Z",
+  "updated_at": "2026-12-03T13:20:24.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/439647520",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/remove-merged-ci-branch.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Remove%20merged%20temporary%20CI%20branch/badge.svg"
+}

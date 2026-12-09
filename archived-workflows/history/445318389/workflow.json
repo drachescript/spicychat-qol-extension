@@ -1,0 +1,12 @@
+{
+  "id": 445318389,
+  "node_id": "W_kwDOTRHTdM4aiwT1",
+  "name": "Release gate and lint evidence lab (no publication)",
+  "path": ".github/workflows/build-performance-gates.yml",
+  "state": "active",
+  "created_at": "2026-12-08T09:53:27.000Z",
+  "updated_at": "2026-12-08T09:53:27.000Z",
+  "url": "https://api.github.com/repos/drachescript/spicychat-qol-extension/actions/workflows/445318389",
+  "html_url": "https://github.com/drachescript/spicychat-qol-extension/blob/main/.github/workflows/build-performance-gates.yml",
+  "badge_url": "https://github.com/drachescript/spicychat-qol-extension/workflows/Release%20gate%20and%20lint%20evidence%20lab%20(no%20publication)/badge.svg"
+}
