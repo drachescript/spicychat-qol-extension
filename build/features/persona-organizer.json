@@ -4,7 +4,9 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [],
-  "requiredHelpers": [],
+  "requiredHelpers": [
+    "content/persona-reader.js"
+  ],
   "settingsIsolated": false,
   "stylesIsolated": false,
   "backgroundIsolated": false,
