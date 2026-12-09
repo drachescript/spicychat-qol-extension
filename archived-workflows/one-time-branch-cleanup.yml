@@ -1,0 +1,67 @@
+name: One-time authorized branch cleanup
+
+on:
+  push:
+    branches: [maintenance/one-time-branch-cleanup]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    if: github.repository == 'drachescript/spicychat-qol-extension' && github.ref == 'refs/heads/maintenance/one-time-branch-cleanup'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete reviewed obsolete branch refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          keep='["main","qol-custom","archive/qol-legacy-reference"]'
+          open="$(gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[].number')"
+          if [[ -n "$open" ]]; then
+            echo "::error::Open pull requests appeared; aborting cleanup."
+            exit 1
+          fi
+          while read -r branch expected; do
+            case "$branch" in main|qol-custom|archive/qol-legacy-reference|maintenance/one-time-branch-cleanup) exit 1;; esac
+            actual="$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha')"
+            [[ "$actual" == "$expected" ]] || { echo "::error::Branch moved: $branch"; exit 1; }
+          done <<'BRANCHES'
+          cleanup/remove-dev-tests-v062 81b89fb04bd40e0b42ba02ba02a71145aadc798e
+          cleanup/remove-development-tests-v062 7731c7246406f0b4eb67ab6751e7ae13956c2e97
+          diagnostics/lightweight-qol-tags-20261030 27c7c5529c4f2a8b4e3f8da5aefd1292e2b9dc7b
+          fix/canonical-qol-version-packaging 15947d56b3938f83978d525221f1a061384d3b2c
+          fix/firefox-android-sync-static-background-v077 c768d9d73957b39372a67e2255837dc37a575994
+          fix/public-release-numbering 3a3c37ecb96d9e44d59d180c6b166c9b0dfedb50
+          fix/v031-release-validation 4ebf3a4cebcad0017b593e460b72bf755bd1255e
+          fix/v032-sct-background-registration 5451b6d736b875e471f2c5144f918446d9ccc49d
+          fix/v037-your-stats-packaging 49066c85935a08f3bcacf6a51138e0a2ed640b9a
+          maintenance/release-build-cleanup-047 090e5e932d505903303aaa8a49df1f62174ad15c
+          work/qol-0.2.71-performance 21cb888504261d8dc642c5f11fe91ac8a86e37f8
+          BRANCHES
+          while read -r branch expected; do
+            actual="$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha')"
+            [[ "$actual" == "$expected" ]] || { echo "::error::Branch moved: $branch"; exit 1; }
+            gh api --method DELETE "repos/$repo/git/refs/heads/$branch"
+            echo "Deleted $branch ($expected)"
+          done <<'BRANCHES'
+          cleanup/remove-dev-tests-v062 81b89fb04bd40e0b42ba02ba02a71145aadc798e
+          cleanup/remove-development-tests-v062 7731c7246406f0b4eb67ab6751e7ae13956c2e97
+          diagnostics/lightweight-qol-tags-20261030 27c7c5529c4f2a8b4e3f8da5aefd1292e2b9dc7b
+          fix/canonical-qol-version-packaging 15947d56b3938f83978d525221f1a061384d3b2c
+          fix/firefox-android-sync-static-background-v077 c768d9d73957b39372a67e2255837dc37a575994
+          fix/public-release-numbering 3a3c37ecb96d9e44d59d180c6b166c9b0dfedb50
+          fix/v031-release-validation 4ebf3a4cebcad0017b593e460b72bf755bd1255e
+          fix/v032-sct-background-registration 5451b6d736b875e471f2c5144f918446d9ccc49d
+          fix/v037-your-stats-packaging 49066c85935a08f3bcacf6a51138e0a2ed640b9a
+          maintenance/release-build-cleanup-047 090e5e932d505903303aaa8a49df1f62174ad15c
+          work/qol-0.2.71-performance 21cb888504261d8dc642c5f11fe91ac8a86e37f8
+          BRANCHES
+          actual="$(gh api "repos/$repo/git/ref/heads/maintenance/one-time-branch-cleanup" --jq '.object.sha')"
+          [[ "$actual" == "$GITHUB_SHA" ]]
+          gh api --method DELETE "repos/$repo/git/refs/heads/maintenance/one-time-branch-cleanup"
+          gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name'

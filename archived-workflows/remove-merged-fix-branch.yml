@@ -1,0 +1,25 @@
+name: Remove merged fix branch
+on:
+  push:
+    branches: [fix/protected-conversation-packaging]
+permissions:
+  contents: write
+  pull-requests: read
+jobs:
+  cleanup:
+    if: github.repository == 'drachescript/spicychat-qol-extension' && github.ref == 'refs/heads/fix/protected-conversation-packaging'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove only the reviewed merged branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          branch="fix/protected-conversation-packaging"
+          gh api "repos/$repo/pulls/32" --jq '.merged == true and .head.ref == "fix/protected-conversation-packaging" and .head.sha == "b8b031806ee05ee4644cf31ff0a38b672730033d"' | grep -x true
+          [[ -z "$(gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[] | select(.head.ref == "fix/protected-conversation-packaging" or .base.ref == "fix/protected-conversation-packaging") | .number')" ]]
+          [[ "$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha')" == "$GITHUB_SHA" ]]
+          gh api --method DELETE "repos/$repo/git/refs/heads/$branch"
+          gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name'
