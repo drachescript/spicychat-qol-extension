@@ -104,7 +104,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     } catch { return null; }
   }
   async function start(button) {
-    if (active) return;
+    if (active || !listPage() || !DS.state?.settings?.enabled || !DS.state?.settings?.personaFullBackupEnabled) return;
+    const sourceRoute=location.href;
     const source = entries();
     if (!source.length) { DS.setQuickStatus?.("No Personas found on this page yet."); return; }
     if (typeof DS.readCurrentPersonaForBackup !== "function") {
@@ -123,6 +124,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const item = source[index];
         button.textContent = `Backup ${index + 1}/${source.length}...`;
         try {
+          if(location.href!==sourceRoute || !DS.state?.settings?.enabled || !DS.state?.settings?.personaFullBackupEnabled) throw Error("Backup stopped because the source page or feature changed");
           const live = await DS.readCurrentPersonaForBackup(item);
           const avatarDataUrl = String(live.avatarDataUrl || "");
           const avatarUrl = String(live.avatar || "");

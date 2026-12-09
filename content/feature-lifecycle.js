@@ -109,7 +109,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function reconcileSettings(changedKeys, settings = {}) {
-    if (!changedKeys?.size) return;
+    DS.syncLocalLorebookRecall?.();
+    DS.syncReplyInstructionRuntime?.();
+    DS.syncPersonaOrganizerResources?.();
+    DS.syncMobileBotOrganizerResources?.();
+    if (!changedKeys?.size && !changedKeys?.length) return;
+    if (Array.isArray(changedKeys)) changedKeys = new Set(changedKeys);
     if (settings?.enabled === false) return; // Full disable has the ordered shutdown.
     // These are explicit setting-to-feature mappings. Do not infer teardown
     // from similarly named settings or clear the user's persistent values.
@@ -146,6 +151,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function shutdownAll({ runStep, syncNativeScrollBackToTopVisibility } = {}) {
     if (DS.state.disabledCleanupDone) return;
     DS.state.disabledCleanupDone = true;
+    DS.stopLocalLorebookRecall?.();
+    DS.syncReplyInstructionRuntime?.();
+    DS.syncPersonaOrganizerResources?.();
+    DS.syncMobileBotOrganizerResources?.();
     if (typeof runStep !== "function") throw Error("Feature shutdown requires main scheduler runner");
 
     await runStep("remove disabled panel", () => DS.removeQuickPanelIfDisabled?.());

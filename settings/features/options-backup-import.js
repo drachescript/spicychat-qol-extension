@@ -943,7 +943,11 @@ async function importSettings() {
 
     if (hasImportScope("localMedia") && parsed.localMedia && typeof parsed.localMedia === "object") {
       const incomingAudio = normalizeSoundscapeAudio(parsed.localMedia.soundscapeAudio);
+      const rawLibrary=parsed.localMedia.chatBackgroundMedia?.pictureLibrary;
+      if(Array.isArray(rawLibrary)&&rawLibrary.length>30)throw Error("Picture Library import exceeds 30 images. No data imported; reduce the backup library first.");
       const incomingBackgrounds = normalizeChatBackgroundMediaStore(parsed.localMedia.chatBackgroundMedia);
+      if(Array.isArray(rawLibrary)&&incomingBackgrounds.pictureLibrary.length!==rawLibrary.length)throw Error("Picture Library contains invalid images; import stopped to avoid losing entries.");
+      if(incomingBackgrounds.pictureLibrary.reduce((n,v)=>n+(v.dataUrl?.length||0),0)>24*1024*1024)throw Error("Picture Library exceeds the local storage budget.");
       if (mode === "replace") {
         payload[SOUNDSCAPE_AUDIO_KEY] = incomingAudio;
         payload[CHAT_BACKGROUNDS_KEY] = incomingBackgrounds;
@@ -956,6 +960,7 @@ async function importSettings() {
         const existingBackgrounds = normalizeChatBackgroundMediaStore(current[CHAT_BACKGROUNDS_KEY]);
         const libraryById = new Map((existingBackgrounds.pictureLibrary || []).map(item => [String(item.id), item]));
         for (const item of incomingBackgrounds.pictureLibrary || []) libraryById.set(String(item.id), item);
+        if(libraryById.size>30||[...libraryById.values()].reduce((n,v)=>n+(v.dataUrl?.length||0),0)>24*1024*1024)throw Error("Merged Picture Library would exceed its local limit. No images were removed; import stopped.");
         payload[CHAT_BACKGROUNDS_KEY] = {
           global: incomingBackgrounds.global || existingBackgrounds.global || null,
           chats: { ...(existingBackgrounds.chats || {}), ...(incomingBackgrounds.chats || {}) },
@@ -966,7 +971,7 @@ async function importSettings() {
           viewModes: { ...(existingBackgrounds.viewModes || {}), ...(incomingBackgrounds.viewModes || {}) },
           portraits: { ...(existingBackgrounds.portraits || {}), ...(incomingBackgrounds.portraits || {}) },
           personaPictures: { ...(existingBackgrounds.personaPictures || {}), ...(incomingBackgrounds.personaPictures || {}) },
-          pictureLibrary: [...libraryById.values()].slice(-30)
+          pictureLibrary: [...libraryById.values()]
         };
       }
     }

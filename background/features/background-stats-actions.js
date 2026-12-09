@@ -34,7 +34,7 @@ async function dsqStatsResearchPage(m,s){
  if(m.collection==='models'){
   if(cur&&(!scopes.includes(cur.scope)||!(cur.after===null||Array.isArray(cur.after))))throw Error('Invalid model evidence cursor');
   const scope=cur?.scope||scopes[0],page=await DSQYourStatsStorage.modelEvidencePage(scope,cur?.after||null),index=scopes.indexOf(scope);
-  return {ok:true,rows:page.rows,next:page.next?{scope,after:page.next}:index+1<scopes.length?{scope:scopes[index+1],after:null}:null};
+  return {ok:true,rows:page.rows,verifiedScope:scope,next:page.next?{scope,after:page.next}:index+1<scopes.length?{scope:scopes[index+1],after:null}:null};
  }
  if(cur&&(!dsqStatsKey(cur.scope)||!scopes.includes(cur.scope)||!Number.isSafeInteger(cur.at)||cur.at<0||cur.at>m.until||typeof cur.id!=='string'||(cur.id!==''&&!dsqRecoveryId(cur.id))))throw Error('Invalid research evidence cursor');
  const scope=cur?.scope||scopes[0],index= scopes.indexOf(scope),db=gen?quota:await dsqStatsOpen();

@@ -732,7 +732,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!(rect.width && rect.height) && getComputedStyle(button).visibility !== "hidden";
   }
 
-  async function requestNativeRename(row) {
+  // React may recycle the row or replace its native anchor between passes.
+  function currentExtraTarget(row, expected) {
+    if (!expected || !row?.isConnected || !DS.isChatListPage?.() || !DS.state?.settings?.enabled || DS.isQolPausedForTab?.()) return false;
+    const links = new Set(Array.from(row.querySelectorAll("a[href*='/chat/']"), a => canOpenConversation(a.href)).filter(Boolean));
+    if (row.matches?.("a[href*='/chat/']")) links.add(canOpenConversation(row.href));
+    return links.size === 1 && links.has(expected);
+  }
+
+  async function requestNativeRename(row, expected) {
+    if (!currentExtraTarget(row, expected)) return;
     const nativeMenu = row.querySelector('button[aria-label="EllipsisVertical-button"]');
     if (!nativeMenu) { DS.setQuickStatus?.("Use SpicyChat's conversation menu to rename this chat."); return; }
     nativeMenu.click();
@@ -740,7 +749,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // row's menu. Ambiguous or missing actions are left for the user to pick.
     for (let attempt = 0; attempt < 12; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 70));
-      if (!row.isConnected || !DS.isChatListPage?.()) return;
+      if (!currentExtraTarget(row, expected) || !DS.state?.settings?.chatListRenameShortcut) return;
       const actions = [...document.querySelectorAll('button[aria-label="Change Title"]')].filter(isNativeActionVisible);
       if (actions.length === 1) { actions[0].click(); return; }
       if (actions.length > 1) break;
@@ -748,7 +757,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.setQuickStatus?.("Use the open SpicyChat menu to choose Change Title.");
   }
 
-  function applyChatListExtras() {
+  function applyChatListExtras(sharedRows) {
     const settings = DS.state?.settings || {};
     const enabled = settings.enabled && DS.isChatListPage?.() && !DS.isQolPausedForTab?.();
     if (!enabled) { removeChatListExtras(); return; }
@@ -756,7 +765,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const popout = settings.chatListPopoutShortcut === true;
     const rename = settings.chatListRenameShortcut === true;
     if (!grid && !popout && !rename) { removeChatListExtras(); return; }
-    const rows = DS.collectChatRows?.() || [];
+    const rows = sharedRows || DS.collectChatRows?.() || [];
     // Only grid actual direct-child conversation rows, never native search,
     // load-more controls, or multi-group wrappers.
     const host = rows.length >= 2 ? findChatListHost(rows) : null;
@@ -778,6 +787,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       row.classList.add("ds-qol-chat-row-with-extras");
       if (!bar) { bar = document.createElement("div"); bar.className = "ds-qol-chat-card-extras"; row.appendChild(bar); }
+      // Existing click handlers read the current decorated target, not a
+      // captured URL from the first rendering of this row.
+      setRowDataset(bar, "dsChatExtraHref", href);
       const make = (name, label, symbol, action) => {
         let button = bar.querySelector(`[data-ds-chat-extra="${name}"]`);
         if (!button) {
@@ -786,16 +798,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           button.title = label; button.setAttribute("aria-label", label);
           button.addEventListener("click", event => {
             event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
-            action();
+            const target = bar.dataset.dsChatExtraHref;
+            if (!bar.isConnected || bar.parentElement !== row || !currentExtraTarget(row, target)) return;
+            if (name === "window" && !DS.state?.settings?.chatListPopoutShortcut) return;
+            if (name === "rename" && !DS.state?.settings?.chatListRenameShortcut) return;
+            action(target);
           }, true);
           bar.appendChild(button);
         }
       };
-      if (popout) make("window", "Open this chat in a separate window", "↗", () => {
-        window.open(href, "_blank", "noopener,noreferrer,width=1100,height=780");
+      if (popout) make("window", "Open this chat in a separate window", "↗", target => {
+        window.open(target, "_blank", "noopener,noreferrer,width=1100,height=780");
       });
       else bar.querySelector('[data-ds-chat-extra="window"]')?.remove();
-      if (rename) make("rename", "Rename this conversation with SpicyChat", "✎", () => void requestNativeRename(row));
+      if (rename) make("rename", "Rename this conversation with SpicyChat", "✎", target => void requestNativeRename(row, target));
       else bar.querySelector('[data-ds-chat-extra="rename"]')?.remove();
     }
   }
@@ -1038,21 +1054,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.applyChatListTools = function applyChatListTools() {
     const { settings } = DS.state;
-    DS.applyChatListExtras?.();
-    if (!settings.enabled || !settings.showChatListTools || !DS.isChatListPage()) {
-      DS.applyChatOrganizer?.();
+    const onList = settings.enabled && DS.isChatListPage();
+    const needsRows = onList && (settings.showChatListTools || settings.enableChatOrganizer || settings.chatListTwoColumns || settings.chatListPopoutShortcut || settings.chatListRenameShortcut);
+    const sharedRows = needsRows ? DS.collectChatRows() : undefined;
+    DS.applyChatListExtras?.(sharedRows);
+    if (!onList || !settings.showChatListTools) {
+      DS.applyChatOrganizer?.(sharedRows);
       if (DS.state.chatListToolsWasActive) {
         DS.qsa(".ds-chat-row-hidden-by-search").forEach(row => row.classList.remove("ds-chat-row-hidden-by-search"));
         DS.qsa(".ds-chat-row-hidden-by-filter").forEach(row => row.classList.remove("ds-chat-row-hidden-by-filter"));
         unhideOldSortContainers();
       }
       DS.state.chatListToolsWasActive = false;
-      updateChatFill(DS.isChatListPage() && settings.enabled && settings.enableChatOrganizer ? DS.collectChatRows() : []);
+      updateChatFill(onList && settings.enableChatOrganizer ? sharedRows || [] : []);
       return;
     }
 
     DS.state.chatListToolsWasActive = true;
-    const rows = DS.collectChatRows();
+    const rows = sharedRows || DS.collectChatRows();
     DS.applyChatListSearch(rows);
     DS.applyChatListFilters(rows);
     DS.sortChatRows(rows);

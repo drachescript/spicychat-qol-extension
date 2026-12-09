@@ -118,7 +118,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function noteStyleSendAttempt(skipped=false){if(!skipped&&settings().enableConversationStyleProfiles&&styleRoute===savedScope()&&styleRecord?.interval)styleAttempts++;}
   function node(tag,text,attrs={}){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);return el;}
   function action(label,fn){const b=node('button',label,{type:'button'});b.style.cssText='padding:6px 10px;border:1px solid #71717a;border-radius:7px;background:transparent;color:inherit;cursor:pointer;';b.addEventListener('click',async()=>{try{await fn();}catch(e){showToast(String(e?.message||e));}});return b;}
-  function modal(id,title){document.getElementById(id)?.remove();const d=node('dialog',undefined,{id,'aria-label':title,'data-ds-owned':'1'});d.style.cssText='position:fixed;inset:0;margin:auto;width:min(920px,calc(100vw - 24px));max-height:calc(100dvh - 30px);overflow:auto;padding:16px;background:#18191d;color:#f4f4f5;border:1px solid #52525b;border-radius:12px;z-index:2147483000;box-sizing:border-box;';const head=node('div');head.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px';head.append(node('strong',title),action('Close',()=>d.close()));d.append(head);d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);d.showModal();return d;}
+  function modal(id,title,nonmodal=false){const old=document.getElementById(id);if(old){if(old.open)old.close();old.remove();}const d=node('dialog',undefined,{id,'aria-label':title,'data-ds-owned':'1'});d.style.cssText='position:fixed;inset:0;margin:auto;width:min(920px,calc(100vw - 24px));max-height:calc(100dvh - 30px);overflow:auto;padding:16px;background:#18191d;color:#f4f4f5;border:1px solid #52525b;border-radius:12px;z-index:2147483000;box-sizing:border-box;';const head=node('div');head.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px';head.append(node('strong',title),action('Close',()=>d.close()));d.append(head);d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);if(nonmodal)d.show();else d.showModal();return d;}
   const current=(d,scope)=>d.isConnected&&d.open&&savedScope()===scope&&settings().enabled&&DS.canStartForegroundWork?.()!==false;
   function box(title){const b=node('section');b.style.cssText='border:1px solid #52525b;border-radius:8px;padding:10px;min-width:0;overflow-wrap:anywhere';b.append(node('strong',title));return b;}
   function line(parent,text){const p=node('p',String(text||''));p.style.cssText='margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere';parent.append(p);return p;}
@@ -146,18 +146,80 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const matches=(DS.state?.savedPersonas||[]).filter(x=>String(x?.name||'').trim()===name);const match=matches.length===1?matches[0]:null;
     return {name,id:String(match?.id||''),description:String(match?.description||match?.highlights||'').slice(0,4000),capturedAt:Date.now()};
   }
-  async function openStory(){
+  let dashboardWidths={left:320,right:320};
+  function dashboardDockBounds(){
+    if(window.innerWidth<1260||document.hidden)return null;
+    const composer=document.querySelector('[data-testid="ChatV2MessageBox"]');
+    const page=composer?.closest('[data-testid^="Chatbot-"]');
+    if(!composer||!page)return null;
+    const outer=page.getBoundingClientRect(), center=composer.getBoundingClientRect();
+    if(!center.width||!outer.width)return null;
+    // Reserve the entire native composer and mounted bubble envelope. Never
+    // narrow the native chat or cover its controls to make the panels fit.
+    let left=center.left,right=center.right;
+    for(const el of page.querySelectorAll('[data-testid="ChatBubble-Column"]')){const r=el.getBoundingClientRect();if(r.width){left=Math.min(left,r.left);right=Math.max(right,r.right);}}
+    const edgeL=Math.max(8,outer.left+8),edgeR=Math.min(innerWidth-8,outer.right-8);
+    const leftMax=Math.floor(Math.min(480,left-edgeL-12)),rightMax=Math.floor(Math.min(480,edgeR-right-12));
+    const lw=Math.min(dashboardWidths.left,leftMax),rw=Math.min(dashboardWidths.right,rightMax);
+    if(lw<200||rw<200)return null;
+    return {left:Math.round(left-12-lw),right:Math.round(right+12),lw:Math.floor(lw),rw:Math.floor(rw),leftMax,rightMax,top:Math.max(65,outer.top+8),bottom:Math.max(12,innerHeight-outer.bottom+12),composer,page};
+  }
+  function dockDashboard(d,player,character,memory,bounds,scope){
+    const left=node('aside',undefined,{'aria-label':'Player story panel'}),right=node('aside',undefined,{'aria-label':'Character story panel'});
+    const common='position:fixed;pointer-events:auto;overflow:auto;overscroll-behavior:contain;background:#18191d;color:#f4f4f5;border:1px solid #52525b;border-radius:10px;box-sizing:border-box;padding:8px;';
+    const tools=node('div');tools.style.cssText='display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px';tools.append(action('Dialog',()=>openStory(false)),action('Close',()=>d.close()));left.append(tools,player);right.append(character,memory);
+    d.replaceChildren(left,right);d.style.cssText='position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:visible;background:transparent;pointer-events:none;z-index:2147482999;';
+    const widthControls={};
+    for(const [key,host] of [['left',left],['right',right]]){
+      const label=node('label',key==='left'?'Player panel width':'Character panel width');label.style.cssText='display:block;margin:4px 0;font-size:12px';
+      const slider=node('input',undefined,{type:'range',min:'200',max:'480',step:'1','aria-label':label.textContent});slider.style.cssText='display:block;width:100%';label.append(slider);host.prepend(label);widthControls[key]=slider;
+      slider.addEventListener('input',()=>{if(!current(d,scope))return;dashboardWidths[key]=Math.max(200,Math.min(480,Number(slider.value)||320));const next=dashboardDockBounds();if(next)place(next);});
+    }
+    function place(b){
+      const l=common+`left:${b.left}px;width:${b.lw}px;top:${b.top}px;bottom:${b.bottom}px`,r=common+`left:${b.right}px;width:${b.rw}px;top:${b.top}px;bottom:${b.bottom}px`;
+      if(left.dataset.layout!==l){left.style.cssText=l;left.dataset.layout=l;}if(right.dataset.layout!==r){right.style.cssText=r;right.dataset.layout=r;}
+      for(const [key,max,value] of [['left',b.leftMax,b.lw],['right',b.rightMax,b.rw]]){const slider=widthControls[key];if(slider.max!==String(max))slider.max=String(max);if(slider.value!==String(value))slider.value=String(value);}
+    }
+    place(bounds);
+    let frame=0;const refresh=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;if(document.hidden)return;if(!current(d,scope)){d.close();return;}const b=dashboardDockBounds();if(!b){d.close();showToast('Not enough space for side panels. Open Story Dashboard for the dialog.');return;}place(b);});};
+    window.addEventListener('resize',refresh);document.addEventListener('visibilitychange',refresh);const resize=typeof ResizeObserver==='function'?new ResizeObserver(refresh):null;resize?.observe(bounds.composer);resize?.observe(bounds.page);
+    d.addEventListener('close',()=>{window.removeEventListener('resize',refresh);document.removeEventListener('visibilitychange',refresh);resize?.disconnect();if(frame)cancelAnimationFrame(frame);},{once:true});
+  }
+  function cleanPersonaReference(raw){
+    if(!raw||typeof raw!=='object'||typeof raw.name!=='string'||!raw.name.trim())return null;
+    return {name:raw.name.trim().slice(0,160),id:UUID.test(raw.id||'')?raw.id.toLowerCase():'',description:String(raw.description||'').slice(0,4000),capturedAt:Number.isFinite(raw.capturedAt)?raw.capturedAt:Date.now(),locked:raw.locked===true};
+  }
+  function addConversationBackup(parent,d,scope){
+    parent.append(action('Export conversation preferences',async()=>{
+      if(!current(d,scope))return;
+      const [style,persona]=await Promise.all([readLocal(styleKey(scope)),readLocal(personaKey(scope))]);if(!current(d,scope))return;
+      const payload={format:'SpicyChat QoL conversation preferences',schema:1,scope,...(style!==undefined?{style:cleanStyle(style)}:{}),...(cleanPersonaReference(persona)?{persona:cleanPersonaReference(persona)}:{})};
+      if(!payload.style&&!payload.persona)throw Error('No saved conversation preferences.');
+      if(!await DS.confirmLocalAction?.('Export private conversation style and Persona reference to a local JSON file? No native messages or Memories are included.',()=>current(d,scope)))return;
+      const result=await DS.downloadTextFile?.(JSON.stringify(payload,null,2),'conversation-preferences.json','application/json');if(!result?.ok)throw Error(result?.error||'Download unavailable.');
+    }));
+    const input=node('input',undefined,{type:'file',accept:'.json,application/json','aria-label':'Import conversation preferences'});input.hidden=true;parent.append(input,action('Import conversation preferences',()=>{if(current(d,scope))input.click();}));
+    input.addEventListener('change',async()=>{try{const file=input.files?.[0];if(!file||!current(d,scope))return;if(file.size>65536)throw Error('Preference file too large.');const data=JSON.parse(await file.text());if(!current(d,scope)||data?.format!=='SpicyChat QoL conversation preferences'||data.schema!==1||data.scope!==scope)throw Error('This preference backup belongs to another conversation or format.');const payload={};if(data.style!==undefined){if(!data.style||!Object.hasOwn(STYLE_NAMES,data.style.mode))throw Error('Invalid style record.');payload[styleKey(scope)]=cleanStyle(data.style);}if(data.persona!==undefined){const ref=cleanPersonaReference(data.persona);if(!ref)throw Error('Invalid Persona reference.');payload[personaKey(scope)]=ref;}if(!Object.keys(payload).length)throw Error('No preferences to import.');const keys=Object.keys(payload);const before=await Promise.all(keys.map(readLocal));if(!current(d,scope))return;if(!await DS.confirmLocalAction?.('Replace only the included local preferences for this exact conversation?',()=>current(d,scope)))return;const latest=await Promise.all(keys.map(readLocal));if(!current(d,scope)||latest.some((v,i)=>JSON.stringify(v)!==JSON.stringify(before[i])))throw Error('Preferences changed while awaiting confirmation. Reopen and review the latest state.');if(await DS.storageSet(payload,{immediate:true})!==true)throw Error('Preference restore not confirmed.');if(current(d,scope))await openStory(false);}catch(e){showToast(String(e?.message||e));}finally{input.value='';}});
+  }
+  async function openStory(docked=false){
     if(!settings().enabled||!settings().enableStoryDashboard)return;
     const scope=savedScope();if(!scope)return showToast('Open a saved conversation first.');
-    const d=modal(STORY_ID,'Story Dashboard');dashboardRoute=scope;
+    const bounds=docked===true?dashboardDockBounds():null;
+    const d=modal(STORY_ID,'Story Dashboard',!!bounds);dashboardRoute=scope;
+    if(!bounds)d.append(action('Open desktop side panels',()=>openStory(true)));
+    if(docked===true&&!bounds)line(d,'Not enough free space; using the responsive dialog.');
     line(d,'Snapshot of this conversation only. Native character data is read-only. Local notes and Persona references do not establish creator permission or alter the AI prompt.');
     const layout=node('div');layout.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;align-items:start';d.append(layout);
     const player=box('Player / Persona');const character=box('Character status & story journal');layout.append(player,character);
     const persona=visiblePersona();line(player,persona?`Native Persona: ${persona.name}`:'Native Persona not visible.');
-    const ref=line(player,'Loading local Persona reference…');
-    const paintRef=saved=>{if(!saved?.name){ref.textContent='No saved Persona reference.';return;}ref.textContent=`Saved reference: ${saved.name}${saved.description?'\n'+saved.description:''}\n${persona&& (saved.name!==persona.name||(saved.id&&persona.id&&saved.id!==persona.id)||(saved.description&&persona.description&&saved.description!==persona.description))?'Different from the current Persona or its cached description. Start a new conversation if you want to keep roleplay separate.':'Reference only; native prompt is not verified.'}`;};
+    const ref=line(player,'Loading local Persona reference…');let refBusy=false;const guard=node('label');const toggle=node('input',undefined,{type:'checkbox'});toggle.disabled=true;guard.append(toggle,document.createTextNode(' Guard QoL-initiated Persona switches (not a native lock)'));player.append(guard);
+    const paintRef=saved=>{toggle.checked=saved?.locked===true;toggle.disabled=!saved?.name;if(!saved?.name){ref.textContent='No saved Persona reference.';return;}ref.textContent=`Saved reference: ${saved.name}${saved.description?'\n'+saved.description:''}\n${persona&& (saved.name!==persona.name||(saved.id&&persona.id&&saved.id!==persona.id)||(saved.description&&persona.description&&saved.description!==persona.description))?'Different from the current Persona or its cached description. Start a new conversation if you want to keep roleplay separate.':'Reference only; native prompt is not verified.'}`;};
     readLocal(personaKey(scope)).then(v=>{if(current(d,scope))paintRef(v);}).catch(()=>{if(current(d,scope))ref.textContent='Persona reference storage unavailable.';});
-    player.append(action('Save current Persona reference',async()=>{if(!current(d,scope))return;const now=visiblePersona();if(!now)throw Error('Native Persona not visible.');if(!confirm('Save this local Persona reference? This does not lock or change the native Persona.'))return;if(!await DS.storageSet({[personaKey(scope)]:now}))throw Error('Persona reference save not confirmed.');if(current(d,scope))paintRef(now);}));
+    async function changeRef(transform){if(refBusy||!current(d,scope))return;refBusy=true;toggle.disabled=true;try{const old=await readLocal(personaKey(scope));if(!current(d,scope))return;const next=transform(old);if(!next?.name)throw Error('Save a Persona reference first.');if(!await DS.storageSet({[personaKey(scope)]:next},{immediate:true}))throw Error('Persona reference save not confirmed.');if(current(d,scope))paintRef(next);}finally{refBusy=false;if(current(d,scope)){try{const latest=await readLocal(personaKey(scope));if(current(d,scope))paintRef(latest);}catch{toggle.disabled=true;}}}}
+    toggle.addEventListener('change',async()=>{const locked=toggle.checked;try{await changeRef(old=>old?.name?{...old,locked}:null);}catch(e){showToast(String(e?.message||e));}});
+    player.append(action('Save current Persona reference',async()=>{if(!current(d,scope))return;const now=visiblePersona();if(!now)throw Error('Native Persona not visible.');if(!await DS.confirmLocalAction?.('Save this local Persona reference? This does not lock or change the native Persona.',()=>current(d,scope)&&visiblePersona()?.name===now.name))return;await changeRef(old=>({...now,locked:old?.locked===true}));}));
+    const alternatives=(DS.state?.savedPersonas||[]).filter(x=>x?.name&&x.name!==persona?.name).slice(0,20);if(alternatives.length)line(player,`Other locally saved Personas (manual review, not ranked): ${alternatives.map(x=>x.name).join(', ')}`);
+    addConversationBackup(player,d,scope);
     const snap=DS.getRpStateSnapshot?.();line(player,'Local RP State Tracker (ownership not inferred):');if(snap?.items?.length){for(const item of snap.items.slice(0,40))line(player,`${item.key}: ${item.value}`);if(snap.items.length>40)line(player,'More entries in RP State Tracker.');}else line(player,'No loaded local state.');
     function shortcut(parent,label,flag,fn){if(settings()[flag]&&typeof fn==='function')parent.append(action(label,()=>{if(!current(d,scope))return;d.close();return fn();}));else line(parent,`${label}: enable its feature in QoL Settings.`);}
     shortcut(player,'Open RP State Tracker','enableRpStateTracker',DS.openRpStateTracker);
@@ -171,11 +233,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(native?.status)line(character,native.status);
     if(native?.meters?.length){line(character,'Mounted native meters — character ownership not inferred:');for(const m of native.meters.slice(0,50))line(character,`${m.label}: ${m.value??'value not exposed'} (${m.id})`);}else line(character,'No mounted native meters. Open the native Rulebook HUD, then refresh this dashboard.');
     for(const j of (native?.journals||[]).slice(0,10)){line(character,`${j.label||j.meterId||'Journal'} — mounted entries only`);for(const e of (j.entries||[]).slice(-10))line(character,[e.when,e.label].filter(Boolean).join(' · '));}
-    character.append(action('Refresh dashboard snapshot',()=>{if(current(d,scope))return openStory();}));
+    character.append(action('Refresh dashboard snapshot',()=>{if(current(d,scope))return openStory(!!bounds);}));
     if(DS.hasCustomPictures?.()&&typeof DS.openCustomPicturesMenu==='function')character.append(action('Open existing picture tools',()=>{if(current(d,scope)){d.close();DS.openCustomPicturesMenu('library');}}));else line(character,'Picture tools: enable the existing Picture Library / Character Pictures in Settings.');
+    if(settings().enableCustomPictureLibrary)character.append(action('Show preferred gallery picture',async()=>{if(!current(d,scope))return;const kit=DS.customPictureKit;if(!kit)throw Error('Open Picture Library to load its feature first.');const store=await kit.loadStore();if(!current(d,scope))return;const items=store.pictureLibrary.filter(x=>x.characterId===scope.split('/')[0]&&x.defaultForCharacter);if(items.length!==1)throw Error('Set one preferred image in Picture Library.');let img=character.querySelector('[data-ds-story-gallery]');if(!img){img=node('img',undefined,{'data-ds-story-gallery':'1',alt:'Preferred character picture'});img.style.cssText='width:100%;max-height:260px;object-fit:contain;border-radius:6px';character.append(img);}img.src=kit.pictureUrl(items[0]);}));
     const memory=box('Native Memories (private)');d.append(memory);const ms=line(memory,'Not requested. Reading is manual; no Memory data is saved by this viewer.');const list=node('div');let result=null,offset=0,working=false;
     function renderMemories(){list.replaceChildren();for(const m of (result?.items||[]).slice(offset,offset+25)){const item=node('pre');item.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0;padding:6px;border:1px solid #52525b;border-radius:5px;font-size:12px';item.textContent=JSON.stringify(m,null,2);list.append(item);}if(result?.items?.length){line(list,`Showing ${offset+1}–${Math.min(offset+25,result.items.length)} of ${result.items.length}`);if(offset>0)list.append(action('Previous 25',()=>{offset=Math.max(0,offset-25);renderMemories();}));if(offset+25<result.items.length)list.append(action('Next 25',()=>{offset+=25;renderMemories();}));}}
     memory.append(action('Read native Memories',async()=>{if(working||!current(d,scope))return;working=true;try{ms.textContent='Preparing Memory reader…';if(typeof DS.readCurrentChatNativeMemories!=='function')await DS.optionalModuleLoader?.ensure('chat-export');if(!current(d,scope))return;if(typeof DS.readCurrentChatNativeMemories!=='function')throw Error('Native Memory reader not available in this build.');result=await DS.readCurrentChatNativeMemories({active:()=>current(d,scope),progress:t=>{if(current(d,scope))ms.textContent=t;}});if(!current(d,scope))return;offset=0;ms.textContent=`${result.items.length} retrieved · ${result.paginationComplete?'pagination complete':'partial or unavailable'}${result.reason?' · '+result.reason:''}`;renderMemories();}finally{working=false;}}),list);
+    if(bounds)dockDashboard(d,player,character,memory,bounds,scope);
   }
   function openStoryStyleChooser(){
     const s=settings();if(!s.enabled)return;if(!savedScope())return showToast('Open a saved conversation first.');
@@ -204,7 +268,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   // Watch only the current exact record, no polling. External edits reset the
   // optional reinforcement cadence and never mutate a native Persona.
-  try{chrome.storage.onChanged.addListener((changes,area)=>{if(area!=='local'||!styleRoute||!settings().enableConversationStyleProfiles)return;const change=changes[styleKey(styleRoute)];if(change&&styleRoute===savedScope()){styleRevision++;styleRead=null;styleRecord=cleanStyle(change.newValue);styleAttempts=0;}});}catch{}
+  let styleListening=false;
+  function styleStorageChanged(changes,area){if(area!=='local'||!styleRoute||!settings().enableConversationStyleProfiles)return;const change=changes[styleKey(styleRoute)];if(change&&styleRoute===savedScope()){styleRevision++;styleRead=null;styleRecord=cleanStyle(change.newValue);styleAttempts=0;}}
+
 
   function effectiveInstruction() {
     const s = settings();
@@ -502,23 +568,34 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   }
 
-  function installSendListeners() {
-    if (listenersInstalled) return;
-    listenersInstalled = true;
-
-    document.addEventListener("click", event => {
-      const button = event.target?.closest?.("button[aria-label='send-message']");
-      if (!button || button.disabled || syntheticSendPending) return;
-      maybePrepareAutomaticSend(event);
-    }, true);
-
-    document.addEventListener("keydown", event => {
-      if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
-      const textarea = event.target?.matches?.("textarea[placeholder='Message...']") ? event.target : null;
-      if (!textarea || syntheticSendPending) return;
-      maybePrepareAutomaticSend(event);
-    }, true);
+  function onSendClick(event) {
+    const button = event.target?.closest?.("button[aria-label='send-message']");
+    if (!button || button.disabled || syntheticSendPending) return;
+    maybePrepareAutomaticSend(event);
   }
+  function onSendKey(event) {
+    if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+    const textarea = event.target?.matches?.("textarea[placeholder='Message...']") ? event.target : null;
+    if (!textarea || syntheticSendPending) return;
+    maybePrepareAutomaticSend(event);
+  }
+  function syncSendListeners() {
+    const s=settings(), chat=!!s.enabled&&!!DS.isSingleChatPage?.()&&DS.canStartForegroundWork();
+    const wanted=chat&&!!(s.enableReplyInstructions||s.enableGlobalMemory||s.enableRpStateTracker||s.enableLocalLorebookRecall||s.enableLorebookConsistency||s.enableConversationStyleProfiles||(s.enableContextKeeper&&s.contextKeeperAutoRecall)||(s.enableChatSceneNotes&&s.chatSceneNotesAutoInclude));
+    if(wanted!==listenersInstalled){
+      const action=wanted?'addEventListener':'removeEventListener';
+      document[action]('click',onSendClick,true);document[action]('keydown',onSendKey,true);listenersInstalled=wanted;
+    }
+    const watchStyle=chat&&s.enableConversationStyleProfiles===true;
+    if(watchStyle!==styleListening){
+      if(watchStyle)chrome.storage.onChanged.addListener(styleStorageChanged);
+      else chrome.storage.onChanged.removeListener(styleStorageChanged);
+      styleListening=watchStyle;
+      if(!watchStyle){styleRevision++;styleRoute='';styleRead=null;styleRecord=null;styleAttempts=0;}
+    }
+  }
+  DS.syncReplyInstructionRuntime=syncSendListeners;
+  DS.getReplyInstructionRuntimeStatus=()=>({sendListeners:listenersInstalled,styleListener:styleListening});
 
   async function saveBotOverride(text) {
     const current = { ...settings() };
@@ -678,13 +755,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.applyReplyInstructions = function applyReplyInstructions() {
-    installSendListeners();
+    syncSendListeners();
     applyButton();
   };
 
   DS.removeReplyInstructions = removeButton;
 
-  installSendListeners();
+  syncSendListeners();
 })();
 
 }

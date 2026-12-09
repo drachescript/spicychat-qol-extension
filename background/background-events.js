@@ -26,7 +26,7 @@ if (dsqBackgroundHasFeature("performance-mode")) configureAutoAfkAlarm(false);
 getDuplicateTabSettings().then(settings => {
   if (settings.enabled !== false && settings.duplicateTabGuardEnabled) queueDuplicateTabScan({ focusExisting: false });
 });
-if (dsqBackgroundHasFeature("chat-nudges")) configureChatNudgeAlarm(false);
+if (typeof configureChatNudgeAlarm === "function") configureChatNudgeAlarm(false);
 if (dsqBackgroundHasFeature("creator-workspace")) configureCreatorBotWatchAlarm(false);
 initializeHelperLifecycleRecovery();
 

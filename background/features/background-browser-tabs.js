@@ -196,8 +196,40 @@ async function dsqCheckDestructiveTabOperation(tabId) {
   return { ok: true };
 }
 
-async function tabsDiscard(tabId) {
-  const permission = await dsqCheckDestructiveTabOperation(tabId);
+// Automatic cleanup revalidates the current tab and durable protection together.
+// Explicit helper shutdown still uses the original mutation guard.
+async function dsqCheckAutomaticTabOperation(tabId,{discard=false,allowActive=false,expectedTab=null,keeperTab=null,activityChecked=false}={}) {
+  const [ids,current,keeper]=await Promise.all([dsqReadProtectedConversations(),tabsGet(tabId),keeperTab ? tabsGet(keeperTab.id) : null]);
+  if(ids===null)return {ok:false,protected:true,protectionReason:"preferences-unavailable",error:"Protected conversation preferences unavailable"};
+  if(!current||(!current.url&&!current.pendingUrl))return {ok:false,protected:true,error:"Tab identity unavailable"};
+  // Reject changed URLs, pending navigations and recent browser activity.
+  // A scan's tab ID alone is not sufficient authorization to clean up a tab.
+  const sameSnapshot = (actual, expected) => !!actual && Number(actual.id) === Number(expected.id) &&
+    (actual.url || "") === (expected.url || "") && (actual.pendingUrl || "") === (expected.pendingUrl || "") &&
+    (actual.active === expected.active) && (actual.discarded === expected.discarded) &&
+    (!Number.isFinite(expected.lastAccessed) || (Number.isFinite(actual.lastAccessed) && actual.lastAccessed <= expected.lastAccessed));
+  if ((expectedTab && !sameSnapshot(current, expectedTab)) || (keeperTab && !sameSnapshot(keeper, keeperTab)) ||
+      (current.pendingUrl && current.pendingUrl !== current.url) || (keeper?.pendingUrl && keeper.pendingUrl !== keeper.url)) return {ok:false,protected:true,protectionReason:"tab-changed",error:"Tab changed since cleanup scan"};
+  if(dsqProtectedConversationMatches(current,ids))return {ok:false,protected:true,protectionReason:"conversation",error:"Protected conversation"};
+  if((current.active&&!allowActive)||current.pinned||current.audible||(discard&&current.autoDiscardable===false)||
+    (typeof isDedicatedWorkerTab==="function"&&isDedicatedWorkerTab(current))||dsqReadWorkProtected(current)||
+    (typeof dsqChatExportTabProtected==="function"&&dsqChatExportTabProtected(current))||
+    (typeof dsqLorebookImportTabProtected==="function"&&dsqLorebookImportTabProtected(current)))return {ok:false,protected:true,protectionReason:"work-or-tab-state",error:"Current tab state prevents automatic cleanup"};
+  // Probe loaded saved chats only, immediately before existing automatic cleanup.
+  // A missing runtime response is not permission to discard or close a live chat.
+  if(!activityChecked&&!current.discarded&&typeof dsqProtectedConversationFromUrl==='function'&&dsqProtectedConversationFromUrl(current.url)){
+    const evidence=await tabsSendMessageWithTimeout(tabId,{type:"DSQ_CLEANUP_ACTIVITY_CHECK"},1200);
+    if(!evidence?.ok||evidence.url!==current.url||!evidence.ready||evidence.protectedWork!==false||evidence.draft!==false){
+      const reason=evidence?.ok&&evidence.url===current.url&&evidence.protectedWork===true?"observed-chat-work":evidence?.ok&&evidence.url===current.url&&evidence.draft===true?"unsent-draft":"activity-unconfirmed";
+      return {ok:false,protected:true,protectionReason:reason,error:"Live chat activity or draft safety unconfirmed"};
+    }
+    // Re-read durable protection and tab identity after the asynchronous probe.
+    return dsqCheckAutomaticTabOperation(tabId,{discard,allowActive,expectedTab:expectedTab||current,keeperTab,activityChecked:true});
+  }
+  return {ok:true};
+}
+async function tabsDiscard(tabId,{allowActive=false,expectedTab=null}={}) {
+  const permission = await dsqCheckAutomaticTabOperation(tabId,{discard:true,allowActive,expectedTab});
   if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs.discard !== "function") {
@@ -231,8 +263,8 @@ async function tabsReload(tabId, reloadProperties = {}) {
   });
 }
 
-async function tabsRemove(tabId) {
-  const permission = await dsqCheckDestructiveTabOperation(tabId);
+async function tabsRemove(tabId,{automatic=false,allowActive=false,expectedTab=null,keeperTab=null}={}) {
+  const permission = automatic ? await dsqCheckAutomaticTabOperation(tabId,{allowActive,expectedTab,keeperTab}) : await dsqCheckDestructiveTabOperation(tabId);
   if (!permission.ok) return permission;
   return new Promise(resolve => {
     chrome.tabs.remove(tabId, () => {
@@ -533,6 +565,10 @@ function dsqCleanupDiagnostics(feature) {
     let reason = 'other';
     if (forcedReason) reason = forcedReason;
     else if (result?.protectionReason === 'preferences-unavailable' || ids === null) { reason = 'preferencesUnavailableSkipped'; preferencesAvailable = false; }
+    else if (result?.protectionReason === 'tab-changed') reason = 'tabChangedSkipped';
+    else if (result?.protectionReason === 'activity-unconfirmed') reason = 'activityUnconfirmedSkipped';
+    else if (result?.protectionReason === 'unsent-draft') reason = 'unsentDraftSkipped';
+    else if (result?.protectionReason === 'observed-chat-work') reason = 'observedChatWorkSkipped';
     else if (tab.pinned) reason = 'pinnedSkipped';
     else if (result?.protectionReason === 'conversation' || (ids instanceof Set && dsqProtectedConversationMatches(tab,ids))) reason = 'conversationProtectedSkipped';
     else if ((typeof isDedicatedWorkerTab === "function" && isDedicatedWorkerTab(tab)) || dsqReadWorkProtected(tab) || (typeof dsqChatExportTabProtected === "function" && dsqChatExportTabProtected(tab)) || (typeof dsqLorebookImportTabProtected === "function" && dsqLorebookImportTabProtected(tab))) reason = 'workProtectedSkipped';
@@ -547,7 +583,8 @@ function dsqCleanupDiagnostics(feature) {
       event:'scan-summary', checked:size(checked), eligible:size(eligible), cleaned:size(cleaned),
       discarded:size(discarded), closed:size(closed), protected:size(skips), failed:size(failed),
       pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
-      workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'),
+      workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'), tabChangedSkipped:count('tabChangedSkipped'),
+      activityUnconfirmedSkipped:count('activityUnconfirmedSkipped'), unsentDraftSkipped:count('unsentDraftSkipped'), observedChatWorkSkipped:count('observedChatWorkSkipped'),
       preferencesAvailable, durationMs:Math.max(0,Date.now()-started), outcome:inventoryAvailable===false?"inventory-unavailable":outcome
     },{critical:true}); } catch {}
   }
@@ -622,7 +659,7 @@ async function runDuplicateTabScan(options = {}) {
       const current=await tabsGet(tab.id);
       if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current) || dsqProtectedConversationMatches(current, protectedIds)) {summary.protected += 1;diag.skip(current || tab,protectedIds);continue;}
       diag.eligible.add(tab.id);
-      const result = await tabsRemove(tab.id);
+      const result = await tabsRemove(tab.id,{automatic:true,allowActive:true,expectedTab:tab,keeperTab:keeper});
       if (result.ok) {
         summary.closed += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
         await removeAutoAfkActivity(tab.id);

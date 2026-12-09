@@ -271,6 +271,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     id: String(rawProfile.id || "full"),
     label: String(rawProfile.label || rawProfile.id || "Full"),
     generated: !!rawProfile.generated,
+    revision: /^[a-f0-9]{7,64}$/i.test(String(rawProfile.sourceRevision || rawProfile.sourceCommit || rawProfile.revision || "")) ? String(rawProfile.sourceRevision || rawProfile.sourceCommit || rawProfile.revision) : "unknown",
     bundles: BUNDLE_ORDER.filter(name => isBundleAvailable(name)),
     features: DS.featureBuildProfile?.features || undefined
   });

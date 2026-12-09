@@ -119,7 +119,8 @@
       requireValue(!finished&&chunkCount>0,'No history chunks');finished=true;
       // A list-count warning is not itself proof that pagination failed.
       // The source's complete claim remains separate from local count validation.
-      const sourceComplete=attribution==='verified-native'&&nativeResult?nativeResult.sourceComplete===true:h.complete===true;
+      const pagination=h.evidence?.schema==='dsq-research-history-evidence-v1'?h.evidence.pagination?.status:null;
+      const sourceComplete=attribution==='verified-native'&&nativeResult?nativeResult.sourceComplete===true:h.complete===true&&(!pagination||pagination==='observed-terminal'||pagination==='retained-checkpoint-not-full-reread');
       const retrieved=attribution==='verified-native'&&nativeResult?count(nativeResult.reportedRetrieved):reported;
       const complete=sourceComplete&&!h.error&&retrieved===totals.records&&duplicates===0;
       const value={schemaVersion:1,conversationId:id,botId:bot,personaId:uuid(h.apiMetadata?.userPersona?.id)||uuid(r.user_persona_id),createdAt:stamp(r.createdAt),capturedAt,attribution,evidence:'recovered',botName:name(c.botName||r.botName),botTitle:name(c.botTitle||r.botTitle),botAvatar:avatar(c.botAvatar||r.botAvatar),personaName:name(h.apiMetadata?.userPersona?.name),complete,sourceComplete,listExpected:expected,listMessageCount:count(r.message_count),listNumMessages:count(r.num_messages),reportedRetrieved:retrieved,duplicateRecords:duplicates,oldest,newest,totals:{...totals},days:[...daily].sort((a,b)=>a[0].localeCompare(b[0]))};
@@ -225,9 +226,23 @@
   async function modelDb(){const q=indexedDB.open('dsq-model-evidence-v1',1);q.onupgradeneeded=()=>q.result.createObjectStore('models',{keyPath:['scope','conversationId','id','createdAt']});const db=await openResult(q);db.onversionchange=()=>db.close();return db;}
   const modelScope=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
   async function writeModelEvidence(scope,rows){requireValue(modelScope(scope)&&Array.isArray(rows)&&rows.length<=500,'Invalid model evidence batch');const clean=rows.map(v=>cleanMessageEvidence(v,uuid(v?.conversationId))).filter(v=>v&&modelFieldsPresent(v));const db=await modelDb();try{const tx=db.transaction('models','readwrite'),finished=done(tx),store=tx.objectStore('models');let added=0,updated=0;try{for(const v of clean){const old=await req(store.get([scope,v.conversationId,v.id,v.createdAt]));const next=mergeMessageEvidence(old?[old]:[],[v],v.conversationId)[0];if(!old){await req(store.put({...next,scope}));added++;}else{const {scope:_,...prior}=old;if(JSON.stringify(prior)!==JSON.stringify(next)){await req(store.put({...next,scope}));updated++;}}}await finished;return {added,updated,retained:clean.length};}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}}finally{db.close();}}
+  // Exact indexed key lookup; never scan a whole account ledger or match by
+  // message ID alone. Keep the lookup bounded to the existing export batch.
+  async function lookupModelEvidence(scope,conversationId,refs){
+    requireValue(modelScope(scope)&&!!uuid(conversationId)&&uuid(conversationId)===conversationId&&Array.isArray(refs)&&refs.length<=200,'Invalid model lookup');
+    const unique=new Map();for(const ref of refs){const id=uuid(ref?.id),at=stamp(ref?.createdAt);if(id&&at)unique.set(id+':'+at,[scope,conversationId,id,at]);}
+    if(!unique.size)return [];
+    const db=await modelDb();try{
+      const tx=db.transaction('models','readonly'),finished=done(tx),store=tx.objectStore('models');
+      try{const result=await Promise.all([...unique.values()].map(async key=>{
+        const raw=await req(store.get(key));if(!raw||raw.scope!==scope||raw.conversationId!==conversationId||raw.id!==key[2]||raw.createdAt!==key[3])return null;
+        const row=cleanMessageEvidence(raw,conversationId);return row&&modelFieldsPresent(row)?row:null;
+      }));await finished;return result.filter(Boolean);}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+    }finally{db.close();}
+  }
   async function readModelEvidence(scopes){requireValue(Array.isArray(scopes)&&scopes.length<=256&&scopes.every(modelScope),'Invalid model scopes');const db=await modelDb();try{const rows=[];for(const scope of new Set(scopes)){const tx=db.transaction('models'),finished=done(tx);const records=await req(tx.objectStore('models').getAll(IDBKeyRange.bound([scope],[scope,'\uffff']),200001-rows.length));await finished;for(const {scope:_,...v} of records)rows.push(v);requireValue(rows.length<=200000,'Model evidence read limit exceeded; no data removed');}return rows;}finally{db.close();}}
   async function modelEvidencePage(scope,after=null){requireValue(modelScope(scope)&&(!after||Array.isArray(after)&&after.length===3&&uuid(after[0])===after[0]&&uuid(after[1])===after[1]&&stamp(after[2])===after[2]),'Invalid model page cursor');const db=await modelDb();try{const tx=db.transaction('models'),finished=done(tx),all=await req(tx.objectStore('models').getAll(IDBKeyRange.bound(after?[scope,...after]:[scope],[scope,'\uffff'],!!after,false),501));await finished;const rows=all.slice(0,500).map(({scope:_,...v})=>v),last=rows.at(-1);return {rows,next:all.length>500?[last.conversationId,last.id,last.createdAt]:null};}finally{db.close();}}
   function combineModelEvidence(rows){const byConversation=new Map();for(const v of rows){if(!v||!uuid(v.conversationId)||!modelFieldsPresent(v))continue;const id=uuid(v.conversationId),list=byConversation.get(id)||[];list.push(v);byConversation.set(id,list);}const out=[];for(const [id,list] of byConversation)out.push(...mergeMessageEvidence([],list,id));return out;}
-  const api=Object.freeze({modelAttribution,writeModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
+  const api=Object.freeze({modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

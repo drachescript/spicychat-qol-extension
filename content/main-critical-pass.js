@@ -26,9 +26,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.diagCriticalOperationId = passToken?.id || "";
     laneState.criticalRunning = true;
     const routeGuard = DS.makeRouteWorkGuard();
-    const runStep = routeGuard.wrap(baseRunStep);
-    const runFeatureStep = routeGuard.wrap(baseRunFeatureStep);
-    const runRoutedFeatureStep = routeGuard.wrap(baseRunRoutedFeatureStep);
+    let optionalChatSliceAt = 0;
+    const yieldOptional = () => {
+      if (!optionalChatSliceAt || document.hidden) return null;
+      const busy = Date.now() < (DS.optionalChatQuietDeadline?.() || 0);
+      if (performance.now() - optionalChatSliceAt < (busy ? 6 : 12)) return null;
+      const started = performance.now();
+      return new Promise(resolve => setTimeout(resolve, 0)).then(() => {
+        routeGuard.check();
+        const p = runtimeCounters();
+        p.criticalOptionalYields = Number(p.criticalOptionalYields || 0) + 1;
+        p.criticalOptionalYieldWaitMs = Number(p.criticalOptionalYieldWaitMs || 0) + Math.round(performance.now() - started);
+        optionalChatSliceAt = performance.now();
+      });
+    };
+    const sliced = fn => routeGuard.wrap((...args) => {
+      const wait = optionalChatSliceAt && yieldOptional();
+      return wait ? wait.then(() => fn(...args)) : fn(...args);
+    });
+    const runStep = sliced(baseRunStep);
+    const runFeatureStep = sliced(baseRunFeatureStep);
+    const runRoutedFeatureStep = sliced(baseRunRoutedFeatureStep);
 
 
     try {
@@ -71,6 +89,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // call its DS methods. Cached imports cost nothing on subsequent passes.
       await DS.prepareOptionalModules?.(settings);
       routeGuard.check();
+      DS.syncLocalLorebookRecall?.();
+      DS.syncReplyInstructionRuntime?.();
+      DS.syncPersonaOrganizerResources?.();
+      DS.syncMobileBotOrganizerResources?.();
       if (DS.syncNativeEditorAttachmentPicker?.()) return;
       if(settings.creatorToolsIntegrationEnabled || document.getElementById("ds-sct-integration")) DS.applyCreatorToolsIntegration?.();
 
@@ -218,7 +240,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.refreshMessageEnhancerConfig?.(settings);
         await runFeatureStep("previously chatted recording", !!settings.enablePreviouslyChattedIndicator, () => DS.applyPreviouslyChattedIndicator?.());
         await runFeatureStep("chat top bar", chatTopBarWanted(settings) || !!DS.state.chatTopBarWasActive, () => DS.applyChatTopBarTools?.());
-        await runFeatureStep("chat backgrounds", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => { if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh(); else if (DS.applyChatBackgrounds) return DS.applyChatBackgrounds(); });
+        const picturesWanted = !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary);
+        await runFeatureStep("chat backgrounds", picturesWanted || !!DS.state.chatBackgroundsWasActive, () => {
+          if (!picturesWanted && DS.hasCustomPictures?.() === false) return DS.removeChatBackgrounds?.();
+          if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh(); else return DS.applyChatBackgrounds?.();
+        });
         await runFeatureStep("rulebook diagnostics", !!settings.enableRulebookDiagnostics || !!document.getElementById("ds-rulebook-diagnostics"), () => DS.applyRulebookDiagnostics?.());
         await runFeatureStep("chat background button placement", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => DS.applyChatBackgroundControlPlacement?.());
         await runFeatureStep("chat UI", chatUiWanted(settings) || !!DS.state.chatUiCleanupWasActive, () => DS.applyChatUiCleanup?.());
@@ -235,6 +261,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runStep("auto images", () => DS.applyAutoImage?.());
         await runFeatureStep("composer", composerWanted(settings) || !!DS.state.composerControlWasActive, () => DS.applyComposerControl?.());
         await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
+        optionalChatSliceAt = performance.now();
         if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || settings.enableRpStateTracker || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
         if (settings.enableChatSceneNotes || document.querySelector(".ds-qol-scene-notes-button")) await runStep("chat scene notes", () => DS.applyChatSceneNotes?.());
         if (settings.showFormattingToolbar || DS.state.formattingToolbarWasActive) await runStep("formatting toolbar", () => DS.applyFormattingToolbar?.());

@@ -231,7 +231,8 @@
     return new Promise((resolve, reject) => {
       try { chrome.storage.local.get(keys, result => {
         if (chrome.runtime.lastError) reject(new Error("Cloud sync could not read local storage"));
-        else resolve(result || {});
+        else if (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false) reject(new Error("Cloud sync received invalid local storage"));
+        else resolve(result);
       }); } catch (error) { reject(error); }
     });
   }
@@ -362,14 +363,16 @@
 
   async function currentLocalSettings(prefs = null) {
     const includeOoc = !prefs || keyAllowed(prefs, "oocTemplates");
-    const first = await storageGet([INDEX_KEY, REVISION_KEY, ...(includeOoc ? ["oocTemplates"] : [])]);
+    const first = await strictStorageGet([INDEX_KEY, REVISION_KEY, ...(includeOoc ? ["oocTemplates"] : [])]);
+    if ((Object.hasOwn(first, INDEX_KEY) && !Array.isArray(first[INDEX_KEY])) || (!Object.hasOwn(first, INDEX_KEY) && Number(first[REVISION_KEY] || 0)>0)) throw new Error("Cloud settings index unavailable");
     const index = [...new Set((Array.isArray(first[INDEX_KEY]) ? first[INDEX_KEY] : [])
       .map(name => String(name || "").trim())
       .filter(Boolean))].sort();
     if (includeOoc && Array.isArray(first.oocTemplates) && !index.includes("oocTemplates")) index.push("oocTemplates");
     if (!index.length) return { settings: {}, index: [], localRevision: Number(first[REVISION_KEY] || 0) || 0 };
     const keys = index.filter(name => !prefs || keyAllowed(prefs, name)).map(name => `${GRANULAR_PREFIX}${name}`);
-    const values = await storageGet(keys);
+    const values = keys.length ? await strictStorageGet(keys) : {};
+    if (keys.some(key => !Object.hasOwn(values,key) && !(key === `${GRANULAR_PREFIX}oocTemplates` && Array.isArray(first.oocTemplates)))) throw new Error("Cloud settings projection incomplete");
     const settings = {};
     for (const name of index) {
       const key = `${GRANULAR_PREFIX}${name}`;
@@ -382,7 +385,7 @@
   // GitHub-only is a separate provider. Cloud remains configured and its
   // existing backups are untouched, but automatic Cloud writes pause here.
   async function cloudProviderSelected() {
-    const selection = await storageGet(['dsGithubBackupPrefsV1']);
+    const selection = await strictStorageGet(['dsGithubBackupPrefsV1']);
     return selection.dsGithubBackupPrefsV1?.provider !== 'github';
   }
   function readAlarm(name) {
@@ -574,7 +577,8 @@
     const deletes = filtered.deletedKeys;
     if (!changeEntries.length && !deletes.length) return { changed: 0 };
 
-    const first = await storageGet([INDEX_KEY]);
+    const first = await strictStorageGet([INDEX_KEY]);
+    if (Object.hasOwn(first,INDEX_KEY)&&!Array.isArray(first[INDEX_KEY])) throw new Error("Invalid local settings index");
     const index = new Set((Array.isArray(first[INDEX_KEY]) ? first[INDEX_KEY] : []).map(String).filter(Boolean));
     const setPayload = { [MIGRATION_KEY]: true };
     const removeKeys = [];
@@ -744,7 +748,7 @@
     return `${normalized.length}:${(hash >>> 0).toString(16)}`;
   }
   async function rememberRemoteUnblocks(ids) {
-    const r = await storageGet(["dsSettingV1:blockedWords", "dsSettingV1:blockedTags", "autoBlockWordExceptionsV1", "autoBlockTagExceptionsV1"]);
+    const r = await strictStorageGet(["dsSettingV1:blockedWords", "dsSettingV1:blockedTags", "autoBlockWordExceptionsV1", "autoBlockTagExceptionsV1"]);
     const out = {};
     for (const [rulesSetting, storageKey] of [["blockedWords", "autoBlockWordExceptionsV1"], ["blockedTags", "autoBlockTagExceptionsV1"]]) {
       const rulesKey = exceptionRuleHash(r[`dsSettingV1:${rulesSetting}`]);
@@ -790,7 +794,8 @@
       if (listUnchanged && scope === "blockedBots") {
         // Repair a stale legacy blocked-ID fallback after a previous merge.
         // Only read these small keys when the primary list is already current.
-        mirror = await storageGet([`${GRANULAR_PREFIX}blockedBotIds`, `${GRANULAR_PREFIX}blockedBotNames`, INDEX_KEY]);
+        mirror = await strictStorageGet([`${GRANULAR_PREFIX}blockedBotIds`, `${GRANULAR_PREFIX}blockedBotNames`, INDEX_KEY]);
+        if(Object.hasOwn(mirror,INDEX_KEY)&&!Array.isArray(mirror[INDEX_KEY]))throw new Error("Invalid blocked-list settings index");
         const index = Array.isArray(mirror[INDEX_KEY]) ? mirror[INDEX_KEY] : [];
         const mirrorIds = listIds({ ids: mirror[`${GRANULAR_PREFIX}blockedBotIds`], names: mirror[`${GRANULAR_PREFIX}blockedBotNames`] }, scope);
         if (index.includes("blockedBotIds") && index.includes("blockedBotNames") &&
@@ -815,7 +820,8 @@
         // If we only change blockedBots, a remotely unblocked ID can reappear
         // when the page reloads and unions settings.blockedBotIds with the list.
         // Keep both granular fallbacks aligned with the verified merged list.
-        const prior = mirror || await storageGet([INDEX_KEY]);
+        const prior = mirror || await strictStorageGet([INDEX_KEY]);
+        if(Object.hasOwn(prior,INDEX_KEY)&&!Array.isArray(prior[INDEX_KEY]))throw new Error("Invalid blocked-list settings index");
         const index = new Set(Array.isArray(prior[INDEX_KEY]) ? prior[INDEX_KEY] : []);
         const idsKey = `${GRANULAR_PREFIX}blockedBotIds`;
         const namesKey = `${GRANULAR_PREFIX}blockedBotNames`;
@@ -920,7 +926,7 @@
     const keys = new Set((conflictKeys || []).map(String));
     if (!keys.size) return { ...(changes || {}) };
     const storageKeys = [...keys].filter(key => MERGEABLE_SET_KEYS.has(key)).map(key => `${GRANULAR_PREFIX}${key}`);
-    const current = storageKeys.length ? await storageGet(storageKeys) : {};
+    const current = storageKeys.length ? await strictStorageGet(storageKeys) : {};
     const merged = { ...(changes || {}) };
     for (const key of keys) {
       if (!MERGEABLE_SET_KEYS.has(key) || !Array.isArray(merged[key])) continue;
@@ -975,7 +981,7 @@
     const pending = await readPendingPatch(state);
     if (!explicit && pending && canAutoUpload(prefs) && pending.due > now()) return syncListData({ explicit: false });
 
-    const localBefore = await storageGet([REVISION_KEY]);
+    const localBefore = await strictStorageGet([REVISION_KEY]);
     const localRevision = Number(localBefore[REVISION_KEY] || 0) || 0;
     const hadUnsyncedLocalRevision = localRevision > Number(state.lastLocalStorageRevision || 0);
 
@@ -1029,9 +1035,11 @@
     try {
       const result = await syncNowCore(options);
       if (!result?.ok || (result.skipped && result.reason)) return result;
+      const value = await strictStorageGet(LIST_NAMES.map(scope => LIST_SOURCES[scope].storage));
       for (const scope of LIST_NAMES) {
-        const value = await storageGet([LIST_SOURCES[scope].storage]);
-        receipt.localTotals[scope] = listIds(value[LIST_SOURCES[scope].storage], scope).length;
+        const key=LIST_SOURCES[scope].storage, raw=value[key];
+        if (Object.hasOwn(value,key) && (LIST_SOURCES[scope].kind === "array" ? !Array.isArray(raw) : !raw || !Array.isArray(raw.ids))) throw new Error("Invalid saved-list receipt projection");
+        receipt.localTotals[scope] = listIds(raw, scope).length;
       }
       receipt.at = now();
       // The receipt verifies local application and successful cloud responses.

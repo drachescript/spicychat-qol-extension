@@ -10,7 +10,7 @@
     listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showBotRatingScores', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery'],
     creator: ['enableCreationAudit', 'enableMyCreationsFilters', 'enableMyCreationsBulkBackup', 'enableAccountMigrationAssistant', 'enableBotEditorDraftHistory'],
     lorebook: ['showLorebookFilters', 'enableWikiLorebookImporter', 'enableLorebookEntryManager', 'lorebookEntryManager', 'lorebookTrackHistory'],
-    personas: ['enablePersonaOrganizer', 'enablePersonaFullBackup']
+    personas: ['enablePersonaOrganizer', 'personaFullBackupEnabled']
   };
   function apply() {
     const profile = window.__DSQ_BUILD_PROFILE__;
@@ -114,7 +114,9 @@
     // blocking, not merely its settings switch. Full builds remain unchanged.
     const featureDependencies = {
       "auto-blocking": ["cards", "bot-blocking"],
-      "chat-scene-notes": ["reply-instructions"]
+      "chat-scene-notes": ["reply-instructions"],
+      "chat-lorebook-recall": ["reply-instructions"],
+      "mobile-bot-organizer": ["bot-organizer"]
     };
     const isFeatureAvailable = id => !!selectedFeatures?.has(id) &&
       (featureDependencies[id] || []).every(dependency => selectedFeatures.has(dependency));

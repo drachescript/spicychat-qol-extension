@@ -365,7 +365,7 @@ async function runAutoAfkScan() {
       const current=await tabsGet(tab.id);
       if (!current || lowMemoryProtectedTab(current, protectedIds) || isDedicatedWorkerTab(current)) {diag.skip(current||tab,protectedIds);continue;}
       diag.eligible.add(tab.id);
-      const result = await tabsDiscard(tab.id);
+      const result = await tabsDiscard(tab.id,{expectedTab:tab});
       if (result.ok) {
         summary.lruDiscarded += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
         summary.loadedNormal = Math.max(0, summary.loadedNormal - 1);
@@ -435,7 +435,7 @@ async function runAutoAfkScan() {
       if (!current || autoAfkProtectedTab(current,action,settings,protectedIds) || isDedicatedWorkerTab(current)) {summary.protected += 1;diag.skip(current||tab,protectedIds);continue;}
       summary.eligible += 1; diag.eligible.add(tab.id);
       if (action === "close") {
-        const result = await tabsRemove(tab.id);
+        const result = await tabsRemove(tab.id,{automatic:true,allowActive:settings.autoAfkProtectActive===false,expectedTab:tab});
         if (result.ok) {
           summary.cleaned += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
           delete activity[key];
@@ -449,7 +449,7 @@ async function runAutoAfkScan() {
         continue;
       }
 
-      const result = await tabsDiscard(tab.id);
+      const result = await tabsDiscard(tab.id,{allowActive:settings.autoAfkProtectActive===false,expectedTab:tab});
       if (result.ok) {
         summary.cleaned += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
       } else if (result.protected) {

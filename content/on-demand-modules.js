@@ -17,7 +17,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "lorebook-moderation-review": "moderation-warnings",
     "chat-history-navigator": "chat-bookmarks", "sidebar-redesign": "sidebar"
   });
-  const has = key => DS.featureBuildProfile?.isInstalled?.(OWNER[key] || key) !== false;
+  const personaReaderOwners = ["personas", "persona-organizer", "persona-full-backup"];
+  const installed = key => DS.featureBuildProfile?.isInstalled?.(OWNER[key] || key) !== false;
+  const has = key => key === "persona-reader" ? personaReaderOwners.some(installed) : installed(key);
   const any = (s, names) => names.some(k => s?.[k] === true);
   const CHAT = /^\/(?:[a-z]{2}\/)?chat\/[0-9a-f-]{36}(?:\/[0-9a-f-]{36})?(?:\/|$)/i;
   const CHATS = /^\/(?:[a-z]{2}\/)?chats\/?$/i;
@@ -81,6 +83,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "lorebook-backup": "content/lorebook-backup.js",
     "my-creations-backup": "content/my-creations-backup.js",
     "chat-export": "content/chat-export.js",
+    "persona-reader": "content/persona-reader.js",
     "persona-full-backup": "content/persona-full-backup.js",
     "profile-export": "content/profile-export.js",
     "creator-writing-assistant": "content/creator-writing-assistant.js",
@@ -142,6 +145,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return cachedParams;
   }
   let lastWantedKey = "";
+  let lastDemand = { wanted: [], deferred: [], reason: null };
   const startupDeadline=Date.now()+30000;
   const coldCosmeticModules=new Set(["alternate-dialogue","animation-control","chat-search","chat-nudges","chat-history-navigator","chat-bookmarks","story-reading-layout","soundscapes","chat-scene-notes","command-palette","quick-panel"]);
   function startupBackground(){return document.hidden||!document.hasFocus();}
@@ -216,8 +220,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   const dependencies = Object.freeze({ "memory-packs": ["memory-manager"],
     "lorebook-moderation-review": ["creator-moderation-warnings"],
-    "chat-history-navigator": ["chat-bookmarks"] });
+    "chat-history-navigator": ["chat-bookmarks"],
+    "persona-full-backup": ["persona-reader"], "persona-organizer": ["persona-reader"] });
   function ensureWithDependencies(name) {
+    if (typeof name !== "string" || !Object.hasOwn(MODULES, name) || !has(name)) return Promise.resolve(false);
     const deps = dependencies[name];
     return deps?.length ? Promise.all(deps.map(ensureWithDependencies)).then(results => results.every(Boolean) && ensure(name)) : ensure(name);
   }
@@ -308,7 +314,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("chat-topbar", chat && (any(s, CHAT_TOP_BAR) || DS.state?.chatTopBarWasActive === true));
     add("premium-notifications", any(s, ["hideNotifications","hideFeatureReleasePopups","hideTabNotificationBadge","autoReadNotifications","hidePremium","hideFloatingPremiumPopups","hideTopBarNotifications"]));
     add("ad-banners", s.hideAdvertBanners === true || jobs.has("ad-banners"));
-    add("reply-instructions", chat && any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes","enableConversationStyleProfiles","enableStoryDashboard"]));
+    add("reply-instructions", chat && ((s.enableContextKeeper === true && s.contextKeeperAutoRecall === true) || any(s,["enableReplyInstructions","enableGlobalMemory","enableRpStateTracker","enableChatSceneNotes","enableConversationStyleProfiles","enableStoryDashboard","enableLocalLorebookRecall","enableLorebookConsistency"])));
     add("chat-tags", chat && any(s,["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks","showChatTagAddButtons"]));
     add("native-rating-helpers", s.enableNativeRatingHelpers === true);
     add("formatting-toolbar", chat && s.showFormattingToolbar === true);
@@ -356,6 +362,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Include manual export helper tabs even when the regular editor tools are
     // disabled; they are a separate explicit user-initiated operation.
     const params = startupParams;
+    if (params.get("dsPersonaRefresh") === "1" && /^\/personas\/edit\/[0-9a-f-]{36}\/?$/i.test(path)) return has("persona-reader") ? ["persona-reader"] : [];
     add("lorebook-backup",(lorebookEditor && any(settings,["lorebookBackupToolsEnabled","lorebookBackupsEnabled"])) ||
       params.has("dsQolLorebookExport") || params.has("dsQolLorebookBackupWorker"));
     add("my-creations-backup",myCreations && any(settings,["enableMyCreationsBulkBackup","enableAccountMigrationAssistant"]));
@@ -369,7 +376,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("lorebook-consistency",chat && any(settings,["enableLorebookConsistency","enableCreatorTriggerPreview"]));
     add("smart-filter-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.enableSmartFilterPresets === true);
     add("wiki-lorebook-importer",lorebookEditor && settings.enableWikiLorebookImporter === true);
-    add("persona-organizer",settings.enablePersonaOrganizer === true || (settings.personaFullBackupEnabled === true && (PERSONAS.test(path) || /^\/personas?\/(?:edit|create)(?:\/|$)/i.test(path))) || params.has("dsPersonaRefresh"));
+    add("persona-organizer",settings.enablePersonaOrganizer === true && !params.has("dsPersonaRefresh"));
+    add("persona-reader",params.get("dsPersonaRefresh") === "1" || (installed("personas") && settings.savePersonasFromPages === true && /^\/personas?\/(?:edit|create)(?:\/|$)/i.test(path)));
     add("private-lorebook-bridge",(chat||lorebookEditor) && settings.enablePrivateLorebookBridge === true);
     add("archive-community-themes",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing") && settings.archiveCommunityThemesEnabled === true);
     add("archive-blocking-presets",(LISTING.test(path)||path === "/"||page.routeType === "listing"||page.routeType === "creator-listing"||page.isRulebookExplorePage||page.isLorebookExplorePage) && settings.archiveBlockingPresetsEnabled === true);
@@ -417,6 +425,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const historyQuiet=!hiddenPaused&&!explicitWork&&!DS.isQolWorkerTab?.()&&DS.isChatStartupQuiet?.()===true;
     const deferDuringHydration=new Set(["alternate-dialogue","animation-control","chat-search","chat-nudges","chat-history-navigator"]);
     const names=hiddenPaused?fullNames.filter(name=>keepHidden.has(name)):historyQuiet?fullNames.filter(name=>!deferDuringHydration.has(name)):fullNames;
+    lastDemand = { wanted: [...fullNames], deferred: fullNames.filter(name=>!names.includes(name)), reason: hiddenPaused?"hidden-tab":historyQuiet?"chat-hydration":null };
     const key=location.href+"|"+names.join(",")+"|"+hiddenPaused+"|"+historyQuiet;
     if(key === lastWantedKey) return;
     const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
@@ -429,7 +438,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // A navigation/setting change is an explicit new demand. Let previously
     // failed imports retry once then, never via a timer or repeated scan pass.
     // Imported modules that succeeded stay cached for the whole document.
-    for (const name of names) {
+    const demanded = new Set(names);
+    for (const name of demanded) for (const dep of dependencies[name] || []) demanded.add(dep);
+    for (const name of demanded) {
       if (failed.has(name)) {
         failed.delete(name);
         jobs.delete(name);
@@ -476,9 +487,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       failed: [...failed.keys()],
       failedDetails: [...failed].map(([name, error]) => ({ name, path: MODULES[name], error })),
       requested: [...jobs.keys()],
+      demand: { wanted:[...lastDemand.wanted], deferred:[...lastDemand.deferred], reason:lastDemand.reason },
       availablePaths: Object.values(MODULES).filter(path => !!path)
     }),
-    ensure,
+    ensure: ensureWithDependencies,
+    dependencies,
+    isModuleInstalled: has,
     wanted
   });
 })();

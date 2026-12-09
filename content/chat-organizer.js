@@ -166,7 +166,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const summary = document.getElementById("ds-qol-chat-filter-summary");
     if (!summary) return;
     const visible = entries.filter(item => isRowVisible(item.row)).length;
-    summary.textContent = `Showing ${visible}/${entries.length}`;
+    const text=`Showing ${visible}/${entries.length}`;
+    if(summary.textContent!==text)summary.textContent=text;
   }
 
   function cleanupRowSelection(entries = collectEntries()) {

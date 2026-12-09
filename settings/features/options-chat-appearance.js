@@ -88,7 +88,8 @@ function normalizeChatBackgroundMediaStore(raw) {
   const pictureLibrary = (Array.isArray(input.pictureLibrary) ? input.pictureLibrary : [])
     .slice(0,30).map(raw => {
       const item = cleanItem(raw);
-      return item ? { ...item, id: String(raw.id || "").slice(0,90) } : null;
+      return item ? { ...item, id: String(raw.id || "").slice(0,90),
+        ...(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(raw.characterId||''))?{characterId:String(raw.characterId).toLowerCase(),expression:String(raw.expression||'').trim().slice(0,60),defaultForCharacter:raw.defaultForCharacter===true}:{}) } : null;
     }).filter(item => item?.id);
   return { global: cleanItem(input.global), chats, galleries, suppressedChats, avatarSizes, avatarSideCopies,
     viewModes, portraits: cleanChatPictures(input.portraits), personaPictures: cleanChatPictures(input.personaPictures), pictureLibrary };

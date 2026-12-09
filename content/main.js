@@ -390,24 +390,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
   }
 
-  function recordPerformanceWindow(name, started, ended) {
-    if (!started || !ended || ended < started) return;
-    const windows = DS.state.performanceWindows || (DS.state.performanceWindows = []);
+  function recordPerformanceWindow(name, started, ended, initialOnly = false) {
+    if (!started || !ended || ended <= started) return;
+    const key = initialOnly ? "performanceInitialCallWindows" : "performanceWindows";
+    const windows = DS.state[key] || (DS.state[key] = []);
     windows.push({ name: String(name || "QoL step"), start: started, end: ended });
     const cutoff = ended - 30000;
     while (windows.length > 120 || (windows[0] && windows[0].end < cutoff)) windows.shift();
   }
 
-  function longTaskOverlapNames(start, end) {
-    const windows = Array.isArray(DS.state.performanceWindows) ? DS.state.performanceWindows : [];
+  function longTaskOverlapNames(start, end, initialOnly = false) {
+    const key = initialOnly ? "performanceInitialCallWindows" : "performanceWindows";
+    const windows = Array.isArray(DS.state[key]) ? DS.state[key] : [];
     const names = [];
     for (const window of windows) {
-      if (Number(window?.end || 0) < start || Number(window?.start || 0) > end) continue;
+      if (Number(window?.end || 0) <= start || Number(window?.start || 0) >= end) continue;
       const name = String(window?.name || "QoL step");
       if (!names.includes(name)) names.push(name);
     }
     return names.slice(0, 4);
   }
+
+  // Called only by already timed, explicitly synchronous feature phases.
+  // Do not treat full async operations or wall-minus-yield as synchronous.
+  DS.recordMeasuredSyncWindow = (name, started, ended) => recordPerformanceWindow(name, started, ended, true);
 
   async function runStep(name, fn) {
     if (!DS.canStartForegroundWork()) return null;
@@ -457,8 +463,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Wall time includes awaited APIs. Measure the direct invocation
       // separately to identify steps that synchronously monopolize a frame
       // before they first yield. Later async continuations are not included.
-      const resultOrPromise = fn();
-      if (started) initialSyncCallMs = Math.max(0, performance.now() - started);
+      let resultOrPromise;
+      try { resultOrPromise = fn(); }
+      finally {
+        if (started) {
+          const callEnd = performance.now();
+          initialSyncCallMs = Math.max(0, callEnd - started);
+          recordPerformanceWindow(name, started, callEnd, true);
+        }
+      }
       const result = await resultOrPromise;
       // Direct-run tasks participate in feature stop/start tracking too.
       // Cleanup tasks must not re-arm a feature they just removed.

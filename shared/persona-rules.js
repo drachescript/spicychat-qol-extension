@@ -46,22 +46,32 @@
     }return {ok:true,rules:Object.freeze(rules),warnings};
   }
   function parse(text){const input=String(text??'');if(input===cachedText)return cachedRules;const result=validate(input);cachedText=input;cachedValid=result.ok;cachedRules=result.ok?result.rules:Object.freeze([]);return cachedRules;}
-  function resolve(rules,id,fields){
+  function resolve(rules,id,fields,trace=null){
     const normalizedId=normalize(id),raw=fields?.tags,tags=Array.isArray(raw)?new Set(raw.map(normalize)):typeof raw==='string'?new Set(raw.split(',').map(normalize)):null;
     const test=c=>{const spec=fieldSpec(c.field);if(!spec)return null;const {neg,base,mode}=spec;let hit;if(base==='id'||base==='fallback-id'){if(!uuid.test(normalizedId))return null;hit=c.value===normalizedId;}else if(base==='tag'){if(tags===null)return null;hit=tags.has(c.value);}else{if(typeof fields?.[base]!=='string')return null;hit=textHit(normalize(fields[base]),c.value,effectiveMode(mode,c.value));}return neg?!hit:hit;};
     const evaluate=r=>{let unknown=false;for(const c of r.conditions){const v=test(c);if(v===false)return false;if(v===null)unknown=true;}return unknown?null:true;};
     const groups=[rules.filter(r=>r.conditions.some(c=>c.field==='id')),rules.filter(r=>r.field!=='fallback-id'&&!r.conditions.some(c=>c.field==='id')),rules.filter(r=>r.field==='fallback-id')];
     // A known alternative for the same Persona is safe even when an earlier field is missing.
     // Never bypass an unresolved higher-priority rule for a different Persona.
+    const evaluations=trace?new Map():null;
+    if(trace)for(let i=0;i<groups.length;i++)for(const r of groups[i]){const v=evaluate(r);evaluations.set(r,v);trace.push({rule:r,priority:i+1,status:v===null?'unknown':v?'match':'no-match'});}
     const unknownPersonas=new Set();
     for(const group of groups)for(const r of group){
-      const v=evaluate(r),persona=normalize(r.persona);
+      const v=evaluations?evaluations.get(r):evaluate(r),persona=normalize(r.persona);
       if(v===null){unknownPersonas.add(persona);continue;}
       if(v)return unknownPersonas.size===0||(unknownPersonas.size===1&&unknownPersonas.has(persona))?{rule:r,unresolved:false}:{rule:null,unresolved:true};
     }
     return {rule:null,unresolved:unknownPersonas.size>0};
   }
   const match=(rules,id,fields)=>resolve(rules,id,fields).rule;
+  function simulate(rules,id,fields){const trace=[],decision=resolve(rules,id,fields,trace),matches=trace.filter(x=>x.status==='match'),unknown=trace.filter(x=>x.status==='unknown');return {...decision,matches,unknown,conflict:new Set(matches.map(x=>normalize(x.rule.persona))).size>1};}
+  const engagementDefaults=Object.freeze([0,1,5,25,50]);
+  const engagementNames=Object.freeze(['Previewed','Tried','Sampled','Engaged','Established','Long-running']);
+  function validEngagementThresholds(v){return Array.isArray(v)&&v.length===5&&v[0]===0&&v.every((x,i)=>Number.isSafeInteger(x)&&x>=0&&(!i||x>v[i-1]));}
+  function engagementClass(n,thresholds=engagementDefaults){if(!Number.isSafeInteger(n)||n<0||!validEngagementThresholds(thresholds))return null;const i=thresholds.findIndex(x=>n<=x);return engagementNames[i<0?5:i];}
+  // A partial or newer incomplete snapshot cannot prove a conversation was merely previewed.
+  function engagementSnapshot(row,thresholds=engagementDefaults){const s=row?.complete,p=row?.partial;if(!s||s.complete!==true||!Number.isSafeInteger(s.capturedAt)||p&&(!Number.isSafeInteger(p.capturedAt)||p.capturedAt>=s.capturedAt))return null;return engagementClass(s.totals?.user,thresholds);}
+
   const isValid=text=>{parse(text);return cachedValid;};
   const serialize=r=>[r.persona,...r.conditions.flatMap(c=>[c.field,c.value])].join(' | ');
   function merge(current,incoming){const a=validate(current),b=validate(incoming);if(!a.ok)return a;if(!b.ok)return b;const combined=validate([...a.rules,...b.rules].map(serialize).join('\n'));return combined.ok?{...combined,text:combined.rules.map(serialize).join('\n'),added:combined.rules.length-a.rules.length}:combined;}
@@ -99,6 +109,16 @@
     // Mixed associations may reflect deliberate switching. Do not automate them.
     if(rows.some(r=>r.persona!==latest[0].persona))return {state:'review'};
     return {state:'observed',persona:latest[0].persona,at:last};
+  }
+  function nativePersonaUsageRanking(group,personas){
+    const known=new Map((Array.isArray(personas)?personas:[]).filter(p=>uuid.test(p?.id||'')&&typeof p.name==='string').map(p=>[normalize(p.id),{id:normalize(p.id),name:p.name,observed:0,interacted:0,lastObservedActivity:null}]));
+    if(!group?.rows||typeof group.rows!=='object'||Array.isArray(group.rows))return [];
+    for(const r of Object.values(group.rows)){
+      const p=known.get(normalize(r?.persona));if(!p||!uuid.test(r?.bot||'')||!uuid.test(r?.conversation||'')||r.conflict)continue;
+      p.observed++;
+      if(Number.isSafeInteger(r.userAt)&&Number.isSafeInteger(r.lastAt)&&r.userAt>0&&r.userAt<=r.lastAt){p.interacted++;p.lastObservedActivity=Math.max(p.lastObservedActivity||0,r.lastAt);}
+    }
+    return [...known.values()].sort((a,b)=>a.interacted-b.interacted||(a.lastObservedActivity||0)-(b.lastObservedActivity||0)||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
   }
   function nativeHistorySuggestions(group,personas){
     const known=new Map(personas.filter(p=>uuid.test(p?.id||'')).map(p=>[normalize(p.id),p]));const result=[];
@@ -198,6 +218,54 @@
       if(missing)counts.unresolved++;if(hasArchive)counts.matchedArchive++;
     }return counts;
   }
-  const api=Object.freeze({parse,validate,isValid,resolve,match,merge,normalize,uuid,limits,officialTags,isKnownTag,nativeHistoryChoice,nativeHistorySuggestions,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard,suggestionCoverage});
+  const api=Object.freeze({parse,validate,isValid,resolve,match,simulate,engagementDefaults,engagementNames,validEngagementThresholds,engagementClass,engagementSnapshot,merge,normalize,uuid,limits,officialTags,isKnownTag,nativeHistoryChoice,nativeHistorySuggestions,nativePersonaUsageRanking,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard,suggestionCoverage});
   if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQPersonaRules=api;
+})();
+
+// Language evidence: palette and lexical vocabulary adapted from Archive PR #110
+// (3cdc667e528f3bbc18d3f933c744090fde333236, archive-language-evidence-v1 revision 1).
+// QoL revision 2: preserve combining marks and distinguish Malay/Indonesian
+// using exclusive lexical markers rather than competing with their shared lexicon.
+(()=>{
+  "use strict";
+  const names=Object.freeze({"en":"English","de":"German","es":"Spanish","fr":"French","it":"Italian","pt":"Portuguese","nl":"Dutch","pl":"Polish","tr":"Turkish","vi":"Vietnamese","ja":"Japanese","ko":"Korean","zh":"Chinese","ru":"Russian","uk":"Ukrainian","bg":"Bulgarian","sr":"Serbian","be":"Belarusian","ar":"Arabic","fa":"Persian","ur":"Urdu","he":"Hebrew","th":"Thai","hi":"Hindi","mr":"Marathi","ne":"Nepali","el":"Greek","ms":"Malay","id":"Indonesian","cs":"Czech","sk":"Slovak","ro":"Romanian","hu":"Hungarian","sv":"Swedish","da":"Danish","no":"Norwegian","fi":"Finnish","fil":"Filipino / Tagalog","sw":"Swahili"}), groups=Object.freeze({"cyrl":"Cyrillic (unspecified)","hani":"Han script (unspecified)","arab":"Arabic script (unspecified)","deva":"Devanagari (unspecified)","ms-id":"Malay / Indonesian (ambiguous)"});
+  const vocabulary={"en":["the","and","you","your","with","for","from","this","that","are","was","have","has","they","their","about","into","would","could","should","when","where"],"de":["der","die","das","und","ist","nicht","mit","für","ich","du","sie","wir","ein","eine","auf","aus","dem","den","aber","auch","oder","wenn"],"es":["el","la","los","las","que","de","del","con","para","por","una","uno","eres","está","esta","como","pero","cuando","donde","tiene","sus","muy","más","mas","sin","sobre","entre","ella","él","hombre","mujer","chica","chico","cuerpo","suave","pesado","pesada","obsceno","obscena","pervertido","pervertida","extremadamente","caótico","caótica","caotico","caotica","quiere","quiero","quieres","puede","puedo","puedes","tengo","tienes","dormir","contigo","conmigo","temo","miedo","oscuridad","porque","porqué","siempre","nunca","solo","sola","corrupción","corrupcion","femenina","femenino","novio","novia","ciudad","chico","chica","hacia","desde","vida","amor","este","esta","libro","tradición","tradicion","explicación","explicacion","fusiona","embriagador","embriagadora","acaba","salvar","están","estan","tejado","techo","culona","dicho","dicha","encuentra","sucede","historia","personaje"],"fr":["le","la","les","des","une","un","avec","pour","dans","est","vous","tu","elle","il","mais","comme","quand","où","sur","pas","son"],"it":["il","lo","la","gli","le","una","uno","con","per","che","sei","è","sono","ma","come","quando","dove","non","suo","sua","nel"],"pt":["o","a","os","as","uma","um","com","para","que","você","voce","vc","está","esta","não","nao","mas","como","quando","onde","seu","sua","versão","versao","português","portugues","feito","feita","fazem","fazer","bebida","competição","competicao","agora","quer","mãe","mae","voces","vocês","minha","meu","pra","tá","ta","coisas","estranhas","estranhos","acontece","acontecem","aconteceu","história","historia","personagem","também","tambem","vocês","enquanto","mesmo","mesma"],"nl":["de","het","een","en","met","voor","van","dat","dit","niet","jij","je","zij","hij","maar","als","waar","heeft","zijn","haar"],"pl":["jest","nie","dla","oraz","ale","jak","kiedy","gdzie","jego","jej","się","sie","ten","ta","to","który","ktory","przez","zawsze","może","moze"],"vi":["của","và","trong","người","những","được","không","một","này","bạn","với","có","cho","là","như","khi","đến","các","nếu","tại","thế","giới","nhân","vật"],"tr":["bir","ve","ile","için","icin","bu","şu","su","değil","degil","sen","siz","o","ama","gibi","zaman","nerede","onun","var","olan"],"ms-id":["yang","dan","dengan","untuk","dalam","adalah","ini","itu","tidak","bukan","akan","boleh","bisa","sudah","telah","saya","anda","kamu","mereka","dia","seorang","sebuah","kisah","gadis","lelaki","perempuan","dunia","cerita","tentang","daripada","kepada","sebagai","sangat","hingga","kerana","karena","bagaimana","hidup","tersebut","setiap","hingga"],"ms":["awak","kerana","bahawa","ianya","sahaja","mereka","sehingga","mahukan","menerusi"],"id":["karena","nggak","banget","kalian","cewek","cowok","bahwa","bikin","seperti","sedang"],"uk":["що","це","вона","його","дуже","якщо","коли","від","мене","тебе","завжди","який","яка","після"],"ru":["что","это","она","его","очень","если","когда","меня","тебя","всегда","который","которая","после","здесь"],"bg":["това","съм","беше","които","когато","защото","много","нейният","винаги","трябва"],"sr":["шта","овде","такође","његов","њена","увек","зашто","мораш","хоћеш","није"],"be":["гэта","што","калі","вельмі","яго","яна","заўсёды","пасля","таму","можаш"],"fa":["است","برای","شما","آنها","این","آن","خواهد","همیشه","باید","نیست"],"ur":["ہے","ہیں","میں","اور","آپ","سے","کو","کی","کے","یہ","تھا","ہوں"],"ar":["الذي","التي","هذا","هذه","أنت","على","لكن","عندما","هناك","مع","كان"],"hi":["है","हैं","और","आप","तुम","यह","वह","में","लिए","नहीं","करना"],"mr":["आहे","आहेत","आणि","तुम्ही","तुला","त्याला","मध्ये","नाही","होते","म्हणून"],"ne":["छ","छन्","तपाईं","तिमी","हुन्छ","भएको","गर्ने","गर्छ","लागि","होइन"],"cs":["který","která","když","není","jsou","jsem","tvoje","něco","protože","může","vždy"],"sk":["ktorý","ktorá","keď","nie","som","sú","tvoje","niečo","pretože","môže","vždy"],"ro":["este","sunt","pentru","care","când","unde","acest","această","fiind","întotdeauna","poate","tine"],"hu":["hogy","egy","nem","van","vagy","mert","amikor","ahogy","mindig","neked","veled"],"sv":["och","att","inte","är","för","med","som","jag","du","det","där","alltid"],"da":["ikke","og","med","som","jeg","dig","hvor","hvordan","altid","fordi","hendes"],"no":["ikke","og","med","som","jeg","deg","hvor","hvordan","alltid","fordi","hennes"],"fi":["että","kanssa","olet","minä","sinä","joka","mutta","aina","sinun","hänen","koska"],"fil":["ang","mga","hindi","ikaw","siya","ito","iyon","naman","para","dahil","kapag","kanya"],"sw":["kwa","yeye","wewe","lakini","hivyo","hapa","hiyo","yake","ambaye","sana","wakati"]};
+  const lex=Object.entries(vocabulary).map(([code,words])=>[code,new Set(words)]);
+  const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+  const norm=v=>typeof v==='string'?v.normalize('NFKC').toLowerCase().replace(/\{\{[^}]{1,80}\}\}|https?:\/\/\S+/gu,' ').replace(/\s+/gu,' ').trim().slice(0,12000):'';
+  const isCode=c=>own(names,c);
+  function codeOf(v){const c=norm(v).replace(/_/g,'-');if(isCode(c))return c;if(c==='tagalog'||c==='filipino'||c==='tl')return 'fil';if(/^[a-z]{2,3}(?:-[a-z0-9]{2,8})+$/u.test(c)&&isCode(c.split('-')[0]))return c.split('-')[0];return Object.keys(names).find(k=>norm(names[k])===c)||'';}
+  const count=(v,re)=>(v.match(re)||[]).length;
+  function detectText(text,{title=false}={}){
+    const v=norm(text),letters=count(v,/\p{L}/gu),tokens=new Set((v.match(/\p{L}[\p{L}\p{M}]*/gu)||[]).filter(t=>count(t,/\p{L}/gu)>=2));
+    if(letters<4)return null;
+    const counts=[['ja',count(v,/[\p{Script=Hiragana}\p{Script=Katakana}]/gu)],['ko',count(v,/\p{Script=Hangul}/gu)],['el',count(v,/\p{Script=Greek}/gu)],['he',count(v,/\p{Script=Hebrew}/gu)],['th',count(v,/\p{Script=Thai}/gu)],['cyrl',count(v,/\p{Script=Cyrillic}/gu)],['hani',count(v,/\p{Script=Han}/gu)],['arab',count(v,/\p{Script=Arabic}/gu)],['deva',count(v,/\p{Script=Devanagari}/gu)]];
+    if(counts[0][1]>=2){counts[0][1]+=counts[6][1];counts[6][1]=0;}
+    counts.sort((a,b)=>b[1]-a[1]);const [sc,n]=counts[0],dominant=n>=4&&n>letters/2;
+    if(title&&!dominant&&(tokens.size<4||letters<18||(!/[¿¡!?…,:;.]/u.test(v)&&v.length<30)))return null;
+    if(dominant&&isCode(sc))return {code:sc,method:'script'};
+    const family=sc==='cyrl'?['ru','uk','bg','sr','be']:sc==='arab'?['ar','fa','ur']:sc==='deva'?['hi','mr','ne']:[];
+    const scores=lex.filter(([c])=>!dominant||family.includes(c)).map(([c,set])=>[c,[...tokens].filter(t=>set.has(t)).length]);
+    const scoresMap=new Map(scores);
+    // Shared Malay/Indonesian words are a family observation, not proof of either member.
+    if(!dominant){const shared=scoresMap.get('ms-id')||0,ms=scoresMap.get('ms')||0,id=scoresMap.get('id')||0;const msDistinct=ms-(tokens.has('mereka')?1:0);const distinct=msDistinct>=2&&msDistinct>id?'ms':id>=2&&id>msDistinct?'id':'';const combined=Math.max(shared,ms,id);
+      for(let i=scores.length-1;i>=0;i--)if(['ms','id','ms-id'].includes(scores[i][0]))scores.splice(i,1);scores.push([distinct||'ms-id',combined]);}
+    scores.sort((a,b)=>b[1]-a[1]);const [best,score]=scores[0]||['',0],second=scores[1]?.[1]||0;
+    if((score>=3&&score>second)||(score>=2&&letters>=28&&score>=second+2))return {code:best,method:own(groups,best)?'word-group':'words'};
+    return dominant&&own(groups,sc)?{code:sc,method:'script-group'}:null;
+  }
+  function summarize(evidence){const codes=[...new Set(evidence.filter(x=>isCode(x.code)).map(x=>x.code))].sort(),ambiguous=[...new Set(evidence.filter(x=>own(groups,x.code)).map(x=>x.code))].sort();return {contract:'dsq-language-evidence-v2',revision:2,codes,ambiguous,evidence,state:codes.length>1?'mixed':codes.length?'identified':ambiguous.length?'ambiguous':'unknown'};}
+  function languageEvidence(row={}){const evidence=[],add=(code,field,method)=>{if(isCode(code)||own(groups,code))evidence.push({code,field,method});};
+    const native=codeOf(row.language||row.languageCode);if(native)add(native,'language','reported');
+    for(const tag of Array.isArray(row.tags)?row.tags:[]){const c=codeOf(norm(tag).replace(/^language:\s*/,''));if(c)add(c,'tags','explicit-tag');}
+    for(const field of ['name','title','description','greeting']){const text=row[field];if(typeof text!=='string')continue;const prefix=norm(text).match(/^\[([a-z]{2,3})\](?=\s|$|[:–—-])/);if(prefix&&isCode(prefix[1]))add(prefix[1],field,'explicit-prefix');const d=detectText(text,{title:field==='name'||field==='title'});if(d)add(d.code,field,d.method);}
+    return summarize(evidence);}
+  // Retain the old ms preference as the combined selector. The new precise
+  // Malay selector uses ms-only in saved preferences, but evidence uses ISO ms.
+  const selectionNames=Object.freeze({...names,ms:'Malay / Indonesian (legacy combined)','ms-only':'Malay'});
+  function selectedCodes(values){const out=new Set();for(const raw of Array.isArray(values)?values:[]){const c=norm(raw);if(c==='ms'){out.add('ms');out.add('id');}else if(c==='ms-only')out.add('ms');else if(isCode(c))out.add(c);}return [...out];}
+  function hiddenCode(result,values,mode){const selected=new Set(selectedCodes(values));if(!selected.size)return '';return result.codes.find(c=>mode==='exclude'?selected.has(c):!selected.has(c))||'';}
+  function historicalEvidence(fields){const evidence=[];for(const field of ['name','title','tags']){const p=fields?.provenance?.[field];if(p?.source!=='archive-compact-public-metadata-v1'||p.historical!==true||!['typesense','typesense:latest','typesense:explore','typesense:popular','typesense:trending','typesense:top-rated','character-api'].includes(p.nativeSource)||typeof p.observedAt!=='string'||!/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(p.observedAt)||!Number.isFinite(Date.parse(p.observedAt)))continue;const value=fields[field];if(field==='tags'?!(Array.isArray(value)&&value.length<=80&&value.every(t=>typeof t==='string'&&t.length<=120)):!(typeof value==='string'&&value.trim()&&value.length<=240))continue;const d=languageEvidence({[field]:value});for(const e of d.evidence)evidence.push({...e,source:p.source,nativeSource:p.nativeSource,observedAt:p.observedAt,historical:true,currentVerified:'unknown'});}return summarize(evidence);}
+  function reviewEvidence(local,historical){const current=languageEvidence(local);return {local:current,historical:historicalEvidence(historical),preferred:current.state!=='unknown'?'local':'historical-review-only'};}
+  globalThis.DSQLanguageEvidence=Object.freeze({names,groups,selectionNames,isCode,selectedCodes,detectText,languageEvidence,historicalEvidence,reviewEvidence,hiddenCode});
 })();

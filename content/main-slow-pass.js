@@ -71,14 +71,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function optionalUiQuietDeadline() {
-    if (!DS.isSingleChatPage?.()) return 0;
-    const state = DS.state || {};
-    return Math.max(Number(state.userTypingUntil || 0),
-      Number(state.nativeActionQuietUntil || 0),
-      Number(state.chatEnhancerQuietUntil || 0),
-      Number(state.chatReplyRenderQuietUntil || 0),
-      Number(state.userScrollingUntil || 0),
-      Number(state.chatHistoryBatchUntil || 0));
+    return DS.optionalChatQuietDeadline?.() || 0;
   }
 
   let researchWait=null, researchProbe=null;

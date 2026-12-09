@@ -138,7 +138,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "archive-blocking-presets": ["cards"],
     "favorites-recovery": ["favorite-bots", "later-bots"],
     // Automatic scene inclusion uses the reply-instructions send hook.
-    "chat-scene-notes": ["reply-instructions"]
+    "chat-scene-notes": ["reply-instructions"],
+    "chat-lorebook-recall": ["reply-instructions"],
+    "mobile-bot-organizer": ["bot-organizer"]
   });
   const groups = Object.freeze({
     "custom-pictures": Object.freeze([

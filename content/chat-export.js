@@ -1037,14 +1037,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   async function recoverExportModels(messages,metadata,ids,context){
     if(!context||context.budget<=0||!ids.conversationId||!exportSameChat(ids)||DS.canStartForegroundWork?.()===false)return;
-    const missing=messages.filter(m=>['bot','assistant','character','ai'].includes(m.role)&&EXPORT_UUID.test(m.id||'')&&exportMessageTimestamp(m.createdAt)&&!['actualModel','responseEngine','toolkitModel','conflictingModel'].some(k=>exportMetadataFor(m,metadata,ids)?.[k])).slice(0,Math.min(context.budget,200));
+    const missing=messages.filter(m=>['bot','assistant','character','ai'].includes(m.role)&&EXPORT_UUID.test(m.id||'')&&exportMessageTimestamp(m.createdAt)&&!['actualModel','responseEngine','conflictingModel'].some(k=>exportMetadataFor(m,metadata,ids)?.[k])).slice(0,Math.min(context.budget,200));
     if(!missing.length)return;
     if(!context.scopePromise)context.scopePromise=Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null);
     const identity=await context.scopePromise;if(!identity||!exportSameChat(ids)){context.budget=0;return;}
     const current=await DS.readObservedAccountScope?.();if(current?.scope!==identity.scope||!exportSameChat(ids)){context.budget=0;return;}
     context.budget-=missing.length;const refs=missing.map(m=>({id:m.id.toLowerCase(),createdAt:exportMessageTimestamp(m.createdAt)}));
     const reply=await new Promise(resolve=>{let done=false;const timer=setTimeout(()=>finish(null),8000);function finish(v){if(done)return;done=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_LOOKUP',accountScope:identity.scope,importedScope:identity.importedScope&&identity.importedScope===current.importedScope?identity.importedScope:null,conversationId:ids.conversationId,refs},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
-    const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||!exportSameChat(ids)){context.budget=0;return;}
+    const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||after?.importedScope!==current.importedScope||!exportSameChat(ids)){context.budget=0;return;}
     const expected=new Set(refs.map(r=>r.id+':'+r.createdAt));for(const r of reply.rows){if(r?.conversationId!==ids.conversationId||!expected.has(r.id+':'+r.createdAt))continue;
       const prior=metadata[r.id];const exact=prior&&prior.conversationId===r.conversationId&&exportMessageTimestamp(prior.createdAt)===r.createdAt&&(!prior.accountScope||prior.accountScope===identity.scope||prior.accountScope===identity.importedScope)?prior:{};
       const merged={...exact,...r,role:'bot',source:'retained-local-model-evidence',accountScope:identity.scope};

@@ -76,12 +76,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   const load = async () => {
     const obj = await chrome.storage.local.get(STORE);
-    return Array.isArray(obj?.[STORE]) ? obj[STORE] : [];
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw Error("Memory pack storage unavailable.");
+    if (!Object.hasOwn(obj, STORE)) return [];
+    if (!Array.isArray(obj[STORE]) || obj[STORE].some(p => !p || typeof p.id !== "string" || !Array.isArray(p.memories)) || new Set(obj[STORE].map(p=>p.id)).size !== obj[STORE].length) throw Error("Invalid memory pack storage. Existing data was retained.");
+    return obj[STORE];
   };
   const persist = async (packs) => {
     if (packs.length > MAX_PACKS) throw Error(`Maximum ${MAX_PACKS} packs. Export or remove one first.`);
     await chrome.storage.local.set({ [STORE]: packs });
   };
+  // All local pack writers use the same read/modify/write admission. On
+  // engines without Web Locks the fallback serializes only this document.
+  let packWriteTail = Promise.resolve();
+  function changePacks(change, current = () => true) {
+    const run = async () => {
+      if (!current()) throw Error("Memory pack action is no longer current.");
+      const packs = await load();
+      if (!current()) throw Error("Memory pack action is no longer current.");
+      const next = change(packs);
+      if (!current()) throw Error("Memory pack action is no longer current.");
+      await persist(next);
+    };
+    const task = packWriteTail.catch(()=>{}).then(()=>navigator.locks?.request ? navigator.locks.request("dsq-memory-packs-v1", run) : run());
+    packWriteTail = task;
+    return task;
+  }
+  const samePack = (a,b) => !!a && JSON.stringify(a) === JSON.stringify(b);
   const fileName = (value) => clean(value, 70).replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "") || "memories";
   async function downloadPack(pack) {
     const payload = {
@@ -141,15 +161,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     shade.append(panel);
     document.body.appendChild(shade);
     const say = (s, error = false) => { message.textContent = s; message.dataset.error = error ? "1" : "0"; };
-    async function persistPack(pack, isNew = false) {
-      const packs = await load();
-      const at = packs.findIndex(x => x.id === pack.id);
-      if (at >= 0 && isNew) throw Error("That pack ID already exists. Edit or remove the existing pack instead.");
-      if (at >= 0) {
-        if ((packs[at].version || 1) > pack.version) throw Error("A newer version of this pack is already saved. Export it before replacing.");
-        packs[at] = pack;
-      } else packs.push(pack);
-      await persist(packs);
+    const route = location.href;
+    const panelCurrent = () => shade.isConnected && route === location.href && !document.hidden && DS.state?.settings?.enabled && DS.state?.settings?.enableBulkMemoryManager && DS.canStartForegroundWork?.() !== false && !DS.isQolPausedForTab?.();
+    async function persistPack(pack, isNew, original, current = panelCurrent) {
+      await changePacks(packs => {
+        const at = packs.findIndex(x => x.id === pack.id);
+        if (isNew && at >= 0) throw Error("That pack ID already exists. Edit or remove the existing pack instead.");
+        if (!isNew && (at < 0 || !samePack(packs[at], original))) throw Error("This pack changed or was removed. Reopen it before editing.");
+        if (at >= 0) {
+          if ((packs[at].version || 1) > pack.version) throw Error("A newer version of this pack is already saved. Export it before replacing.");
+          packs[at] = pack;
+        } else packs.push(pack);
+        return packs;
+      }, current);
     }
     const refresh = async () => {
       controls.replaceChildren();
@@ -179,9 +203,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }),
           button("Export", async () => { try { await downloadPack(pack); say(`Export saved: ${pack.name}`); } catch (error) { say(error.message, true); } }),
           button("Delete", async () => {
-            if (!confirm(`Delete the local memory pack “${pack.name}”? This does not delete native memories.`)) return;
-            await persist((await load()).filter(x => x.id !== pack.id));
-            refresh().catch(error => say(error.message, true));
+            const current = () => !!(panelCurrent() && line.isConnected && !busy);
+            if (!await DS.confirmLocalAction?.(`Delete the local memory pack “${pack.name}”? This does not delete native memories.`, current)) return;
+            try {
+              await changePacks(packs => {
+                if (!samePack(packs.find(x=>x.id===pack.id), pack)) throw Error("This pack changed or was removed. Reopen the list before deleting.");
+                return packs.filter(x=>x.id!==pack.id);
+              }, current);
+              await refresh();
+            } catch (error) { say(error.message, true); }
           })
         );
         line.append(meta, actions); content.append(line);
@@ -199,13 +229,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (Array.isArray(raw?.packs)) {
             if (!raw.packs.length) throw Error("No packs in this file.");
             const incoming = raw.packs.map(normalizePack);
-            const current = await load();
-            const ids = new Set(current.map(p => p.id));
-            for (const pack of incoming) {
-              if (ids.has(pack.id)) throw Error(`Pack already saved: ${pack.name}. No packs imported.`);
-              ids.add(pack.id);
-            }
-            await persist([...current, ...incoming]);
+            await changePacks(current => {
+              const ids = new Set(current.map(p => p.id));
+              for (const pack of incoming) {
+                if (ids.has(pack.id)) throw Error(`Pack already saved: ${pack.name}. No packs imported.`);
+                ids.add(pack.id);
+              }
+              return [...current, ...incoming];
+            }, panelCurrent);
             await refresh();
             say(`Saved ${incoming.length} packs locally.`);
           } else edit(normalizePack(raw), true);
@@ -270,7 +301,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         try {
           const next = normalizePack({ ...pack, name:name.value, version:Number(version.value), memories: editable });
           if (!next.memories.length) throw Error("Add at least one memory before saving.");
-          await persistPack(next, newPack);
+          await persistPack(next, newPack, pack, () => !!(panelCurrent() && save.isConnected));
           say(`Saved “${next.name}” locally (${next.memories.length} memories).`);
           await refresh();
         } catch (error) { say(error.message, true); } finally { busy = false; }

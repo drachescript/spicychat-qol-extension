@@ -5,9 +5,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const DS = window.DragonScriptQoL;
   if (!DS) return;
   const KEY='dsQolChatLorebookDraftsV1',FACTS='contextKeeperData';
-  let loadedScope='', revision=0, matches=[];
+  let loadedScope='', pendingScope='', attemptedScope='', revision=0, matches=[], listening=false;
   const scope=()=>DS.getCurrentChatScope?.()?.key || '';
-  const active=()=>DS.canStartForegroundWork()&&DS.state?.settings?.enabled!==false && DS.state?.settings?.enableLocalLorebookRecall===true;
+  const active=()=>DS.canStartForegroundWork()&&DS.state?.settings?.enabled!==false && DS.state?.settings?.enableLocalLorebookRecall===true && DS.featureBuildProfile?.isInstalled?.('chat-lorebook-recall')!==false && !!DS.isSingleChatPage?.();
   const normal=s=>String(s||'').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
   const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   function build(entries,details) {
@@ -41,32 +41,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     return list;
   }
+  function invalidate(){++revision;loadedScope='';pendingScope='';attemptedScope='';matches=[];}
   function load(){
-    const id=scope();const version=++revision;
-    loadedScope=''; matches=[];
-    if(!id||!active())return;
-    chrome.storage.local.get([KEY,FACTS],data=>{
-      if(version!==revision || id!==scope() || !active() || chrome.runtime.lastError)return;
+    const id=scope();
+    if(!id||!active()){invalidate();return;}
+    const version=++revision; loadedScope='';matches=[];pendingScope=id;attemptedScope=id;
+    try {chrome.storage.local.get([KEY,FACTS],data=>{
+      if(version!==revision)return;
+      pendingScope='';
+      if(id!==scope() || !active() || chrome.runtime.lastError)return;
       matches=build(data?.[KEY]?.[id],data?.[FACTS]?.[id]?.details);loadedScope=id;
-    });
+    });} catch {if(version===revision)pendingScope='';}
   }
-  chrome.storage.onChanged.addListener((changes,area)=>{
-    if(area!=='local')return;
-    // The storage keys hold data for many conversations. Editing another chat
-    // must not wake this chat's recall engine or parse its full entry list.
+  function storageChanged(changes,area){
+    if(area!=='local'||(!changes[KEY]&&!changes[FACTS]))return;
+    if(!active()){invalidate();return;}
     const chat=scope();
-    const changedForChat=[KEY,FACTS].some(key=>changes[key] &&
-      JSON.stringify(changes[key].oldValue?.[chat])!==JSON.stringify(changes[key].newValue?.[chat]));
-    if(changedForChat){if(active())load();else{++revision;loadedScope='';matches=[];}}
-    if(changes.settings||changes['dsSettingV1:enableLocalLorebookRecall']||changes['dsSettingV1:enabled'])queueMicrotask(load);
-  });
-  // React SPA route changes are caught without adding another MutationObserver.
-  window.addEventListener('popstate',load);
+    if(chat&&[KEY,FACTS].some(key=>changes[key] &&
+      JSON.stringify(changes[key].oldValue?.[chat])!==JSON.stringify(changes[key].newValue?.[chat])))load();
+  }
+  DS.stopLocalLorebookRecall=()=>{
+    if(listening){chrome.storage.onChanged.removeListener(storageChanged);listening=false;}
+    invalidate();
+  };
+  DS.syncLocalLorebookRecall=(retry=false)=>{
+    const id=active()?scope():'';
+    if(!id){if(listening||loadedScope||pendingScope)DS.stopLocalLorebookRecall();return;}
+    if(!listening){chrome.storage.onChanged.addListener(storageChanged);listening=true;}
+    if(id!==loadedScope&&id!==pendingScope&&(retry||id!==attemptedScope))load();
+  };
+  DS.getLocalLorebookRecallRuntimeStatus=()=>({listening,ready:!!loadedScope&&loadedScope===scope(),pending:!!pendingScope});
   const ordered=items=>items.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.score-a.score||b.at-a.at);
   DS.getLocalLorebookSendCandidate=(draft='')=>{
     const s=DS.state?.settings||{};
-    if(s.enabled===false || s.enableLocalLorebookRecall!==true || !DS.isSingleChatPage?.())return null;
-    if(!scope() || loadedScope!==scope()){load();return null;} // first send after a route change fails closed
+    if(!active())return null;
+    if(!scope() || loadedScope!==scope()){DS.syncLocalLorebookRecall(true);return null;} // first send after a route change fails closed
     let text=normal(draft);
     if(!text)return null;
     const recentCount=Math.max(0,Math.min(2,Number(s.localLorebookRecentMessages)||0));
@@ -100,5 +109,4 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(!parts.length)return null;
     return {directive:prefix+parts.join(' | ')+']',matched:parts.length};
   };
-  load();
 })();

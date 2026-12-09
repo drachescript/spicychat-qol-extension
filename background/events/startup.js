@@ -12,8 +12,8 @@ chrome.runtime.onStartup.addListener(() => {
   getDuplicateTabSettings().then(settings => {
     if (settings.enabled !== false && settings.duplicateTabGuardEnabled) queueDuplicateTabScan({ focusExisting: false });
   });
-  configureChatNudgeAlarm(true);
-  configureCreatorBotWatchAlarm(false).finally(() => queueCreatorBotScan({ force: false, reason: "startup" }));
+  if (dsqBackgroundHasFeature("chat-nudges") && typeof configureChatNudgeAlarm === "function") configureChatNudgeAlarm(true);
+  if (dsqBackgroundHasFeature("creator-workspace") && typeof configureCreatorBotWatchAlarm === "function") configureCreatorBotWatchAlarm(false).finally(() => queueCreatorBotScan({ force: false, reason: "startup" }));
   initializeHelperLifecycleRecovery();
 });
 }

@@ -47,6 +47,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let searchText = "";
   let limit = PAGE_SIZE;
   let viewOpen = false;
+  let viewEpoch=0;
   let viewMode = "standalone";
   let host = null;
   let pendingRenderTimer = null;
@@ -99,8 +100,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function loadTextIndex() {
     if (textIndex) return textIndex;
     if (textIndexPromise) return textIndexPromise;
-    textIndexPromise = DS.storageGet([TEXT_KEY]).then(result => {
+    textIndexPromise = DS.storageGet([TEXT_KEY],{strict:true}).then(result => {
       const data = result?.[TEXT_KEY];
+      if(data!==undefined&&(!data||data.version!==1||!data.entries||typeof data.entries!=="object"||Array.isArray(data.entries)))throw Error("Invalid saved message index");
       if (!textIndex) textIndex = data?.version === 1 && data?.entries && typeof data.entries === "object"
         ? data : { version: 1, entries: {}, updatedAt: 0 };
       return textIndex;
@@ -242,6 +244,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       textScanMessage = `Message scan stopped: ${error?.message || error}`;
     } finally {
       textScanActive = false;
+      if(!viewOpen&&!textIndexPromise)textIndex=null;
       DS.diagOperationEnd?.(op, { scanned: succeeded, errors, outcome: textScanCancel ? "cancelled" : (errors ? "partial" : "done"), meta: { requests } });
       scheduleRender(0);
     }
@@ -359,12 +362,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   async function loadAvailability() {
+    const epoch=viewEpoch;
     try {
       // This large Bot Status dataset is read only when the index is opened or
       // the user requests a refresh, never during ordinary DOM updates.
       const stored = await DS.storageGet([DS.BOT_AVAILABILITY_KEY || "botAvailability"]);
-      availability = stored?.[DS.BOT_AVAILABILITY_KEY || "botAvailability"]?.meta || {};
-    } catch { availability = {}; }
+      if(viewOpen&&viewEpoch===epoch)availability = stored?.[DS.BOT_AVAILABILITY_KEY || "botAvailability"]?.meta || {};
+    } catch { if(viewOpen&&viewEpoch===epoch)availability = {}; }
     return availability;
   }
 
@@ -579,10 +583,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const previousRoot = uiRoot();
     previousRoot?.querySelector("#ds-qol-ci-panel")?.remove();
     previousRoot?.querySelector(".ds-qol-ci-backdrop")?.remove();
-    viewOpen = !!next;
+    viewOpen = !!next; viewEpoch++;
     if (!viewOpen) {
       textScanCancel = true;
       textSearchSequence++; clearTimeout(textSearchTimer); textSearchRunning = false;
+      sampleReadSerial++; sampleCache.clear(); expandedSampleId = "";
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+      if(availability)perf.chatIndexAvailabilityReferencesReleased=(perf.chatIndexAvailabilityReferencesReleased||0)+Object.keys(availability).length;
+      availability=null; textSearchHits.clear();
+      // A manual text scan owns its index until it finishes. Never clear it
+      // while an import/write may still be using the same object.
+      if(!textScanActive&&!textIndexPromise)textIndex=null;
       host?.querySelector(".ds-qol-ci-launch")?.setAttribute("aria-expanded", "false");
       return;
     }
@@ -661,11 +672,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     refreshButton.disabled = !textSearchEnabled;
     const stopButton = button("Stop text scan", () => { textScanCancel = true; textScanMessage = "Stopping after the current request…"; scheduleRender(); });
     const clearButton = button("Clear saved message text…", async () => {
-      if (!window.confirm("Delete all message text stored by QoL Chat Index on this device? Your native chats and chat list are unaffected.")) return;
+      if (textScanActive||!await DS.confirmLocalAction?.("Delete all message text stored by QoL Chat Index on this device? Your native chats and chat list are unaffected.",()=>viewOpen&&panel.isConnected&&isEnabled()&&!textScanActive)) return;
       textScanCancel = true; textSearchSequence++; clearTimeout(textSearchTimer);
-      await loadTextIndex();
-      const ids = Object.keys(textIndex.entries);
       try {
+        textIndex=null;await loadTextIndex();
+        if(!viewOpen||!panel.isConnected||textScanActive)return;
+        const ids = Object.keys(textIndex.entries);
         for (let i = 0; i < ids.length; i += 100) {
           const keys = ids.slice(i, i + 100).map(id => `${TEXT_ROW_PREFIX}${id}`);
           if (chrome.storage?.local?.remove) await chrome.storage.local.remove(keys);
@@ -772,8 +784,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const serial = ++sampleReadSerial;
     if (!sampleCache.has(conversationId)) {
       try {
-        const saved = await DS.storageGet([`${TEXT_ROW_PREFIX}${conversationId}`]);
+        const saved = await DS.storageGet([`${TEXT_ROW_PREFIX}${conversationId}`],{strict:true});
+        if(serial!==sampleReadSerial||!viewOpen||expandedSampleId!==conversationId||!hostNode.isConnected)return;
         const rows = saved?.[`${TEXT_ROW_PREFIX}${conversationId}`]?.messages;
+        if(sampleCache.size>=8)sampleCache.delete(sampleCache.keys().next().value);
         sampleCache.set(conversationId, Array.isArray(rows) ? rows.slice(0, TEXT_MESSAGES_PER_CHAT) : []);
       } catch {
         if (hostNode.isConnected) hostNode.textContent = "Could not read locally stored excerpts.";
@@ -943,6 +957,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         snapshot = normalizeIndex(changes[INDEX_KEY].newValue);
         scheduleNativeResults(80, false);
       }
+      for(const key of Object.keys(changes))if(key.startsWith(TEXT_ROW_PREFIX)){const id=key.slice(TEXT_ROW_PREFIX.length);sampleCache.delete(id);if(expandedSampleId===id){sampleReadSerial++;if(viewOpen)scheduleRender();}}
+      if(changes[TEXT_KEY]&&!viewOpen&&!textScanActive&&!textIndexPromise)textIndex=null;
       if (!viewOpen) return;
       if (changes[FAVORITES_KEY] && !indexActive) {
         chatFavorites = null;

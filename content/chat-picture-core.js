@@ -130,6 +130,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const raw = await readMediaStore();
       // A storage change or completed write received while reading is newer.
       if (revision === mediaRevision) {
+        if(raw!==undefined&&(!raw||typeof raw!=='object'||Array.isArray(raw)||(raw.pictureLibrary!==undefined&&!Array.isArray(raw.pictureLibrary))))throw Error('Saved picture data invalid; previous cache retained.');
+        if(raw===undefined&&mediaLoaded&&(mediaStore.pictureLibrary.length||Object.keys(mediaStore.portraits).length))throw Error('Saved picture storage missing; previous cache retained.');
+        if(Array.isArray(raw?.pictureLibrary)&&raw.pictureLibrary.length>30)throw Error('Saved picture library exceeds supported limit; previous cache retained.');
         mediaStore = cleanStore(raw);
         mediaLoaded = true;
       }
@@ -215,6 +218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   const kit = Object.freeze({
     key: STORE_KEY, getStore: () => mediaStore, loadStore, saveStore,
+    hasReadyStore: () => mediaLoaded && !mediaLoadPromise,
     chatKey, safeBackgroundUrl, fileToDataUrl, choosePictureFile,
     pictureUrl: item => item?.dataUrl || item?.url || "",
     appendButton, registerTab, availableTabs,
@@ -228,12 +232,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   try {
     chrome.storage?.onChanged?.addListener((changes, areaName) => {
       if (areaName !== "local" || !changes?.[STORE_KEY]) return;
-      if (changes[STORE_KEY].newValue===undefined || !changes[STORE_KEY].newValue || typeof changes[STORE_KEY].newValue!=='object' || Array.isArray(changes[STORE_KEY].newValue)) {mediaLoaded=false;mediaRevision++;return;}
+      if (changes[STORE_KEY].newValue===undefined || !changes[STORE_KEY].newValue || typeof changes[STORE_KEY].newValue!=='object' || Array.isArray(changes[STORE_KEY].newValue) || (changes[STORE_KEY].newValue.pictureLibrary!==undefined&&(!Array.isArray(changes[STORE_KEY].newValue.pictureLibrary)||changes[STORE_KEY].newValue.pictureLibrary.length>30))) {mediaLoaded=false;mediaRevision++;return;}
       mediaRevision++;
       readFailures = 0; readRetryAfter = 0;
       mediaStore = cleanStore(changes[STORE_KEY].newValue);
       mediaLoaded = true;
-      DS.applyChatBackgrounds?.();
+      // Cross-tab updates are not explicit edits in this document. The same
+      // existing coalescer handles them after typing/scrolling settles.
+      if (DS.queueChatBackgroundRefresh) {
+        if (DS.isSingleChatPage?.() && availableTabs().length) DS.queueChatBackgroundRefresh();
+      } else DS.applyChatBackgrounds?.();
     });
   } catch {}
 })();

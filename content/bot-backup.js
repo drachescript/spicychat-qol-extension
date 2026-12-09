@@ -74,97 +74,74 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function editorForm() {
     if (!editorInfo()) return null;
-    const field = document.querySelector(
-      '[data-field-name="name"] input, input[name="name"], [data-field-name="greeting"] textarea, textarea[name="greeting"], textarea[name="persona"], textarea[name="personality"]'
-    );
-    const direct = field?.closest?.("form");
-    if (direct) return direct;
-
-    const explicit = document.querySelector("form[data-testid*='Chatbot'], form[data-testid*='Character']");
-    if (explicit) return explicit;
-
-    let best = null;
-    let bestScore = 0;
-    for (const form of document.querySelectorAll("form")) {
-      if (form.closest?.(`#${PANEL_ID},#ds-qol-panel,[data-ds-owned='1']`)) continue;
-      let score = 0;
-      const controls = form.querySelectorAll("textarea,input[type='text'],input:not([type]),select");
-      score += Math.min(8, controls.length);
-      for (const control of controls) if (semanticKey(control)) score += 4;
-      if (form.querySelector("button[type='submit']")) score += 2;
-      if (score > bestScore) { best = form; bestScore = score; }
-    }
-    return bestScore >= 6 ? best : null;
+    const candidates = [...document.querySelectorAll("form")].filter(form => {
+      if (form.closest(`#${PANEL_ID},#${IMPORT_DIALOG_ID},#ds-qol-panel,[data-ds-owned='1']`)) return false;
+      const resolved = resolveTextFields(form);
+      return resolved.fields.has("name") && (resolved.fields.has("greeting") || resolved.fields.has("personality"));
+    });
+    return candidates.length === 1 ? candidates[0] : null;
   }
 
-  function fieldText(control) {
-    if (!control) return "";
-    const parts = [
-      control.name,
-      control.id,
-      control.getAttribute?.("aria-label"),
-      control.getAttribute?.("placeholder"),
-      control.getAttribute?.("data-testid"),
-      control.closest?.("[data-field-name]")?.getAttribute?.("data-field-name")
-    ];
-    if (control.id) {
-      try {
-        const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
-        if (label) parts.push(label.textContent);
-      } catch {}
-    }
-    const holder = control.closest?.("label,[data-field-name]");
-    if (holder) parts.push(holder.textContent);
-    return clean(parts.filter(Boolean).join(" "), 1200).toLowerCase();
-  }
-
-  function semanticKey(control) {
-    if (!control || control.disabled || control.closest?.(`#${PANEL_ID},#ds-qol-panel`)) return "";
+  const TEXT_FIELD_KEYS = ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"];
+  const FIELD_ALIASES = {
+    name: ["name", "chatbotname", "charactername", "namefield"],
+    title: ["title", "tagline", "bottitle", "charactertitle"],
+    description: ["description", "characterdescription", "shortdescription"],
+    greeting: ["greeting", "firstmessage", "firstmes", "initialmessage"],
+    personality: ["personality", "persona", "definition", "characterdetails"],
+    scenario: ["scenario", "context"],
+    exampleDialogues: ["dialogue", "exampledialogue", "exampledialogues", "exampleconversation", "examples", "mesexample"]
+  };
+  const keyForIdentifier = value => {
+    const normalized = String(value || "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+    return TEXT_FIELD_KEYS.find(key => FIELD_ALIASES[key].includes(normalized)) || "";
+  };
+  function fieldIdentity(control) {
+    if (!control || control.closest?.(`#${PANEL_ID},#${IMPORT_DIALOG_ID},#ds-qol-panel,[data-ds-owned='1'],[data-ds-tool]`)) return { key: "", conflicts: [] };
     const tag = control.tagName?.toLowerCase();
-    const type = String(control.type || "").toLowerCase();
-    if (!(tag === "textarea" || tag === "select" || (tag === "input" && ["", "text"].includes(type)))) return "";
-    const text = fieldText(control);
-    if (!text || /\b(search|add tags?|avatar|image upload|website|report|feedback)\b/i.test(text)) return "";
-    if (/\b(example dialogue|example conversation|examples?)\b/i.test(text)) return "exampleDialogues";
-    if (/\b(first message|greeting|initial message)\b/i.test(text)) return "greeting";
-    if (/\b(personality|definition|character details|persona)\b/i.test(text)) return "personality";
-    if (/\bscenario\b/i.test(text)) return "scenario";
-    if (/\b(title|tagline)\b/i.test(text)) return "title";
-    if (/\b(description|character description)\b/i.test(text)) return "description";
-    if (/\b(chatbot name|character name|name field)\b/i.test(text) || /^name(?:\s|$)/i.test(text)) return "name";
-    return "";
-  }
-
-  function directField(key, root = activeForm || editorForm() || document) {
-    const selectors = {
-      name: ["[data-testid='CharacterForm-NameInput']", "[name='name']"],
-      title: ["[data-testid='CharacterForm-TitleInput']", "[name='title']", "[name='tagline']"],
-      description: ["[name='description']"],
-      greeting: ["textarea[data-testid='CharacterForm-GreetingInput']", "textarea[name='greeting']", "textarea[name='first_message']", "textarea[name='firstMessage']", "textarea[name='first_mes']", "textarea[name='initial_message']", "[data-field-name='greeting'] textarea", "[data-field-name='first_message'] textarea"],
-      personality: ["textarea[data-testid='CharacterForm-PersonalityInput']", "textarea[name='persona']", "textarea[name='personality']", "textarea[name='definition']", "[data-field-name='persona'] textarea", "[data-field-name='personality'] textarea"],
-      scenario: ["textarea[data-testid='CharacterForm-ScenarioInput']", "textarea[name='scenario']", "[data-field-name='scenario'] textarea"],
-      exampleDialogues: ["textarea[data-testid='CharacterForm-ExampleDialogueInput']", "[name='dialogue']", "[name='example_dialogue']", "[name='exampleDialogues']"]
-    }[key] || [];
-    for (const selector of selectors) {
-      const field = root.querySelector?.(selector);
-      if (field && !field.closest?.(`#${PANEL_ID},#ds-qol-panel`)) return field;
+    if (!(tag === "textarea" || (tag === "input" && control.type === "text"))) return { key: "", conflicts: [] };
+    // Never classify a control using its value, wrapper text, help text, or
+    // partial word matches. A title's help can mention the scenario, and vice versa.
+    const nativeTestId = /^(?:CharacterForm(?:Advanced)?)-(.+)Input$/i.exec(control.getAttribute("data-testid") || "");
+    const explicit = [control.name, control.closest("[data-field-name]")?.getAttribute("data-field-name"), nativeTestId?.[1]].filter(Boolean);
+    const strong = [...new Set(explicit.map(keyForIdentifier).filter(Boolean))];
+    // Unrecognized explicit native field names must not become guessed text fields.
+    if (explicit.some(value => !keyForIdentifier(value))) return { key: "", conflicts: strong };
+    if (strong.length > 1) return { key: "", conflicts: strong };
+    let key = strong[0];
+    if (!key) {
+      // Only exact accessibility labels on the control are accepted as a
+      // fallback. Do not use placeholders (often example content).
+      const labels = [control.id, control.getAttribute("aria-label"), ...Array.from(control.labels || [], label => label.textContent)];
+      const weak = [...new Set(labels.map(keyForIdentifier).filter(Boolean))];
+      if (weak.length !== 1) return { key: "", conflicts: weak.length > 1 ? weak : [] };
+      key = weak[0];
     }
-    const matches = [...(root.querySelectorAll?.("textarea,input,select") || [])].filter(field => semanticKey(field) === key && !field.closest?.(`#${IMPORT_DIALOG_ID},[data-ds-owned='1']`));
-    return matches.length === 1 ? matches[0] : null;
+    if ((["greeting", "personality", "scenario", "exampleDialogues"].includes(key) && tag !== "textarea") || (key === "name" && tag !== "input")) return { key: "", conflicts: [key] };
+    return { key, conflicts: [] };
   }
 
-  function captureTextFields() {
+  function resolveTextFields(root) {
+    const fields = new Map();
+    const ambiguous = new Set();
+    for (const control of root?.querySelectorAll?.("textarea,input") || []) {
+      const { key, conflicts } = fieldIdentity(control);
+      conflicts.forEach(value => ambiguous.add(value));
+      if (!key) continue;
+      if (fields.has(key)) ambiguous.add(key);
+      else fields.set(key, control);
+    }
+    for (const key of ambiguous) fields.delete(key);
+    return { fields, ambiguous };
+  }
+
+  function directField(key, root = editorForm()) {
+    return resolveTextFields(root).fields.get(key) || null;
+  }
+
+  function captureTextFields(resolved = resolveTextFields(editorForm())) {
     const result = {};
-    const root = activeForm || editorForm() || document;
-    const keys = ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"];
-    for (const key of keys) {
-      const direct = directField(key, root);
-      if (direct) result[key] = clean(direct.value, key === "personality" || key === "exampleDialogues" ? 18000 : 12000);
-    }
-    if (keys.every(key => result[key])) return result;
-    for (const control of root.querySelectorAll?.("textarea,input,select") || []) {
-      const key = semanticKey(control);
-      if (!key || result[key]) continue;
+    for (const [key, control] of resolved.fields) {
       result[key] = clean(control.value, key === "personality" || key === "exampleDialogues" ? 18000 : 12000);
     }
     return result;
@@ -186,7 +163,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function readSelectedTags() {
     // Scope the lookup to SpicyChat's *actual* Tags field. Broad page scans can
     // pick up QoL bulk tools, picker suggestions, or unrelated selected buttons.
-    const form = activeForm || editorForm();
+    const form = editorForm();
     const field = form?.querySelector?.('[data-field-name="tags"]');
     if (!field) return { tags: "", expected: null, reliable: false };
 
@@ -277,7 +254,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function currentAvatarUrl() {
     const upload = document.querySelector("input[type='file'][accept*='image'],input[data-testid='AvatarCreateUploadInput']");
-    let root = upload?.parentElement || activeForm || editorForm();
+    let root = upload?.parentElement || editorForm();
     for (let depth = 0; root && depth < 5; depth += 1, root = root.parentElement) {
       const image = [...root.querySelectorAll?.("img") || []].find(img => {
         const src = String(img.getAttribute("src") || "");
@@ -311,9 +288,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function editorReadOnlyState() {
-    const controls = ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"]
-      .map(directField)
-      .filter(Boolean);
+    const controls = [...resolveTextFields(editorForm()).fields.values()];
     if (!controls.length) return false;
     const locked = controls.filter(control => control.disabled || control.readOnly || control.getAttribute?.("aria-disabled") === "true").length;
     return locked >= Math.max(1, Math.ceil(controls.length * 0.6));
@@ -322,7 +297,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function captureProfile() {
     const info = editorInfo();
     if (!info) return null;
-    const captured = captureTextFields();
+    const resolved = resolveTextFields(editorForm());
+    if (resolved.ambiguous.size || !["name", "title", "greeting", "personality"].every(key => resolved.fields.has(key))) return null;
+    const captured = captureTextFields(resolved);
+    if (!captured.name) return null;
+    const present = [...resolved.fields.keys()];
     const tagSelection = readSelectedTags();
     captured.tags = tagSelection.tags;
     captured.visibility = selectedVisibility();
@@ -334,7 +313,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const coverage = BACKUP_FIELD_KEYS.filter(key => clean(fields[key]));
     if (!coverage.length) return null;
     return {
-      info, fields, coverage,
+      info, fields, coverage, present,
       tagCaptureIncomplete: !tagSelection.reliable,
       expectedTagCount: tagSelection.expected,
       capturedTagCount: fields.tags ? fields.tags.split(',').filter(Boolean).length : 0,
@@ -409,10 +388,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       data: {
         name: fields.name || "Untitled chatbot",
         title: fields.title || "",
-        // Character Card v2 tools commonly treat description as definition-like
-        // text. Duplicate suppression in QoL Import keeps this from being added
-        // twice when personality contains the same text.
-        description: personality,
+        // Public title, optional Description, and Personality are distinct.
+        // Do not populate a missing Description with another creator field.
+        description: profile?.present?.includes("description") ? fields.description : "",
         personality,
         scenario: fields.scenario || "",
         first_mes: fields.greeting || "",
@@ -428,11 +406,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           spicychat_qol: {
             export_format: "spicychat-qol-own-bot-backup",
             export_version: 2,
+            field_mapping_revision: 2,
             exported_at: new Date().toISOString(),
             spicychat_id: info.id || "",
             avatar_url: fields.image || "",
             visibility: fields.visibility || "",
             source: info.mode === "edit" ? "SpicyChat bot editor" : "SpicyChat bot creator",
+            field_availability: Object.fromEntries(TEXT_FIELD_KEYS.map(key => [key, profile?.present?.includes(key) ? "available" : "unverified"])),
             spicychat_fields: {
               title: fields.title || "",
               description: fields.description || "",
@@ -466,7 +446,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function saveOwnBackup(reason = "Own bot editor", options = {}) {
     const profile = captureProfile();
-    if (!profile?.info?.id || profile.info.mode !== "edit") return false;
+    if (!profile?.info?.id || profile.info.mode !== "edit") {
+      if (options.manual) setStatus("Backup stopped: required chatbot fields are not ready or cannot be identified safely.");
+      return false;
+    }
     if (profile.tagCaptureIncomplete) {
       if (options.manual) setStatus(`Backup stopped: could not verify ${profile.expectedTagCount ?? "the"} selected tag(s). Reopen the Tags field and try again.`);
       return false;
@@ -659,15 +642,50 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
     const greeting = pick("greeting", "first_mes", "first_message", "firstMessage", "initial_message", "initialMessage") ||
       sources.map(source => source?.greetings).filter(Array.isArray).flatMap(list => list.map(x => typeof x === "string" ? x : (x?.content ?? x?.text ?? x?.message ?? ""))).find(x => typeof x === "string" && x.trim()) || "";
-    const personality = pick("personality", "persona", "definition") || pick("description");
-    const description = pick("description");
+    const nativeField = (...keys) => {
+      for (const key of keys) if (typeof sc[key] === "string") return sc[key];
+      return undefined;
+    };
+    const ownBackup = ["spicychat-qol-own-bot-backup", "spicychat-qol-current-own-bot"].includes(qol.export_format);
+    const availability = qol.field_availability && typeof qol.field_availability === "object" ? qol.field_availability : {};
+    const unavailableFields = TEXT_FIELD_KEYS.filter(key => Object.hasOwn(availability, key) && availability[key] !== "available");
+    const importNotes = [];
+    const nativeTitle = nativeField("title", "tagline");
+    const title = nativeTitle ?? pick("title", "tagline");
+    const nativePersonality = nativeField("personality", "persona", "definition");
+    const explicitPersonality = nativePersonality ?? [native, data, root].flatMap(source => [source?.personality, source?.persona, source?.definition]).find(value => typeof value === "string");
+    const nativeDescription = nativeField("description");
+    // Third-party character cards may use Description as the definition. Only
+    // use it as Personality if no explicit Personality was supplied, never for
+    // a QoL backup whose native field mapping is known or unverified.
+    const genericDescription = pick("description");
+    const personality = explicitPersonality ?? (ownBackup ? "" : genericDescription);
+    let description = nativeDescription ?? (ownBackup || explicitPersonality === undefined || genericDescription === explicitPersonality ? "" : genericDescription);
+    if (ownBackup && !Object.hasOwn(availability, "description")) {
+      // Older bulk exports copied API description (public title) into this
+      // slot. Equality alone cannot establish a distinct editor Description.
+      if (nativeDescription === undefined || qol.export_format === "spicychat-qol-current-own-bot") {
+        unavailableFields.push("description");
+        if (nativeDescription) importNotes.push("Older bulk backup: Description may contain the public Title or outdated text. A separate Description was not verified, so it was left out. Create a fresh backup if needed.");
+      }
+    }
+    // A claimed available field still needs a real string in its native slot.
+    const nativeValues = {name: [native.name, data.name, root.name].find(value => typeof value === "string"), title: nativeTitle, description: nativeDescription,
+      personality: nativePersonality, greeting: nativeField("greeting", "first_mes", "first_message"), scenario: nativeField("scenario"), exampleDialogues: nativeField("example_dialogues", "example_dialogue", "exampleDialogues", "mes_example", "dialogue")};
+    if (ownBackup) for (const key of TEXT_FIELD_KEYS) {
+      if (availability[key] === "available" && typeof nativeValues[key] !== "string") unavailableFields.push(key);
+    }
+    if (unavailableFields.includes("description")) description = "";
     const tags = sources.map(source=>source?.tags).find(value=>Array.isArray(value)&&value.length) || [];
     return {
-      name: clean(pick("name"), 200), title: clean(pick("title", "tagline"), 500),
-      description: clean(description !== personality ? description : "",12000),
-      greeting: clean(greeting,12000), personality: clean(personality,18000),
-      scenario: clean(pick("scenario"),12000),
-      exampleDialogues: clean(pick("example_dialogues","example_dialogue","exampleDialogues","mes_example","dialogue"),18000),
+      name: clean(pick("name"), 200), title: clean(title, 500),
+      description: clean(description,12000),
+      greeting: clean(nativeField("greeting", "first_mes", "first_message") ?? greeting,12000), personality: clean(personality,18000),
+      scenario: clean(nativeField("scenario") ?? pick("scenario"),12000),
+      exampleDialogues: clean(nativeField("example_dialogues","example_dialogue","exampleDialogues","mes_example","dialogue") ?? pick("example_dialogues","example_dialogue","exampleDialogues","mes_example","dialogue"),18000),
+      unavailableFields: [...new Set(unavailableFields)],
+      explicitEmptyFields: TEXT_FIELD_KEYS.filter(key => availability[key] === "available" && nativeValues[key] === ""),
+      importNotes,
       image: clean(pick("image", "imageUrl", "image_url", "avatar_url", "avatarUrl"), 2048),
       visibility: clean(pick("visibility") || qol.visibility,80),
       tags: [...new Set(tags.map(tag=>typeof tag === "string" ? clean(tag,100) : clean(tag?.name || "",100)).filter(Boolean))].slice(0,12)
@@ -817,10 +835,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function ensureImportAdvancedFields(selected) {
     if (!selected.some(key => ["scenario", "exampleDialogues"].includes(key))) return;
-    if (directField("scenario") && directField("exampleDialogues")) return;
+    const needed = selected.filter(key => ["scenario", "exampleDialogues"].includes(key));
+    const before = resolveTextFields(editorForm());
+    if (needed.every(key => before.fields.has(key))) return;
+    if (needed.some(key => before.ambiguous.has(key))) return;
     const advanced = [...document.querySelectorAll("button")].find(node =>
       !node.closest(`#${PANEL_ID},#${IMPORT_DIALOG_ID}`) && clean(node.textContent, 100).toLowerCase() === "advanced");
-    if (advanced) {
+    if (advanced && advanced.getAttribute("aria-expanded") !== "true") {
       advanced.click();
       await new Promise(resolve => setTimeout(resolve, 250));
     }
@@ -854,6 +875,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function applySelectedBotFields(fields, selected) {
+    if (selected.some(key => fields.unavailableFields?.includes(key))) throw Error("Some selected fields were not verified in the backup. No fields filled.");
     const form = editorForm();
     if (!form) throw new Error("SpicyChat's bot form is not ready. Try again after it loads.");
     if (editorReadOnlyState()) throw new Error("This bot editor is read-only. Import was not applied.");
@@ -861,13 +883,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await ensureImportAdvancedFields(selected);
     if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor)) throw Error("The chatbot editor changed during import. No fields filled.");
     const result = { filled: [], missing: [], tags: "", visibility: false, unchanged: [] };
-    const keys = ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"];
+    const keys = TEXT_FIELD_KEYS;
+    const preflight = resolveTextFields(editorForm());
+    const conflicts = keys.filter(key => selected.includes(key) && preflight.ambiguous.has(key));
+    if (conflicts.length) throw Error(`Cannot safely identify ${conflicts.join(", ")}. No fields filled.`);
+    const assertEditor = () => {
+      if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor) || !editorForm() || editorReadOnlyState()) throw Error("The chatbot editor changed during import. Review any fields already filled.");
+    };
     for (const key of keys) {
       if (!selected.includes(key)) continue;
-      if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor)) throw Error("The chatbot editor changed during import. Review the fields already filled.");
+      assertEditor();
       const liveForm = editorForm();
-      const control = liveForm && directField(key, liveForm);
-      if (!control || control.disabled || control.readOnly) { result.missing.push(key); continue; }
+      const resolved = resolveTextFields(liveForm);
+      if (resolved.ambiguous.has(key)) throw Error(`Cannot safely identify ${key}. Review any fields already filled.`);
+      const control = resolved.fields.get(key);
+      if (!control || control.disabled || control.readOnly || control.getAttribute("aria-disabled") === "true") { result.missing.push(key); continue; }
       const value = importFieldValue(fields, key);
       if (String(control.value || "") === value) { result.unchanged.push(key); continue; }
       if (setNativeFormValue(control, value)) {
@@ -877,11 +907,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       else result.missing.push(key);
     }
+    assertEditor();
     if (selected.includes("visibility")) result.visibility = await applyImportedVisibility(fields.visibility);
     if (selected.includes("tags") && fields.tags?.length) {
       await DS.optionalModuleLoader?.ensure?.("creation-bulk-input");
       for (let i = 0; i < 12 && typeof DS.insertChatbotTagsFromList !== "function"; i++)
         await new Promise(resolve => setTimeout(resolve, 100));
+      assertEditor();
       const existingTags = new Set(selectedTags().split(",").map(tag => tag.trim().toLowerCase()).filter(Boolean));
       const missingTags = fields.tags.filter(tag => !existingTags.has(tag.toLowerCase()));
       result.tags = !missingTags.length ? "All imported tags were already selected"
@@ -893,11 +925,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try { if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor)) throw Error('The editor changed.'); await prepareBotCover(fields.image); result.picture = 'Picture sent to native uploader; finish crop and review before saving'; }
       catch (error) { result.picture = 'Picture not prepared: ' + error.message; }
     }
+    assertEditor();
+    const finalFields = resolveTextFields(editorForm()).fields;
+    for (const key of [...result.filled, ...result.unchanged]) {
+      if (finalFields.get(key)?.value !== importFieldValue(fields, key)) {
+        result.filled = result.filled.filter(k => k !== key);
+        result.unchanged = result.unchanged.filter(k => k !== key);
+        if (!result.missing.includes(key)) result.missing.push(key);
+      }
+    }
     return result;
   }
 
   function openBotImportPreview(candidates, contextGuard = null, localOperationId = null) {
     document.getElementById(IMPORT_DIALOG_ID)?.remove();
+    const previewEditor = JSON.stringify(editorInfo());
     const overlay = document.createElement("div");
     overlay.id = IMPORT_DIALOG_ID;
     overlay.setAttribute("role", "presentation");
@@ -954,9 +996,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const current = captureTextFields();
       const editorName = clean(current.name, 200);
       const fileName = clean(candidate.fields.name, 200);
-      warning.textContent = editorInfo()?.mode === "edit" && editorName && fileName && editorName.toLowerCase() !== fileName.toLowerCase()
-        ? `This file names “${fileName}”, but you're editing “${editorName}”. Verify the bot before applying.`
-        : "";
+      const notices = [...(candidate.fields.importNotes || [])];
+      if (editorInfo()?.mode === "edit" && editorName && fileName && editorName.toLowerCase() !== fileName.toLowerCase()) notices.unshift(`This file names “${fileName}”, but you're editing “${editorName}”. Verify the bot before applying.`);
+      if (candidate.fields.unavailableFields?.length) notices.push(`Not verified in backup (not imported): ${candidate.fields.unavailableFields.join(", ")}.`);
+      warning.textContent = notices.join(" ");
       const labels = {
         name: "Name", title: "Title", description: "Description", greeting: "Greeting",
         personality: "Personality", scenario: "Scenario", exampleDialogues: "Example dialogue",
@@ -964,16 +1007,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       };
       for (const key of Object.keys(labels)) {
         const value = importFieldValue(candidate.fields, key);
-        if (!value) continue;
+        if (candidate.fields.unavailableFields?.includes(key)) continue;
+        const explicitEmpty = !value && candidate.fields.explicitEmptyFields?.includes(key);
+        if (!value && !explicitEmpty) continue;
+        // A generic Description is never routed to the public title or Persona.
+        // Don't offer a separate Description if the current editor has none.
+        if (key === "description" && !directField("description")) {
+          warning.textContent += " This editor has no verified separate Description field; it will not be imported.";
+          continue;
+        }
         const item = document.createElement("div");
         item.className = "ds-bot-import-field";
         const label = document.createElement("label");
         const check = document.createElement("input");
         check.type = "checkbox";
         check.value = key;
-        check.checked = !contextGuard && key !== "visibility" && key !== "image" && !(key === "name" && editorInfo()?.mode === "edit" && current.name && current.name.toLowerCase() !== value.toLowerCase());
+        check.checked = !explicitEmpty && !contextGuard && key !== "visibility" && key !== "image" && !(key === "name" && editorInfo()?.mode === "edit" && current.name && current.name.toLowerCase() !== value.toLowerCase());
         const before = key === "tags" ? selectedTags() : String(current[key] || "");
-        const compareText = key === "tags" ? "add without removing current tags" : value === before ? "unchanged" : before ? "will replace existing text" : "will fill empty field";
+        const compareText = key === "tags" ? "add without removing current tags" : value === before ? "unchanged" : explicitEmpty ? "will clear existing text if selected" : before ? "will replace existing text" : "will fill empty field";
         label.append(check, document.createTextNode(` ${labels[key]} · ${value.length.toLocaleString()} chars · ${compareText}`));
         const details = document.createElement("details");
         const summary = document.createElement("summary");
@@ -1002,12 +1053,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       preparationStarted = true;
       try {
         if(contextGuard)await contextGuard();
+        if (JSON.stringify(editorInfo()) !== previewEditor || !overlay.isConnected) throw Error("The editor changed. Reopen the import preview.");
         const info = editorInfo();
         if (info?.mode === "edit" && info.id) {
           const backedUp = await saveOwnBackup("Before bot import", { manual: true, label: "Before bot import" });
           if (!backedUp) throw new Error("Could not create a safety backup of this bot. Import cancelled.");
         }
         if(contextGuard)await contextGuard();
+        if (JSON.stringify(editorInfo()) !== previewEditor || !overlay.isConnected) throw Error("The editor changed. Reopen the import preview.");
         const diagnosticOperation = contextGuard && DS.emitSctInspectorEvent && globalThis.crypto?.randomUUID ? (localOperationId || crypto.randomUUID()) : null;
         if(diagnosticOperation)try{DS.emitSctInspectorEvent({phase:'attempt',action:'import',creationType:'chatbot',outcome:'pending',correlation:{operationId:diagnosticOperation,...(info?.id?{nativeCreationId:info.id}:{})}});}catch{}
         const result = await applySelectedBotFields(candidates[Number(chooser.value) || 0].fields, selected);
@@ -1015,7 +1068,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const parts = [];
         if (result.filled.length) parts.push(`${result.filled.length} field(s) filled`);
         if (result.unchanged.length) parts.push(`${result.unchanged.length} unchanged`);
-        if (result.missing.length) parts.push(`Couldn't find ${result.missing.join(", ")}`);
+        if (result.missing.length) parts.push(`Could not verify ${result.missing.join(", ")}; check these fields manually`);
         if (result.tags) parts.push(result.tags);
         if (result.picture) parts.push(result.picture);
         if (selected.includes("visibility")) parts.push(result.visibility ? "Visibility selected" : "Visibility not changed");
@@ -1023,7 +1076,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         setStatus(message);
         resultText.textContent = message;
         await refreshPanelStatus(message);
-        apply.textContent = result.picture?.startsWith("Picture not prepared:") ? "Review import results" : "Applied to editor";
+        apply.textContent = result.missing.length || result.picture?.startsWith("Picture not prepared:") ? "Review import results" : "Applied to editor";
       } catch (error) {
         if(contextGuard&&localOperationId)try{DS.emitSctInspectorEvent?.({phase:'failure',action:'import',creationType:'chatbot',outcome:'reported-failure',correlation:{operationId:localOperationId}});}catch{}
         resultText.textContent = `Import stopped: ${error?.message || String(error)}`;
@@ -1081,12 +1134,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     importButton.addEventListener("click", () => importInput.click());
     importInput.addEventListener("change", async () => {
       const file = importInput.files?.[0] || null;
+      const fileEditor = JSON.stringify(editorInfo());
       importInput.value = "";
       if (!file) return;
       importButton.disabled = true;
       setStatus("Reading bot import file…");
       try {
         const candidates = await readBotImportFile(file);
+        if (JSON.stringify(editorInfo()) !== fileEditor || !panel.isConnected) throw Error("The editor changed while reading the file. Choose it again.");
         openBotImportPreview(candidates);
         setStatus(`Ready to preview ${candidates.length} bot file${candidates.length === 1 ? "" : "s"}.`);
       } catch (error) {
@@ -1134,13 +1189,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     exportButton.textContent = "Export bot JSON";
     exportButton.addEventListener("click", () => {
       const profile = captureProfile();
-      if (!profile) return setStatus("No chatbot fields were found yet.");
+      if (!profile) return setStatus("Export stopped: required chatbot fields are not ready or cannot be identified safely.");
       if (profile.tagCaptureIncomplete) {
         return setStatus(`Export stopped: SpicyChat shows ${profile.expectedTagCount ?? "an unknown number of"} selected tag(s), but QoL could read ${profile.capturedTagCount}. Reopen Tags and try again; no incomplete JSON was downloaded.`);
       }
       const payload = portableJson(profile);
       downloadJson(payload, `${safeFilename(profile.fields.name)}-spicychat-backup.json`);
-      setStatus("Importable Character Card v2 JSON downloaded.");
+      const unavailable = ["scenario", "exampleDialogues"].filter(key => !profile.present.includes(key));
+      setStatus(unavailable.length ? `JSON downloaded. ${unavailable.join(", ")} not verified; open Advanced and export again if needed.` : "Importable Character Card v2 JSON downloaded.");
     });
     actions.appendChild(exportButton);
 
@@ -1256,9 +1312,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       const form = editorForm();
       if (form) {
-        const nameControl = directField("name", form);
-        const greetingControl = directField("greeting", form);
-        const personaControl = directField("personality", form);
+        const resolved = resolveTextFields(form);
+        if (resolved.ambiguous.size) return { ok: false, error: "Creator fields have conflicting identifiers; backup stopped." };
+        const nameControl = resolved.fields.get("name");
+        const greetingControl = resolved.fields.get("greeting");
+        const personaControl = resolved.fields.get("personality");
         // Only capture after actual creator-controlled fields hydrate, not the
         // blank app shell or pre-hydration placeholder inputs.
         if (nameControl && greetingControl && personaControl && clean(nameControl.value, 300)) {
@@ -1271,8 +1329,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (profile.tagCaptureIncomplete) {
             return { ok: false, error: `Selected tags could not be verified (${profile.capturedTagCount}/${profile.expectedTagCount ?? "?"}).` };
           }
-          const keys = ["name", "title", "greeting", "personality", "scenario", "exampleDialogues", "description"];
-          const present = Object.fromEntries(keys.map(key => [key, !!directField(key, form)]));
+          const present = Object.fromEntries(TEXT_FIELD_KEYS.map(key => [key, profile.present.includes(key)]));
           if (!present.name || !present.greeting || !present.personality) {
             return { ok: false, retryable: true, error: "Creator definition controls are still loading." };
           }
@@ -1299,10 +1356,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   } catch {}
 
+  DS.resolveOwnBotTextFields = resolveTextFields;
   DS.captureCreatorToolsBot = () => {
-    const form=editorForm(),info=editorInfo();if(!form||!info||!directField('name',form)||!directField('greeting',form)||!directField('personality',form))throw Error('Wait for the native chatbot editor to load.');
+    const form=editorForm(),info=editorInfo();if(!form||!info)throw Error('Wait for the native chatbot editor to load.');
     activeForm=form;const profile=captureProfile();if(!profile||profile.tagCaptureIncomplete)throw Error('Bot fields or tags are not fully available.');
-    const fields={};for(const key of ['name','title','description','greeting','personality','scenario','exampleDialogues']){const el=directField(key,form);if(el)fields[key]=el.value;}
+    const fields={};for(const [key,el] of resolveTextFields(form).fields)fields[key]=el.value;
     if(!String(fields.name||'').trim())throw Error('Wait for the native chatbot editor to load.');
     fields.tags=profile.fields.tags.split(',').map(x=>x.trim()).filter(Boolean);if(profile.fields.image)fields.image=profile.fields.image;if(profile.fields.visibility)fields.visibility=profile.fields.visibility;
     const groups=form.querySelector('input[data-testid="CharacterFormAdvanced-AllowInGroupsSwitch-Input"]');

@@ -695,6 +695,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return null;
   };
 
+  let editorAvatarAttempt = null;
   DS.capturePersonaFromEditPage = async function capturePersonaFromEditPage() {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !settings.savePersonasFromPages) return null;
@@ -711,19 +712,40 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const name = cleanPersonaName(nameField.value || "");
     const description = String(highlightField?.value || "").trim();
     if (!name) return null;
-    const op = DS.diagOperationStart?.('personas', 'capture-editor-fields', {
-      trigger: 'persona-editor-change', reason: 'preserve-visible-persona-locally',
-      phase: 'capture-and-deduplicate', parentOperationId: ''
-    });
-
     const preview = form.querySelector("img[src]");
     const avatar = String(preview?.currentSrc || preview?.src || "");
     const previous = (DS.state.savedPersonas || []).find(persona => String(persona?.id || "") === id) || {};
     const nextDescription = description || previous.description || previous.highlights || "";
     const nextAvatar = avatar || previous.avatar || "";
     let avatarDataUrl = String(previous.avatarDataUrl || "");
-    if (!avatarDataUrl && nextAvatar && typeof DS.capturePersonaAvatarDataUrl === "function") {
-      avatarDataUrl = await DS.capturePersonaAvatarDataUrl(nextAvatar);
+    const avatarNeeded = !avatarDataUrl && nextAvatar && typeof DS.capturePersonaAvatarDataUrl === "function";
+    const sameAttempt = editorAvatarAttempt?.id === id && editorAvatarAttempt?.url === nextAvatar;
+    const mayCaptureAvatar = avatarNeeded && !(sameAttempt && (editorAvatarAttempt.pending || Date.now() < editorAvatarAttempt.retryAt));
+    if (!mayCaptureAvatar && cleanPersonaName(previous.name || "") === name &&
+        String(previous.description || previous.highlights || "") === nextDescription &&
+        String(previous.avatar || "") === nextAvatar && previous.source === "/personas/edit") {
+      const p = DS.state.runtimePerformance ||= {};
+      p.personaEditorUnchangedSkips = Number(p.personaEditorUnchangedSkips || 0) + 1;
+      return previous;
+    }
+    const op = DS.diagOperationStart?.('personas', 'capture-editor-fields', {
+      trigger: 'persona-editor-change', reason: 'preserve-visible-persona-locally',
+      phase: 'capture-and-deduplicate', parentOperationId: ''
+    });
+    if (mayCaptureAvatar) {
+      const route = location.href;
+      const attempt = editorAvatarAttempt = { id, url: nextAvatar, pending: true, retryAt: 0 };
+      try { avatarDataUrl = await DS.capturePersonaAvatarDataUrl(nextAvatar); } catch {} finally {
+        attempt.pending = false; attempt.retryAt = Date.now() + 30000;
+      }
+      // An awaited avatar read must not save an older editor snapshot over newer typing or navigation.
+      const current = (DS.state.savedPersonas || []).find(p => String(p?.id || "") === id);
+      if (location.href !== route || !form.isConnected || !DS.state?.settings?.enabled || !DS.state.settings.savePersonasFromPages ||
+          cleanPersonaName(nameField.value || "") !== name || String(highlightField?.value || "").trim() !== description ||
+          String(preview?.currentSrc || preview?.src || "") !== avatar || (current || null) !== (previous.id ? previous : null)) {
+        DS.diagOperationEnd?.(op, { outcome: 'cancelled', meta: { reason: 'editor-changed-during-avatar-read' } });
+        return null;
+      }
     }
     const changed =
       cleanPersonaName(previous.name || "") !== name ||

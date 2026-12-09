@@ -730,8 +730,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           const fail=(code,message)=>{throw speedPageError(code,message,{httpStatus:Number(res?.httpStatus)||200,observedStructure:Array.isArray(rows)?'messages-array':'messages-missing',observedRows:Array.isArray(rows)?rows.length:null});};
           if(!Array.isArray(rows))fail('unexpected-structure','Native history has no message array.');
           if(rows.length>SPEED_HISTORY_MAX_ROWS)fail('page-too-large','Native history exceeded the safe response row limit.');
-          const rawCount=data.num_messages;
-          const count=(typeof rawCount==='number'||(typeof rawCount==='string'&&/^\d+$/.test(rawCount)))&&Number.isSafeInteger(Number(rawCount))&&Number(rawCount)>=0?Number(rawCount):null;
+          const count=nativeCount(data.num_messages);
           const known=pages===0?(count??listed):expected;
           if(!rows.length&&pages===0&&known!==0)fail('empty-first-page','Empty first history page without a confirmed zero message count.');
           const batch=new Map();
@@ -787,6 +786,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       newestMessageId:String(messages.at(-1)?.id||''),lastCheckedAt:Date.now(),
       sync:{mode:'speed-full',fetchedPages:pages},error:null};
   }
+  // Native counters are advisory and zero is an observed value, not missing data.
+  function nativeCount(value) {
+    return (typeof value==='number'||(typeof value==='string'&&/^\d+$/.test(value)))&&Number.isSafeInteger(Number(value))&&Number(value)>=0?Number(value):null;
+  }
+  function countWarningFor(expected,retrieved){return expected!==null&&expected!==retrieved?`Listed ${expected}; API returned ${retrieved}`:null;}
+  function reportedHistoryCount(entry,history){return nativeCount(history.expected)??nativeCount(history.header?.num_messages)??nativeCount(entry.expectedMessages)??nativeCount(entry.row?.num_messages)??nativeCount(entry.row?.message_count);}
+  function historyEvidence(entry,history){
+    const expected=reportedHistoryCount(entry,history),seen=new Set(),predecessors=new Set();
+    let user=0,bot=0,other=0,alternatives=0,nonAlternatives=0,unknownAlternative=0,duplicateRows=0,invalidIds=0;
+    for(const m of history.messages){if(!UUID.test(m?.id||'')){invalidIds++;continue;}const id=m.id.toLowerCase();if(seen.has(id)){duplicateRows++;continue;}seen.add(id);if(UUID.test(m.prev_id||''))predecessors.add(m.prev_id.toLowerCase());if(m?.role==='user')user++;else if(m?.role==='bot'){bot++;if(m.is_alternative===true)alternatives++;else if(m.is_alternative===false)nonAlternatives++;else unknownAlternative++;}else other++;}
+    const retrieved=seen.size,unresolvedPredecessorIds=[...predecessors].filter(id=>!seen.has(id)).length;
+    const terminal=history.terminalEvidence||null,mode=history.sync?.mode||null;
+    const pagination=history.complete!==true||mode==='catch-up-failed'||duplicateRows||invalidIds?'incomplete-or-reused':mode==='catch-up'||mode==='unchanged'&&!history.sync?.fullAudit?'retained-checkpoint-not-full-reread':terminal==='explicit-root'||terminal==='empty-page'||terminal==='short-page'?'observed-terminal': 'unverified';
+    return {schema:'dsq-research-history-evidence-v1',nativeCounts:{listMessageCount:nativeCount(entry.row?.message_count),listNumMessages:nativeCount(entry.row?.num_messages),historyNumMessages:nativeCount(history.header?.num_messages),expected,expectedSource:expected===null?'unknown':nativeCount(history.header?.num_messages)===expected?'history-num_messages':nativeCount(entry.row?.num_messages)===expected?'list-num_messages':nativeCount(entry.row?.message_count)===expected?'list-message_count':'retained-expected-count'},retrievedRows:history.messages.length,retrievedUniqueMessages:retrieved,duplicateRows,invalidIds,observedPredecessors:{distinct:predecessors.size,notInSnapshot:unresolvedPredecessorIds},nativeMinusRetrieved:expected===null?null:expected-retrieved,nativeCountAgreement:expected===null?'unknown':expected===retrieved?'matched':expected<retrieved?'retrieved-exceeds-native':'native-exceeds-retrieved',nativeCountPolicy:'advisory-includes-regeneration-and-deletion-not-active-history-length',observedRoles:{user,bot,other},observedAlternatives:{explicit:alternatives,explicitNonAlternative:nonAlternatives,unknown:unknownAlternative},pagination:{status:pagination,terminalEvidence:terminal,pages:history.pages??null,syncMode:mode},independentCompleteness:'not-established',orphanedCheckpointMessages:history.orphanedMessages?.length||0};
+  }
   function getConversation(row, fallback = null) {
     const declaredBot = String(row?.character_id || row?.character?.id || '').toLowerCase();
     if (declaredBot && fallback?.botId && declaredBot !== fallback.botId) return null;
@@ -795,7 +809,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!UUID.test(botId) || !UUID.test(conversationId)) return null;
     return { botId, conversationId,
       botName: String(row?.character?.name || row?.character_name || row?.title || fallback?.botName || '').slice(0, 150),
-      expectedMessages: Number(row?.num_messages ?? row?.message_count) || null, row: safeRaw(row) };
+      expectedMessages: nativeCount(row?.num_messages) ?? nativeCount(row?.message_count), row: safeRaw(row) };
   }
   function listActivityStamp(entry) {
     const row=entry?.row || {};
@@ -1062,7 +1076,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!newest || String(history.lastVerifiedMessageId||'')!==newest) return null;
     return {botId:entry.botId,backup:'local',archivePart:String(checkpoint.lastVerifiedPart),
       newestMessageId:newest,savedMessages:history.messages.length,
-      listedMessages:Number(entry.expectedMessages)||null,
+      listedMessages:nativeCount(entry.expectedMessages),
       activityStamp:listActivityStamp(entry),
       checkedAt:Number(history.lastCheckedAt||history.lastVerifiedAt||checkpoint.at||0),
       fullCheckedAt:Number(history.lastVerifiedAt||checkpoint.at||0)};
@@ -1101,8 +1115,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Cached older lists cannot prove freshness, but a new activity in an
     // ancient conversation moves it into the freshly scanned recent head.
     // Never suppress an explicitly changed count or activity fingerprint.
-    if (Number.isSafeInteger(entry.expectedMessages) && entry.expectedMessages>0 &&
-        row.listedMessages && entry.expectedMessages!==row.listedMessages) return false;
+    if (nativeCount(entry.expectedMessages)!==null &&
+        entry.expectedMessages!==nativeCount(row.listedMessages)) return false;
     const newer=listActivityStamp(entry);
     if (entry.listVerifiedAt && newer && row.activityStamp && newer!==row.activityStamp) return false;
     return true;
@@ -1155,11 +1169,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   async function readHistory(entry, previous = null, fullAudit = false) {
     let lastId = '', pageSize = 100, first = true, complete = false, pages = 0;
-    let expected = entry.expectedMessages, header = null;
+    let expected = nativeCount(entry.expectedMessages), header = null, terminalEvidence=null;
     const originalAnchor = verifiedHistoryAnchor(previous);
     const anchor = fullAudit ? '' : originalAnchor;
     const byId = new Map(), seenCursors = new Set();
-    let anchorFound = false;
+    let anchorFound = false, previousOldest=null;
     while (pages < 2000) {
       ensureNotCancelled();
       let res;
@@ -1176,7 +1190,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (!Array.isArray(rows)) throw Error('Chat history returned no message array');
       if (first) {
         header = safeRaw(Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'messages')));
-        expected = Number(data?.num_messages ?? expected) || expected;
+        expected = nativeCount(data?.num_messages) ?? expected;
         // An unexpectedly empty first page must not erase an existing backup.
         if (originalAnchor && rows.length === 0) throw Error('History API returned an empty page for a saved chat; existing checkpoint kept');
       }
@@ -1184,7 +1198,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for (let i = 0; i < rows.length; i++) {
         const message = rows[i];
         const id = String(message?.id || '');
-        if (!id) throw Error('A message has no ID; cannot safely verify its order');
+        if (!UUID.test(id) || (message.conversation_id!=null&&String(message.conversation_id).toLowerCase()!==entry.conversationId.toLowerCase())) throw Error('Invalid message identity; cannot safely verify its order');
         const clean = safeRaw(message);
         if (byId.has(id)) {
           if (JSON.stringify(byId.get(id)) !== JSON.stringify(clean))
@@ -1195,11 +1209,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       addPhase('historyParsing', performance.now() - parseStart);
       pages++; first = false;
-      if (anchorFound) { complete = true; break; }
+      if (anchorFound) { complete = true; terminalEvidence='checkpoint-anchor'; break; }
       const oldest = rows.at(-1);
-      if (!rows.length || (oldest && Object.hasOwn(oldest, 'prev_id') && !oldest.prev_id) || rows.length < pageSize) {
-        complete = true; break;
+      if(!rows.length&&previousOldest?.prev_id)throw Error('History ended while an older message is still referenced; saved checkpoint kept');
+      // A short page alone must not stop a chain that explicitly references older history.
+      if (!rows.length || (oldest && Object.hasOwn(oldest, 'prev_id') && !oldest.prev_id) || (rows.length < pageSize&&!oldest?.prev_id)) {
+        complete = true; terminalEvidence=!rows.length?'empty-page':Object.hasOwn(oldest,'prev_id')&&!oldest.prev_id?'explicit-root':'short-page'; break;
       }
+      previousOldest=oldest;
       const next = String(oldest?.id || '');
       if (!next || next === lastId || seenCursors.has(next)) throw Error('History pagination stopped advancing');
       seenCursors.add(next); lastId = next;
@@ -1214,8 +1231,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const newest = previous.messages.at(-1);
       if (fetched.length === 1 && String(fetched[0]?.id) === String(newest?.id) &&
           JSON.stringify(fetched[0]) === JSON.stringify(newest) &&
-          (Number(expected) || null) === (Number(previous.expected) || null)) {
-        return {...previous, header, lastCheckedAt:checkedAt,
+          expected === nativeCount(previous.expected)) {
+        return {...previous, header, expected, countWarning:countWarningFor(expected,previous.messages.length),terminalEvidence,lastCheckedAt:checkedAt,
           sync:{mode:'unchanged',checkedAt,fetchedPages:pages,added:0,updated:0,anchorFound:true}};
       }
       const oldIds = new Map(previous.messages.map((row, i) => [String(row.id), i]));
@@ -1231,16 +1248,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       current.push(...added);
       return {
-        ...previous, messages: current, header, expected, complete: true, error: null,
+        ...previous, messages: current, header, expected, terminalEvidence, complete: true, error: null,
         newestMessageId: String(current.at(-1)?.id || ''), lastCheckedAt: checkedAt,
-        countWarning: expected && expected !== current.length ? `Listed ${expected}; API returned ${current.length}` : null,
+        countWarning: countWarningFor(expected,current.length),
         sync: { mode: 'catch-up', checkedAt, fetchedPages: pages,
           added: added.length, updated: changedCount, anchorFound: true }
       };
     }
     if (fullAudit && previous?.complete && Array.isArray(previous.messages) &&
         previous.messages.length===fetched.length &&
-        (Number(expected)||null)===(Number(previous.expected)||null)) {
+        expected===nativeCount(previous.expected)) {
       let identical=true;
       for(let i=0;i<fetched.length;i++) {
         if (JSON.stringify(fetched[i])!==JSON.stringify(previous.messages[i])) {
@@ -1248,7 +1265,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         if (i%100===0) await yieldLocal();
       }
-      if (identical) return {...previous,header,lastCheckedAt:checkedAt,
+      if (identical) return {...previous,header,expected, countWarning:countWarningFor(expected,fetched.length),terminalEvidence,lastCheckedAt:checkedAt,
         sync:{mode:'unchanged',checkedAt,fetchedPages:pages,added:0,updated:0,anchorFound:false,fullAudit:true}};
     }
     // The previously saved newest ID disappeared (deleted/regenerated) or
@@ -1268,13 +1285,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       orphanIds.add(id); orphanedMessages.push(message);
     }
     return {
-      messages: fetched, header, pages, expected, complete: true,
+      messages: fetched, header, pages, expected, terminalEvidence, complete: true,
       newestMessageId: String(fetched.at(-1)?.id || ''), lastCheckedAt: checkedAt,
       orphanedMessages, // not included in the current-history ZIP
       sync: {mode: fullAudit ? 'full-reconcile-audit' : originalAnchor ? 'full-reconcile-missing-anchor' : 'initial-full',
         checkedAt, fetchedPages: pages, added: savedIds ? fetched.filter(m => !savedIds.has(String(m.id))).length : fetched.length,
         updated: 0, anchorFound: !anchor},
-      countWarning: expected && expected !== fetched.length ? `Listed ${expected}; API returned ${fetched.length}` : null,
+      countWarning: countWarningFor(expected,fetched.length),
       error: null
     };
   }
@@ -1289,7 +1306,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         memoryNeedsResume(previous.memory) || characterMode !== 'reuse' ||
         previous.entry?.botId !== entry.botId ||
         previous.entry?.conversationId !== entry.conversationId ||
-        (Number(previous.entry?.expectedMessages) || null) !== (Number(entry.expectedMessages) || null) ||
+        nativeCount(previous.entry?.expectedMessages) !== nativeCount(entry.expectedMessages) ||
         String(previous.entry?.botName || '') !== String(entry.botName || '')) return false;
     // Character/Lorebook snapshots have their own expiry and retry policy.
     // Don't hide a refresh just because the chat text itself is unchanged.
@@ -1955,7 +1972,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return blob;
   }
   async function archiveBlob(entries,partNumber,report,accountScope){
-    const identity={runId,...(accountScope?{account:{resumeScope:accountScope}}:{})};
+    const identity={runId,analyticsContract:'dsq-research-analytics-v1',...(accountScope?{account:{resumeScope:accountScope}}:{})};
     // First check worker availability. If active, transfer the packed byte arrays
     // rather than blocking the page with a large structured-clone copy.
     if(await startArchiveWorker()){
@@ -2311,14 +2328,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return true;
   }
   async function latestPageMatchesGithub(entry, remote) {
-    if (!remote || !entry.expectedMessages || entry.expectedMessages!==remote.messageCount) return false;
+    if (!remote || nativeCount(entry.expectedMessages)===null || entry.expectedMessages!==remote.messageCount) return false;
     // A verified GitHub record can be reused after a browser profile reset,
     // but only after a fresh API page confirms its newest message and count.
     // Never recreate missing local checkpoints or claim a new local ZIP.
     const response=await retry(()=>(DS.fetchChatHistoryPageShared||DS.fetchChatHistoryPage)(
       entry.botId,entry.conversationId,{limit:100,lastId:'',forceRefresh:true}), 'Verify GitHub history');
     const rows=response?.data?.messages;
-    const count=Number(response?.data?.num_messages);
+    const count=nativeCount(response?.data?.num_messages);
     return Array.isArray(rows) && rows.length>0 &&
       String(rows[0]?.id||'')===remote.newestMessageId && count===remote.messageCount;
   }
@@ -2356,9 +2373,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const date=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)?Date.parse(v):Number.isSafeInteger(v)?v:NaN;
     for(const m of messages){
       if(m?.role!=='bot'||!idRe.test(m.id||'')||m.conversation_id!==conversationId)continue;
-      const at=date(m.createdAt),q=cache?.[m.id+':'+at]||cache?.[m.id];
-      if(!q||q.id!==m.id||q.conversationId!==conversationId||q.role!=='bot'||!Number.isFinite(at)||date(q.createdAt)!==at||(q.previousId&&q.previousId!==m.prev_id))continue;
+      const at=date(m.createdAt),q=cache?.[conversationId+':'+m.id+':'+at];
+      if(!q||q.id!==m.id||q.conversationId!==conversationId||q.role!=='bot'||!Number.isFinite(at)||date(q.createdAt)!==at||(!q.conflictingPreviousId&&q.previousId&&q.previousId!==m.prev_id))continue;
+      if(q.conflictingPreviousId){rows.push({id:m.id,conversationId,createdAt:at,conflictingModel:true,provenance:{sources:q.evidenceSources||[],association:'conflicting-previous-id',routingCause:'unknown'}});continue;}
       const row={id:m.id,conversationId,createdAt:at,requestedModel:model(q.requestedModel),actualModel:model(q.actualModel),responseEngine:model(q.responseEngine),serverModel:model(q.serverModel),modelResponseObserved:q.modelResponseObserved===true,conflictingModel:q.conflictingModel===true};
+      row.provenance={sources:Array.isArray(q.evidenceSources)?q.evidenceSources:[],association:'exact-conversation-message-timestamp',previousId:q.previousId?'matched':'not-recorded',requestedResponseDisagreement:row.requestedModel&&row.responseEngine?row.requestedModel!==row.responseEngine:null,routingCause:'unknown'};
+      if(UUID.test(q.previousId||''))row.previousId=q.previousId;
       if(typeof q.toolkitModel==='string'&&q.toolkitModel.split(/\s*→\s*/).length<=2&&q.toolkitModel.split(/\s*→\s*/).every(model))row.toolkitModel=q.toolkitModel;
       for(const k of ['elapsedMs','estimatedTokens','promptTokens','contextLimit'])if(Number.isFinite(q[k])&&q[k]>0&&q[k]<=100000000)row[k]=q[k];
       const settings={};for(const k of ['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'])if(typeof q.settings?.[k]==='number'&&Number.isFinite(q.settings[k])&&Math.abs(q.settings[k])<=1000000)settings[k]=q.settings[k];
@@ -2459,7 +2479,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const old=exportIndex.rows[entry.conversationId];
         // Reuse the authoritative fresh list metadata even when unchanged
         // history checkpoints were not rewritten to IDB.
-        if (Number(entry.expectedMessages)>0) next.listedMessages=entry.expectedMessages;
+        if (nativeCount(entry.expectedMessages)!==null) next.listedMessages=nativeCount(entry.expectedMessages);
         next.activityStamp=listActivityStamp(entry)||old?.activityStamp||next.activityStamp;
         if (fullAudit) next.fullCheckedAt=Date.now();
         else if (old?.fullCheckedAt>0) next.fullCheckedAt=old.fullCheckedAt;
@@ -2501,13 +2521,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         const report={finalizationReason,discovery:selection.discovery,selectedBots:selection.discovery.scannedBots,botSelection:limit,selectedConversations:catalog.length,queuedConversations:selected.length,skippedFromQueue:workplan.excluded,olderAudits:workplan.auditing,processedConversations:completed.size,
           conversationsInThisPart:[...stagedConversationCounts.keys()],messagesRead:totalMessages,memoriesRead:totalMemories,
-          memoryFailures:failed,historyFailures:historyFailed,historyComplete:completeCount,
-          exportMode:'incremental-changed-conversations',unchangedVerifiedConversations:skippedUnchanged,
+          memoryFailures:failed,historyFailures:historyFailed,historyComplete:completeCount,modelEvidenceCoverage:{status:messageEvidenceStatus,matchedRowsSoFar:messageEvidenceCount,accountPolicy:'verified-scopes-only',routingCause:'not-inferred'},
+          exportMode:'incremental-changed-conversations',requestedArchiveMode:fresh?'fresh':'incremental',archiveCoverage:'part-of-run-not-independent-completeness',unchangedVerifiedConversations:skippedUnchanged,
           githubFastSkippedConversations:skippedGithubFast,
           githubRemoteOnlyConversations:skippedGithubRemoteOnly,
           githubRemoteOnlyIds:githubRemoteOnlyIds,
           previousArchivePartsRequired:[...reusedArchiveParts.keys()],
-          archiveNote:'This part contains changed conversations only. Keep earlier verified ZIP parts for locally reused chats. Remote-only skips require your encrypted GitHub Research backup. Fresh makes a full standalone archive.',
+          archiveNote:fresh?'Fresh requested a new archive. Keep all parts; successful completion and individual field coverage must be checked.':'This part contains changed conversations only. Keep earlier verified ZIP parts for locally reused chats. Remote-only skips require your encrypted GitHub Research backup.',
           memoryStatuses:{...memoryStatusCounts},
           storyExport:{scope:'new-or-rebuilt-conversations-only',rulebookStateChats,storyMomentChats,oocDirectiveCount,
             coverage:'Only data returned by existing conversation/history APIs and explicit user OOC lines; missing private state is not inferred'},
@@ -2575,16 +2595,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         staged.length=0;partNumber++;
         if (!terminal) boundary('retrieval-resumed',{conversations:completed.size,verifiedParts:saved});
       };
-      let messageEvidenceCache={},messageEvidenceStatus='unavailable',messageEvidenceCount=0;
-      if(observationAccount&&resumeScope){try{const result=await DS.storageGet('messageGenerationMetadata');const raw=result?.messageGenerationMetadata;if(raw&&typeof raw==='object'&&!Array.isArray(raw)){messageEvidenceCache=raw;messageEvidenceStatus=Object.keys(raw).length?'available':'empty-or-not-recorded';}else messageEvidenceStatus='empty-or-not-recorded';}catch{}}
+      let messageEvidenceCache=Object.create(null),messageEvidenceStatus='unavailable',messageEvidenceCount=0;
       if(observationAccount&&resumeScope){
-        // Same account-scoped durable evidence used by Your Stats; local reads
-        // only. Preserve distinct message versions, including transferred ones.
-        const until=Date.now();let cursor=null,pages=0,complete=false;
+        const scopes=new Set(),until=Date.now();let cursor=null,pages=0,complete=false;
+        const add=(row,source)=>{
+          if(!UUID.test(row?.id||'')||!UUID.test(row?.conversationId||''))return;
+          const at=typeof row.createdAt==='string'?Date.parse(row.createdAt):row.createdAt;
+          if(!Number.isSafeInteger(at))return;
+          const key=row.conversationId+':'+row.id+':'+at,prior=messageEvidenceCache[key]||{};
+          const merged={...prior,...row,role:'bot',evidenceSources:[...new Set([...(prior.evidenceSources||[]),source])]};
+          for(const f of ['requestedModel','actualModel','responseEngine','serverModel','toolkitModel','previousId']){if(prior[f]&&row[f]&&prior[f]!==row[f])merged.conflictingModel=true;merged[f]=prior[f]||row[f];}
+          merged.conflictingModel=merged.conflictingModel===true||prior.conflictingModel===true||row.conflictingModel===true;
+          merged.conflictingPreviousId=prior.conflictingPreviousId===true||!!(prior.previousId&&row.previousId&&prior.previousId!==row.previousId);
+          merged.modelResponseObserved=prior.modelResponseObserved===true||row.modelResponseObserved===true;
+          messageEvidenceCache[key]=merged;
+        };
         try{do{ensureNotCancelled();const result=await readLocalResearchPage(observationAccount,resumeScope,'models',until,cursor);if(result.next&&JSON.stringify(result.next)===JSON.stringify(cursor))throw Error('model-evidence-cursor-stalled');
-          for(const row of result.rows){const key=row.id+':'+row.createdAt,prior=messageEvidenceCache[key]||{};const merged={...prior,...row,role:'bot'};for(const f of ['requestedModel','actualModel','responseEngine','serverModel','toolkitModel']){if(prior[f]&&row[f]&&prior[f]!==row[f])merged.conflictingModel=true;merged[f]=prior[f]||row[f];}merged.conflictingModel=merged.conflictingModel===true||prior.conflictingModel===true;messageEvidenceCache[key]=merged;}
+          if(/^[a-f0-9]{64}$/.test(result.verifiedScope||''))scopes.add(result.verifiedScope);
+          for(const row of result.rows)add(row,'account-scoped-durable-ledger');
           pages++;cursor=result.next;if(!cursor){complete=true;break;}await yieldLocal();
-        }while(pages<400);messageEvidenceStatus+=(complete?'; durable-models-read':'; durable-models-partial');}catch{ensureNotCancelled();messageEvidenceStatus+='; durable-models-unavailable-or-partial';}
+        }while(pages<400);messageEvidenceStatus=complete?'durable-models-read':'durable-models-partial';}catch{ensureNotCancelled();messageEvidenceStatus='durable-models-unavailable-or-partial';}
+        try{if(scopes.size){const result=await DS.storageGet('messageGenerationMetadata');const raw=result?.messageGenerationMetadata;if(raw&&typeof raw==='object'&&!Array.isArray(raw)){for(const row of Object.values(raw))if(row?.role==='bot'&&scopes.has(row.accountScope))add(row,'verified-scope-local-cache');messageEvidenceStatus+='; scoped-cache-read';}}}catch{messageEvidenceStatus+='; scoped-cache-unavailable';}
       }
       let partSize=0;
       for (let index=0;index<selected.length;index++) {
@@ -2772,10 +2803,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         fileList.push(await zippedEntry(`conversations/${entry.conversationId}/conversation.json`,{
           conversation:{...entry,row:slimRow},characterFile:characterFile(entry.botId),
           characterArchivePart:characterPartByBot.get(entry.botId),
-          history:{expected:history.expected,retrieved:history.messages.length,pages:history.pages,
+          history:{expected:reportedHistoryCount(entry,history),evidence:historyEvidence(entry,history),retrieved:history.messages.length,pages:history.pages,
             complete:history.complete && history.sync?.mode!=='catch-up-failed',
             error:history.sync?.mode==='catch-up-failed' ? 'Catch-up API unavailable; saved snapshot reused' : history.error,
-            countWarning:history.countWarning||null,apiMetadata:history.header,
+            countWarning:countWarningFor(reportedHistoryCount(entry,history),history.messages.length),apiMetadata:history.header,
             newestSavedMessageId:history.newestMessageId||String(history.messages.at(-1)?.id||''),
             sync:history.sync||null,orphanedCheckpointMessages:history.orphanedMessages?.length||0},
           memoryStatus:memory.status,memoryError:memory.reason||null,
@@ -2792,7 +2823,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           paginationComplete:!memoryNeedsResume(memory),checkedAt:memory.checkedAt||null,pages:memory.pages|| (Array.isArray(memory.items)&&memory.items.length ? 1 : 0),
           memories:memory.items}));
         const messageEvidence=researchMessageEvidence(entry.conversationId,history.messages,messageEvidenceCache);
-        if(messageEvidence.length){fileList.push(await zippedEntry(`conversations/${entry.conversationId}/generation-metadata.json`,{schema:'dsq-research-message-evidence-v1',conversationId:entry.conversationId,source:'local-cache-matched-message-conversation-date',rows:messageEvidence}));messageEvidenceCount+=messageEvidence.length;}
+        if(messageEvidence.length){fileList.push(await zippedEntry(`conversations/${entry.conversationId}/generation-metadata.json`,{schema:'dsq-research-message-evidence-v1',conversationId:entry.conversationId,source:'verified-account-local-evidence-matched-message-conversation-date',rows:messageEvidence}));messageEvidenceCount+=messageEvidence.length;}
         let chunkIndex=1;
         // Bound each worker handoff to 150 messages (or less). The worker
         // serializes each message once, and can split earlier for 2 MB chunks.
@@ -3059,7 +3090,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // bot ID, ordering and verification evidence; no definition fetches.
         const files=[await zippedEntry(`conversations/${entry.conversationId}/conversation.json`,{
           conversation:{conversationId:entry.conversationId,botId:entry.botId,botName:entry.botName,row:{id:entry.conversationId,character_id:entry.botId,createdAt:entry.row?.createdAt,user_persona_id:entry.row?.user_persona_id,num_messages:entry.row?.num_messages,message_count:entry.row?.message_count}},
-          history:{expected:history.expected,retrieved:history.messages.length,pages:history.pages,complete:history.complete===true,countWarning:history.countWarning||null,paginationEvidence:history.terminalEvidence||'legacy-checkpoint',nativeCountAgreement:history.countWarning?'discrepancy':history.expected==null?'unknown':'matched',sync:{checkedAt:history.lastCheckedAt},apiMetadata:history.header?.userPersona?{userPersona:history.header.userPersona}:null},
+          history:{expected:reportedHistoryCount(entry,history),evidence:historyEvidence(entry,history),retrieved:history.messages.length,pages:history.pages,complete:history.complete===true,countWarning:countWarningFor(reportedHistoryCount(entry,history),history.messages.length),paginationEvidence:history.terminalEvidence||'legacy-checkpoint',nativeCountAgreement:reportedHistoryCount(entry,history)===null?'unknown':reportedHistoryCount(entry,history)===history.messages.length?'matched':'discrepancy',sync:{checkedAt:history.lastCheckedAt},apiMetadata:history.header?.userPersona?{userPersona:history.header.userPersona}:null},
           memoryStatus:'not-requested',exportMode:'messages-only-speed'})];
         let chunkIndex=1;
         for(let offset=0;offset<history.messages.length||offset===0;offset+=150){
@@ -3075,7 +3106,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const reason=archivePartReason(size,entries.length,bytes,files.length);
         if(entries.length&&reason){await flush(reason);retained.stagedConversations=1;}
         entries.push(...files);size+=bytes;queued++;pendingIds.push(entry.conversationId);pendingMessages+=history.messages.length;
-        pendingWarnings+=history.countWarning?1:0;pendingLegacy+=history.terminalEvidence?0:1;retained.stagedConversations=queued;
+        pendingWarnings+=countWarningFor(reportedHistoryCount(entry,history),history.messages.length)?1:0;pendingLegacy+=history.terminalEvidence?0:1;retained.stagedConversations=queued;
         progressTick(i+1,catalog.length,`${i+1}/${catalog.length} read · ${state.next} verified · ${state.messages+pendingMessages} messages`);
         // Packing and verified downloads count toward the existing minimum
         // post-history request spacing, rather than adding a redundant wait.

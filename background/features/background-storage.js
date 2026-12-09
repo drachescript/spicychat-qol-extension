@@ -486,7 +486,30 @@ function dsqInvalidateSharedSettingsRead() {
 function dsqSettingsKeysChanged(keys) {
   return keys.some(key => key === "settings" || key === GRANULAR_SETTINGS_INDEX_KEY || key === GRANULAR_SETTINGS_MIGRATION_KEY || key === GRANULAR_SETTINGS_REVISION_KEY || !!settingNameFromStorageKey(key));
 }
-async function storageGet(keys) {
+// Strict, in-flight-only projection for the existing settings-only consumers.
+// Neither the completed snapshot nor a failed read is reused by later callers.
+function dsqReadSettingsPart(keys) {
+  return new Promise((resolve,reject)=>{
+    let settled=false; const timer=setTimeout(()=>finish(null,"Settings read timed out"),10000);
+    function finish(data,error){if(settled)return;settled=true;clearTimeout(timer);if(error||!data||typeof data!=="object"||Array.isArray(data)||data.ok===false)reject(Error(error||"Settings unavailable"));else resolve(data);}
+    try{const p=chrome.storage.local.get(keys,data=>finish(data,chrome.runtime.lastError?.message));p?.then?.(v=>finish(v),e=>finish(null,String(e)));}catch(e){finish(null,String(e));}
+  });
+}
+async function dsqReadSharedSettingsProjection(){
+  const first=await dsqReadSettingsPart(["settings",GRANULAR_SETTINGS_INDEX_KEY,GRANULAR_SETTINGS_MIGRATION_KEY]);
+  const raw=first[GRANULAR_SETTINGS_INDEX_KEY];
+  if(first[GRANULAR_SETTINGS_MIGRATION_KEY]===true&&raw===undefined)throw Error("Migrated settings index missing");
+  if(raw!==undefined&&(!Array.isArray(raw)||raw.some(name=>typeof name!=="string"||!name.trim()||name!==name.trim()||["__proto__","constructor","prototype"].includes(name))))throw Error("Invalid settings index");
+  if(Object.hasOwn(first,"settings")&&(!first.settings||typeof first.settings!=="object"||Array.isArray(first.settings)))throw Error("Invalid settings record");
+  const index=[...new Set(raw||[])];
+  const granular=index.length?await dsqReadSettingsPart(index.map(settingStorageKey)):{};
+  if(index.some(name=>!Object.hasOwn(granular,settingStorageKey(name))))throw Error("Incomplete settings projection");
+  const merged={...(first.settings||{})};
+  for(const name of index)Object.defineProperty(merged,name,{value:granular[settingStorageKey(name)],enumerable:true,configurable:true,writable:true});
+  // Update the index cache only if the caller later accepts this projection.
+  return {result:{...first,...(Object.hasOwn(first,"settings")||index.length?{settings:merged}:{})},index};
+}
+async function storageGet(keys, attempt=0) {
   if (!(Array.isArray(keys) && keys.length === 1 && keys[0] === "settings")) return dsqReadStorageUnshared(keys);
   // Share only an outstanding exact settings read. Never retain saved bot lists,
   // metadata, account records or a completed settings snapshot in the worker.
@@ -494,15 +517,15 @@ async function storageGet(keys) {
   if (!job) {
     job = { epoch: dsqSettingsReadEpoch, joins: 0, started: performance.now() };
     dsqSettingsReadInFlight = job;
-    job.promise = dsqReadStorageUnshared(keys).finally(() => {
+    job.promise = dsqReadSharedSettingsProjection().finally(() => {
       if (dsqSettingsReadInFlight === job) dsqSettingsReadInFlight = null;
       if (job.joins) qolBackgroundTrace("storage", "shared-settings-read", { action: "coalesced", requests: job.joins + 1, avoidedLogicalReads: job.joins, durationMs: Math.round(performance.now() - job.started) });
     });
   } else job.joins++;
-  const result = await job.promise;
-  // If a settings write was observed while the read was pending, do not
-  // hand the invalidated snapshot to later callers.
-  if (job.epoch !== dsqSettingsReadEpoch) return dsqReadStorageUnshared(keys);
+  const {result,index} = await job.promise;
+  // A second invalidation also rejects: never return a knowingly stale projection.
+  if(job.epoch!==dsqSettingsReadEpoch){if(attempt>=2)throw Error("Settings changed during hydration");return storageGet(keys,attempt+1);}
+  granularSettingsIndexCache=new Set(index);
   return typeof structuredClone === "function" ? structuredClone(result) : JSON.parse(JSON.stringify(result));
 }
 async function dsqReadStorageUnshared(keys) {

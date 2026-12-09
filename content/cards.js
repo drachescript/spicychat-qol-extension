@@ -2087,9 +2087,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try {
     const normalizationStarted = cardTimingStart();
     const android = !!(DS.state.platformEnvironment?.android ?? DS.getPlatformEnvironment?.()?.android);
-    const sliceCards = android ? 4 : 8;
-    const sliceBudgetMs = android ? 5 : 8;
-    const chunkListing = cards.length >= (android ? 2 : 8);
+    const sliceCards = android ? 4 : 6;
+    const sliceBudgetMs = android ? 5 : 6;
+    const chunkListing = cards.length > 1;
     if (cardDisplayNormalizationEnabled() && chunkListing) {
       let sliceStarted = performance.now();
       for (let i = 0; i < cards.length; i++) {
@@ -2213,7 +2213,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               if (!languageStillEnabled) {
                 delete card.dataset.dsLanguageAllowedPasses;
                 DS.unhideElement(target);
-              } else if (hasDescription) {
+              } else if (card.dataset.dsLanguageEvidenceState === "ambiguous" || card.dataset.dsLanguageEvidenceState === "unknown") {
+                delete card.dataset.dsLanguageAllowedPasses;
+                DS.unhideElement(target);
+              } else if (hasDescription || card.dataset.dsLanguageEvidenceState === "identified") {
                 const passes = Number(card.dataset.dsLanguageAllowedPasses || 0) + 1;
                 card.dataset.dsLanguageAllowedPasses = String(passes);
 
@@ -2295,7 +2298,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         counts: { scanned: cards.length, changed: traceHidden, skipped: traceSkipped,
           reused: canUseDirty ? cards.length : 0, errors: traceOutcome === 'failed' ? 1 : 0 },
         meta: { activeMs: Math.max(0, performance.now() - traceStartedAt - traceYieldMs),
-          yieldMs: traceYieldMs, fullPass: !canUseDirty, phase: 'filter-and-hide' }
+          yieldMs: traceYieldMs, timingKind: 'wall-minus-explicit-yield-not-cpu', fullPass: !canUseDirty, phase: 'filter-and-hide' }
       });
     }
   };

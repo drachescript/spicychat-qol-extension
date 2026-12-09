@@ -28,8 +28,8 @@ chrome.runtime.onInstalled.addListener(details => {
   getDuplicateTabSettings().then(settings => {
     if (settings.enabled !== false && settings.duplicateTabGuardEnabled) queueDuplicateTabScan({ focusExisting: false });
   });
-  configureChatNudgeAlarm(true);
-  configureCreatorBotWatchAlarm(true);
+  if (dsqBackgroundHasFeature("chat-nudges") && typeof configureChatNudgeAlarm === "function") configureChatNudgeAlarm(true);
+  if (dsqBackgroundHasFeature("creator-workspace") && typeof configureCreatorBotWatchAlarm === "function") configureCreatorBotWatchAlarm(true);
   initializeHelperLifecycleRecovery();
 });
 }

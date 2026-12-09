@@ -22,6 +22,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let lastRouteKey = "";
   let chatRefreshTimer = 0;
   let scheduledChatRefreshRoute = "";
+  let chatRefreshEpoch = 0;
   let writeChain = Promise.resolve();
   const seenPending = new Map();
   let seenFlushTimer = null;
@@ -33,8 +34,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try { return await DS.largeStorageGetRecords(KEY, cleanIds); } catch (error) { if (DS.isNativeAndroidStorage?.()) throw error; }
     }
     const result = await DS.storageGet?.([KEY]) || {};
-    const store = normalize(result[KEY]);
-    return Object.fromEntries(cleanIds.map(id => [id, store.meta[id]]).filter(([, value]) => !!value));
+    return normalizeSelectedRecords(result[KEY], cleanIds);
   }
 
   async function mergeArchiveEntries(entries = {}) {
@@ -251,6 +251,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { meta };
   }
 
+  // The legacy storage API may still return a full object. Select before
+  // normalization so unrelated revision arrays are never traversed on reads.
+  function normalizeSelectedRecords(raw, ids) {
+    const meta = raw?.meta && typeof raw.meta === "object" ? raw.meta : raw;
+    const selected = Object.fromEntries(ids.filter(id => meta && Object.hasOwn(meta, id)).map(id => [id, meta[id]]));
+    return normalize({ meta: selected }).meta;
+  }
+
   function mergeEntry(previousValue, incomingValue) {
     const id = String(incomingValue?.id || previousValue?.id || "").trim();
     if (!id) return previousValue || null;
@@ -325,30 +333,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!(DS.state?.settings?.performanceDiagnostics || DS.state?.settings?.debug || DS.isDiagnosticTraceActive?.("normal"));
   }
 
-  function profilePhase(name, started) {
+  function profilePhase(name, started, scope = "profile") {
     if (started == null) return;
-    const ms = Math.max(0, performance.now() - started);
+    const ended = performance.now();
+    const ms = Math.max(0, ended - started);
     const stats = DS.state.performanceStats || (DS.state.performanceStats = {});
-    const key = `archive profile ${name}`;
+    const key = `archive ${scope} ${name}`;
     const entry = stats[key] || (stats[key] = { calls: 0, totalMs: 0, maxMs: 0 });
     entry.calls++;
     entry.totalMs += ms;
     entry.maxMs = Math.max(entry.maxMs, ms);
     entry.lastMs = ms;
     entry.lastAt = Date.now();
-    DS.diagPerformance?.("archive-profile-phase", { phase: name, durationMs: Math.round(ms * 100) / 100 });
+    const awaited = name.includes("awaited wall") || name.includes("queue wait");
+    if (!awaited) DS.recordMeasuredSyncWindow?.(key, started, ended);
+    DS.diagPerformance?.(scope === "profile" ? "archive-profile-phase" : "archive-chat-phase", { phase: name, durationMs: Math.round(ms * 100) / 100, timingKind: awaited ? "awaited-wall-not-cpu" : "synchronous-call-wall" });
   }
 
   // Awaited phases are caller-side wall time. The wait includes browser
   // dispatch/scheduling and any async continuation, not just storage or CPU.
-  async function profileAwait(name, call) {
+  async function profileAwait(name, call, scope = "profile") {
     const started = performance.now();
     let result;
     try { result = call(); }
-    finally { profilePhase(`${name} initial call`, started); }
+    finally { profilePhase(`${name} initial call`, started, scope); }
     const awaiting = performance.now();
     try { return await result; }
-    finally { profilePhase(`${name} awaited wall`, awaiting); }
+    finally { profilePhase(`${name} awaited wall`, awaiting, scope); }
   }
 
   function profileName(value) {
@@ -483,12 +494,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function saveSnapshot(snapshot, options = {}) {
     if (!snapshot?.id || !snapshot.coverage?.length) return false;
-    const timing = options.kind === "profile" && profileTimingEnabled();
+    const scope = options.kind === "chat" ? "chat" : "profile";
+    const timing = (options.kind === "profile" || options.kind === "chat") && profileTimingEnabled();
     const queuedAt = timing ? performance.now() : null;
     const task = async () => {
-      profilePhase("save queue wait", queuedAt);
+      profilePhase("save queue wait", queuedAt, scope);
       const existing = timing
-        ? await profileAwait("storage read", () => readArchiveEntries([snapshot.id]))
+        ? await profileAwait("storage read", () => readArchiveEntries([snapshot.id]), scope)
         : await readArchiveEntries([snapshot.id]);
       const mergeAt = timing ? performance.now() : null;
       const previous = existing[snapshot.id] || null;
@@ -585,10 +597,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       merged.ownBot = !!(snapshot.ownBot || previous?.ownBot);
-      profilePhase("merge processing", mergeAt);
+      profilePhase("merge processing", mergeAt, scope);
       const entries = { [snapshot.id]: merged };
       const ok = timing
-        ? await profileAwait("storage write", () => mergeArchiveEntries(entries))
+        ? await profileAwait("storage write", () => mergeArchiveEntries(entries), scope)
         : await mergeArchiveEntries(entries);
       const counters = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
       counters.botArchiveWrites = Number(counters.botArchiveWrites || 0) + (ok ? 1 : 0);
@@ -853,11 +865,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const id = chatBotIdFromPath();
     if (!id) return false;
     const guard = DS.makeRouteWorkGuard?.();
+    const timing = profileTimingEnabled();
+    const timed = (name, call) => timing ? profileAwait(name, call, "chat") : call();
     let current = null;
     let directRecordRead = false;
     if (typeof DS.largeStorageGetRecord === "function") {
       try {
-        current = await DS.largeStorageGetRecord(KEY, id);
+        current = await timed("freshness storage read", () => DS.largeStorageGetRecord(KEY, id));
         directRecordRead = true;
       } catch (error) { if (DS.isNativeAndroidStorage?.()) throw error; }
     }
@@ -865,9 +879,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Compatibility only for an older/partial runtime that does not expose
       // the single-record IndexedDB bridge. A valid null result means the bot
       // simply has no previous copy and must not trigger a 4k+ record read.
-      const result = await DS.storageGet?.([KEY]) || {};
-      const store = normalize(result[KEY]);
-      current = store.meta[id] || null;
+      const result = await timed("fallback storage read", () => DS.storageGet?.([KEY])) || {};
+      // Legacy/partial-runtime storage can return the entire archive. Only
+      // normalize the requested record, not thousands of unrelated revisions.
+      const normalizeAt = timing ? performance.now() : null;
+      current = normalizeSelectedRecords(result[KEY], [id])[id] || null;
+      profilePhase("fallback record normalization", normalizeAt, "chat");
     }
     if (guard && !guard.active()) return false;
     const hours = [6, 24, 72, 168].includes(Number(DS.state?.settings?.botArchiveRefreshHours))
@@ -881,10 +898,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // recovery copy after SpicyChat's live character data can actually be read.
     let live = null;
     if (typeof DS.fetchCharacterArchiveData === "function") {
-      try { live = await DS.fetchCharacterArchiveData(id); } catch {}
+      try { live = await timed("existing character lookup", () => DS.fetchCharacterArchiveData(id)); } catch {}
     }
 
     if (guard && !guard.active()) return false;
+    const mergeAt = timing ? performance.now() : null;
     const liveSource = clean(live?.source || "", 120).toLowerCase();
     const liveName = clean(live?.name || "", 500);
     const liveHasSignal = !!(
@@ -930,8 +948,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       source: `Chat-open refresh (${live.source})`,
       fields
     } } }).meta[id];
+    profilePhase("snapshot preparation", mergeAt, "chat");
     if (!snapshot?.coverage?.length) return false;
-    return saveSnapshot(snapshot);
+    return saveSnapshot(snapshot, { kind: "chat" });
   }
 
 
@@ -1136,7 +1155,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     listingDiscoveryRoute = location.href;
     clearTimeout(chatRefreshTimer); chatRefreshTimer = 0;
     if (chatRefreshIdle) { if (typeof cancelIdleCallback === "function") cancelIdleCallback(chatRefreshIdle); else clearTimeout(chatRefreshIdle); }
-    chatRefreshIdle = 0; scheduledChatRefreshRoute = "";
+    chatRefreshIdle = 0; scheduledChatRefreshRoute = ""; chatRefreshEpoch++;
     // Captured metadata is independent of route DOM; don't discard saved work.
   };
   DS.scheduleBotArchiveChatRefresh = function scheduleBotArchiveChatRefresh(options = {}) {
@@ -1150,38 +1169,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const delayMs = Math.max(0, Math.min(60000, Number(options.delayMs) || 0));
     const reason = clean(options.reason || "chat-open", 120) || "chat-open";
 
-    if (scheduledChatRefreshRoute === route) return true;
+    const metric = key => { const p = DS.state.runtimePerformance ||= {}; p[key] = Number(p[key] || 0) + 1; };
+    if (scheduledChatRefreshRoute === route) { metric("archiveChatRefreshCoalesces"); return true; }
     if (chatRefreshTimer) clearTimeout(chatRefreshTimer);
+    if (chatRefreshIdle) { if (typeof cancelIdleCallback === "function") cancelIdleCallback(chatRefreshIdle); else clearTimeout(chatRefreshIdle); chatRefreshIdle = 0; }
     scheduledChatRefreshRoute = route;
-
+    const epoch = ++chatRefreshEpoch;
+    const current = () => epoch === chatRefreshEpoch && `${location.pathname}|${chatBotIdFromPath()}` === route &&
+      DS.canStartForegroundWork() && !DS.isQolPausedForTab?.() && DS.state?.settings?.enabled && DS.state.settings.botArchiveOnChatOpen;
+    const clear = () => { if (epoch === chatRefreshEpoch) scheduledChatRefreshRoute = ""; };
+    const quietWait = () => document.hidden ? 0 : Math.max(0, (DS.optionalChatQuietDeadline?.() || 0) - Date.now());
     const run = () => {
       chatRefreshTimer = 0;
-      if (`${location.pathname}|${chatBotIdFromPath()}` !== route) {
-        scheduledChatRefreshRoute = "";
-        return;
-      }
+      if (!current()) { clear(); return; }
+      const remaining = quietWait();
+      if (remaining) { metric("archiveChatRefreshQuietDeferrals"); chatRefreshTimer = setTimeout(run, remaining + 320); return; }
       const invoke = async () => {
-        if (`${location.pathname}|${chatBotIdFromPath()}` !== route) {
-          scheduledChatRefreshRoute = "";
-          return;
-        }
+        if (!current()) { clear(); return; }
+        const remaining = quietWait();
+        if (remaining) { metric("archiveChatRefreshQuietDeferrals"); chatRefreshTimer = setTimeout(run, remaining + 320); return; }
+        const settings = DS.state.settings;
+        const key = `${location.pathname}|${settings.botArchiveOnProfileVisit || settings.botArchiveRememberSeenPublic ? 1 : 0}|1`;
+        if (inflight || lastRouteKey === key) { metric("archiveChatRefreshObsoleteSkips"); clear(); return; }
         const token = DS.isDiagnosticTraceActive?.("normal")
-          ? DS.diagOperationStart?.("bot-archive", "chat-refresh", { reason, botId: id, deferred: true })
-          : null;
+          ? DS.diagOperationStart?.("bot-archive", "chat-refresh", { reason, botId: id, deferred: true }) : null;
         try {
           await DS.applyBotArchive?.();
-          if (token) DS.diagOperationEnd?.(token, { outcome: "complete" });
+          if (token) DS.diagOperationEnd?.(token, { outcome: "complete", meta: { timingKind: "async-wall-not-cpu" } });
         } catch (error) {
           if (token) DS.diagOperationEnd?.(token, { outcome: "error", meta: { error: String(error?.name || "Error").slice(0, 80) } });
-        } finally {
-          if (scheduledChatRefreshRoute === route) scheduledChatRefreshRoute = "";
-        }
+        } finally { clear(); }
       };
       if (typeof requestIdleCallback === "function") chatRefreshIdle = requestIdleCallback(() => { chatRefreshIdle = 0; invoke(); }, { timeout: 3000 });
       else chatRefreshIdle = setTimeout(() => { chatRefreshIdle = 0; invoke(); }, 0);
     };
-
-    chatRefreshTimer = setTimeout(run, delayMs);
+    chatRefreshTimer = setTimeout(run, Math.max(delayMs, quietWait() ? quietWait() + 320 : 0));
     DS.diagScheduler?.("scheduled", { lane: "background", feature: "bot-archive", operation: "chat-refresh", delayMs, reason });
     return true;
   };

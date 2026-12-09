@@ -127,6 +127,11 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_WIKI_REQUEST_PERMISSION": "wiki-lorebook-importer"
 });
 function dsqBackgroundMessageAllowed(type) {
+  // Shared read-only Persona services have three legitimate package owners.
+  // Their existing sender, route, URL and worker identity guards still apply.
+  if (type === "DS_PERSONA_RENDERED_SNAPSHOT" || type === "DS_FETCH_PERSONA_IMAGE_DATA_URL") {
+    return ["personas", "persona-organizer", "persona-full-backup"].some(dsqBackgroundHasFeature);
+  }
   const owner = DSQ_BACKGROUND_MESSAGE_OWNERS[String(type || "")];
   return !owner || owner === "core" || dsqBackgroundHasFeature(owner);
 }

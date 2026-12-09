@@ -25,17 +25,35 @@ async function dsqRestoreLorebookImportProtection() {
     r.onsuccess=()=>{for(const j of r.result||[])if(j.owner&&j.owner.until>Date.now())dsqLorebookImportProtectedTabs.set(j.owner.tabId,{bookId:j.bookId,until:j.owner.until});};
     tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);});
 }
-function dsqLorebookImportScope(m,s) {
-  const u=new URL(s.url||s.tab?.url||'');
-  const match=u.pathname.match(/^\/(?:[a-z]{2}\/)?lorebook\/(?:edit\/([0-9a-f-]{36})|([0-9a-f-]{36})\/edit)\/entries\/?$/i);
-  const bookId=(match?.[1]||match?.[2]||'').toLowerCase();
-  if(s.id!==chrome.runtime.id||s.frameId!==0||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||!DSQ_LI_UUID.test(bookId)||bookId!==m.bookId||!s.tab?.id||(m.action!=='peek'&&(typeof m.accountId!=='string'||!m.accountId||m.accountId.length>160)))throw Error('Open the exact owned Lorebook Entries page.');
-  return {key:bookId,bookId,tabId:s.tab.id,documentId:s.documentId||'',accountId:m.accountId};
+async function dsqLorebookImportScope(m,s) {
+  const fail=()=>{throw Error('Open the exact owned Lorebook Entries page.');};
+  if(s.id!==chrome.runtime.id||s.frameId!==0||!Number.isInteger(s.tab?.id)||s.tab.id<0||
+    (s.documentLifecycle&&s.documentLifecycle!=='active')||!DSQ_LI_UUID.test(m.bookId)||m.bookId!==m.bookId.toLowerCase()||
+    (m.action!=='peek'&&(typeof m.accountId!=='string'||!m.accountId||m.accountId.length>160)))fail();
+  const parse=value=>{try{return new URL(value);}catch{return null;}};
+  const trusted=u=>u?.protocol==='https:'&&['spicychat.ai','www.spicychat.ai'].includes(u.hostname)&&!u.port&&!u.username&&!u.password;
+  const sender=parse(s.url||s.tab?.url||'');
+  if(!trusted(sender))fail();
+  const exact=u=>{
+    if(!trusted(u)||u.origin!==sender.origin)return false;
+    const match=u.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?\/)?lorebook\/(?:edit\/([0-9a-f-]{36})|([0-9a-f-]{36})\/edit)\/entries\/?$/i);
+    return (match?.[1]||match?.[2]||'').toLowerCase()===m.bookId;
+  };
+  const snapshot=parse(s.tab?.url||'');
+  // SPA navigation can leave MessageSender.url on the document's original
+  // route. Recover only through browser-owned current tab state, never a
+  // message-provided URL. Reject pending navigation and cross-origin frames.
+  if(s.tab?.pendingUrl&&s.tab.pendingUrl!==s.tab.url)fail();
+  if(!exact(sender)||!exact(snapshot)){
+    const live=await tabsGet(s.tab.id);
+    if(!live||live.id!==s.tab.id||!exact(parse(live.url))||(live.pendingUrl&&live.pendingUrl!==live.url)||live.discarded)fail();
+  }
+  return {key:m.bookId,bookId:m.bookId,tabId:s.tab.id,documentId:s.documentId||'',accountId:m.accountId};
 }
 async function dsqLorebookImportMessage(m,s) {
   if (String(m.action||'').startsWith('capture-')) return dsqLorebookCaptureMessage(m,s);
   if (['backup-acquire','backup-renew','backup-release'].includes(m.action)) return dsqLorebookBulkBackupLease(m,s);
-  const scope=dsqLorebookImportScope(m,s), db=await dsqLorebookImportOpen();
+  const scope=await dsqLorebookImportScope(m,s), db=await dsqLorebookImportOpen();
   const now=Date.now(), action=m.action;
   return new Promise((resolve,reject)=>{
     const tx=db.transaction(['jobs','sources'],'readwrite'), jobs=tx.objectStore('jobs'), sources=tx.objectStore('sources');

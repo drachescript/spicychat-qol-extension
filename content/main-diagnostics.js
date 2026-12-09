@@ -6,6 +6,49 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Read-only and bounded. The page observer calls this only around an
   // actual chat action/remount, and Settings calls it on demand. Never inspect
   // chat text or expose a conversation/message identifier.
+  // Explicit support/Performance Center request only. Never include setting
+  // values, page URLs, cached data, error strings or account identifiers.
+  DS.getFeatureRuntimeSnapshot = function () {
+    const profile=DS.featureBuildProfile, raw=window.__DSQ_BUILD_PROFILE__||{}, loader=DS.optionalModuleLoader;
+    const all=profile?.allFeatureIds||[], packageIds=Array.isArray(raw.features)?all.filter(id=>raw.features.includes(id)):raw.generated?null:[...all];
+    const installed=packageIds===null?null:packageIds.filter(id=>profile?.isInstalled?.(id)!==false);
+    const ids=values=>Array.isArray(values)?all.filter(id=>values.includes(id)):null;
+    const safeVersion=v=>typeof v==='string'&&/^[0-9A-Za-z.\-]{1,60}$/.test(v)?v:null;
+    const revision=raw.sourceRevision||raw.sourceCommit||raw.revision;
+    const sourceRevision=typeof revision==='string'&&/^[a-f0-9]{7,64}$/i.test(revision)?revision:null;
+    const status=loader?.getStatus?.()||{}, loaded=new Set(status.loaded||[]), pending=new Set(status.pending||[]), failed=new Set(status.failed||[]);
+    const moduleNames=loader?.names||[], knownModules=new Set(moduleNames);
+    const list=v=>Array.isArray(v)?v.filter(n=>knownModules.has(n)):[];
+    const missing=[];
+    const declared={"chat-lorebook-recall":["reply-instructions"],"mobile-bot-organizer":["bot-organizer"],"chat-scene-notes":["reply-instructions"]};
+    for(const [id,deps] of Object.entries(declared))if(packageIds?.includes(id))for(const dep of deps)if(!packageIds.includes(dep))missing.push({feature:id,dependency:dep});
+    const settings=DS.state?.settings||{}, master=settings.enabled===true;
+    const page=DS.getPageState?.()||{}, route=String(page.routeType||'other');
+    const audited={
+      "persona-full-backup":{key:"personaFullBackupEnabled",module:"persona-full-backup",route:/^\/personas\/?$/.test(location.pathname),state:()=>({readerReady:!!DS.personaReader,buttonMounted:!!document.getElementById("ds-full-persona-backup")})},
+      "persona-organizer":{key:"enablePersonaOrganizer",module:"persona-organizer",route:true,state:()=>DS.getPersonaOrganizerRuntimeStatus?.()||null},
+      "mobile-bot-organizer":{key:"enableBotOrganizer",route:true,state:()=>DS.getMobileBotOrganizerRuntimeStatus?.()||null},
+      "chat-lorebook-recall":{key:"enableLocalLorebookRecall",route:route==='chat',state:()=>DS.getLocalLorebookRecallRuntimeStatus?.()||null}
+    };
+    const features=Object.entries(audited).map(([id,entry])=>{
+      const present=packageIds?.includes(id), enabled=master&&settings[entry.key]===true, runtime=entry.state();
+      const dep=missing.some(x=>x.feature===id), unsupported=DS.settingCompatibility?.(entry.key)?.supported===false;
+      const problem=entry.module&&(failed.has(entry.module)||(loader?.dependencies?.[entry.module]||[]).some(d=>failed.has(d)));
+      let state=present===false?'omitted':present===undefined?'package-unknown':dep?'missing-dependency':unsupported?'unsupported-platform':!enabled?'disabled':problem?'initialization-failure':!entry.route?'off-route':DS.isQolPausedForTab?.()?'temporarily-suspended':entry.module&&pending.has(entry.module)?'loading':entry.module&&!loaded.has(entry.module)?'deferred-or-not-requested':runtime?'runtime-observed':'runtime-unknown';
+      return {id,enabled:present===true?enabled:null,status:state,runtime};
+    });
+    const toolkit=DS.getSaiToolkitCompatibilitySnapshot?.();
+    const capabilities={};for(const [name,attribute] of Object.entries({lorebooks:'data-ds-spicychat-public-lorebooks',rulebooks:'data-ds-spicychat-rulebooks',storyMode:'data-ds-spicychat-story-mode'})){const value=document.documentElement.getAttribute(attribute);capabilities[name]=['available','unavailable','unknown'].includes(value)?value:'unknown';}
+    return {schema:'dsq-feature-runtime-v1',buildType:raw.generated?(raw.id==='minimal'?'minimal':'custom'):'full',sourceRevision,
+      extensionVersion:safeVersion(chrome.runtime.getManifest?.().version),catalogueVersion:safeVersion(raw.catalogueVersion||raw.catalogVersion),recipeSchemaVersion:Number.isSafeInteger(raw.recipeSchemaVersion)?raw.recipeSchemaVersion:null,
+      packageIds,installedFeatureIds:installed,explicitFeatureIds:ids(raw.explicitFeatures||raw.selectedFeatures),requiredFeatureIds:ids(raw.requiredFeatures||raw.dependencyFeatures),
+      enabledAuditedFeatureIds:features.filter(f=>f.enabled===true).map(f=>f.id),features,missingDependencies:missing,
+      loadedModules:list(status.loaded),pendingModules:list(status.pending),failedModules:list(status.failed),notLoadedModules:moduleNames.filter(n=>loader?.isModuleInstalled?.(n)!==false&&!loaded.has(n)&&!pending.has(n)&&!failed.has(n)),
+      deferredModules:list(status.demand?.deferred),deferReason:status.demand?.reason||null,contextInvalidated:status.contextInvalidated===true,
+      routeType:route,platform:DS.getAndroidEnvironment?.()?.android?'android':DS.state?.platformEnvironment?.platform||'unknown',nativeCapabilities:capabilities,
+      lifecycleActiveSteps:DS.featureLifecycle?.activeFeatures?.()||[],toolkit:toolkit?{detected:toolkit.detected===true,compatibility:toolkit.compatibility===true,deferred:toolkit.deferred||[]}:null,
+      suspension:{tabPaused:!!DS.isQolPausedForTab?.(),adaptivePhase:Number(DS.state?.runtimePerformance?.adaptiveLifecyclePhase)||0,foregroundUnavailable:DS.canStartForegroundWork?.()===false},coverage:'audited-features-and-optional-loader-only'};
+  };
   const VISIBILITY_SUMMARY_KEY = "dsQolChatStyleVisibilityV1";
   function previousVisibilityEvent() {
     try {
@@ -275,6 +318,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           chatLayout,
           androidEnvironment: DS.getAndroidEnvironment?.() || null,
           buildProfile: DS.getBuildProfile?.() || null,
+          featureRuntime: DS.getFeatureRuntimeSnapshot?.() || null,
           diagnosticProtocol: DS.getDiagnosticProtocolState?.() || null,
           memoryManager: DS.getMemoryManagerCompatibility?.() || { version: "unknown", open: false, visibleRows: 0, canImport: false },
           runtimeLog: DS.getRuntimeLog?.(80) || [],
@@ -295,6 +339,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (message?.type === "DS_RESET_PAGE_PERFORMANCE") {
         DS.state.performanceStats = {};
         DS.state.performanceWindows = [];
+        DS.state.performanceInitialCallWindows = [];
         const keepModeCounters = { mode: runtimeProfile(), loadedChatMessages: loadedChatMessageCount(), sampleStartedAt: Date.now() };
         DS.state.runtimePerformance = {
           mutations: 0, qolOnlyMutations: 0, chatLocalMutations: 0, composerOnlyMutationSkips: 0, schedules: 0, criticalSchedules: 0, slowSchedules: 0,

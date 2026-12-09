@@ -2,6 +2,63 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.21
+### Smoother chatting and browsing
+- The compact mobile Bot Organizer no longer watches the page while Bot Organizer is turned off.
+- Reduced unnecessary background picture refreshes while you type, scroll or wait for a reply. Custom Pictures changes you make yourself still apply directly. <!-- qol-setting:enableChatBackgrounds -->
+- Reduced repeat bot archive checks while opening chats, and moved optional work out of busy typing and scrolling periods. Older storage paths no longer process unrelated bot records when reading a few saved bots.
+- Broke up some longer chat and card-filter updates so the browser has more chances to respond to input, with smaller work batches during busy chat periods.
+- Avoided rebuilding unchanged chat backgrounds or scanning the same message headers twice for custom pictures. Pictures still recover after native chat layout changes.
+- Improved performance reports so time spent waiting is easier to distinguish from work that may interrupt typing or scrolling.
+- Avoided repeated captures of unchanged Persona editor fields and prevented older avatar reads from replacing newer edits.
+- Reduced repeated chat-list scans and fixed pop-out and rename shortcuts that could target the wrong conversation after a list update.
+- Reduced memory retained by closed Chat Index and Chat Search tools; old search highlights are cleared when switching chats. <!-- qol-setting:showChatSearch -->
+
+### Safer automatic tab cleanup
+- Added extra checks before Auto-AFK or duplicate-tab cleanup closes or suspends a chat. Chats with observed active replies, unsent drafts, pending edits or protection are skipped, as are chats that cannot be checked safely.
+- Recheck the tab and its conversation immediately before cleanup, including the duplicate tab that will remain open. Existing cleanup settings and protected helper jobs are respected.
+
+### Language filtering and Discovery
+- Expanded the language filter to 39 languages, including separate Malay and Indonesian options. Existing selections and include/exclude behavior are preserved. <!-- qol-setting:enableLanguageFilter -->
+- Improved recognition of Cyrillic, Arabic-script and Devanagari languages. Uncertain languages remain visible instead of being guessed as Russian, Arabic, Chinese or Hindi.
+- Added optional historical language review using public Archive metadata you have already downloaded. Historical guesses do not hide bots or assign Personas.
+- Added suggestions for Discovery tags based on your observed chat history. Suggestions never change your saved filters or blocked tags automatically.
+
+### Personas and Story Dashboard
+- Full Persona Backup now shares its reader with Persona Organizer, so backing up Personas no longer needs the organizer interface.
+- Disabled Persona Organizer tools stop watching storage and menus until they are needed again.
+- Preview Persona rules across up to 100 previously observed bots at a time, including competing matches and which rule takes priority. Nothing is applied automatically. <!-- qol-setting:autoPersonaRules -->
+- Added manual Persona rotation suggestions based on locally observed conversation usage. <!-- qol-setting:rememberLastPersonaPerBot -->
+- Restored Story Dashboard side panels with adjustable widths on larger screens, preferred gallery previews and local conversation preference backup/restore. <!-- qol-setting:enableStoryDashboard -->
+- Restored the Persona switch guard in Story Dashboard. It protects against QoL-initiated switches, not native SpicyChat switches. <!-- qol-setting:enableStoryDashboard -->
+
+### Custom Pictures
+- Show eight Picture Library previews at a time instead of loading the whole gallery at once. The existing storage limits remain unchanged. <!-- qol-setting:enableCustomPictureLibrary -->
+- Preserve character assignments and expression labels in backups. Preferred gallery pictures work as a fallback without replacing a manually selected chat portrait. Oversized imports are rejected rather than silently removing pictures. <!-- qol-setting:enableCustomPictureLibrary -->
+- Protect picture changes against conflicting edits from another tab. Picture removal and reassignment use in-page confirmations.
+
+### Lorebooks, Memory and folders
+- Fixed Local Lorebook Recall when used without other reply tools. Recall and reply helpers stop watching chats when they are turned off.
+- Fixed bot backups and imports mixing up Title, Description, Personality and Scenario. The public title is no longer copied into Description, and missing fields are not guessed. Create fresh backups if older ones contain mixed-up text. <!-- qol-setting:botBackupToolsEnabled -->
+- Fixed Lorebook backup/import controls showing the wrong Details or Entries state when switching editor tabs.
+- Fixed stale Memory Pack edits and deletions. In-page confirmations do not block other tabs, and native memories are not deleted. <!-- qol-setting:enableBulkMemoryManager -->
+- Restored support for more than 10,000 Smart Folder assignments and more than ten memberships per conversation, without silently dropping saved data. <!-- qol-setting:enableChatOrganizer -->
+
+### Chat Export and Your Stats
+- Fixed historical model recovery when matching saved evidence is available. Imported Toolkit labels remain separate, and missing models are never filled with the currently selected model. <!-- qol-setting:chatExportIncludeGenerationDetails -->
+- Fixed zero message counts incorrectly showing as unknown. Research Export now separates the native counter, retrieved messages, observed alternatives and history retrieval status.
+- Full Research Export continues when an explicit older-message reference shows that more history is needed. An unresolved continuation no longer claims a complete read.
+- Clarified Fresh versus incremental exports and improved evidence for private research tools while preserving the existing JSON format.
+- Added optional local engagement summaries with adjustable user-message thresholds. These do not change Opened, ratings, Queue or folder membership.
+- Improved recovery of locally saved generation details after a failed write, using later normal generation activity rather than extra generations or polling.
+
+### Storage and reliability
+- Chat Nudges no longer keep a recurring background check running while turned off. Fixed stopping creator notification checks when disabled.
+- Support and performance reports now show more information about installed, loaded and disabled tools, without including chat or Persona text.
+- Improved Settings and Cloud Sync handling so failed or incomplete reads are not mistaken for empty saved data. Reduced repeated reads when tabs request Settings together.
+- Improved safety when restoring conversation preferences or updating shared picture and Memory Pack data.
+- Replaced more blocking browser confirmations with in-page dialogs, including local counter resets, observation clearing and conversation preference export. Cancel leaves saved data unchanged.
+
 ## 0.3.20
 ### Multi-tab performance (experimental)
 - Reduce repeated chat-list row collection, sorting key reads and unchanged DOM writes; avoid unnecessary descendant checks in the shared page observer. Native row updates and saved/opened tracking remain active.
@@ -14,6 +71,7 @@ Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHAN
 ### Chat & startup reliability
 - Improved Keep my current chat position while typing on desktop and mobile. Preserve the native message-list position during composer focus and delayed input scroll jumps; manual scrolling, sending and conversation changes release the guard. Existing preference remains unchanged. Settings: Writing & Generation → Composer and draft helpers. <!-- qol-setting:keepChatPositionWhileTyping -->
 - Handle extension-context invalidation during lazy module URL resolution and imports without uncaught promise errors or repeated imports from the stale page. Existing runtime recovery owns reload decisions.
+- Keep on-demand module imports restricted to the packaged module registry and restore the standard browser URL resolver expression for Firefox add-on validation.
 - Give recently accessed background desktop tabs an earlier chance at optional cold-module admission, using a shared short-lived browser tab snapshot and bounded local delays. Focused tabs and explicit work keep priority; native startup is unchanged. No native requests or polling.
 
 ### Browser startup & Research Export

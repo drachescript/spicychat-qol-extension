@@ -6,6 +6,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   if (!DS?.customPictureKit) return;
   const roles = new Map();
   let sharedRoots = null;
+  let sharedTargets = null;
   let sharing = false;
   function recentMessageRoots() {
     if (sharing && sharedRoots) return sharedRoots;
@@ -19,10 +20,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (sharing) sharedRoots = recent;
     return recent;
   }
+  function messageHeaders() {
+    if (sharing && sharedTargets) {
+      const p = DS.state.runtimePerformance ||= {};
+      p.pictureHeaderScanReuses = Number(p.pictureHeaderScanReuses || 0) + 1;
+      return sharedTargets;
+    }
+    const targets = { bot: [], user: [] };
+    for (const root of recentMessageRoots()) {
+      const identity = root.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
+      const header = identity || root.querySelector('[data-testid="ChatBubbleHeader"]');
+      if (!header) continue;
+      const bot = !!header.querySelector("a[href*='/chatbot/'], a[aria-label='chatbot-profile']");
+      targets[bot ? "bot" : "user"].push(header);
+    }
+    if (sharing) sharedTargets = targets;
+    return targets;
+  }
   DS.pictureOverrideCore = Object.freeze({
     withSharedRoots(fn) {
+      if (sharing) return fn();
       sharing = true;
-      try { return fn(); } finally { sharing = false; sharedRoots = null; }
+      try { return fn(); } finally { sharing = false; sharedRoots = null; sharedTargets = null; }
     },
     create(role, isBot, includeHeader = false) {
       const originals = new WeakMap();
@@ -52,17 +71,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         lastScan = now;
         if (lastRoute !== route) { clear(); lastRoute = route; }
         lastSource = source;
-        const targets = [];
-        const roots = recentMessageRoots();
-        for (const root of roots) {
-          const identity = root.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
-          const header = identity || root.querySelector('[data-testid="ChatBubbleHeader"]');
-          if (!header) continue;
-          const bot = !!header.querySelector("a[href*='/chatbot/'], a[aria-label='chatbot-profile']");
-          if (bot !== isBot) continue;
-          const img = header.querySelector('[data-testid="Avatar-Button"] img');
-          if (img) targets.push(img);
-        }
+        const targets = messageHeaders()[isBot ? "bot" : "user"]
+          .map(header => header.querySelector('[data-testid="Avatar-Button"] img')).filter(Boolean);
         if (includeHeader) {
           const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
           const profile = header?.querySelector("a[aria-label='chatbot-profile']");

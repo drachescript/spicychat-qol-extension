@@ -19,6 +19,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let lastSearchDomRevision = -1;
   let lastSearchTextRevision = -1;
   let loadOlderRunning = false;
+  let searchRoute=location.pathname;
 
   function settings() { return DS.state?.settings || {}; }
   function isEnabled() { const s = settings(); return !!s.enabled && !!s.showChatSearch && !!DS.isSingleChatPage?.(); }
@@ -130,6 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function clearHighlights() { document.querySelectorAll(`.${MATCH_CLASS}, .${CURRENT_CLASS}`).forEach(root => root.classList.remove(MATCH_CLASS, CURRENT_CLASS)); }
   function setCurrent(index, { scroll = true } = {}) {
+    syncSearchRoute();
     if (!matches.length) { currentIndex = -1; syncControls(); return; }
     currentIndex = ((index % matches.length) + matches.length) % matches.length;
     matches.forEach((root,i) => root.classList.toggle(CURRENT_CLASS, i === currentIndex));
@@ -162,7 +164,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     matches.sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   }
 
+  function syncSearchRoute(){
+    if(searchRoute===location.pathname)return;
+    searchRoute=location.pathname;clearSearchState();
+  }
   function runSearch({ keepCurrent = true, scroll = false, force = false } = {}) {
+    syncSearchRoute();
     if (!isEnabled()) { clearSearchState(); return; }
 
     const signature = searchSignature();
@@ -223,8 +230,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const previousIndex = previousRoot ? matches.indexOf(previousRoot) : -1;
     setCurrent(previousIndex >= 0 ? previousIndex : Math.min(Math.max(currentIndex, 0), matches.length - 1), { scroll });
   }
-  function setQuery(value, { scroll = false } = {}) { query = cleanText(value); lastSearchSignature = ""; runSearch({ keepCurrent:false, scroll, force:true }); }
-  function setScope(value) { scope = ["all","bot","user","bookmarked"].includes(value) ? value : "all"; lastSearchSignature = ""; runSearch({ keepCurrent:false, scroll:false, force:true }); }
+  function setQuery(value, { scroll = false } = {}) { syncSearchRoute(); query = cleanText(value); lastSearchSignature = ""; runSearch({ keepCurrent:false, scroll, force:true }); }
+  function setScope(value) { syncSearchRoute(); scope = ["all","bot","user","bookmarked"].includes(value) ? value : "all"; lastSearchSignature = ""; runSearch({ keepCurrent:false, scroll:false, force:true }); }
 
   function findLoadPreviousMessagesButton() {
     return Array.from(document.querySelectorAll("button"))
@@ -243,11 +250,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.setAttributeIfChanged?.(button, "title", title) ?? (button.title = title);
     });
   }
-  async function clickLoadPrevious() {
+  async function clickLoadPrevious(route) {
+    if(route!==location.pathname||!isEnabled())return false;
     const button = findLoadPreviousMessagesButton(); if (!button) return false;
     const oldCount = document.querySelectorAll(MESSAGE_SELECTOR).length;
     if (typeof DS.realClick === "function") DS.realClick(button, { scroll:false }); else button.click();
-    for (let i=0;i<20;i++) { await DS.sleep?.(120); if (document.querySelectorAll(MESSAGE_SELECTOR).length > oldCount || !findLoadPreviousMessagesButton()) break; }
+    for (let i=0;i<20;i++) { await DS.sleep?.(120); if(route!==location.pathname||!isEnabled())return false; if (document.querySelectorAll(MESSAGE_SELECTOR).length > oldCount || !findLoadPreviousMessagesButton()) break; }
     DS.state.domRevision = Number(DS.state.domRevision || 0) + 1;
     lastSearchSignature = "";
     return true;
@@ -256,12 +264,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (loadOlderRunning) return;
     if (!findLoadPreviousMessagesButton()) { updateLoadOlderButtons(); DS.setQuickStatus?.("No older messages are available to load."); return; }
     loadOlderRunning = true;
+    syncSearchRoute();const route=location.pathname;
     const buttons = allLoadOlderButtons(); buttons.forEach(button => button.disabled = true);
     try {
       const until = optionState().loadUntilMatch && !!query;
       let batches = 0;
       do {
-        const ok = await clickLoadPrevious(); if (!ok) break;
+        const ok = await clickLoadPrevious(route); if(route!==location.pathname||!isEnabled())return;if (!ok) break;
         batches++;
         runSearch({ keepCurrent:true, scroll:false, force:true });
         if (!until || matches.length || !findLoadPreviousMessagesButton() || batches >= 30) break;
@@ -327,6 +336,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.applyChatSearch = function applyChatSearch() {
     if (!isEnabled()) { removeAll(); return; }
+    syncSearchRoute();
     DS.state.chatSearchWasActive=true;
     if (showPanelPlacement()) bindQuickPanelControls();
     ensureHeaderButton(); if (!showFindButtonPlacement()) closeFloatingPanel();
@@ -335,8 +345,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
   DS.bindChatSearchQuickPanel=bindQuickPanelControls;
   DS.refreshChatSearch=()=>runSearch({keepCurrent:true,scroll:false,force:true});
-  DS.chatSearchPrevious=()=>setCurrent(currentIndex-1); DS.chatSearchNext=()=>setCurrent(currentIndex+1); DS.chatSearchLoadOlder=loadOlder; DS.chatSearchReset=clearSearchState;
+  DS.chatSearchPrevious=()=>{syncSearchRoute();setCurrent(currentIndex-1);}; DS.chatSearchNext=()=>{syncSearchRoute();setCurrent(currentIndex+1);}; DS.chatSearchLoadOlder=loadOlder; DS.chatSearchReset=clearSearchState;
   DS.openChatSearch=function openChatSearch(){ if(!isEnabled()) return DS.setQuickStatus?.("Enable Search inside current chat in Settings first."); if(showFindButtonPlacement()){createFloatingPanel();return;} if(!showPanelPlacement()) return DS.setQuickStatus?.("Choose a Search Inside Current Chat placement in Settings first."); DS.createQuickPanel?.(); DS.updateQuickPanel?.(); bindQuickPanelControls(); const panel=document.getElementById("ds-qol-panel"); if(panel?.classList.contains("ds-closed")) panel.querySelector(".ds-qol-toggle")?.click(); const input=quickPanelInput(); if(input)setTimeout(()=>{try{input.focus({preventScroll:true})}catch{input.focus()}},0);};
+  DS.handleChatSearchRouteChange=syncSearchRoute;
   DS.removeChatSearch=removeAll;
 })();
 

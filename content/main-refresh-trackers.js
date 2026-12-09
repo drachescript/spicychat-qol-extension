@@ -231,6 +231,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const rounded = Math.round(ms * 10) / 10;
           const start = Number(entry.startTime || 0);
           const overlaps = longTaskOverlapNames(start, start + ms);
+          const syncOverlaps = longTaskOverlapNames(start, start + ms, true);
           if (listing && Number.isFinite(ms) && ms > 0 && start >= listingRouteSince) {
             listing.count += 1;
             listing.totalMs = Math.round((listing.totalMs + ms) * 10) / 10;
@@ -250,6 +251,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           counters.lastLongTaskMs = rounded;
           counters.maxLongTaskMs = Math.max(Number(counters.maxLongTaskMs || 0), rounded);
           counters.lastLongTaskOverlap = overlaps.join(", ") || "none";
+          // Measured synchronous intervals include selected named phases
+          // outside runtime steps. Neither type establishes full task causation.
+          if (syncOverlaps.length) counters.longTasksWithQolMeasuredSyncOverlap = Number(counters.longTasksWithQolMeasuredSyncOverlap || 0) + 1;
+          else if (overlaps.length) counters.longTasksWithQolWallOnlyOverlap = Number(counters.longTasksWithQolWallOnlyOverlap || 0) + 1;
           // Overlap is correlation only: third-party and native rendering may run
           // in the same browser task. Avoid attributing the full task to QoL.
           if (overlaps.length) {

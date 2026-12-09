@@ -12,6 +12,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.state.lastUrl = location.href;
     DS.cancelLocalConfirmation?.();
+    DS.handleChatSearchRouteChange?.();
     DS.syncAdaptiveTabLifecycle?.("route-change");
     DS.state.routeWorkEpoch = Number(DS.state.routeWorkEpoch || 0) + 1;
     DS.cancelObsoleteArchiveRouteWork?.();
@@ -26,6 +27,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelMyCreationsAutoLoad?.();
     clearSlowThrottle();
     DS.invalidatePageStateCache?.();
+    DS.syncLocalLorebookRecall?.();
+    DS.syncReplyInstructionRuntime?.();
+    DS.syncPersonaOrganizerResources?.();
+    DS.syncMobileBotOrganizerResources?.();
     if (!DS.isChatListPage?.()) DS.resetFilteredChatFill?.();
     DS.handleAutoVoiceRouteChange?.();
     DS.removeExcludedTagGrouping?.();

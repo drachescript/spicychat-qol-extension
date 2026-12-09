@@ -13,7 +13,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   // change (including a user reset) invalidates it; the next lookup rehydrates
   // main history + any still-pending journal entries exactly once.
   if (changes[QUICK_LESS_LIKE_HISTORY_KEY]) recommendationFeedbackQuickLessLikeCache = null;
-  if (changes[CHAT_NUDGE_STORE_KEY]) runChatNudgeScan();
+  if (changes[CHAT_NUDGE_STORE_KEY] && dsqBackgroundHasFeature("chat-nudges") && typeof runChatNudgeScan === "function") runChatNudgeScan();
 
   if (changes[FOLLOWED_CREATORS_KEY]) {
     const beforeFollowed = normalizeFollowedCreatorStore(changes[FOLLOWED_CREATORS_KEY].oldValue);
@@ -78,16 +78,16 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     }
 
     const nudgeJustEnabled = !before.enableChatNudges && !!after.enableChatNudges;
-    if (changedAny("enabled", "enableChatNudges", "chatNudgeCheckMinutes")) {
+    if (dsqBackgroundHasFeature("chat-nudges") && typeof configureChatNudgeAlarm === "function" && changedAny("enabled", "enableChatNudges", "chatNudgeCheckMinutes")) {
       if (nudgeJustEnabled) runChatNudgeScan();
       configureChatNudgeAlarm(nudgeJustEnabled);
     }
 
     const creatorWatchJustEnabled = !before.enableCreatorBotNotifications && !!after.enableCreatorBotNotifications;
     const creatorWatchIntervalChanged = Number(before.creatorBotCheckMinutes || 60) !== Number(after.creatorBotCheckMinutes || 60);
-    if (creatorWatchJustEnabled) queueCreatorBotScan({ force: true, reason: "enabled" });
-    if (changedAny("enabled", "enableCreatorBotNotifications", "creatorBotCheckMinutes") &&
-        (creatorWatchJustEnabled || creatorWatchIntervalChanged || before.enabled !== after.enabled)) {
+    if (dsqBackgroundHasFeature("creator-workspace") && creatorWatchJustEnabled) queueCreatorBotScan({ force: true, reason: "enabled" });
+    if (dsqBackgroundHasFeature("creator-workspace") && typeof configureCreatorBotWatchAlarm === "function" && changedAny("enabled", "enableCreatorBotNotifications", "creatorBotCheckMinutes") &&
+        (!!before.enableCreatorBotNotifications !== !!after.enableCreatorBotNotifications || creatorWatchIntervalChanged || before.enabled !== after.enabled)) {
       configureCreatorBotWatchAlarm(creatorWatchJustEnabled);
     }
   })().catch(() => {});

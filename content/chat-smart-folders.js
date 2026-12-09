@@ -15,18 +15,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const empty = () => ({ assignments:{}, lastScanAt:0, lastAppliedRules:'', known:[], botTags:{} });
   let resumeCursor='',resumeRules='',resumeAccount=''; // durable cursor only after account-verified manual apply
   let state = empty(), loaded = false, loadPromise = null, run = null, pending = null, autoChecked = false, applying=false;
-  function storeGet(keys=KEY) { return new Promise((resolve,reject) => chrome.storage.local.get(keys, data => chrome.runtime.lastError?reject(Error(chrome.runtime.lastError.message)):resolve(data||{}))); }
-  function storeSet(data) { return new Promise((resolve,reject) => chrome.storage.local.set(data, () => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve())); }
+  function storeGet(keys=KEY) { return DS.storageGet(keys,{strict:true}); }
+  async function storeSet(data) { if(await DS.storageSet(data,{immediate:true})!==true)throw Error('Smart Folder storage write was not confirmed.'); }
   async function checkpointKey(account){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-smart-folder-account-v1:'+account));return 'dsq-smart-folder-checkpoint-v1:'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');}
   async function manualAccount(){if(typeof DS.readPrivateReviewAccount!=='function')return '';try{const id=await DS.readPrivateReviewAccount();return typeof id==='string'&&id.length&&id.length<=160&&!/[\s\x00-\x1f\x7f]/.test(id)?id:'';}catch{return '';}}
-  chrome.storage.onChanged.addListener((changes,area)=>{if(area!=='local'||!changes[KEY])return;state=unpack(changes[KEY].newValue);loaded=true;DS.scheduleRun?.({priority:'slow',source:'smart-folder-storage-changed'});});
+  let storageRevision=0;
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area!=='local'||!changes[KEY])return;try{const next=verifiedStore(changes[KEY].newValue,state);storageRevision++;state=next;loaded=true;DS.scheduleRun?.({priority:'slow',source:'smart-folder-storage-changed'});}catch(e){status(e.message);}});
   const isFolder = x => !!x && x.length <= 48 && !/[\n<>\u0000-\u001f]/.test(x);
   function unpack(raw) {
     const safe = empty();
     if (!raw || typeof raw !== 'object') return safe;
-    for (const [key,value] of Object.entries(raw.assignments || {}).slice(0,10000)) {
+    for (const [key,value] of Object.entries(raw.assignments || {})) {
       if (!/^\/chat\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/i.test(key)) continue;
-      const folders = [...new Set((Array.isArray(value) ? value : []).map(clean).filter(isFolder))].slice(0,10);
+      const folders = [...new Set((Array.isArray(value) ? value : []).map(clean).filter(isFolder))];
       if (folders.length) safe.assignments[key] = folders;
     }
     safe.lastScanAt = Math.max(0,Number(raw.lastScanAt)||0);
@@ -35,10 +36,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     safe.botTags = raw.botTags && typeof raw.botTags === 'object' ? raw.botTags : {};
     return safe;
   }
+  function verifiedStore(raw,baseline=empty()){
+    if(raw===undefined&&!Object.keys(baseline.assignments).length)return empty();
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||!raw.assignments||typeof raw.assignments!=='object'||Array.isArray(raw.assignments)||Object.entries(raw.assignments).some(([k,v])=>!/^\/chat\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(k)||!Array.isArray(v)||v.some(n=>typeof n!=="string"||!isFolder(clean(n)))))throw Error('Smart Folder storage unavailable or malformed; existing assignments retained.');
+    return unpack(raw);
+  }
   async function ensure() {
     if (loaded) return state;
+    const revision=storageRevision;
     if (!loadPromise) loadPromise = storeGet().then(data => {
-      state = unpack(data[KEY]); loaded = true; DS.scheduleRun?.({priority:'slow',source:'chat-smart-folders-loaded'});
+      if(revision===storageRevision)state = verifiedStore(data[KEY],state); loaded = true; DS.scheduleRun?.({priority:'slow',source:'chat-smart-folders-loaded'});
       return state;
     }).finally(()=>{loadPromise=null;});
     return loadPromise;
@@ -124,6 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }catch(e){run=null;updateButtons();status(String(e.message||e));return;}
     const baseline=state;const assignments={};const seen=new Set();const eligibleKeys=[];const cache={...state.botTags}; const known=new Set(state.known);
     const budget={value:daily?2:12};
+    const needsTags=list.some(r=>r.kind==='tag'),needsPersona=list.some(r=>r.kind==='persona');
     const maxPages=daily?4:80;
     let cursor=!daily && resume && resumeRules===currentRules ? resumeCursor : '',read=0,matched=0,unknownPersona=0,unknownTags=0,pages=0,stopReason='page limit ('+maxPages+')';
     try {
@@ -145,10 +153,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(!known.has(id.convo))newCount++; else oldCount++;
           const person=persona(item);if(!person.id && !person.name)unknownPersona++;
           let tags=extractTags(item);
-          if(!tags.length && list.some(r=>r.kind==='tag')) tags=await fetchTags(id.bot,active,cache,budget);
-          if(!tags.length && list.some(r=>r.kind==='tag'))unknownTags++;
-          const canClassify = (!list.some(r=>r.kind==='persona') || !!(person.id || person.name)) &&
-            (!list.some(r=>r.kind==='tag') || !!tags.length);
+          if(!tags.length && needsTags) tags=await fetchTags(id.bot,active,cache,budget);
+          if(!tags.length && needsTags)unknownTags++;
+          const canClassify = (!needsPersona || !!(person.id || person.name)) && (!needsTags || !!tags.length);
           if(canClassify)eligibleKeys.push(id.key);
           const folders=matches(item,list,tags);
           if(folders.length){assignments[id.key]=folders;matched++;}
@@ -176,7 +183,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const commit=async()=>{
     if(result.account&&await manualAccount()!==result.account)throw Error('Account changed or could not be verified. Preview not applied.');
     if(!result.daily&&pending!==result)throw Error('Preview was discarded. Nothing applied.');
-    const current=unpack((await storeGet())[KEY]);
+    const current=verifiedStore((await storeGet())[KEY],result.baseline);
     const touched=new Set([...result.eligibleKeys,...Object.keys(result.assignments)]);
     for(const key of touched)if(JSON.stringify(current.assignments[key]||[])!==JSON.stringify(result.baseline?.assignments[key]||[]))throw Error('A scanned conversation changed in another tab. Scan again before applying.');
     // Never touch user-authored manual folders. Automatic assignments live in their own store.
@@ -191,7 +198,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(!enabled()||(!result.daily&&pending!==result))throw new Error('Chat list changed or preview discarded. No folder changes applied.');
     if(signature(rules())!==result.rules) throw new Error('Rules changed. Scan again before applying.');
     const payload={[KEY]:next};if(!result.daily&&result.cpKey)payload[result.cpKey]={version:1,rules:result.rules,cursor:result.resumeCursor||'',at:Date.now()};
-    await storeSet(payload);state=next;
+    const revision=storageRevision;await storeSet(payload);if(revision===storageRevision){state=next;storageRevision++;}
     };
     if(navigator.locks?.request)await navigator.locks.request('dsq-smart-folder-apply-v1',commit);else await commit();pending=null;
     if(!result.daily){resumeCursor=result.resumeCursor||'';resumeRules=result.rules;resumeAccount=result.account||'';}
@@ -237,7 +244,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       setTimeout(()=>{if(enabled() && !run && !document.hidden)scan({daily:true}).catch(e=>status(e.message));},5500);
     }
   }
-  const smart = Object.freeze({ mount,folderNames:()=>cfg().enableChatSmartFolders ? [...new Set(Object.values(state.assignments).flat())] : [],foldersFor:key=>cfg().enableChatSmartFolders ? (state.assignments[key]||[]) : [],
+  let folderNamesState=null, folderNamesCache=[];
+  function folderNames(){if(!cfg().enableChatSmartFolders)return [];if(folderNamesState!==state){folderNamesState=state;folderNamesCache=[...new Set(Object.values(state.assignments).flat())];}return folderNamesCache.slice();}
+  const smart = Object.freeze({ mount,folderNames,foldersFor:key=>cfg().enableChatSmartFolders ? (state.assignments[key]||[]) : [],
     debug:{identity,persona,extractTags,rules,matches} });
   DS.chatSmartFolders=smart;
 })();

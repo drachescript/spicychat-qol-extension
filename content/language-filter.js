@@ -4,7 +4,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
 
-  const LANGUAGE_NAMES = {
+  const LEGACY_NAMES = {
     en: "English",
     de: "German",
     ru: "Russian / Cyrillic",
@@ -27,12 +27,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     vi: "Vietnamese"
   };
 
+  const engine = globalThis.DSQLanguageEvidence;
+  if(!DS||!engine)return; // fail open if a custom build omits the shared helper
+  const LANGUAGE_NAMES = {...engine.names, ...engine.groups};
   const LANGUAGE_CACHE_KEY = "detectedBotLanguagesV1";
   const LANGUAGE_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
   const languageCache = new Map();
   const languageFetchQueue = [];
   const languageFetchPending = new Set();
+  const languageAttempted = new Set();
   let languageCacheLoaded = false;
+  let languageCacheLoadPromise = null;
   let languageCacheSaveTimer = null;
   let languageFetchRunning = false;
 
@@ -89,22 +94,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return [...new Set(
       raw
-        .map(item => String(item || "").trim().toLowerCase().slice(0, 2))
-        .filter(Boolean)
+        .map(item => String(item || "").trim().toLowerCase())
+        .filter(c=>Object.hasOwn(engine.selectionNames,c))
     )];
   }
 
   function getLanguageSelectionMode() {
     const mode = String(DS.state?.settings?.languageSelectionMode || "include").toLowerCase();
     return mode === "exclude" ? "exclude" : "include";
-  }
-
-  function selectedLanguageShouldHide(code, selected = getAllowedLanguages()) {
-    const normalized = String(code || "").toLowerCase();
-    if (!normalized || !selected.length) return false;
-    return getLanguageSelectionMode() === "exclude"
-      ? selected.includes(normalized)
-      : !selected.includes(normalized);
   }
 
   function getScriptCounts(text) {
@@ -144,7 +141,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return entries[0]?.[1] > 0 ? entries[0][0] : "";
   }
 
-  function detectLikelyLanguage(text) {
+  function legacyDetectLikelyLanguage(text) {
     const value = cleanText(text);
     if (!value || value.length < 4) return { code: "", confidence: 0 };
     const counts = getScriptCounts(value);
@@ -173,10 +170,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function declaredLanguagePrefix(text) {
     const match = cleanText(text).match(/^\[([a-z]{2})\](?=\s|$|[:–—-])/i);
     const code = match?.[1]?.toLowerCase() || "";
-    return Object.hasOwn(LANGUAGE_NAMES, code) ? code : "";
+    return Object.hasOwn(LEGACY_NAMES, code) ? code : "";
   }
 
-  function detectSentenceLikeTitleLanguage(title) {
+  function legacyDetectSentenceLikeTitleLanguage(title) {
     const value = cleanText(title);
     if (!value) return { code: "", confidence: 0 };
     const words = value.match(/[\p{L}]{2,}/gu) || [];
@@ -186,54 +183,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (nonLatin >= 3 && nonLatin > scriptCounts.latin * 2) return { code: scriptToLanguage(scriptCounts), confidence: 0.8, source: "title-script" };
     const sentenceLike = words.length >= 4 && letters >= 18 && (/[¿¡!?…,:;.]/u.test(value) || value.length >= 30);
     if (!sentenceLike) return { code: "", confidence: 0 };
-    const detected = detectLikelyLanguage(value);
+    const detected = legacyDetectLikelyLanguage(value);
     return detected.code ? { ...detected, source: `title-${detected.source || "text"}` } : detected;
   }
 
   const languageReasonCache = new WeakMap();
 
-  function shouldHideDescriptionByLanguage(description, allowed = getAllowedLanguages()) {
-    const detected = detectLikelyLanguage(description);
-    if (!detected.code || !selectedLanguageShouldHide(detected.code, allowed)) return "";
-    const action = getLanguageSelectionMode() === "exclude" ? "excluded" : "outside selected languages";
-    return `language: likely ${LANGUAGE_NAMES[detected.code] || detected.code} (${action})`;
-  }
-
-  DS.detectLikelyBotLanguage = function detectLikelyBotLanguage(text) {
-    return detectLikelyLanguage(text);
+  DS.detectLikelyBotLanguage = function(text) {
+    const result = engine.detectText(text);
+    return result && engine.isCode(result.code) ? {code:result.code,source:result.method,confidence:null} : {code:"",confidence:0,ambiguous:result?.code||""};
   };
-
-  // Public Lorebooks and Rulebooks have no bot profile/greeting to fetch. Use
-  // only the text already rendered on each card, with the same conservative
-  // detector and selected-language settings used on bot discovery.
-  DS.getPublicListingLanguageHideReason = function getPublicListingLanguageHideReason(meta, kind) {
+  DS.getPublicListingLanguageHideReason = function(meta, kind) {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !languageFilterEnabled()) return "";
-    if (kind === "lorebook" ? settings.languageFilterLorebooks !== true
-      : kind === "rulebook" ? settings.languageFilterRulebooks !== true : true) return "";
-    const selected = getAllowedLanguages();
-    if (!selected.length) return "";
-
-    // A creator's explicit language label is authoritative only when it is
-    // actually a language label, never a genre or a Rulebook meter name.
-    const tags = Array.isArray(meta?.tags) ? meta.tags.map(norm) : [];
-    const explicit = Object.entries(LANGUAGE_NAMES).find(([code, label]) => {
-      const name = norm(label).replace(/\s*\/.*$/, "");
-      return tags.some(tag => tag === code || tag === name || tag === `language: ${code}` || tag === `language: ${name}`);
-    })?.[0] || "";
-    const description = detectLikelyLanguage(meta?.description || "");
-    const title = detectSentenceLikeTitleLanguage(meta?.name || "");
-    const combined = !title.code && !description.code ? detectLikelyLanguage(`${meta?.name || ""} ${meta?.description || ""}`) : {code:""};
-    const codes = [explicit, declaredLanguagePrefix(meta?.name), declaredLanguagePrefix(meta?.description), title.code, description.code, combined.code].filter(Boolean);
-    const hiddenCode = codes.find(code => selectedLanguageShouldHide(code, selected));
-    if (!hiddenCode) return ""; // Unknown/ambiguous language stays visible.
-    const mode = getLanguageSelectionMode() === "exclude" ? "excluded" : "outside selected languages";
-    return `likely ${LANGUAGE_NAMES[hiddenCode] || hiddenCode} (${mode})`;
+    if (kind === "lorebook" ? settings.languageFilterLorebooks !== true : kind === "rulebook" ? settings.languageFilterRulebooks !== true : true) return "";
+    const result = engine.languageEvidence(meta);
+    const hidden = engine.hiddenCode(result,getAllowedLanguages(),getLanguageSelectionMode());
+    return hidden ? `likely ${engine.names[hidden]} (${getLanguageSelectionMode()==="exclude"?"excluded":"outside selected languages"})` : "";
   };
 
   function ignoredDescriptionArea(el) {
     return !!el.closest([
       "#ds-qol-panel",
+      ".ds-detected-language-badge",
       "#ds-chat-export-modal",
       "nav",
       "aside",
@@ -326,9 +298,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .filter(Boolean);
   }
 
-  function explicitLanguageCode(card) {
-    const tagText = getCardTags(card).map(norm);
-    for (const [code, name] of Object.entries(LANGUAGE_NAMES)) {
+  function legacyExplicitLanguageCode(tags) {
+    const tagText = tags.map(norm);
+    for (const [code, name] of Object.entries(LEGACY_NAMES)) {
       const n = norm(name).replace(/\s*\/.*$/, "");
       if (tagText.some(tag => tag === code || tag === n || tag.includes(`language: ${n}`))) return code;
     }
@@ -336,29 +308,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cardBotId(card) {
-    const anchor = card?.querySelector?.("a[href*='/chat/'], a[href*='/chatbot/']");
-    return String(DS.botIdFromHref?.(anchor?.href || "") || DS.chatIdFromHref?.(anchor?.href || "") || "").trim().toLowerCase();
+    const anchor = DS.getDiscoveryCardEntry?.(card)?.anchor || (card?.matches?.('a[href]') ? card : card?.querySelector?.("a[href*='/chat/'], a[href*='/chatbot/']"));
+    const id=String(DS.botIdFromHref?.(anchor?.href || "") || DS.chatIdFromHref?.(anchor?.href || "") || "").trim().toLowerCase();
+    return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)?id:"";
   }
 
   async function ensureLanguageCacheLoaded() {
     if (languageCacheLoaded) return;
-    languageCacheLoaded = true;
-    try {
+    if (languageCacheLoadPromise) return languageCacheLoadPromise;
+    languageCacheLoadPromise = (async()=>{try {
       const result = await DS.storageGet?.(LANGUAGE_CACHE_KEY);
       const raw = result?.[LANGUAGE_CACHE_KEY];
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
       const now = Date.now();
       let changed = false;
       for (const [id, entry] of Object.entries(raw)) {
-        if (!entry || !LANGUAGE_NAMES[entry.code] || now - Number(entry.updatedAt || 0) > LANGUAGE_CACHE_TTL) continue;
+        if (!entry || !Number.isFinite(Number(entry.updatedAt)) || now - Number(entry.updatedAt) > LANGUAGE_CACHE_TTL) continue;
+        if (entry.revision !== 2 && !Object.hasOwn(LEGACY_NAMES, entry.code)) continue;
+        if (entry.revision === 2 && (!Array.isArray(entry.codes) || !Array.isArray(entry.ambiguous) || !entry.codes.every(engine.isCode) || !entry.ambiguous.every(c=>Object.hasOwn(engine.groups,c)))) continue;
         const key = String(id).toLowerCase();
         if (!languageCache.has(key)) {
-          languageCache.set(key, { code: entry.code, updatedAt: Number(entry.updatedAt || now), source: entry.source || "profile" });
+          languageCache.set(key, entry.revision===2 ? {revision:2,codes:entry.codes,ambiguous:entry.ambiguous,updatedAt:Number(entry.updatedAt),source:entry.source||"profile"} : {code:entry.code,updatedAt:Number(entry.updatedAt),source:entry.source||"legacy"});
           changed = true;
         }
       }
       if (changed) DS.bumpCardFilterStateRevision?.();
-    } catch {}
+    } catch {} finally {languageCacheLoaded=true;}})();
+    return languageCacheLoadPromise;
   }
 
   function scheduleLanguageCacheSave() {
@@ -375,11 +351,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, 700);
   }
 
-  function cacheLanguage(id, code, source = "local") {
-    if (!id || !LANGUAGE_NAMES[code]) return;
+  function cacheLanguage(id, result, source = "local") {
+    if (!id || (!result.codes.length && !result.ambiguous.length)) return;
     const current = languageCache.get(id);
-    if (current?.code === code && Date.now() - Number(current.updatedAt || 0) < 6 * 60 * 60 * 1000) return;
-    languageCache.set(id, { code, source, updatedAt: Date.now() });
+    if (current?.revision===2 && JSON.stringify([current.codes,current.ambiguous])===JSON.stringify([result.codes,result.ambiguous]) && Date.now()-current.updatedAt<6*60*60*1000) return;
+    languageCache.set(id,{revision:2,codes:result.codes,ambiguous:result.ambiguous,source,updatedAt:Date.now()});
     DS.bumpCardFilterStateRevision?.();
     scheduleLanguageCacheSave();
   }
@@ -390,14 +366,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try {
       await ensureLanguageCacheLoaded();
       while (languageFetchQueue.length) {
-        const id = languageFetchQueue.shift();
+        const job = languageFetchQueue.shift(),id=job?.id;
         if (!id) continue;
-        if (languageCache.has(id)) { languageFetchPending.delete(id); continue; }
+        const card=job.card?.deref();
+        if(job.route!==location.href||(job.card&&(!card?.isConnected||cardBotId(card)!==id))){languageFetchPending.delete(id);continue;}
+        if (languageCache.has(id) || !DS.state?.settings?.enabled || !languageFilterEnabled() || !DS.state?.settings?.languageAutoDetectUntagged || document.hidden) { languageFetchPending.delete(id); continue; }
+        languageAttempted.add(id);
         try {
           const fields = await DS.fetchPublicCharacterFields?.(id);
-          const combined = [fields?.greeting, fields?.description].map(cleanText).filter(Boolean).join(" ");
-          const detected = detectLikelyLanguage(combined);
-          if (detected.code) cacheLanguage(id, detected.code, "greeting+description");
+          const detected = engine.languageEvidence(fields || {});
+          cacheLanguage(id, detected, "public-profile");
         } catch {}
         languageFetchPending.delete(id);
         DS.scheduleRun?.();
@@ -408,15 +386,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function queueLanguageProfileCheck(card) {
     const settings = DS.state?.settings || {};
-    if (!settings.languageAutoDetectUntagged) return;
+    if (!settings.languageAutoDetectUntagged || document.hidden || DS.canStartForegroundWork?.()===false) return;
     const id = cardBotId(card);
-    if (!id || languageCache.has(id) || languageFetchPending.has(id)) return;
+    const legacyAnchor=card?.querySelector?.("a[href*='/chat/'], a[href*='/chatbot/']");
+    const legacyId=String(DS.botIdFromHref?.(legacyAnchor?.href||'')||DS.chatIdFromHref?.(legacyAnchor?.href||'')||'').trim().toLowerCase();
+    if(id!==legacyId)return;
+    if (!id || languageCache.has(id) || languageFetchPending.has(id) || languageAttempted.has(id) || languageAttempted.size >= 2000) return;
     languageFetchPending.add(id);
-    languageFetchQueue.push(id);
+    languageFetchQueue.push({id,route:location.href,card:typeof WeakRef==="function"?new WeakRef(card):null});
     drainLanguageFetchQueue().catch(() => {});
   }
 
-  function applyDetectedLanguageBadge(card, code) {
+  function applyDetectedLanguageBadge(card, code, source) {
     const settings = DS.state?.settings || {};
     const existing = card?.querySelector?.(":scope .ds-detected-language-badge");
     if (!settings.languageShowDetectedBadge || !code) { existing?.remove(); return; }
@@ -427,8 +408,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const host = card.querySelector("a[href*='/creator/']")?.parentElement || card;
       host.appendChild(badge);
     }
-    badge.textContent = `QoL: ${LANGUAGE_NAMES[code] || code}`;
-    badge.title = "Language detected locally from the bot title/description/greeting; this does not edit the creator's SpicyChat tags.";
+    const text = `QoL: ${LANGUAGE_NAMES[code] || code}`;
+    const tip = source === "cache" ? "Previously detected local/profile evidence; not current verification." : source === "explicit-tag" || source === "explicit-prefix" ? "Explicit creator language label; not independent verification." : "Locally inferred language or unresolved script; not an official tag.";
+    if(badge.textContent!==text)badge.textContent=text;
+    if(badge.title!==tip)badge.title=tip;
   }
 
   function getDescriptionCandidates(card) {
@@ -454,24 +437,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .filter(item => {
         const buttons = item.el.querySelectorAll?.("button");
         const links = item.el.querySelectorAll?.("a");
-        return !(buttons?.length || links?.length);
+        return !(buttons?.length || links?.length || item.el.querySelector?.(".ds-detected-language-badge"));
       })
-      .sort((a, b) => {
-        const scriptA = getScriptCounts(a.text);
-        const scriptB = getScriptCounts(b.text);
-
-        const nonLatinA =
-          scriptA.cyrillic + scriptA.hiraganaKatakana + scriptA.cjk +
-          scriptA.hangul + scriptA.arabic + scriptA.hebrew +
-          scriptA.thai + scriptA.devanagari + scriptA.greek;
-
-        const nonLatinB =
-          scriptB.cyrillic + scriptB.hiraganaKatakana + scriptB.cjk +
-          scriptB.hangul + scriptB.arabic + scriptB.hebrew +
-          scriptB.thai + scriptB.devanagari + scriptB.greek;
-
-        return nonLatinB - nonLatinA || b.text.length - a.text.length || a.index - b.index;
-      });
+      .map(item=>{const counts=getScriptCounts(item.text);item.nonLatin=Object.entries(counts).reduce((total,[key,value])=>key==='latin'?total:total+value,0);return item;})
+      .sort((a,b)=>b.nonLatin-a.nonLatin||b.text.length-a.text.length||a.index-b.index);
   }
 
   DS.getCardDescriptionText = function getCardDescriptionText(card) {
@@ -498,10 +467,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.getLanguageHideReason = function getLanguageHideReason(card) {
-    if (!languageFilterEnabled()) return "";
+    if (!languageFilterEnabled()) { applyDetectedLanguageBadge(card, ""); return ""; }
 
     const allowed = getAllowedLanguages();
-    if (!allowed.length) return "";
+    if (!allowed.length) { applyDetectedLanguageBadge(card, ""); return ""; }
 
     // Description discovery is one of the more expensive listing operations.
     // Reuse the result while a recycled card's visible text and language
@@ -509,65 +478,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const rawText = String(card?.textContent || "");
     const cfg = DS.state?.settings || {};
     const settingsKey = `${getLanguageSelectionMode()}|${allowed.join(",")}|auto:${cfg.languageAutoDetectUntagged ? 1 : 0}|badge:${cfg.languageShowDetectedBadge ? 1 : 0}`;
-    const id = cardBotId(card);
-    const cacheSignature = () => `${id}|${languageCache.get(id)?.code || ""}`;
+    const id = cardBotId(card), title=getCardTitle(card), tags=getCardTags(card);
+    const cacheSignature = () => JSON.stringify([id,title,tags,languageCache.get(id)||null]);
     const cached = card ? languageReasonCache.get(card) : null;
-
-    if (cached && cached.rawText === rawText && cached.settingsKey === settingsKey && cached.cacheSignature === cacheSignature()) {
-      return cached.reason;
-    }
-
+    if (cached && cached.rawText === rawText && cached.settingsKey === settingsKey && cached.cacheSignature === cacheSignature()) return cached.reason;
     const description = DS.getCardDescriptionText(card);
-    const title = getCardTitle(card);
-    const explicit = explicitLanguageCode(card);
-    const prefix = declaredLanguagePrefix(description) || declaredLanguagePrefix(title);
-    const localDetected = detectLikelyLanguage(description);
-    // A confidently sentence-like title is independent language evidence.
-    // Do not suppress it just because the description was detected first: a
-    // Spanish title plus an English description still contains Spanish content
-    // and should respect an English/German-only (or Spanish-excluded) filter.
-    const titleDetected = detectSentenceLikeTitleLanguage(title);
-    if (id && !explicit) {
-      if (prefix) cacheLanguage(id, prefix, "language-prefix");
-      else if (titleDetected.code) cacheLanguage(id, titleDetected.code, "title");
-      else if (localDetected.code) cacheLanguage(id, localDetected.code, "description");
+    const current = engine.languageEvidence({title,description,tags});
+    const remembered = languageCache.get(id);
+    // Any current evidence, including ambiguity, supersedes older local inference.
+    // Legacy collapsed script codes are never upgraded into precise evidence.
+    const fallback = current.state==='unknown' && remembered?.revision===2 ? remembered : null;
+    const result = fallback || current;
+    const hidden = engine.hiddenCode(result,allowed,getLanguageSelectionMode());
+    const item=current.evidence.find(e=>e.code===hidden)||current.evidence[0];
+    const code=hidden||result.codes[0]||result.ambiguous[0]||'';
+    const source=fallback?'cache':item?.method||'local';
+    const modeLabel=getLanguageSelectionMode()==='exclude'?'excluded':'outside selected languages';
+    const reason=hidden?`language: likely ${LANGUAGE_NAMES[hidden]} (${source}) · ${modeLabel}`:'';
+    if(id && current.codes.length && !current.evidence.some(e=>e.method==='explicit-tag'))cacheLanguage(id,current,'card');
+    if(current.state==='unknown' && !remembered) {
+      if(!languageCacheLoaded&&!languageCacheLoadPromise)ensureLanguageCacheLoaded().then(()=>DS.scheduleRun?.()).catch(()=>{});
+      // Do not expand the set of native profile reads relative to the old filter.
+      if (!legacyExplicitLanguageCode(tags) && !declaredLanguagePrefix(description) && !declaredLanguagePrefix(title) && !legacyDetectLikelyLanguage(description).code && !legacyDetectSentenceLikeTitleLanguage(title).code) queueLanguageProfileCheck(card);
     }
-    const cachedCode = id ? languageCache.get(id)?.code || "" : "";
-    const currentEvidence = [
-      explicit ? { code: explicit, source: "tag" } : null,
-      prefix ? { code: prefix, source: "prefix" } : null,
-      titleDetected.code ? { code: titleDetected.code, source: "title" } : null,
-      localDetected.code ? { code: localDetected.code, source: "description" } : null
-    ].filter(Boolean);
-    // Cached profile/title inference is fallback evidence only. If the creator
-    // later edits the bot and the current card now gives us confident language
-    // evidence, do not let an older cached language override the live content.
-    const hiddenEvidence = currentEvidence.find(item => selectedLanguageShouldHide(item.code, allowed))
-      || (!currentEvidence.length && cachedCode && selectedLanguageShouldHide(cachedCode, allowed)
-        ? { code: cachedCode, source: "cache" }
-        : null);
-    const code = hiddenEvidence?.code || explicit || prefix || titleDetected.code || localDetected.code || cachedCode;
-    let reason = "";
-    if (hiddenEvidence) {
-      const modeLabel = getLanguageSelectionMode() === "exclude" ? "excluded" : "outside selected languages";
-      const sourceLabel = hiddenEvidence.source === "tag" ? " tag" : hiddenEvidence.source === "prefix" ? " label" : hiddenEvidence.source === "title" ? " title" : hiddenEvidence.source === "description" ? " description" : " (QoL detected)";
-      reason = `language: likely ${LANGUAGE_NAMES[hiddenEvidence.code] || hiddenEvidence.code}${sourceLabel} · ${modeLabel}`;
-    }
-
-    if (!explicit && !prefix && !localDetected.code && !titleDetected.code && !cachedCode) {
-      ensureLanguageCacheLoaded().then(() => DS.scheduleRun?.()).catch(() => {});
-      queueLanguageProfileCheck(card);
-    }
-    applyDetectedLanguageBadge(card, !explicit ? (prefix || titleDetected.code || localDetected.code || cachedCode) : "");
-
+    applyDetectedLanguageBadge(card,code,source);
     if (card?.dataset) {
-      card.dataset.dsLanguageDescriptionPresent = description ? "1" : "0";
-      card.dataset.dsLanguageDescriptionSignature = description ? `${description.length}:${description.slice(0, 90)}` : "";
-      card.dataset.dsLanguageTitleSignature = titleDetected.code ? `${title.length}:${title.slice(0, 90)}` : "";
-      card.dataset.dsDetectedLanguage = code || "";
+      const data={dsLanguageDescriptionPresent:description?'1':'0',dsLanguageDescriptionSignature:description?`${description.length}:${description.slice(0,90)}`:'',dsLanguageTitleSignature:title?`${title.length}:${title.slice(0,90)}`:'',dsDetectedLanguage:code,dsLanguageEvidenceState:result.codes.length?'identified':result.ambiguous.length?'ambiguous':'unknown'};
+      for(const [key,value] of Object.entries(data))if(card.dataset[key]!==value)card.dataset[key]=value;
     }
-
-    if (card) languageReasonCache.set(card, { rawText, settingsKey, cacheSignature: cacheSignature(), reason });
+    if (card) languageReasonCache.set(card,{rawText:String(card.textContent||''),settingsKey,cacheSignature:cacheSignature(),reason});
     return reason;
   };
 

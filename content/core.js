@@ -476,6 +476,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Later module registration can retry once without polling or duplicate listeners.
     try {
       const onMessage = (message, _sender, sendResponse) => {
+        if(message?.type === "DSQ_CLEANUP_ACTIVITY_CHECK") {
+          // Action-boundary probe only: no network, polling, content text or writes.
+          // The native bridge is positive evidence, not a proof of inactivity.
+          try{
+            const state=DS.state||{};
+            const composer=document.querySelector('[data-testid="ChatV2MessageBox"]');
+            const draft=!!composer&&Array.from(composer.querySelectorAll('textarea,input[type="text"],[contenteditable="true"]')).some(el=>String(el.value??el.textContent??'').trim().length>0);
+            const nativeStop=!!document.querySelector('[data-testid="ChatPage"] button[aria-label*="stop generating" i],[data-testid="ChatPage"] button[aria-label*="cancel generation" i],[data-testid="ChatV2MessageBox"] button[aria-label*="stop" i]');
+            const protectedWork=!!(nativeStop||window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.()||state.activeMessageEditRoots?.size||state.bulkChatHistoryLoadActive||state.chatExportLock?.active||state.lorebookImportActive||state.lorebookNativeCaptureActive||state.manualImportRunning||DS.isQolWorkerTab?.()||DS.adaptiveConversationProtectionObserved?.());
+            sendResponse({ok:true,url:location.href,protectedWork,draft,ready:DS.runtimeStartup?.stage==='ready'});
+          }catch{sendResponse({ok:false});}
+          return false;
+        }
         if (message?.type !== "DS_GET_PAGE_DIAGNOSTICS_LIGHT") return false;
         try {
           const startup = DS.getRuntimeStartup();
@@ -2085,7 +2098,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       "performanceDefaultsMigrationV0230",
       "lorebookPublicOptInMigrationV031",
       ...(lifecycle?.managed ? [] : [ADAPTIVE_PROTECTED_KEY])
-    ]);
+    ], {strict:true});
 
     requireCurrent(ownership);
     observeAdaptiveProtectedIds(result[ADAPTIVE_PROTECTED_KEY]);
@@ -2392,7 +2405,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     if (keys.has(DS.PERSONAS_KEY) || keys.has(DS.LEGACY_PERSONAS_KEY)) {
       keys.add(DS.PERSONAS_KEY); keys.add(DS.LEGACY_PERSONAS_KEY);
     }
-    const result = await DS.storageGet(["settings", ...keys]);
+    const result = await DS.storageGet(["settings", ...keys], {strict:true});
     requireCurrent(ownership);
     // storageGet rejects denied, failed and stale managed reads. Only a
     // successful authoritative result may confirm that a requested key is gone.

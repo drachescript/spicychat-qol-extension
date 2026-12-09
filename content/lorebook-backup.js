@@ -89,6 +89,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { id, page };
   }
 
+  // The URL can change before React replaces the previous editor. Never
+  // mount against a generic form or capture a transient, mismatched tab.
+  function editorAnchor(info) {
+    if (!info?.id) return null;
+    const root = document.querySelector("[data-testid='LorebookForm']");
+    const scope = root || document;
+    const selected = scope.querySelector("[data-testid='tab-entries']");
+    const details = scope.querySelector("[data-testid='tab-lorebook']");
+    if (info.page === "entries") {
+      if (selected?.getAttribute("aria-selected") === "false" || details?.getAttribute("aria-selected") === "true") return null;
+      const header = scope.querySelector("[data-testid='EntriesListServer-Header']");
+      return header?.parentElement ? header : null;
+    }
+    if (selected?.getAttribute("aria-selected") === "true" || details?.getAttribute("aria-selected") === "false") return null;
+    const form = scope.querySelector("form input[name='name']")?.closest("form");
+    return form?.querySelector("textarea[name='description']") ? form : null;
+  }
+
+  function sameEditor(info) {
+    const live = routeInfo();
+    return !!(info?.id && live?.id === info.id && live.page === info.page && editorAnchor(live));
+  }
+
+  function clearEditorPanels() {
+    for (const id of [PANEL_ID, MERGE_PANEL_ID, "ds-lorebook-import-job", "ds-qol-lorebook-entries-only-pending", CLONE_PANEL_ID]) {
+      document.getElementById(id)?.remove();
+    }
+  }
+
   function settings() {
     return DS.state?.settings || {};
   }
@@ -339,7 +368,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function currentCapture() {
     const info = routeInfo();
-    if (!info) return null;
+    if (!info || !editorAnchor(info)) return null;
     const entries = info.page === "entries" ? captureListEntries() : [];
     const open = info.page === "entries" ? captureOpenEntry() : null;
     if (open) {
@@ -2400,14 +2429,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function offerPersistentLorebookImport(info, force=false) {
     if(importRunning||importViewChecking||DS.isQolWorkerTab?.()||info?.page!=='entries'||!info.id)return;
     const key=info.id.toLowerCase();if(!force&&importViewRoute===key)return;
+    const panel=document.getElementById(PANEL_ID);
+    if(!panel||!sameEditor(info))return;
+    const stillCurrent=()=>sameEditor(info)&&document.getElementById(PANEL_ID)===panel;
     importViewRoute=key;importViewChecking=true;
     try{
       // No recurring network reads from the general feature scheduler. Ask the
       // checkpoint service if a job exists before doing authenticated reads.
-      const peek=await importJobMessage(info,'','peek');if(!peek.exists){importJobView(info,null);return;}
+      const peek=await importJobMessage(info,'','peek');if(!stillCurrent())return;if(!peek.exists){importJobView(info,null);return;}
       const {accountId}=await importAccount(info);
+      if(!stillCurrent())return;
       const r=await importJobMessage(info,accountId,'get');
-      if(importRunning)return;currentImportJob=r.job;importJobView(info,r.job,r.locked?'Running in another editor, or waiting for its lease to expire':'',r.locked);
+      if(importRunning||!stillCurrent())return;currentImportJob=r.job;importJobView(info,r.job,r.locked?'Running in another editor, or waiting for its lease to expire':'',r.locked);
     }catch(e){if(force)setStatus('Could not check saved imports: '+String(e?.message||e));}
     finally{importViewChecking=false;}
   }
@@ -2427,7 +2460,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function runLorebookImport(payload, info, { confirmed = false, duplicatePolicy = "skip", resumeJobId = '' } = {}) {
     if(importRunning)return false;
-    if(info?.page!=='entries')throw Error('Open the Lorebook Entries tab before importing.');
+    if(info?.page!=='entries'||!sameEditor(info))throw Error('Wait for the current Lorebook Entries editor to finish loading before importing.');
     if(DS.state?.lorebookNativeCaptureActive||manualFullSaveRunning||DS.activeLorebookEntryImport||DS.isLorebookLiveCaptureActive?.(info.id))throw Error('Finish the other Lorebook operation first.');
     importRunning=true;
     const summaryStarted=Date.now();
@@ -2656,6 +2689,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const info = routeInfo();
     if (!info?.id) throw new Error("Open a Lorebook editor before importing.");
     const payload = parseLorebookImportPayload(await readJsonFile(file), {allowDuplicateNames:true});
+    if (!sameEditor(info)) throw new Error("Lorebook editor changed while reading the file. Nothing imported.");
     if (info.page === "entries") return runLorebookImport(payload, info);
     storePendingLorebookImport(payload, info);
     setStatus(`Loaded ${payload.entries.length} entries. Opening the Entries tab…`);
@@ -2944,7 +2978,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function refreshPanelStatus(message = "") {
     const info = routeInfo();
-    if (!info || (DS.state?.lorebookImportActive && !message)) return;
+    const panel = document.getElementById(PANEL_ID);
+    if (!info || !panel || !sameEditor(info) || (DS.state?.lorebookImportActive && !message)) return;
     const automatic = !!settings().lorebookBackupsEnabled;
     lastPanelAutoState = automatic;
     if (message) {
@@ -2952,7 +2987,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
     const result = await DS.storageGet?.([KEY]) || {};
-    if (DS.state?.lorebookImportActive || routeInfo()?.id!==info.id) return;
+    if (DS.state?.lorebookImportActive || !sameEditor(info) || document.getElementById(PANEL_ID) !== panel) return;
     const item = normalizeStore(result[KEY]).meta[info.id] || null;
     const entryCount = Object.keys(item?.entries || {}).length;
     const nativeCount = info.page === "entries" ? nativeLorebookEntryCount() : null;
@@ -2974,11 +3009,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.openOptionsTarget?.("bot-tools", { lorebookBackup: info.id });
   }
 
-  function buildPanel() {
+  function buildPanel(info = routeInfo(), anchor = editorAnchor(info)) {
+    if (!anchor?.parentElement || !sameEditor(info)) return null;
     ensureStyle();
     const panel = document.createElement("div");
     panel.id = PANEL_ID;
     panel.dataset.dsLorebookBackup = "1";
+    panel.dataset.dsLorebookRoute = `${info.id}:${info.page}`;
     const copy = document.createElement("div");
     copy.className = "ds-lorebook-backup-copy";
     const title = document.createElement("strong");
@@ -3023,7 +3060,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         exp.disabled = false;
       }
     });
-    const info = routeInfo();
     const importInput = document.createElement("input");
     importInput.type = "file";
     importInput.accept = ".json,application/json";
@@ -3032,6 +3068,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const file = importInput.files?.[0] || null;
       importInput.value = "";
       if (!file) return;
+      if (!sameEditor(info) || !panel.isConnected) return;
       try {
         setStatus("Reading Lorebook JSON…");
         await handleLorebookImportFile(file);
@@ -3072,7 +3109,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const mergeInput = document.createElement("input");
     mergeInput.type="file";mergeInput.accept=".json,application/json";mergeInput.hidden=true;
     mergeInput.addEventListener("change",async()=>{
-      const file=mergeInput.files?.[0]||null;mergeInput.value="";if(!file)return;
+      const file=mergeInput.files?.[0]||null;mergeInput.value="";if(!file||!sameEditor(info)||!panel.isConnected)return;
       try{await startExistingLorebookMerge(file);}
       catch(error){setStatus(`JSON merge failed: ${error?.message||String(error)}`);}
     });
@@ -3120,6 +3157,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(clear&&!confirm("Clear the saved API capture and unfinished capture data for this Lorebook? Your regular backups and import checkpoint are unchanged."))return;
         if(!clear){try{await DS.requestDownloadPermission?.();}catch{}}
         if(!await ensureLiveLorebookReader()||typeof DS.readSavedLorebookCapture!=="function")throw Error("Capture reader is unavailable.");
+        if (!sameEditor(info) || !panel.isConnected) throw Error("Lorebook editor changed. Saved capture unchanged.");
         if(clear){await DS.readSavedLorebookCapture(info.id,true);setStatus("Saved API capture cleared.");return;}
         const r=await DS.readSavedLorebookCapture(info.id),snapshot=r.snapshot;
         if(!snapshot)throw Error("No fully verified saved API capture yet. Run a live backup first.");
@@ -3134,15 +3172,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     actions.append(save, exp, saved, captures, imp, merge, clone, cloneCurrent, history);
     panel.append(copy, actions, importInput, cloneInput, mergeInput);
 
-    const route = routeInfo();
-    const entriesHeader = document.querySelector("[data-testid='EntriesListServer-Header']");
-    const detailsForm = document.querySelector("form");
-    const anchor = route?.page === "entries" ? entriesHeader : detailsForm;
-    // Wait for SpicyChat's actual editor UI instead of inserting before #root.
-    // The old body fallback could make this helper span the whole page while
-    // React was still rendering, which is why the backup bar looked enormous.
-    if (!anchor?.parentElement) return null;
-    if (route?.page === "entries") anchor.insertAdjacentElement("afterend", panel);
+    if (info.page === "entries") anchor.insertAdjacentElement("afterend", panel);
     else anchor.parentElement.insertBefore(panel, anchor);
     refreshPanelStatus().catch(() => {});
     return panel;
@@ -3216,9 +3246,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     saveTimer = null;
     initialTimer = null;
     removeListeners();
-    document.getElementById(PANEL_ID)?.remove();
-    document.getElementById("ds-lorebook-import-job")?.remove();
-    document.getElementById(MERGE_PANEL_ID)?.remove();
+    clearEditorPanels();
     importViewRoute="";
     document.getElementById(STYLE_ID)?.remove();
     activeId = "";
@@ -3242,7 +3270,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
     DS.state.lorebookBackupWasActive = true;
-    maybeRunExportHelper(info).catch(() => {});
 
     if (cfg.lorebookBackupsEnabled) installListeners();
     else {
@@ -3253,23 +3280,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       removeListeners();
     }
 
+    const anchor = editorAnchor(info);
     const activeRoute = `${info.id}:${info.page}`;
+    if (!anchor) {
+      if (activeId && activeId !== activeRoute) {
+        clearEditorPanels();
+        activeId = "";
+        importViewRoute = "";
+        if (initialTimer) clearTimeout(initialTimer);
+        if (saveTimer) clearTimeout(saveTimer);
+        initialTimer = saveTimer = null;
+      }
+      return;
+    }
+    maybeRunExportHelper(info).catch(() => {});
     if (activeId !== activeRoute) {
-      document.getElementById(MERGE_PANEL_ID)?.remove();
+      clearEditorPanels();
       importViewRoute = "";
-      document.getElementById("ds-lorebook-import-job")?.remove();
+      lastPanelAutoState = null;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = null;
       activeId = activeRoute;
       lastSignature = "";
       if (initialTimer) clearTimeout(initialTimer);
       if (cfg.lorebookBackupsEnabled) {
         initialTimer = setTimeout(async () => {
           initialTimer = null;
+          if (!sameEditor(info)) return;
           const saved = await saveCapture("Lorebook editor opened").catch(() => false);
           if (saved) refreshPanelStatus().catch(() => {});
         }, 700);
       }
     }
-    if (!document.getElementById(PANEL_ID)) buildPanel();
+    const panel = document.getElementById(PANEL_ID);
+    if (panel && (panel.dataset.dsLorebookRoute !== activeRoute || panel.parentElement !== anchor.parentElement)) {
+      clearEditorPanels();
+      importViewRoute = "";
+      lastPanelAutoState = null;
+    }
+    if (!document.getElementById(PANEL_ID)) buildPanel(info, anchor);
     if (info.page === "details") renderExistingLorebookMerge(info);
     if (info.page === "details") offerPendingTagRestore(info);
     if (info.page === "entries") {

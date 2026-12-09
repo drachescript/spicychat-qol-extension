@@ -12,6 +12,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let expanded = false;
   let toolbarObserver = null;
   let observedToolbar = null;
+  let observer = null, watching = false, pageHidden = false, listeners = false, watchedParent = null;
+  const enabled=()=>!!DS.state?.settings?.enabled && !!DS.state?.settings?.enableBotOrganizer && DS.featureBuildProfile?.isInstalled?.('mobile-bot-organizer')!==false;
+  function releaseToolbar(){
+    toolbarObserver?.disconnect();toolbarObserver=null;
+    if(observedToolbar){observedToolbar.removeAttribute('data-ds-mobile-collapsed');observedToolbar.querySelector(`#${ID}`)?.remove();observedToolbar=null;}
+  }
 
   function installStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -67,19 +73,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function refresh() {
     const toolbar = document.getElementById('ds-bot-organizer-toolbar');
-    const settings = DS.state?.settings;
-    if (!media.matches || !toolbar || (settings && (!settings.enabled || !settings.enableBotOrganizer))) {
-      if (observedToolbar) {
-        toolbarObserver?.disconnect();
-        observedToolbar.removeAttribute('data-ds-mobile-collapsed');
-        observedToolbar.querySelector(`#${ID}`)?.remove();
-        observedToolbar = null;
-      }
-      return;
-    }
+    if (!media.matches || !toolbar || !enabled() || pageHidden) {releaseToolbar();return;}
     installStyle();
     if (observedToolbar !== toolbar || !toolbarObserver) {
-      toolbarObserver?.disconnect();
+      releaseToolbar();
       observedToolbar = toolbar;
       toolbarObserver = new MutationObserver(() => {
         // The organizer occasionally replaces all controls after mode changes.
@@ -101,40 +98,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     updateToolbar(toolbar);
   }
 
-  function start() {
-    // The original organizer appends this toolbar directly to document.body.
-    // A direct-child observer catches its creation/removal without watching
-    // thousands of listing/card mutations.
-    const parent = document.body;
-    if (!parent) return;
-    const observer = new MutationObserver(records => {
-      if (records.some(record => [...record.addedNodes, ...record.removedNodes]
-        .some(node => node.nodeType === 1 && (node.id === 'ds-bot-organizer-toolbar' || node.querySelector?.('#ds-bot-organizer-toolbar'))))) {
-        refresh();
-      }
-    });
-    let watching = false;
-    let pageHidden = false;
-    const sync = () => {
-      const wanted = media.matches && !pageHidden;
-      if (wanted !== watching) {
-        watching = wanted;
-        if (wanted) observer.observe(parent, { childList: true });
-        else observer.disconnect();
-      }
-      if (!pageHidden) refresh();
-    };
-    media.addEventListener?.('change', sync);
-    window.addEventListener('pagehide', () => {
-      pageHidden = true;
-      sync();
-      toolbarObserver?.disconnect();
-      toolbarObserver = null;
-    });
-    window.addEventListener('pageshow', () => { pageHidden = false; sync(); });
-    sync();
+  function onBodyMutation(records){
+    if(records.some(record=>[...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&(node.id==='ds-bot-organizer-toolbar'||node.querySelector?.('#ds-bot-organizer-toolbar')))))refresh();
   }
-  if (document.body) start();
-  else document.addEventListener('DOMContentLoaded', start, { once: true });
+  function onHide(){pageHidden=true;sync();}
+  function onShow(){pageHidden=false;sync();}
+  function sync(){
+    const active=enabled();
+    if(active!==listeners){
+      const method=active?'addEventListener':'removeEventListener';
+      media[method]?.('change',sync);window[method]('pagehide',onHide);window[method]('pageshow',onShow);listeners=active;
+      if(!active)pageHidden=false;
+    }
+    const parent=document.body, wanted=!!(active&&media.matches&&!pageHidden&&parent);
+    if(!wanted||watchedParent!==parent){observer?.disconnect();observer=null;watching=false;watchedParent=null;}
+    if(wanted&&!watching){observer=new MutationObserver(onBodyMutation);observer.observe(parent,{childList:true});watching=true;watchedParent=parent;refresh();}
+    else if(!wanted)releaseToolbar();
+  }
+  DS.syncMobileBotOrganizerResources=sync;
+  DS.getMobileBotOrganizerRuntimeStatus=()=>({listeners,bodyObserver:watching,toolbarObserver:!!toolbarObserver});
+  // Existing scheduler owns subsequent activation; no observer while disabled.
+  if(document.body)sync();else document.addEventListener('DOMContentLoaded',sync,{once:true});
 })();
 }

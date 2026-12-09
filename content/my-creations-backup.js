@@ -464,13 +464,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (item.name && !equivalentVisibleText(item.name, fields.name)) {
       throw new Error("Rendered owner editor name differs from live My Creations listing.");
     }
-    if (item.listedTitle && response.present.title && !equivalentVisibleText(item.listedTitle, fields.title)) {
+    if (!["name", "title", "greeting", "personality"].every(key => response.present[key] === true && typeof fields[key] === "string")) {
+      throw new Error("Current owner editor fields could not be identified safely; backup skipped.");
+    }
+    if (item.listedTitle && !equivalentVisibleText(item.listedTitle, fields.title)) {
       throw new Error("Rendered owner editor title differs from live My Creations listing.");
     }
     const verified = { ...snapshot };
     for (const key of ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"]) {
       if (response.present[key]) verified[key] = clean(fields[key], 24000);
     }
+    // API description can be the public title, not a separate creator field.
+    // Only an observed native Description control can establish its value.
+    if (response.present.description !== true) verified.description = "";
+    verified.ownerEditorPresent = Object.fromEntries(["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"].map(key => [key, response.present[key] === true && typeof fields[key] === "string"]));
     if (response.tagCount != null) {
       verified.tags = clean(fields.tags, 500).split(/\s*,\s*/).filter(Boolean);
     } else {
@@ -495,7 +502,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       spec_version: "2.0",
       data: {
         name: snapshot.name || snapshot.id,
-        description: snapshot.description || "",
+        title: snapshot.title || "",
+        description: snapshot.ownerEditorPresent?.description === true ? snapshot.description || "" : "",
         personality: snapshot.personality || "",
         scenario: snapshot.scenario || "",
         first_mes: snapshot.greeting || "",
@@ -511,6 +519,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           spicychat_qol: {
             export_format: "spicychat-qol-current-own-bot",
             export_version: 1,
+            field_mapping_revision: 2,
+            field_availability: Object.fromEntries(["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"].map(key => [key, snapshot.ownerEditorPresent?.[key] === true ? "available" : "unverified"])),
             exported_at: new Date().toISOString(),
             current_live_fetch: true,
             owner_listing_checked: !!snapshot.ownedListingChecked,
@@ -529,7 +539,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             source: snapshot.source || "current-live",
             spicychat_fields: {
               title: snapshot.title || "",
-              description: snapshot.description || "",
+              description: snapshot.ownerEditorPresent?.description === true ? snapshot.description || "" : "",
               greeting: snapshot.greeting || "",
               personality: snapshot.personality || "",
               scenario: snapshot.scenario || "",
