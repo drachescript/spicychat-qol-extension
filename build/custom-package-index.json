@@ -1829,7 +1829,9 @@
       "id": "mobile-bot-organizer",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [],
+      "dependencies": [
+        "bot-organizer"
+      ],
       "runtime": "content/mobile-bot-organizer.js",
       "settings": [],
       "settingsStyles": [],
@@ -2118,7 +2120,9 @@
       "id": "persona-full-backup",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [],
+      "dependencies": [
+        "persona-organizer"
+      ],
       "runtime": "content/persona-full-backup.js",
       "settings": [],
       "settingsStyles": [],
@@ -2132,7 +2136,9 @@
       "id": "persona-organizer",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [],
+      "dependencies": [
+        "personas"
+      ],
       "runtime": "content/persona-organizer.js",
       "settings": [],
       "settingsStyles": [],

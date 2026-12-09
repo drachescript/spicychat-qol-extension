@@ -2,7 +2,9 @@
   "id": "mobile-bot-organizer",
   "primary": "content/mobile-bot-organizer.js",
   "type": "content",
-  "dependencies": [],
+  "dependencies": [
+    "bot-organizer"
+  ],
   "settingsKeys": [],
   "requiredHelpers": [],
   "settingsIsolated": false,

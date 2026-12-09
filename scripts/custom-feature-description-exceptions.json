@@ -1,0 +1,472 @@
+{
+  "mapping": {
+    "accessibility": [
+      "accessibility-text-size"
+    ],
+    "android-app": [
+      "compact-mobile"
+    ],
+    "animation-control": [
+      "animated-images"
+    ],
+    "bot-backup": [
+      "own-bot-backup",
+      "bot-version-history"
+    ],
+    "bot-editor-actions": [
+      "editor-save-actions"
+    ],
+    "bot-editor-history": [
+      "editor-drafts"
+    ],
+    "bot-editor-memory": [
+      "remember-image-prompt"
+    ],
+    "bot-editor-snippets": [
+      "editor-snippets"
+    ],
+    "bulk-blocking": [
+      "bulk-card-blocking"
+    ],
+    "card-token-info": [
+      "card-token-estimates"
+    ],
+    "cards": [
+      "card-filters",
+      "public-personality",
+      "listing-filter-stats"
+    ],
+    "character-qol-profiles": [
+      "character-profiles"
+    ],
+    "chat-bookmarks": [
+      "bookmarks"
+    ],
+    "chat-list": [
+      "chat-list-tools",
+      "random-chat"
+    ],
+    "chat-topbar": [
+      "character-shortcuts"
+    ],
+    "chat-export": [
+      "rulebook-chat-export"
+    ],
+    "chat-ui": [
+      "composer-cleanup",
+      "enter-key-behavior"
+    ],
+    "creator-favorites": [
+      "favorite-creators"
+    ],
+    "creator-following": [
+      "followed-creators",
+      "creator-new-bot-watch"
+    ],
+    "failed-message-helper": [
+      "auto-retry-failed-sends"
+    ],
+    "favorite-bots": [
+      "favorite-history"
+    ],
+    "generation-metadata": [
+      "generation-details",
+      "context-window-warning"
+    ],
+    "interface-runtime-tools": [
+      "listing-name-sort"
+    ],
+    "later-bots": [
+      "later"
+    ],
+    "list-fill": [
+      "listing-refill"
+    ],
+    "lorebook-filter": [
+      "lorebook-listing"
+    ],
+    "lorebook-public-qol": [
+      "public-lorebook-blocking",
+      "lorebook-status-history"
+    ],
+    "message-options": [
+      "message-actions",
+      "disable-double-tap-edit"
+    ],
+    "model-selector": [
+      "model-menu"
+    ],
+    "my-creations-backup": [
+      "account-migration"
+    ],
+    "ooc": [
+      "ooc-presets"
+    ],
+    "performance-mode": [
+      "performance"
+    ],
+    "persona-organizer": [
+      "persona-manager"
+    ],
+    "personas": [
+      "auto-persona-assignment"
+    ],
+    "premium-notifications": [
+      "notification-cleanup"
+    ],
+    "quick-panel": [
+      "mini-panel"
+    ],
+    "recommendation-helpers": [
+      "recommendations",
+      "recommendation-preferences"
+    ],
+    "rp-format-repair": [
+      "rp-repair"
+    ],
+    "rulebook-filter": [
+      "rulebook-listing"
+    ],
+    "rulebook-public-qol": [
+      "public-rulebook-blocking",
+      "rulebook-status-history",
+      "saved-rulebooks"
+    ],
+    "scroll-to-top": [
+      "scroll-nav"
+    ],
+    "sidebar": [
+      "sidebar-redesign",
+      "sidebar-cleanup"
+    ],
+    "smart-filter-presets": [
+      "smart-filters"
+    ],
+    "tags-nsfw": [
+      "tag-defaults"
+    ],
+    "top-bar": [
+      "topbar-cleanup"
+    ],
+    "wiki-lorebook-importer": [
+      "wiki-lorebook-import"
+    ]
+  },
+  "overrides": {
+    "ad-banners": {
+      "description": "Hide supported advertising and promotional banners without removing native creator/editor controls."
+    },
+    "archive-community-themes": {
+      "description": "Use reversible public Archive community-theme filters and inferred theme matches, with local exceptions."
+    },
+    "bot-archive": {
+      "description": "Keep local snapshots of encountered public bots and refresh accessible profile details when configured. Failed or restricted reads do not replace saved evidence.",
+      "goals": [
+        "recover deleted bots"
+      ]
+    },
+    "bot-blocking": {
+      "description": "Block unwanted bots by exact identity and use local block controls on supported cards. Native rating actions are separate options.",
+      "goals": [
+        "hide unwanted bots",
+        "block bots"
+      ],
+      "related": [
+        "cards",
+        "bulk-blocking",
+        "auto-blocking"
+      ]
+    },
+    "chat-format-compatibility": {
+      "description": "Remove legacy QoL dialogue wrappers so native Chat Appearance owns message colors. This is compatibility cleanup, not a new formatter."
+    },
+    "chat-index": {
+      "description": "Organize and search your locally imported conversation index without opening every saved conversation.",
+      "goals": [
+        "find old conversations",
+        "organize conversations"
+      ]
+    },
+    "chat-lorebook-manager": {
+      "description": "Create and edit conversation-local Name, Keywords and Content entries with pins, history and import/export. Keyword recall is separately selectable.",
+      "goals": [
+        "local lorebook",
+        "preserve story continuity"
+      ],
+      "related": [
+        "chat-lorebook-recall",
+        "chat-lorebook-suggestions",
+        "context-keeper"
+      ],
+      "guide": "experimental-context-keeper-and-lorebook-integration"
+    },
+    "chat-rulebook-metadata": {
+      "description": "Read the currently visible native Rulebook HUD, Story Clock and Story Moments for supported chat metadata. Hidden rules and missing attachments are not inferred.",
+      "related": [
+        "chat-export",
+        "rulebook-diagnostics"
+      ],
+      "native": "Requires visible native Rulebook controls; absence is not proof of a missing Rulebook."
+    },
+    "chat-stability": {
+      "description": "Preserve selected native chat appearance choices and repair presentation changes when the native chat layout changes."
+    },
+    "chat-ui": {
+      "description": "Adjust native composer buttons, Enter behavior, asterisk auto-pairing and chat shortcuts."
+    },
+    "core-message-cache": {
+      "description": "Cache message roots and text for incremental chat processing, reducing repeated reads of long message lists. Supporting infrastructure, not a new visible control."
+    },
+    "creation-bulk-input": {
+      "description": "Paste lists of Lorebook keywords or chatbot tags into supported native editors and expand the Lorebook entry editor. Native limits still apply.",
+      "goals": [
+        "bulk tags",
+        "paste keywords"
+      ]
+    },
+    "delete-guard": {
+      "description": "Keep a temporary composer draft during native message removal and restore it when safe. Does not undo deleted messages.",
+      "goals": [
+        "recover draft",
+        "protect draft"
+      ]
+    },
+    "footer-manager": {
+      "description": "Choose which sections of SpicyChat’s main footer to hide, including company, resources, community and app-download blocks."
+    },
+    "interface-runtime-tools": {
+      "description": "Sort loaded listings by name, support native notification cleanup and adjust selected interface controls."
+    },
+    "listing-panel-position": {
+      "description": "Compatibility styling for the filter/listing panel on Home and Recommended Bots. It does not add filters."
+    },
+    "local-tag-matching": {
+      "description": "Match available listing tags against local rules, with optional public-tag evidence when configured.",
+      "goals": [
+        "match tags"
+      ]
+    },
+    "lorebook-entries": {
+      "description": "Expand or collapse entry text on native Lorebook Entries pages without editing entries."
+    },
+    "lorebook-search-filter": {
+      "description": "Clean up obsolete local Lorebook search markup. Native Narrow by Features replaces the previous local filter; this does not add a new search control.",
+      "limitations": [
+        "Legacy cleanup only; native filtering takes precedence."
+      ]
+    },
+    "lorebook-tags": {
+      "description": "Expand available Lorebook tags on supported cards and read public Lorebook metadata used by related tools."
+    },
+    "mobile-bot-organizer": {
+      "description": "Compact the existing Bot Organizer toolbar into a narrow-screen launcher while preserving organizer actions.",
+      "native": "Narrow-viewport tool; not an Android APK package."
+    },
+    "mobile-listing-overflow": {
+      "description": "Repair native listing overflow when a sidebar displaces results beyond a narrow viewport without replacing native filtering."
+    },
+    "my-chatbot-card-shortcuts": {
+      "description": "Add supported quick edit shortcuts to owned chatbot cards in My Creations."
+    },
+    "my-creations-view-memory": {
+      "description": "Remember supported My Creations sort and filter selections so the view can be restored on return."
+    },
+    "opened-chats": {
+      "description": "Remember confirmed opened or interacted-with chats and support local history import and filtering. Temporary opens are not automatically treated as played.",
+      "goals": [
+        "hide bots I already played",
+        "played history"
+      ],
+      "related": [
+        "previously-chatted-indicator",
+        "cards"
+      ]
+    },
+    "pagination-tools": {
+      "description": "Jump to a requested listing page using quick pagination controls, subject to native and configured page limits."
+    },
+    "persona-full-backup": {
+      "description": "Manually export current Personas with accessible avatars, full Highlights and separate Rulebook/Lorebook attachment observations. Missing IDs or unresolved attachments are reported.",
+      "goals": [
+        "back up personas",
+        "restore a persona",
+        "export persona"
+      ],
+      "native": "Requires accessible native Persona editors. No bypass of Persona limits or automatic attachment restore.",
+      "limitations": [
+        "Export is not automatic native restoration. Persona Organizer supplies the live editor reader; the Organizer interface need not be enabled."
+      ]
+    },
+    "persona-organizer": {
+      "description": "Save and organize local Persona copies with folders, favorites, notes and refresh tools. Supplies the current-editor reader used by Full Persona Backup.",
+      "goals": [
+        "restore a persona",
+        "persona library"
+      ],
+      "related": [
+        "persona-full-backup",
+        "personas"
+      ],
+      "limitations": [
+        "Current-editor refresh uses native Persona background messages; the Personas module must be installed. Native account limits still apply."
+      ]
+    },
+    "previously-chatted-indicator": {
+      "description": "Show a local badge on bot cards using retained opened-chat evidence without fetching new data. History is not proof of every chat ever played.",
+      "goals": [
+        "previously played",
+        "played history"
+      ],
+      "related": [
+        "opened-chats"
+      ]
+    },
+    "saved-snippets": {
+      "description": "Keep reusable text snippets locally and insert selected snippets into supported editing fields or the chat composer.",
+      "goals": [
+        "reuse text",
+        "saved phrases"
+      ]
+    },
+    "selection-memory": {
+      "description": "Select chat text and use the local remember action. Saving selected facts to Context Keeper requires that separate enabled feature.",
+      "goals": [
+        "remember selected text"
+      ],
+      "related": [
+        "context-keeper"
+      ]
+    },
+    "ui-layout-fixes": {
+      "description": "Repair the existing Mini Panel shell when its usable content or visibility changes. Not a separate toolbar.",
+      "related": [
+        "quick-panel"
+      ]
+    },
+    "auto-images": {
+      "description": "Request native conversation images after a chosen number of completed AI replies, or use the inline IMG control. Start/Stop and reply interval are optional; native restrictions apply.",
+      "native": "Requires native Generate Image and available image allowance."
+    },
+    "personas": {
+      "goals": [
+        "automatic persona selection",
+        "automatic persona assignment"
+      ],
+      "native": "Uses the native Persona picker and accessible account Personas; native limits remain in force."
+    },
+    "generation-metadata": {
+      "goals": [
+        "generation details",
+        "historical model"
+      ]
+    },
+    "cards": {
+      "goals": [
+        "hide bots I already played",
+        "filter bots"
+      ],
+      "related": [
+        "opened-chats",
+        "bot-blocking"
+      ]
+    },
+    "chat-organizer": {
+      "goals": [
+        "organize conversations",
+        "chat folders"
+      ]
+    },
+    "performance-mode": {
+      "goals": [
+        "reduce lag",
+        "reduce memory usage",
+        "long chat performance"
+      ]
+    },
+    "lorebook-backup": {
+      "goals": [
+        "back up lorebooks",
+        "restore lorebook"
+      ],
+      "native": "Requires accessible native Lorebook editor data; native limits apply."
+    },
+    "auto-voice": {
+      "goals": [
+        "automatic voice playback",
+        "listen automatically"
+      ],
+      "native": "Requires the native Listen action and any applicable native voice allowance."
+    },
+    "context-keeper": {
+      "goals": [
+        "preserve story continuity",
+        "remember story facts"
+      ],
+      "guide": "experimental-context-keeper-and-lorebook-integration"
+    },
+    "reply-instructions": {
+      "goals": [
+        "preserve story continuity",
+        "bot controls my character"
+      ],
+      "extra": [
+        {
+          "name": "Conversation style profiles and Story Dashboard",
+          "description": "Use conversation-specific reply guidance and available desktop story panels; native meters remain read-only."
+        }
+      ]
+    },
+    "composer-control": {
+      "goals": [
+        "continue queue",
+        "keep typing while generating"
+      ],
+      "extra": [
+        {
+          "name": "Continue Queue",
+          "description": "Request a selected number of native continuations with cancellation. Native restrictions still apply."
+        }
+      ]
+    },
+    "memory-manager": {
+      "native": "Requires native Memory controls available to the account and chat."
+    },
+    "native-memory-probe": {
+      "native": "Requires accessible native Memory observations; read-only checks."
+    },
+    "daily-message-limit": {
+      "native": "Observed usage and restrictions only; account allowance and cooldown can vary."
+    },
+    "android-app": {
+      "native": "Compact/native wrapper-specific tools require compatible layout or APK. The Custom download itself is Chrome/Brave only."
+    },
+    "creator-tools-integration": {
+      "native": "Compatible Chromium extensions and separate authorization for managed SCT connection. Inspector recording is optional."
+    },
+    "card-workflow": {
+      "extra": [
+        {
+          "name": "Quick Bot Preview",
+          "description": "Inspect available public details and greetings without starting a chat."
+        },
+        {
+          "name": "Private ratings and reviews",
+          "description": "Keep personal local reviews separate from public ratings."
+        },
+        {
+          "name": "SCT shortcuts and association lookup",
+          "description": "Open reviewed Creator Tools links for owned creations, public references and association lookup; no automatic publication."
+        }
+      ]
+    },
+    "chat-lorebook-recall": {
+      "guide": "experimental-context-keeper-and-lorebook-integration"
+    },
+    "chat-lorebook-suggestions": {
+      "guide": "experimental-context-keeper-and-lorebook-integration"
+    },
+    "private-lorebook-bridge": {
+      "guide": "experimental-context-keeper-and-lorebook-integration"
+    }
+  }
+}

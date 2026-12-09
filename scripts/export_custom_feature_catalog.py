@@ -8,6 +8,7 @@ change Full QoL's main branch or certify untested browser combinations.
 from __future__ import annotations
 import json
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -231,6 +232,9 @@ def export():
         "features":features,
         "disclaimer":"Individual feature builds remain experimental. Shared Settings and background code are not fully separated."
     }
+    # Read version-matched descriptive metadata from this checkout.
+    generated=subprocess.run(["node", str(ROOT/"scripts/enrich_custom_feature_catalog.cjs")], input=json.dumps(result,ensure_ascii=False), text=True, encoding="utf-8", capture_output=True, check=True)
+    result=json.loads(generated.stdout)
     OUTPUT.write_text(json.dumps(result,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     print(f"Exported {len(features)} features; {len(shared)} shared JS and {len(common_css)} shared CSS")
     for category,count in sorted(Counter(f["section"] for f in features).items()):

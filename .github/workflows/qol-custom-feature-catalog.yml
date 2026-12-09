@@ -8,6 +8,12 @@ on:
       - "build/modules.json"
       - "manifest.json"
       - "scripts/export_custom_feature_catalog.py"
+      - "scripts/enrich_custom_feature_catalog.cjs"
+      - "scripts/custom-feature-description-exceptions.json"
+      - "shared/feature-registry.js"
+      - "shared/platform-capabilities.js"
+      - "settings/feature-setting-owners.js"
+      - "features.md"
       - "build/export-custom-package-index.py"
       - ".github/workflows/qol-custom-feature-catalog.yml"
   workflow_dispatch:
@@ -29,6 +35,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Export feature catalog from current contracts
         run: |
           python scripts/export_custom_feature_catalog.py
@@ -41,6 +50,12 @@ jobs:
           d=json.loads(Path('build/feature-catalog.json').read_text())
           assert d['schema']=='sqol-custom-feature-catalog/v1'
           assert d['featureCount']==len(d['features'])
+          assert d['metadata']['sourceVersion']==d['version']
+          assert d['metadata']['descriptionCount']==d['featureCount']
+          assert all(f['details']['capabilities'] and f['searchTerms'] and f['description'] for f in d['features'])
+          assert 'persona-organizer' in next(f['requiredFeatures'] for f in d['features'] if f['id']=='persona-full-backup')
+          assert 'bot-organizer' in next(f['requiredFeatures'] for f in d['features'] if f['id']=='mobile-bot-organizer')
+          assert 'personas' in next(f['requiredFeatures'] for f in d['features'] if f['id']=='persona-organizer')
           assert d['featureCount']>=100
           ids={v['id'] for v in d['features']}
           assert len(ids)==d['featureCount']

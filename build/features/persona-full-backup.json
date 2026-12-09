@@ -2,7 +2,9 @@
   "id": "persona-full-backup",
   "primary": "content/persona-full-backup.js",
   "type": "content",
-  "dependencies": [],
+  "dependencies": [
+    "persona-organizer"
+  ],
   "settingsKeys": [],
   "requiredHelpers": [],
   "settingsIsolated": false,

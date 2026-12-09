@@ -2,7 +2,9 @@
   "id": "persona-organizer",
   "primary": "content/persona-organizer.js",
   "type": "content",
-  "dependencies": [],
+  "dependencies": [
+    "personas"
+  ],
   "settingsKeys": [],
   "requiredHelpers": [],
   "settingsIsolated": false,
