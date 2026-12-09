@@ -13,12 +13,13 @@ import time
 
 import ci_build as ci
 from release_version import tag_parts, validate_source
+from github_read import release_info, verify_published_assets
 
 MODES = ("dev", "auto", "manual-release", "tag-release", "manual-rebuild")
 
 def remote_snapshot():
     text = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/main", "refs/tags/*"],
-                                   cwd=ci.ROOT, text=True)
+                                   cwd=ci.ROOT, text=True, timeout=60)
     refs = {}
     for line in text.splitlines():
         sha, name = line.split("\t", 1)
@@ -106,27 +107,14 @@ def guard_published_tag(plan, expected_raw):
         ci.require(tuple(map(int, plan["version"].split("."))) >= newest, "Newer stable version appeared during publication")
 
 def gh(*args, check=True):
-    return subprocess.run(["gh", "release", *map(str, args)], cwd=ci.ROOT, check=check)
+    return subprocess.run(["gh", "release", *map(str, args)], cwd=ci.ROOT, check=check, timeout=180)
 
 def guard_files(files):
     for path, digest in files.items():
         ci.require(path.is_file() and ci.file_hash(path) == digest, f"Release input changed: {path}")
 
 def asset_check(tag, assets):
-    expected = {path.name: (path.stat().st_size, ci.file_hash(path)) for path in assets}
-    for attempt in range(3):
-        result = subprocess.run(["gh", "release", "view", tag, "--json", "assets"],
-                                cwd=ci.ROOT, text=True, capture_output=True)
-        if result.returncode == 0:
-            found = {a["name"]: a for a in json.loads(result.stdout)["assets"]}
-            if all(name in found and found[name]["size"] == size and
-                   (not found[name].get("digest") or found[name]["digest"] == "sha256:" + digest)
-                   for name, (size, digest) in expected.items()):
-                print(f"Verified published asset names and sizes (and server digests when available): {tag}", flush=True)
-                return
-        if attempt < 2:
-            time.sleep(attempt + 1)
-    raise RuntimeError("Published release assets failed verification: " + tag)
+    verify_published_assets(os.environ["GITHUB_REPOSITORY"], tag, assets)
 
 def dev_notes(plan):
     date = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -173,21 +161,15 @@ def publish(args):
         edit = ["edit", tag, "--title", title, "--latest"]
         create = ["create", tag, *assets, "--verify-tag", "--title", title, "--latest"]
         create += ["--generate-notes"] if plan["action"] == "rebuild" else ["--notes-file", notes]
-    # Do not mistake a transient read error for absence. Try edit, then verified
-    # creation, then retry edit if another publisher already created the release.
-    updated = gh(*edit, check=False).returncode == 0
-    created = False
-    if not updated:
-        guard()
-        created = gh(*create, check=False).returncode == 0
-        if not created:
-            for attempt in range(1, 6):
-                time.sleep(attempt * 2)
-                guard()
-                if gh(*edit, check=False).returncode == 0:
-                    updated = True
-                    break
-            ci.require(updated, "Unable to create or update GitHub release")
+    # Read exact release state first. Only a confirmed 404 authorizes creation.
+    # Never replay an ambiguous write or treat permanent auth errors as absence.
+    release = release_info(os.environ["GITHUB_REPOSITORY"], tag, allow_missing=True)
+    guard()
+    created = release is None
+    if created:
+        gh(*create)
+    else:
+        gh(*edit)
     guard()
     if kind == "dev" or not created:
         gh("upload", tag, *assets, "--clobber")
