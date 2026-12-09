@@ -616,6 +616,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function mutationsMayAffectChatListRows(mutations) {
     if (!DS.isChatListPage?.()) return false;
     for (const mutation of mutations || []) {
+      if (mutation.type === "attributes" && mutation.attributeName === "href" && mutation.target?.matches?.("a[href*='/chat/']")) return true;
       // Iterate the two NodeLists directly: large chat-history updates should
       // not allocate an intermediate array for every MutationRecord.
       for (const nodes of [mutation.addedNodes, mutation.removedNodes]) {
@@ -623,7 +624,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const el = node instanceof Element ? node : node?.parentElement;
           if (!el) continue;
           if (el.matches?.("a[href*='/chat/'], [data-testid*='Chat']")) return true;
-          if (el.querySelector?.("a[href*='/chat/'], [data-testid*='Chat']")) return true;
+          if (el.childElementCount > 0 && el.querySelector?.("a[href*='/chat/'], [data-testid*='Chat']")) return true;
         }
       }
     }
@@ -656,8 +657,145 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     idleHandle = null;
   }
 
+  // Adaptive lifecycle supplements the existing hidden-tab preference. It is
+  // presentation-only: native activity, shared-state listeners, Persona rules,
+  // exports, editor saves and the saved/opened lane are never gated here.
+  function adaptiveThresholds() {
+    switch (DS.state?.settings?.adaptiveTabLifecyclePace) {
+      case "gentle": return {idle: 300000, deep: 1200000};
+      case "fast": return {idle: 60000, deep: 300000};
+      default: return {idle: 120000, deep: 600000};
+    }
+  }
+  let adaptiveHiddenAt = null, adaptiveTimer = null, adaptivePhase = 0;
+  let adaptiveResumeAt = null, adaptiveCacheAttempted = false;
+  function adaptiveMetric(key, amount = 1) {
+    const perf = runtimeCounters();
+    perf[key] = Math.min(Number.MAX_SAFE_INTEGER, Number(perf[key] || 0) + amount);
+  }
+  function adaptiveDesktop() {
+    // No matchMedia/display-mode probes on each hidden scheduling request.
+    // The native lifecycle is authoritative and mobile browsers are excluded.
+    return !DS.androidLifecycle?.managed && !window.__spicyChatQolAndroidApp &&
+      !window.__spicyChatQolAndroidWebView && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "") &&
+      !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+  function adaptiveOrdinaryRoute() {
+    // Exclude all editors, private tools, unrecognized routes and helper URLs.
+    const path = String(DS.normalizedRoutePath?.() || location.pathname).replace(/\/$/, "") || "/";
+    return /^(?:\/|\/chats|\/discover|\/favorite-bots|\/recommendations|\/chat\/[0-9a-f-]{36}(?:\/[0-9a-f-]{36})?)$/i.test(path) &&
+      ![...new URLSearchParams(location.search).keys()].some(key => /^ds-?(?:qol|research|persona|quick)/i.test(key));
+  }
+  function adaptiveExplicitWork() {
+    const s = DS.state || {};
+    return !!(DS.adaptiveConversationProtectionObserved?.() || s.activeMessageEditRoots?.size || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) || dedicatedBackgroundWorkerKind() || DS.isQolWorkerTab?.() || s.quickDislikeWorker || s.recommendationWorker || s.listingRefillWorker ||
+      s.bulkChatHistoryLoadActive || s.chatExportLock?.active || s.lorebookImportActive || s.lorebookNativeCaptureActive ||
+      s.autoFillRunning || s.favoriteNativeScanActive || s.listingRefillHelperRequestActive || s.manualImportRunning || s.myCreationsAutoLoadRunning);
+  }
+  function adaptiveEnabled() {
+    const settings = DS.state?.settings || {};
+    return DS.state?.persistedSettingsReady === true && settings.enabled === true && settings.adaptiveTabLifecycle === true && settings.pauseQolInHiddenTabs === true && adaptiveDesktop() && !DS.isQolPausedForTab?.();
+  }
+  function setAdaptivePhase(phase) {
+    if (adaptivePhase === phase) return;
+    adaptivePhase = phase;
+    runtimeCounters().adaptiveLifecyclePhase = phase;
+    adaptiveMetric("adaptiveLifecycleTransitions");
+    if (phase === 2) adaptiveMetric("adaptiveLifecycleBackgroundEntries");
+    if (phase === 3) adaptiveMetric("adaptiveLifecycleIdleEntries");
+    if (phase === 4) adaptiveMetric("adaptiveLifecycleDeepEntries");
+  }
+  function clearAdaptiveTimer() {
+    if (adaptiveTimer !== null) clearTimeout(adaptiveTimer);
+    adaptiveTimer = null;
+  }
+  function cancelHiddenSlowWork() {
+    if (!document.hidden || !adaptiveDesktop() || adaptiveExplicitWork()) return;
+    if (laneState.slowTimer !== null) {
+      clearTimeout(laneState.slowTimer); laneState.slowTimer = null;
+      adaptiveMetric("hiddenSlowTimersCancelled");
+    }
+    if (idleHandle !== null) { cancelIdleHandle(); adaptiveMetric("hiddenSlowTimersCancelled"); }
+    laneState.slowScheduledAt = 0;
+    DS.state.diagSlowScheduledAt = 0;
+  }
+  DS.deferAdaptivePresentation = function deferAdaptivePresentation() {
+    return document.hidden && adaptivePhase >= 3 && adaptiveEnabled() && adaptiveOrdinaryRoute() && !adaptiveExplicitWork();
+  };
+  DS.syncAdaptiveTabLifecycle = function syncAdaptiveTabLifecycle(source = "event") {
+    clearAdaptiveTimer();
+    // The ordinary slow scheduler already ignores hidden tabs. Cancel its
+    // known-useless timer before it wakes, independently of the opt-in phase.
+    cancelHiddenSlowWork();
+    if (!adaptiveEnabled()) {
+      adaptiveHiddenAt = null; adaptiveResumeAt = null; adaptiveCacheAttempted = false;
+      setAdaptivePhase(0); return;
+    }
+    const now = Date.now();
+    if (!document.hidden) {
+      if (adaptiveHiddenAt !== null) {
+        adaptiveMetric("adaptiveLifecycleResumes");
+        adaptiveMetric("adaptiveLifecycleHiddenWallMs", Math.max(0, now - adaptiveHiddenAt));
+        adaptiveResumeAt = performance.now();
+      }
+      adaptiveHiddenAt = null; adaptiveCacheAttempted = false; setAdaptivePhase(1); return;
+    }
+    if (!adaptiveOrdinaryRoute() || adaptiveExplicitWork()) {
+      adaptiveMetric("adaptiveLifecycleProtectionBypasses");
+      adaptiveHiddenAt = null; adaptiveResumeAt = null; adaptiveCacheAttempted = false; setAdaptivePhase(0); return;
+    }
+    adaptiveResumeAt = null;
+    if (adaptiveHiddenAt === null) adaptiveHiddenAt = now;
+    const age = Math.max(0, now - adaptiveHiddenAt);
+    const {idle, deep} = adaptiveThresholds();
+    setAdaptivePhase(age >= deep ? 4 : age >= idle ? 3 : 2);
+    if (adaptivePhase >= 3) DS.cancelHiddenQuickPanelUpdates?.();
+    if (adaptivePhase === 4 && !adaptiveCacheAttempted) {
+      adaptiveCacheAttempted = true;
+      // All conversation and editor routes are excluded from release because
+      // there is no local authoritative Driver/active-generation lease here.
+      // No resource teardown while a scheduler/explicit job is in flight.
+      if (!DS.isSingleChatPage?.() && isCardListingContext() && !laneState.criticalRunning && !laneState.slowRunning &&
+          !laneState.messageLaneRunning && !savedOpenedLaneRunning && !adaptiveExplicitWork()) {
+        const released = DS.releaseIdleListingCaches?.();
+        const animationReferences = DS.releaseIdleAnimationReferences?.() || 0;
+        if (animationReferences) adaptiveMetric("adaptiveLifecycleReleasedMediaEntries", animationReferences);
+        if (released && (released.cards || released.rows)) {
+          adaptiveMetric("adaptiveLifecycleCacheReleases");
+          adaptiveMetric("adaptiveLifecycleReleasedCardEntries", released.cards);
+          adaptiveMetric("adaptiveLifecycleReleasedRowEntries", released.rows);
+        } else if (!released) adaptiveMetric("adaptiveLifecycleReleaseBypasses");
+      } else adaptiveMetric("adaptiveLifecycleReleaseBypasses");
+    }
+    // At most two one-shot boundary timers per uninterrupted background stay.
+    // If a release is unsafe, do not poll or retry until the next stay.
+    if (adaptivePhase < 4) {
+      const due = adaptivePhase === 2 ? idle : deep;
+      adaptiveTimer = setTimeout(() => { adaptiveTimer = null; DS.syncAdaptiveTabLifecycle("boundary"); }, Math.max(1, due - age));
+    }
+  };
+  DS.noteAdaptiveVisibleDispatch = function noteAdaptiveVisibleDispatch() {
+    if (adaptiveResumeAt === null || document.hidden) return;
+    const elapsed = Math.max(0, Math.round(performance.now() - adaptiveResumeAt));
+    adaptiveResumeAt = null;
+    adaptiveMetric("adaptiveLifecycleResumeDispatchSamples");
+    adaptiveMetric("adaptiveLifecycleResumeDispatchWallMs", elapsed);
+    runtimeCounters().adaptiveLifecycleLastResumeDispatchWallMs = elapsed;
+  };
+  function markRequestedSlowWork(options, source) {
+    if (options.dirty != null || options.slowDirty != null) markSlowDirty(options.dirty ?? options.slowDirty, source);
+    else if (!slowDirtyGroups.size) markSlowDirty("all", source);
+  }
+  function hiddenSlowScheduleDeferred() {
+    return document.hidden && adaptiveDesktop() && !adaptiveExplicitWork();
+  }
+  DS.cancelAdaptiveBoundaryOnPageHide = clearAdaptiveTimer;
+
   function scheduleSlowRun(delay) {
     if (!DS.canStartForegroundWork()) return;
+    if (hiddenSlowScheduleDeferred()) {
+      cancelHiddenSlowWork(); adaptiveMetric("hiddenSlowSchedulesDeferred"); return;
+    }
     const now = Date.now();
     const settings = DS.state?.settings || {};
     const profile = runtimeProfile();
@@ -707,6 +845,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const run = () => {
         idleHandle = null;
+        if (hiddenSlowScheduleDeferred()) { adaptiveMetric("hiddenSlowSchedulesDeferred"); return; }
         DS.diagScheduler?.("ran", {
           lane: "slow",
           source: String(DS.state?.diagSlowSource || DS.state?.lastRunTrigger || "scheduled").slice(0, 120),
@@ -736,6 +875,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const settings = DS.state?.settings || {};
     const priority = options.priority || "both";
+    if (priority === "slow" && hiddenSlowScheduleDeferred()) {
+      const source = String(options.source || "scheduled").slice(0, 120);
+      const counters = runtimeCounters();
+      counters.schedules++; counters.slowSchedules++;
+      markRequestedSlowWork(options, source);
+      cancelHiddenSlowWork(); adaptiveMetric("hiddenSlowSchedulesDeferred"); return;
+    }
     const immediate = options.immediate === true;
     const profile = runtimeProfile();
     const counters = runtimeCounters();
@@ -833,13 +979,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     if (priority !== "critical") {
       counters.slowSchedules++;
-      if (options.dirty != null || options.slowDirty != null) {
-        markSlowDirty(options.dirty ?? options.slowDirty, source);
-      } else if (!slowDirtyGroups.size) {
-        // Existing callers that do not opt into targeted invalidation keep the
-        // legacy full slow-pass behavior. Targeted callers never get widened.
-        markSlowDirty("all", source);
-      }
+      markRequestedSlowWork(options, source);
       DS.state.diagSlowScheduledAt = Number(DS.state.diagSlowScheduledAt || Date.now());
       DS.state.diagSlowSource = source;
       scheduleSlowRun(slowDelay);
@@ -994,6 +1134,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             await DS.featureLifecycle?.reconcileSettings?.(changedSettingNames(changes), DS.state?.settings);
             DS.syncNativeInputTimingObserver?.();
             DS.scheduleAutomaticPersonaAssignment?.();
+            DS.syncAdaptiveTabLifecycle?.("settings-change");
           }
           if (settingsChanged && document.hidden && DS.state?.settings?.autoReadNotifications) {
             setTimeout(() => DS.maybeAutoReadNotifications?.("settings-change"), 0);
@@ -1131,6 +1272,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.installOpenedClickTracker?.();
     installChatMenuGuards();
     installRefreshTrackers();
+    DS.syncAdaptiveTabLifecycle?.("startup");
     installTypingPerformanceTracker();
     applyRuntimePerformancePresentation();
     if (DS.isSingleChatPage?.()) startChatStartupQuietWindow("startup");

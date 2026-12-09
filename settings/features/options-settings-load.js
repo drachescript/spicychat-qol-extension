@@ -573,6 +573,8 @@ async function load() {
   setValue("runtimePerformanceMode", ["normal", "adaptive", "aggressive", "maximum"].includes(settings.runtimePerformanceMode) ? settings.runtimePerformanceMode : "adaptive");
   setChecked("desktopAppPerformanceGuard", settings.desktopAppPerformanceGuard !== false);
   setChecked("pauseQolInHiddenTabs", !!settings.pauseQolInHiddenTabs);
+  setChecked("adaptiveTabLifecycle", settings.adaptiveTabLifecycle === true);
+  setValue("adaptiveTabLifecyclePace", ["fast", "balanced", "gentle"].includes(settings.adaptiveTabLifecyclePace) ? settings.adaptiveTabLifecyclePace : "balanced");
   setChecked("autoPerformanceLargeChats", !!settings.autoPerformanceLargeChats);
   setValue("largeChatPerformanceThreshold", Math.max(100, Math.min(5000, Number(settings.largeChatPerformanceThreshold) || 300)));
   setChecked("deferQolWhileTyping", !!settings.deferQolWhileTyping);

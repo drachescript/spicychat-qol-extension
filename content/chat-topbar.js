@@ -10,10 +10,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       .trim();
   }
 
+  let pendingRestores = null;
   function unhideReason(reason) {
-    DS.qsa(`[data-ds-reason='chat-topbar:${reason}']`).forEach(el => {
-      DS.unhideElement?.(el);
-    });
+    if (pendingRestores) { pendingRestores.add(reason); return; }
+    DS.qsa(`[data-ds-reason='chat-topbar:${reason}']`).forEach(el => DS.unhideElement?.(el));
+  }
+
+  function flushHeaderRestores(reasons) {
+    if (!reasons.size) return;
+    const selector = [...reasons].map(reason => `[data-ds-reason='chat-topbar:${reason}']`).join(",");
+    DS.qsa(selector).forEach(el => DS.unhideElement?.(el));
   }
 
   function hideElement(el, reason) {
@@ -291,26 +297,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function cleanupLaterButton() {
     DS.qsa(".ds-chat-topbar-later-button").forEach(button => button.remove());
-    cleanupEmptyTitleActions();
   }
 
   function cleanupChatHistoryButtons() {
-    DS.qsa(".ds-chat-history-button, .ds-chat-new-chat-button, .ds-chat-profile-button, .ds-chat-jump-start-button, .ds-chat-open-window-button").forEach(button => button.remove());
-    cleanupEmptyTitleActions();
+    DS.qsa(".ds-chat-history-button, .ds-chat-new-chat-button, .ds-chat-profile-button, .ds-chat-jump-start-button, .ds-chat-open-window-button, .ds-chat-generation-settings-button").forEach(button => button.remove());
   }
 
   function cleanupChatExportButtons() {
     DS.qsa(".ds-chat-copy-button, .ds-chat-export-button").forEach(button => button.remove());
-    cleanupEmptyTitleActions();
   }
 
   function applyHeaderLaterButton() {
     const settings = DS.state.settings || {};
+    if (!settings.chatTopBarAddLaterButton) {
+      cleanupLaterButton();
+      return;
+    }
     const profile = getBotProfileAnchor();
     const host = profile?.parentElement;
     const id = getCurrentBotId();
 
-    if (!host || !profile || !id || !settings.chatTopBarAddLaterButton) {
+    if (!host || !profile || !id) {
       cleanupLaterButton();
       return;
     }
@@ -342,7 +349,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       actions.appendChild(button);
     }
 
-    button.dataset.dsBotId = id;
+    if (button.dataset.dsBotId !== id) button.dataset.dsBotId = id;
     updateLaterButton(button, id);
   }
 
@@ -489,16 +496,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       actions.appendChild(generationButton);
     } else if (!wantsGeneration) generationButton?.remove();
-
-    cleanupEmptyTitleActions();
   }
 
   function applyChatExportButtons() {
     const settings = DS.state.settings || {};
+    if (!settings.showChatExportButton) {
+      cleanupChatExportButtons();
+      return;
+    }
     const profile = getChatProfileAnchor();
     const host = profile?.parentElement;
 
-    if (!profile || !host || !settings.showChatExportButton) {
+    if (!profile || !host) {
       cleanupChatExportButtons();
       return;
     }
@@ -556,25 +565,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function hideHeaderControls() {
     const settings = DS.state.settings || {};
-    const header = findChatHeaderRoot();
+    const header = (settings.hideChatTopBarContextDot || settings.hideChatTopBarRatingButton ||
+      settings.hideChatTopBarModelButton) ? findChatHeaderRoot() : null;
 
-    const context = header?.querySelector?.("[data-testid='ContextCapIndicator']");
     if (settings.hideChatTopBarContextDot) {
-      hideElement(context, "context-dot");
+      hideElement(header?.querySelector?.("[data-testid='ContextCapIndicator']"), "context-dot");
     } else {
       unhideReason("context-dot");
     }
 
-    const rating = header?.querySelector?.("button[aria-label='ThumbsUp-button']");
     if (settings.hideChatTopBarRatingButton) {
-      hideElement(rating, "rating-button");
+      hideElement(header?.querySelector?.("button[aria-label='ThumbsUp-button']"), "rating-button");
     } else {
       unhideReason("rating-button");
     }
 
-    const model = header?.querySelector?.("[data-testid='ChatModelTierCapabilityGate']");
     if (settings.hideChatTopBarModelButton) {
-      hideElement(model, "model-button");
+      hideElement(header?.querySelector?.("[data-testid='ChatModelTierCapabilityGate']"), "model-button");
     } else {
       unhideReason("model-button");
     }
@@ -664,13 +671,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               overflow: visible !important;
               pointer-events: auto !important;
             }
-            /* Allow the last native action strip to be scrolled above the
-               focused composer/keyboard, rather than cut off by the footer.
-               Applies only while composing on a narrow touch-screen view. */
-            html[data-ds-keep-native-chat-header="1"]
-              [data-chat-composer-focus="true"] [data-testid="ChatMessageList"] {
-              padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)) !important;
-            }
+            /* Keep native list padding and viewport handling intact. A fixed
+               focus-only spacer caused the last reply to jump upwards even
+               with an unchanged viewport and fully visible action row. */
             /* SpicyChat may hide its AI reply action strip when the composer
                receives focus. Preserve the native buttons and click handlers;
                never fabricate regenerate/continue actions or unhide menus. */
@@ -725,11 +728,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // The reply rating star is separate from the chatbot header rating button.
+  // CSS handles existing and newly mounted replies without walking history.
+  function applyReplyRatingVisibility(onChat, settings) {
+    const root = document.documentElement;
+    const attr = "data-ds-hide-reply-rating";
+    const enabled = !!onChat && settings.hideChatReplyRatingButton === true;
+    if (enabled) {
+      if (!document.getElementById("ds-native-reply-rating-style")) {
+        const style = document.createElement("style");
+        style.id = "ds-native-reply-rating-style";
+        style.textContent = `
+          html[${attr}="1"] [data-testid="ChatMessageList"] [data-testid="ReplyActionRow"] button[data-testid="ReplyActionRow-RateButton"],
+          html[${attr}="1"] [data-testid="ChatMessageList"] [data-testid="ReplyActionRow-Actions"] > [data-testid="ActionGlow"]:has(> button[data-testid="ReplyActionRow-RateButton"]):not(:has(> button:not([data-testid="ReplyActionRow-RateButton"]))) {
+            display: none !important;
+          }
+        `;
+        (document.head || root).appendChild(style);
+      }
+      if (root.getAttribute(attr) !== "1") root.setAttribute(attr, "1");
+    } else if (root.hasAttribute(attr)) {
+      root.removeAttribute(attr);
+    }
+  }
+
   DS.applyChatTopBarTools = function applyChatTopBarTools() {
     const settings = DS.state.settings || {};
     const onChat = !!settings.enabled && DS.isSingleChatPage?.();
     applyNativeChatHeaderVisibility(onChat, settings);
     applyNativePersonaPillVisibility(onChat, settings);
+    applyReplyRatingVisibility(onChat, settings);
     const hasTools = !!(
       settings.chatTopBarAddLaterButton ||
       settings.showPerCharacterChatHistory ||
@@ -743,31 +771,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     );
 
     const hadActions = DS.state.chatTopBarActionsWereActive;
-    DS.state.chatTopBarWasActive = !!(onChat && (hasTools || settings.hideChatPlayingAsPersona === true));
-    DS.state.chatTopBarActionsWereActive = !!(onChat && hasTools);
-    if (!onChat || !hasTools) {
-      if (hadActions) {
-        cleanupLaterButton();
-        cleanupChatHistoryButtons();
-        cleanupChatExportButtons();
-        cleanupTopBarTools();
+    const reasons = new Set();
+    pendingRestores = reasons;
+    try {
+      DS.state.chatTopBarWasActive = !!(onChat && (hasTools || settings.keepChatHeaderVisibleWhileTyping === true || settings.hideChatPlayingAsPersona === true || settings.hideChatReplyRatingButton === true));
+      DS.state.chatTopBarActionsWereActive = !!(onChat && hasTools);
+      if (!onChat || !hasTools) {
+        if (hadActions) {
+          cleanupLaterButton();
+          cleanupChatHistoryButtons();
+          cleanupChatExportButtons();
+          cleanupTopBarTools();
+        }
+        return;
       }
-      return;
+
+      // These bot actions are independent from the optional chat-header cleanup group.
+      applyHeaderLaterButton();
+      applyPerCharacterChatHistoryButtons();
+      applyChatExportButtons();
+
+      if (!settings.showChatTopBarTools) {
+        cleanupTopBarTools();
+        return;
+      }
+
+      applyInlineCreator();
+      hideHeaderControls();
+      applyMenuCleanup();
+    } finally {
+      pendingRestores = null;
+      flushHeaderRestores(reasons);
+      if (hadActions || (onChat && hasTools)) cleanupEmptyTitleActions();
     }
-
-    // These bot actions are independent from the optional chat-header cleanup group.
-    applyHeaderLaterButton();
-    applyPerCharacterChatHistoryButtons();
-    applyChatExportButtons();
-
-    if (!settings.showChatTopBarTools) {
-      cleanupTopBarTools();
-      return;
-    }
-
-    applyInlineCreator();
-    hideHeaderControls();
-    applyMenuCleanup();
   };
 })();
 

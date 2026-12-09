@@ -340,6 +340,8 @@ function readSettingsFromPage() {
     maximumPerformanceOptOuts: Array.isArray(loadedSettingsSnapshot.maximumPerformanceOptOuts) ? loadedSettingsSnapshot.maximumPerformanceOptOuts : [],
     desktopAppPerformanceGuard: checked("desktopAppPerformanceGuard", true),
     pauseQolInHiddenTabs: checked("pauseQolInHiddenTabs"),
+    adaptiveTabLifecycle: checked("adaptiveTabLifecycle"),
+    adaptiveTabLifecyclePace: ["fast", "balanced", "gentle"].includes(value("adaptiveTabLifecyclePace")) ? value("adaptiveTabLifecyclePace") : "balanced",
     autoPerformanceLargeChats: checked("autoPerformanceLargeChats"),
     largeChatPerformanceThreshold: Math.max(100, Math.min(5000, Number(value("largeChatPerformanceThreshold", "300")) || 300)),
     deferQolWhileTyping: checked("deferQolWhileTyping"),
@@ -864,6 +866,8 @@ function readSingleSettingFromPage(settingKey) {
     case "maximumPerformanceOptOuts": return (Array.isArray(loadedSettingsSnapshot.maximumPerformanceOptOuts) ? loadedSettingsSnapshot.maximumPerformanceOptOuts : []);
     case "desktopAppPerformanceGuard": return (checked("desktopAppPerformanceGuard", true));
     case "pauseQolInHiddenTabs": return (checked("pauseQolInHiddenTabs"));
+    case "adaptiveTabLifecycle": return checked("adaptiveTabLifecycle");
+    case "adaptiveTabLifecyclePace": return ["fast", "balanced", "gentle"].includes(value("adaptiveTabLifecyclePace")) ? value("adaptiveTabLifecyclePace") : "balanced";
     case "autoPerformanceLargeChats": return (checked("autoPerformanceLargeChats"));
     case "largeChatPerformanceThreshold": return (Math.max(100, Math.min(5000, Number(value("largeChatPerformanceThreshold", "300")) || 300)));
     case "deferQolWhileTyping": return (checked("deferQolWhileTyping"));

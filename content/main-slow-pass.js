@@ -81,6 +81,92 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       Number(state.chatHistoryBatchUntil || 0));
   }
 
+  let researchWait=null, researchProbe=null;
+  const backgroundSlow=()=>!document.hidden&&!document.hasFocus()&&!DS.androidLifecycle?.managed&&!DS.isQolWorkerTab?.();
+  async function deferSlowForResearch() {
+    if(!backgroundSlow()||!navigator.locks?.request)return false;
+    if(researchWait)return true;
+    if(researchProbe)return researchProbe;
+    const probe=(async()=>{
+      try {
+        // Release the shared probe immediately; never hold a lease across DOM
+        // work. A pending exclusive export also closes this admission gate.
+        const available=await navigator.locks.request("dsq-research-export-v1",{mode:"shared",ifAvailable:true},lock=>!!lock);
+        if(available||!backgroundSlow())return false;
+        const ctl=new AbortController(),started=performance.now();researchWait=ctl;
+        const wake=()=>{if(!backgroundSlow())ctl.abort();};
+        window.addEventListener("focus",wake);document.addEventListener("visibilitychange",wake);
+        const counters=runtimeCounters();counters.researchSlowDeferrals=Number(counters.researchSlowDeferrals||0)+1;
+        // One queued local wait, no periodic lock queries or timers while waiting.
+        void (async()=>{
+          try{await navigator.locks.request("dsq-research-export-v1",{mode:"shared",signal:ctl.signal},()=>{});}catch{}
+          finally{
+            window.removeEventListener("focus",wake);document.removeEventListener("visibilitychange",wake);
+            if(researchWait===ctl)researchWait=null;
+            counters.researchSlowWaitMs=Number(counters.researchSlowWaitMs||0)+Math.round(performance.now()-started);
+            if(!document.hidden&&DS.canStartForegroundWork()&&!DS.isQolPausedForTab?.())DS.scheduleRun?.({priority:"slow",source:"research-export-quiet-ended"});
+          }
+        })();
+        return true;
+      }catch{return false;}
+    })();
+    researchProbe=probe;
+    try{return await probe;}finally{if(researchProbe===probe)researchProbe=null;}
+  }
+
+  let optionalListingWait = null, optionalListingRoute = "", optionalListingCancel = null;
+  function coordinateListingSlow(options) {
+    const state = DS.state || {};
+    if (options.force || options.admissionChecked || !backgroundSlow() || !isCardListingContext() ||
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
+        !/^(?:\/|\/discover\/?|\/favorite-bots\/?|\/recommendations\/?)$/i.test(DS.normalizedRoutePath?.() || location.pathname) ||
+        /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) ||
+        DS.adaptiveConversationProtectionObserved?.() || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || state.activeMessageEditRoots?.size ||
+        state.persistedSettingsReady !== true || state.settings?.enabled !== true || state.settings?.adaptiveTabLifecycle !== true || state.settings?.pauseQolInHiddenTabs !== true ||
+        state.quickDislikeWorker || state.recommendationWorker || state.listingRefillWorker || state.autoFillRunning ||
+        state.listingRefillHelperRequestActive || state.bulkChatHistoryLoadActive || !navigator.locks?.request) return null;
+    if (optionalListingWait && optionalListingRoute === location.href) return optionalListingWait;
+    if (optionalListingWait) optionalListingCancel?.();
+    const ctl = new AbortController(), route = location.href, started = performance.now();
+    const wake = () => { if (!backgroundSlow()) ctl.abort(); };
+    let obsolete = false;
+    const cancel = () => { obsolete = true; ctl.abort(); };
+    window.addEventListener("focus", wake); document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pagehide", cancel); window.addEventListener("popstate", cancel);
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const counters = runtimeCounters();
+    let admitted = false;
+    const work = async () => {
+      if (obsolete || location.href !== route || document.hidden || !DS.canStartForegroundWork() || DS.isQolPausedForTab?.()) return;
+      await DS.runSlow({ ...options, admissionChecked: true });
+    };
+    const promise = (async () => {
+      try {
+        await navigator.locks.request("dsq-optional-listing-slow-v1", { signal: ctl.signal }, async lock => {
+          if (!lock || ctl.signal.aborted) return;
+          admitted = true; clearTimeout(timer);
+          counters.optionalListingAdmissionGrants = Number(counters.optionalListingAdmissionGrants || 0) + 1;
+          counters.optionalListingAdmissionWaitMs = Number(counters.optionalListingAdmissionWaitMs || 0) + Math.round(performance.now()-started);
+          await work();
+        });
+      } catch(error) {
+        if (admitted) throw error;
+      } finally {
+        clearTimeout(timer);
+        window.removeEventListener("focus", wake); document.removeEventListener("visibilitychange", wake);
+        window.removeEventListener("pagehide", cancel); window.removeEventListener("popstate", cancel);
+      }
+      if (!admitted && !obsolete && location.href === route && !document.hidden) {
+        counters.optionalListingAdmissionBypasses = Number(counters.optionalListingAdmissionBypasses || 0) + 1;
+        counters.optionalListingAdmissionWaitMs = Number(counters.optionalListingAdmissionWaitMs || 0) + Math.round(performance.now()-started);
+        await work();
+      }
+    })();
+    optionalListingWait = promise; optionalListingRoute = route; optionalListingCancel = cancel;
+    const clear = () => { if (optionalListingWait === promise) { optionalListingWait = null; optionalListingRoute = ""; optionalListingCancel = null; } };
+    promise.then(clear, clear);
+    return promise;
+  }
   DS.runSlow = async function runSlow(options = {}) {
     if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.() || DS.state?.nativeMobileChatShellUnavailable === true || DS.nativePngImportQuiet?.()) return;
@@ -120,6 +206,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    if(!options.force&&backgroundSlow()&&navigator.locks?.request&&await deferSlowForResearch())return;
+    const admission = coordinateListingSlow(options);
+    if (admission) return admission;
+    // Another pass, navigation or suspension may have started during the
+    // asynchronous admission check. Dirty groups have not been consumed yet.
+    if(!DS.canStartForegroundWork()||DS.isQolPausedForTab?.()||document.hidden&&!options.force)return;
+    if(!options.force&&Date.now()<optionalUiQuietDeadline()){DS.scheduleRun?.({priority:"slow",source:"native-interaction-quiet"});return;}
+    if(laneState.slowRunning){laneState.slowPending=true;return;}
+    if(laneState.criticalRunning){DS.scheduleRun?.({priority:"slow",source:"critical-running"});return;}
     const slowQueueDelayMs = Math.max(0, Date.now() - Number(DS.state?.diagSlowScheduledAt || Date.now()));
     const slowToken = DS.isDiagnosticTraceActive?.("normal") ? DS.diagOperationStart?.("runtime", "slow-pass", {
       trigger: String(DS.state?.diagSlowSource || DS.state?.lastRunTrigger || "scheduled-runtime"),

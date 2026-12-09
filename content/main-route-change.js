@@ -11,6 +11,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const routeCheckStartedAt = performance.now();
 
     DS.state.lastUrl = location.href;
+    DS.cancelLocalConfirmation?.();
+    DS.syncAdaptiveTabLifecycle?.("route-change");
     DS.state.routeWorkEpoch = Number(DS.state.routeWorkEpoch || 0) + 1;
     DS.cancelObsoleteArchiveRouteWork?.();
     DS.cancelObsoleteAnimationWork?.();
@@ -35,6 +37,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.messageLaneWaitingForEdit = false;
     clearEssentialChatDirtyRoots();
     DS.state.messageLaneRoots = null;
+    // Route identity has changed: these derived roots are no longer reusable.
+    // Leave message dirty/edit and generation state to their existing guards.
+    const oldRoots = DS.state.loadedMessageRootsCache;
+    if (oldRoots?.route && oldRoots.route !== location.pathname) {
+      const count = Array.isArray(oldRoots.roots) ? oldRoots.roots.length : 0;
+      DS.state.loadedMessageRootsCache = { route: "", revision: -1, roots: [] };
+      const perf = runtimeCounters();
+      perf.obsoleteMessageRootReferencesReleased = Number(perf.obsoleteMessageRootReferencesReleased || 0) + count;
+    }
     DS.state.chatEnhancerQuietUntil = 0;
     clearMessageEnhancerQuiet();
     resetMessageEditGuards();

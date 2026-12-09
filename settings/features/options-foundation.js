@@ -2597,7 +2597,7 @@ function setupSettingsSearch() {
     wrapGroupChatPicker: { name: "Wrap group-chat speaker buttons onto multiple rows" },
     enableAutoPersonaAssignment: { name: "Automatic Persona assignment", aliases: ["auto switch persona", "persona rules", "new chat persona"] },
     autoPersonaRules: { name: "Automatic Persona rules", aliases: ["persona matching", "persona rules by tags", "import persona rules"] },
-    rememberLastPersonaPerBot: { name: "Remember last known Persona per bot", aliases: ["persona history fallback", "last persona"] },
+    rememberLastPersonaPerBot: { name: "Remember the last observed Persona per bot", aliases: ["persona history fallback", "last persona"] },
     showQuickMoreLikeButtons: {
       name: "More Like This",
       aliases: ["more like", "positive recommendation", "similar bots", "recommend more"],

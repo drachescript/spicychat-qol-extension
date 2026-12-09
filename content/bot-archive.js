@@ -295,20 +295,60 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return inner;
   }
 
-  function profileSection(doc, names) {
-    const wanted = new Set((Array.isArray(names) ? names : [names]).map(name => String(name).toLowerCase()));
+  function profileSections(doc) {
+    const labels = new Map([
+      ["greeting", "greeting"], ["personality", "personality"],
+      ["scenario", "scenario"], ["example dialogues", "exampleDialogues"],
+      ["example dialogue", "exampleDialogues"]
+    ]);
+    const result = { greeting: "", personality: "", scenario: "", exampleDialogues: "" };
+    let remaining = 4;
+    // One document walk, with the same first nonempty match per field.
     for (const label of doc.querySelectorAll("p")) {
-      const labelText = clean(label.textContent || "", 200).toLowerCase();
-      if (!wanted.has(labelText)) continue;
+      const field = labels.get(clean(label.textContent || "", 200).toLowerCase());
+      if (!field || result[field]) continue;
       const section = label.parentElement;
       if (!section) continue;
       const candidate = [...section.children].find(child => child !== label && child.querySelector?.("p"));
       const body = candidate?.querySelector?.("p");
       if (!body) continue;
       const text = clean([...body.childNodes].map(readableNode).join("\n"), 18000);
-      if (text) return text;
+      if (!text) continue;
+      result[field] = text;
+      if (--remaining === 0) break;
     }
-    return "";
+    return result;
+  }
+
+  // Only collect bounded aggregate phases when diagnostics are enabled.
+  function profileTimingEnabled() {
+    return !!(DS.state?.settings?.performanceDiagnostics || DS.state?.settings?.debug || DS.isDiagnosticTraceActive?.("normal"));
+  }
+
+  function profilePhase(name, started) {
+    if (started == null) return;
+    const ms = Math.max(0, performance.now() - started);
+    const stats = DS.state.performanceStats || (DS.state.performanceStats = {});
+    const key = `archive profile ${name}`;
+    const entry = stats[key] || (stats[key] = { calls: 0, totalMs: 0, maxMs: 0 });
+    entry.calls++;
+    entry.totalMs += ms;
+    entry.maxMs = Math.max(entry.maxMs, ms);
+    entry.lastMs = ms;
+    entry.lastAt = Date.now();
+    DS.diagPerformance?.("archive-profile-phase", { phase: name, durationMs: Math.round(ms * 100) / 100 });
+  }
+
+  // Awaited phases are caller-side wall time. The wait includes browser
+  // dispatch/scheduling and any async continuation, not just storage or CPU.
+  async function profileAwait(name, call) {
+    const started = performance.now();
+    let result;
+    try { result = call(); }
+    finally { profilePhase(`${name} initial call`, started); }
+    const awaiting = performance.now();
+    try { return await result; }
+    finally { profilePhase(`${name} awaited wall`, awaiting); }
   }
 
   function profileName(value) {
@@ -389,8 +429,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     let visibility = "";
     for (const candidate of doc.querySelectorAll("span, p, div")) {
-      const text = clean(candidate.textContent || "", 50).toLowerCase();
-      if (["public", "unlisted", "private"].includes(text)) {
+      // Avoid allocating normalized copies of every large ancestor text.
+      const match = /^\s*(public|unlisted|private)\s*$/i.exec(candidate.textContent || "");
+      if (match) {
+        const text = match[1].toLowerCase();
         visibility = text[0].toUpperCase() + text.slice(1);
         break;
       }
@@ -402,10 +444,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       name,
       title,
       description,
-      greeting: profileSection(doc, ["Greeting"]),
-      personality: profileSection(doc, ["Personality"]),
-      scenario: profileSection(doc, ["Scenario"]),
-      exampleDialogues: profileSection(doc, ["Example Dialogues", "Example Dialogue"]),
+      ...profileSections(doc),
       tags,
       visibility,
       creator,
@@ -444,8 +483,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function saveSnapshot(snapshot, options = {}) {
     if (!snapshot?.id || !snapshot.coverage?.length) return false;
+    const timing = options.kind === "profile" && profileTimingEnabled();
+    const queuedAt = timing ? performance.now() : null;
     const task = async () => {
-      const existing = await readArchiveEntries([snapshot.id]);
+      profilePhase("save queue wait", queuedAt);
+      const existing = timing
+        ? await profileAwait("storage read", () => readArchiveEntries([snapshot.id]))
+        : await readArchiveEntries([snapshot.id]);
+      const mergeAt = timing ? performance.now() : null;
       const previous = existing[snapshot.id] || null;
       const merged = mergeEntry(previous, snapshot);
       if (!merged) return false;
@@ -540,7 +585,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       merged.ownBot = !!(snapshot.ownBot || previous?.ownBot);
-      const ok = await mergeArchiveEntries({ [snapshot.id]: merged });
+      profilePhase("merge processing", mergeAt);
+      const entries = { [snapshot.id]: merged };
+      const ok = timing
+        ? await profileAwait("storage write", () => mergeArchiveEntries(entries))
+        : await mergeArchiveEntries(entries);
       const counters = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
       counters.botArchiveWrites = Number(counters.botArchiveWrites || 0) + (ok ? 1 : 0);
       return ok;
@@ -757,14 +806,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const id = profileIdFromPath();
     if (!id) return false;
     const guard = DS.makeRouteWorkGuard?.();
+    const timing = profileTimingEnabled();
+    const extractAt = timing ? performance.now() : null;
     let snapshot = extract(document, id, "Profile visit");
+    profilePhase("DOM extraction", extractAt);
 
     // Greeting is public on normal bot profiles. If React has not exposed it in
     // the hydrated DOM yet, reuse the proven token-info API bridge instead of
     // inventing a separate request/auth path.
     if ((!snapshot || !snapshot.fields?.greeting) && typeof DS.fetchPublicCharacterFields === "function") {
       try {
-        const api = await DS.fetchPublicCharacterFields(id);
+        const api = timing
+          ? await profileAwait("existing API", () => DS.fetchPublicCharacterFields(id))
+          : await DS.fetchPublicCharacterFields(id);
         if (guard && !guard.active()) return false;
         if (api && typeof api === "object") {
           const fields = {

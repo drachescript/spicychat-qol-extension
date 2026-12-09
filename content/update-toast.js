@@ -25,10 +25,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   document.addEventListener("pointerup",noteFeedbackActivity,{passive:true,capture:true});
   document.addEventListener("keydown",noteFeedbackActivity,{passive:true,capture:true});
 
+  let updateToastWaiting=false;
   DS.maybeShowUpdateToast = async function maybeShowUpdateToast() {
+    if(document.hidden&&!DS.androidLifecycle?.managed){
+      if(!updateToastWaiting){
+        updateToastWaiting=true;
+        const visible=()=>{if(document.hidden)return;updateToastWaiting=false;document.removeEventListener("visibilitychange",visible);if(DS.state?.settings?.enabled!==false&&!DS.isQolPausedForTab?.())void DS.maybeShowUpdateToast().catch(()=>{});};
+        document.addEventListener("visibilitychange",visible);
+      }
+      return;
+    }
     const version = chrome.runtime?.getManifest?.().version || "";
     if (!version) return;
     const result = await DS.storageGet?.([KEY, LEGACY_VERSION_KEY]);
+    if(document.hidden&&!DS.androidLifecycle?.managed){return DS.maybeShowUpdateToast();}
     const previous = String(result?.[KEY] || result?.[LEGACY_VERSION_KEY] || "");
     if (!previous) {
       await DS.storageSet?.({ [KEY]: version });

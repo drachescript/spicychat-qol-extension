@@ -160,7 +160,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const current = parseConfiguredCollections();
     const folder = current.find(item => item === filterCollection);
     if (!folder) return;
-    if (!window.confirm(`Delete the local folder "${folder}"?\n\nThe chatbots themselves will NOT be deleted. They will only be removed from this QoL folder.`)) return;
+    if (!await DS.confirmLocalAction?.(`Delete the local folder "${folder}"?\n\nThe chatbots themselves will NOT be deleted. They will only be removed from this QoL folder.`, () => filterCollection === folder && DS.state?.settings?.enableBotOrganizer === true && JSON.stringify(parseConfiguredCollections()) === JSON.stringify(current))) return;
 
     const beforeStore = JSON.parse(JSON.stringify(store()));
     const beforeSettings = { ...(DS.state.settings || {}) };

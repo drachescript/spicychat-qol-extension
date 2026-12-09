@@ -285,15 +285,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // subtree. This is intentionally event-driven (no edit polling loop).
       syncMessageEditGuards(mutations);
 
-      const persistentChatShortcutRemoved = mutations.some(mutationRemovedPersistentChatShortcut);
+      const isChatPage = !!DS.isSingleChatPage?.();
+      const persistentChatShortcutRemoved = isChatPage && mutations.some(mutationRemovedPersistentChatShortcut);
       if (persistentChatShortcutRemoved) {
         // Repair after native rendering settles; never synchronously re-enter
         // a full chat pass for a QoL-owned button removal.
         queueChatControlRepair("composer-shortcut");
       }
 
-      const persistentChatHeaderRemoved = DS.isSingleChatPage?.() && mutations.some(mutationRemovedPersistentChatHeaderControl);
-      const nativeChatHeaderAdded = DS.isSingleChatPage?.() && mutations.some(mutationAddedNativeChatHeader);
+      const persistentChatHeaderRemoved = isChatPage && mutations.some(mutationRemovedPersistentChatHeaderControl);
+      const nativeChatHeaderAdded = isChatPage && mutations.some(mutationAddedNativeChatHeader);
       if (persistentChatHeaderRemoved || nativeChatHeaderAdded) {
         counters.chatHeaderRepairRequests = Number(counters.chatHeaderRepairRequests || 0) + 1;
         counters.lastChatHeaderRepairSource = persistentChatHeaderRemoved ? "QoL controls removed" : "native header mounted";
@@ -329,7 +330,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
              n.querySelector?.('[data-rulebook-id]'))))) {
         DS.syncMyRulebookCardLinks?.();
       }
-      const isChatPage = !!DS.isSingleChatPage?.();
       // Baseline early exit for keystroke/contenteditable changes. The native
       // header/shortcut repair and message-edit guards already ran above; no
       // chat message roots or page chrome can have changed inside the composer.

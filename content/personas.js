@@ -1086,16 +1086,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       (DS.state.runtimePerformance||(DS.state.runtimePerformance={})).lastAutoPersonaMetadataSource=metadataSource;
       if(decision.unresolved){outcome='metadata-unresolved';return;}
       if(!valid()||!stillInitial()){outcome='cancelled';return;}
-      let rule=decision.rule, historyFallback=false;
-      if(!rule&&s.rememberLastPersonaPerBot&&typeof DS.readPersonaHistoryAccount==='function'){
-        if(DS.isNativeAndroidStorage?.()){outcome='history-fallback-unsupported-android';return;}
-        const account=await DS.readPersonaHistoryAccount();if(!valid()||!stillInitial()||typeof account!=='string'||!account||account.length>160||/[\s\x00-\x1f\x7f]/.test(account))return;
-        const normalized=personaAssignmentUUID.test(account)?account.toLowerCase():account;
-        const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+normalized));
-        const accountKey=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-        const result=await chrome.runtime.sendMessage({type:'DSQ_PERSONA_LAST',botId,accountKey});
-        if(!result?.ok||!personaAssignmentUUID.test(result.persona||'')||!valid()||!stillInitial()||await DS.readPersonaHistoryAccount({cachedOnly:true})!==account)return;
-        rule={persona:result.persona}; historyFallback=true;
+      let rule=decision.rule, historyFallback=false,nativeHistoryScope=null;
+      if(!rule&&s.rememberLastPersonaPerBot){
+        const identity=await DS.readObservedAccountScope?.();if(!valid()||!stillInitial())return;
+        let observed={state:'none'};
+        if(identity){
+          try{const data=await DS.storageGet('dsqNativePersonaHistoryV1',{strict:true});const group=data.dsqNativePersonaHistoryV1?.accounts?.[identity.scope];observed=engine.nativeHistoryChoice(group,botId);}catch{outcome='history-storage-unavailable';return;}
+          const check=await DS.readObservedAccountScope?.();if(!valid()||!stillInitial()||check?.scope!==identity.scope)return;
+          if(observed.state==='review'){outcome='native-history-review-required';return;}
+          if(observed.state==='observed'){rule={persona:observed.persona};historyFallback=true;nativeHistoryScope=identity.scope;}
+        }
+        // Desktop Your Stats remains a fallback only if no conflicting native
+        // association was observed. Never start a new native account request.
+        if(!rule&&!DS.isNativeAndroidStorage?.()&&typeof DS.readPersonaHistoryAccount==='function'){
+          const account=await DS.readPersonaHistoryAccount({cachedOnly:true});if(!valid()||!stillInitial()||typeof account!=='string'||!account||account.length>160||/[\s\x00-\x1f\x7f]/.test(account))return;
+          const normalized=personaAssignmentUUID.test(account)?account.toLowerCase():account;
+          const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+normalized));
+          const accountKey=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+          const result=await chrome.runtime.sendMessage({type:'DSQ_PERSONA_LAST',botId,accountKey});
+          if(!result?.ok||!personaAssignmentUUID.test(result.persona||'')||!valid()||!stillInitial()||await DS.readPersonaHistoryAccount({cachedOnly:true})!==account)return;
+          rule={persona:result.persona};historyFallback=true;
+        }
       }
       if (!rule || !valid() || !stillInitial()) return;
       let picker=initialPicker;
@@ -1133,6 +1144,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const matching=choices.filter(item=>ruleNorm(exactId?item.persona.id:item.persona.name)===ruleNorm(rule.persona));
       if(matching.length!==1){outcome='target-not-unique-or-unavailable';return;}
       const target=matching[0];
+      if(nativeHistoryScope){const current=await DS.readObservedAccountScope?.();if(current?.scope!==nativeHistoryScope||!valid()||!stillInitial()||automaticPicker()!==picker)return;}
       if(historyFallback&&rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(target.persona.id),ruleNorm(target.persona.name)].includes(ruleNorm(r.persona))))return;
       const input=target.label.querySelector('input[type="radio"]');
       if(!input||input.disabled||!valid()){outcome='target-not-ready';return;}
@@ -1485,6 +1497,13 @@ async function clickPersonaConfirmButton() {
       return false;
     }
 
+    // Only QoL-owned Persona switches can be guarded; never intercept or
+    // alter the native picker or attempt to rewrite a native conversation.
+    const scope=DS.getCurrentChatScope?.();
+    if(DS.state.settings?.enableStoryDashboard&&scope?.persisted&&/^[0-9a-f-]{36}$/i.test(scope.botId)&&/^[0-9a-f-]{36}$/i.test(scope.conversationId)){
+      const key=`qolConversationPersonaReferenceV1:${scope.botId.toLowerCase()}/${scope.conversationId.toLowerCase()}`;
+      try{const data=await DS.storageGet([key],{strict:true});if(DS.getCurrentChatScope?.()?.key!==scope.key)return false;if(data[key]?.locked===true){DS.setQuickStatus?.('This conversation has a QoL Persona switch guard. Start a new conversation or disable the guard in Story Dashboard.');return false;}}catch{DS.setQuickStatus?.('Could not verify the conversation Persona guard. Reopen this chat and try again.');return false;}
+    }
     const wanted = DS.normalize(personaIdOrName);
     const persona = (DS.state.savedPersonas || []).find(item => {
       return (

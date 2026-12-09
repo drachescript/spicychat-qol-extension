@@ -2,6 +2,36 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.20
+### Multi-tab performance (experimental)
+- Reduce repeated chat-list row collection, sorting key reads and unchanged DOM writes; avoid unnecessary descendant checks in the shared page observer. Native row updates and saved/opened tracking remain active.
+- Coordinate optional listing maintenance across visible unfocused desktop tabs, with bounded admission waits and foreground bypass. Recognized protected conversations, observed generation activity, edits and explicit helper work bypass experimental suspension. Missing activity evidence never authorizes conversation teardown. <!-- qol-setting:adaptiveTabLifecycle -->
+- Avoid rebuilding saved-list caches for known presentation-only settings changes. Release obsolete message-root references on route changes and detached animation resources during eligible listing deep idle; retain current conversation caches and live media.
+- Replace local chat-folder and bot-folder removal confirmations with asynchronous dialogs that recheck the target before applying changes. Cancellation leaves saved data unchanged.
+- Report optional admission waits, shared row collection, cache-reference release and protection evidence separately from processing time; no additional native requests or polling.
+- Prevent hidden cosmetic scheduler timers and repeated paused message-decoration continuations from waking without doing useful work; preserve pending dirty groups and resume when the tab becomes visible. Native generation tracking, saved/opened history, automatic Persona assignment and storage synchronization are unchanged.
+- Added optional adaptive background resource saving for desktop tabs using the existing hidden-tab pause. Defer Mini Panel presentation after two minutes and drop only recreatable idle card-list cache references after ten minutes when safe (configurable idle pace). No extra network calls, polling, automatic reloads, discard decisions or guaranteed memory savings. Settings: Advanced → Performance. <!-- qol-setting:adaptiveTabLifecycle -->
+### Chat & startup reliability
+- Improved Keep my current chat position while typing on desktop and mobile. Preserve the native message-list position during composer focus and delayed input scroll jumps; manual scrolling, sending and conversation changes release the guard. Existing preference remains unchanged. Settings: Writing & Generation → Composer and draft helpers. <!-- qol-setting:keepChatPositionWhileTyping -->
+- Handle extension-context invalidation during lazy module URL resolution and imports without uncaught promise errors or repeated imports from the stale page. Existing runtime recovery owns reload decisions.
+- Give recently accessed background desktop tabs an earlier chance at optional cold-module admission, using a shared short-lived browser tab snapshot and bounded local delays. Focused tabs and explicit work keep priority; native startup is unchanged. No native requests or polling.
+
+### Browser startup & Research Export
+- Replaced blocking Research Export confirmations (including Speed, Fresh, resume and unresolved ZIP recovery) with non-blocking in-page dialogs. Cancel preserves checkpoints; exact account and export-lock safeguards remain. Confirmation wait time is labeled separately from processing time. <!-- qol-setting:showBulkChatResearchExport -->
+- Coordinate cold cosmetic module loading across background desktop tabs during startup using short browser-local admission locks, with a bounded wait and foreground bypass. Essential controls, filtering, native loading and explicit helper jobs are not deferred. Hidden tabs no longer claim update notifications before becoming visible.
+- Defer new optional slow maintenance in visible but unfocused desktop tabs while the existing Research Export lock is unavailable; resume on release or foreground activation. No new native requests, polling, reloads or persistent coordination records.
+### Runtime performance
+- Reduced repeated profile-section scans and card-filter setup work, and combined chat-header cleanup queries. Existing card rules, archive capture, native controls and scheduling safeguards remain active.
+- Separated diagnostic profile extraction, existing API waits, queued saves, storage read/write waits and merge processing. Card diagnostics now report explicit yield waits separately from filtering wall time; neither is a CPU profiler. No extra native requests, polling or generation activity.
+### Chat interface
+- Fixed extra blank space below the latest reply when focusing the mobile composer with Keep native chat header visible while typing enabled. Native reply controls remain accessible through the existing visibility repair; native list padding is no longer overridden.
+- Added an independent option to hide the rating star under AI replies without hiding the chat-header rating button or modifying ratings. Settings: Chat → Chat top bar. <!-- qol-setting:hideChatReplyRatingButton -->
+
+### Personas & historical metadata
+- Added optional local native Persona association history and reviewed bot-specific fallback suggestions, including Android. Only already occurring native responses are observed. User-message evidence and consistent known associations are required for automatic fallback; uncertain or mixed history stays review-only. Settings: Personas & Memory → Automatic Persona assignment. <!-- qol-setting:rememberLastPersonaPerBot -->
+- Fixed Chat Export recovery of retained generation evidence by matching the actual request-account scope and parsing native ISO message timestamps. Previously imported model labels remain separate from native engine evidence; unknown and conflicting models are not inferred.
+- Added field-by-field coverage for optional Archive enrichment of selected local chat history. Missing metadata stays unknown, historical suggestions always require review, and conflicting labels in retained historical observations are flagged without treating them as current tags. No new Archive requests, crawling or private Persona uploads. Settings: Personas & Memory → Automatic Persona assignment. <!-- qol-setting:autoPersonaRules -->
+
 ## 0.3.19
 ### Chat composer fixes
 - Moved extra formatting shortcuts above the native V2 message composer to avoid overlapping text and native buttons. Preserved native text mirror, caret and autosize font styling when system fonts or typing-while-generating are enabled. Settings: Writing & Generation → Composer and draft helpers. <!-- qol-setting:showFormattingToolbar --> <!-- qol-setting:allowTypingWhileAiResponding -->

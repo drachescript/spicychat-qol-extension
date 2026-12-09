@@ -321,6 +321,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const img of frozen.keys()) if (!img.isConnected) unfreezeImage(img);
     for (const video of videoState.keys()) if (!video.isConnected) restoreVideo(video);
   };
+  DS.releaseIdleAnimationReferences = () => {
+    if (!document.hidden) return 0;
+    let released = 0;
+    for (const img of [...frozen.keys()]) if (!img.isConnected) { unfreezeImage(img); released++; }
+    for (const video of [...videoState.keys()]) if (!video.isConnected) { restoreVideo(video); released++; }
+    for (const img of [...onceTimerImages]) if (!img.isConnected) {
+      clearTimeout(onceTimers.get(img)); onceTimers.delete(img); onceTimerImages.delete(img); released++;
+    }
+    return released;
+  };
   function cleanup() {
     cancelMediaScan();
     cancelAnimationFrame(animationVisibilityGuardRaf);

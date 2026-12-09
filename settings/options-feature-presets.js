@@ -365,6 +365,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "showPerCharacterChatHistory",
   "showQuickNewChatButton",
   "hideChatTopBarRatingButton",
+  "hideChatReplyRatingButton",
   "hideChatPlayingAsPersona",
   "hideChatTopBarModelButton",
   "hideChatTopBarContextDot",

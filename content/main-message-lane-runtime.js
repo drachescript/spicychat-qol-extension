@@ -71,7 +71,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let scheduledLaneRoute = "";
   const routeIdentity = () => `${location.href}|${Number(DS.state.routeWorkEpoch || 0)}`;
   function scheduleNextMessageLaneChunk(source = "incremental-message-chunk") {
-    if (!DS.state?.messageDirtyRoots?.size) return;
+    if (!DS.state?.messageDirtyRoots?.size || shouldPauseHiddenTab()) return;
     const route = routeIdentity();
     if (nextChunkTicket?.route === route || (laneState.messageLaneTimer && scheduledLaneRoute === route)) {
       const counters = runtimeCounters();
@@ -83,7 +83,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const resume = () => {
       if (nextChunkTicket !== ticket) return;
       nextChunkTicket = null;
-      if (routeIdentity() !== route || DS.isQolPausedForTab?.() || !DS.state?.messageDirtyRoots?.size ||
+      if (routeIdentity() !== route || DS.isQolPausedForTab?.() || shouldPauseHiddenTab() || !DS.state?.messageDirtyRoots?.size ||
           (laneState.messageLaneTimer && scheduledLaneRoute === route)) return;
       DS.scheduleMessageLane?.(source);
     };
@@ -93,6 +93,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function runChatMessageLane() {
     if (!DS.canStartForegroundWork()) return;
+    if (shouldPauseHiddenTab()) {
+      const perf = runtimeCounters();
+      perf.hiddenMessageLaneDeferrals = Number(perf.hiddenMessageLaneDeferrals || 0) + 1;
+      return;
+    }
     const ownership=DS.foregroundWorkToken();
     if (DS.state?.nativeMobileChatShellUnavailable === true) return;
     if (laneState.messageLaneRunning) { laneState.messageLanePending = true; DS.diagScheduler?.("coalesced", { lane: "message", reason: "already-running" }); return; }
@@ -261,6 +266,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.scheduleMessageLane = function scheduleMessageLane(source = "message-mutation") {
     if (!DS.canStartForegroundWork()) return;
     if (DS.isQolPausedForTab?.()) return;
+    if (shouldPauseHiddenTab()) {
+      const perf = runtimeCounters();
+      perf.hiddenMessageLaneDeferrals = Number(perf.hiddenMessageLaneDeferrals || 0) + 1;
+      return;
+    }
     const profile = runtimeProfile();
     if (profile === "normal") return DS.scheduleRun?.({ priority: "critical", source });
     const counters = runtimeCounters();

@@ -151,16 +151,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return enabled() && settings().keepChatPositionWhileTyping === true;
   }
 
-  function getChatScrollContainer(textarea = null) {
-    const message = DS.qs?.("[id^='message-']");
-    const candidates = [
-      textarea?.closest?.(".overflow-auto, .custom-scroll"),
-      message?.closest?.(".overflow-auto, .custom-scroll"),
-      DS.qs?.(".custom-scroll.overflow-auto"),
-      DS.qs?.("div.absolute.h-full.overflow-auto")
-    ].filter(Boolean);
+  function isTypingGuardComposer(el) {
+    if (!el?.isConnected || el.tagName !== "TEXTAREA" ||
+        el.closest('[id^="message-"], [data-testid="ChatMessageItem"], [role="dialog"], [aria-hidden="true"], #ds-qol-panel') ||
+        el.matches('[data-testid="MarkdownTextarea-AutosizeMeasure"], [hidden]')) return false;
+    if (el.matches('[data-testid="ChatV2MessageBox-Textarea-Input"]')) return !!el.closest('[data-testid="ChatV2MessageBox"]');
+    // Legacy composer: require an actual message field, not every textarea in #root.
+    return !!el.closest('[data-testid="ChatComposer"], [data-testid="ChatMessageBox"], form, [data-testid="ChatPage"]') &&
+      /message/i.test(el.getAttribute("placeholder") || "");
+  }
 
-    return candidates.find(el => el.scrollHeight > el.clientHeight + 20) || null;
+  function getChatScrollContainer(textarea) {
+    const page = textarea.closest('[data-testid="ChatPage"]') || document;
+    const list = page.querySelector('[data-testid="ChatMessageList"], [data-testid="ChatMessages"]') ||
+      page.querySelector('[id^="message-"]');
+    // V2's scrollport is an ancestor of the list, not the composer or its
+    // textarea autosize mirror. Do not select an unrelated sidebar scrollport.
+    for (let el = list; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (el.contains(textarea)) break;
+      if (el.scrollHeight > el.clientHeight + 24 && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)) return el;
+    }
+    return null;
   }
 
   function distanceFromBottom(container) {
@@ -168,81 +179,90 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function stopTypingScrollGuard() {
+    state.guardContainer?.removeEventListener("scroll", runTypingScrollGuard);
     state.guardUntil = 0;
     state.guardContainer = null;
+    state.guardField = null;
+    state.guardRoute = "";
     cancelAnimationFrame(state.guardRaf);
     clearTimeout(state.guardTimer);
+    state.guardRaf = 0;
+  }
+
+  function guardCurrent() {
+    return shouldKeepChatPositionWhileTyping() && !document.hidden && !DS.isQolPausedForTab?.() &&
+      DS.canStartForegroundWork?.() !== false && state.guardRoute === location.href &&
+      state.guardContainer?.isConnected && state.guardField?.isConnected && performance.now() < state.guardUntil;
   }
 
   function runTypingScrollGuard() {
-    cancelAnimationFrame(state.guardRaf);
-
-    const tick = () => {
+    if (!guardCurrent()) { stopTypingScrollGuard(); return; }
+    if (state.guardRaf) return;
+    state.guardRaf = requestAnimationFrame(() => {
+      state.guardRaf = 0;
+      if (!guardCurrent()) { stopTypingScrollGuard(); return; }
       const container = state.guardContainer;
-      if (!container || performance.now() >= state.guardUntil) {
-        stopTypingScrollGuard();
-        return;
-      }
-
-      if (Math.abs(container.scrollTop - state.guardTop) > 1) {
-        container.scrollTop = state.guardTop;
-      }
-
-      state.guardRaf = requestAnimationFrame(tick);
-    };
-
-    state.guardRaf = requestAnimationFrame(tick);
-    clearTimeout(state.guardTimer);
-    state.guardTimer = setTimeout(stopTypingScrollGuard, 320);
+      const target = Math.max(0, Math.min(state.guardTop, container.scrollHeight - container.clientHeight));
+      if (Math.abs(container.scrollTop - target) > 1) container.scrollTop = target;
+    });
   }
 
   function armTypingScrollGuard(textarea) {
-    if (!shouldKeepChatPositionWhileTyping()) return;
-
-    const container = getChatScrollContainer(textarea);
-    if (!container || distanceFromBottom(container) <= 120) return;
-
-    state.guardContainer = container;
-    state.guardTop = container.scrollTop;
-    state.guardUntil = performance.now() + 260;
+    if (!shouldKeepChatPositionWhileTyping() || !isTypingGuardComposer(textarea) || document.hidden ||
+        DS.isQolPausedForTab?.() || DS.canStartForegroundWork?.() === false) return;
+    const existing = guardCurrent() && state.guardField === textarea;
+    if (!existing) {
+      stopTypingScrollGuard();
+      const container = getChatScrollContainer(textarea);
+      if (!container || distanceFromBottom(container) <= 32) return;
+      state.guardContainer = container;
+      state.guardTop = container.scrollTop;
+      state.guardField = textarea;
+      state.guardRoute = location.href;
+      container.addEventListener("scroll", runTypingScrollGuard, { passive: true });
+    }
+    // Keep the pre-focus/pre-input anchor if a native jump has already begun.
+    // A short event-driven window covers delayed rendering/keyboard resizing;
+    // no continuous frame loop while reading or typing.
+    state.guardUntil = performance.now() + 800;
+    clearTimeout(state.guardTimer);
+    state.guardTimer = setTimeout(stopTypingScrollGuard, 810);
     runTypingScrollGuard();
   }
 
   function installTypingScrollGuard() {
     if (state.listenersInstalled) return;
     state.listenersInstalled = true;
-
-    document.addEventListener("beforeinput", event => {
-      const textarea = event.target;
-      if (!isMessageTextarea(textarea)) return;
-      armTypingScrollGuard(textarea);
-    }, true);
-
+    const focusIntent = event => {
+      if (isTypingGuardComposer(event.target)) armTypingScrollGuard(event.target);
+      else stopTypingScrollGuard();
+    };
+    // Capture before native focus/autoscroll; focusin covers keyboard and
+    // accessibility activation, beforeinput covers mobile IME and paste.
+    document.addEventListener("pointerdown", focusIntent, true);
+    document.addEventListener("touchstart", focusIntent, { capture: true, passive: true });
+    document.addEventListener("focusin", focusIntent, true);
+    document.addEventListener("beforeinput", event => armTypingScrollGuard(event.target), true);
     document.addEventListener("input", event => {
-      const textarea = event.target;
-      if (!isMessageTextarea(textarea)) return;
-      if (state.guardContainer) runTypingScrollGuard();
+      if (event.target === state.guardField) runTypingScrollGuard();
     }, true);
-
     document.addEventListener("keydown", event => {
-      const textarea = event.target;
-      if (!isMessageTextarea(textarea)) return;
-
-      if (event.key === "Enter" && !event.shiftKey) {
-        stopTypingScrollGuard();
-      } else {
-        armTypingScrollGuard(textarea);
-      }
+      if (!isTypingGuardComposer(event.target)) { stopTypingScrollGuard(); return; }
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) stopTypingScrollGuard();
+      else if (event.key.length === 1 || event.isComposing || ["Backspace", "Delete"].includes(event.key)) armTypingScrollGuard(event.target);
     }, true);
-
-    document.addEventListener("pointerdown", event => {
-      if (event.target?.closest?.("button[type='submit'], button[aria-label*='send' i]")) {
-        stopTypingScrollGuard();
-      }
+    document.addEventListener("click", event => {
+      if (event.target?.closest?.('button[aria-label="send-message"], button[type="submit"], [data-testid="ReplyActionRow-ContinueButton"], [data-testid="ReplyActionRow-RegenerateButton"]')) stopTypingScrollGuard();
     }, true);
-
+    document.addEventListener("submit", stopTypingScrollGuard, true);
+    document.addEventListener("focusout", stopTypingScrollGuard, true);
     document.addEventListener("wheel", stopTypingScrollGuard, { capture: true, passive: true });
-    document.addEventListener("touchstart", stopTypingScrollGuard, { capture: true, passive: true });
+    document.addEventListener("touchmove", stopTypingScrollGuard, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", stopTypingScrollGuard);
+    window.addEventListener("pagehide", stopTypingScrollGuard);
+    window.visualViewport?.addEventListener("resize", () => {
+      if (state.guardContainer) runTypingScrollGuard();
+    }, { passive: true });
   }
 
   function ensureComposerObserver() {

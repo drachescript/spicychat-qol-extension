@@ -35,11 +35,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (!DS.canStartForegroundWork() || document.hidden || DS.isQolPausedForTab?.()) return;
           // A hidden tab can navigate while timers are suspended. Reconcile its
           // route before trying to repair UI belonging to the previous page.
+          DS.noteAdaptiveVisibleDispatch?.();
           if (checkRouteChange()) return;
           perf.tabVisibleWakeRuns = Number(perf.tabVisibleWakeRuns || 0) + 1;
           scheduleNonChatPresentationRecovery(source);
           scheduleSavedOpenedLane(source, 40);
-          primeLargeChatMessageLane(source);
+          const primed = primeLargeChatMessageLane(source);
+          if (!primed && DS.state.messageDirtyRoots?.size) DS.scheduleMessageLane?.("visible-dirty-resume");
           DS.scheduleRun?.({ source: `${source}-settled`, dirty: ["all"] });
         }, 160);
       }
@@ -52,6 +54,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       document.addEventListener("visibilitychange", () => {
         visibilityHistory.push({at:performance.now(),state:document.visibilityState||"unknown"});if(visibilityHistory.length>32)visibilityHistory.shift();
         if (DS.androidLifecycle?.managed) return;
+        DS.syncAdaptiveTabLifecycle?.("visibility");
         DS.applyPerformanceMode?.();
 
         if (document.hidden) {
@@ -69,8 +72,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       }, true);
 
+      window.addEventListener("pagehide", () => DS.cancelAdaptiveBoundaryOnPageHide?.(), { passive: true });
       window.addEventListener("pageshow", () => {
         if (DS.androidLifecycle?.managed) return;
+        DS.syncAdaptiveTabLifecycle?.("pageshow");
         if (discardedWakeSessionActive()) {
           if (!document.hidden) noteDiscardedWakeVisible("pageshow");
           DS.scheduleRun?.({ priority: "critical", immediate: true, source: "discarded-wake-pageshow" });

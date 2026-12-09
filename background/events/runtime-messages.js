@@ -223,6 +223,16 @@ function dsqMessageMetadataPatch(message,sender,respond){
   dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }
 
+function dsqExactModelLookup(message,sender,respond){
+  (async()=>{
+    const u=new URL(sender.url||sender.tab?.url||'');const parts=u.pathname.replace(/^\/[a-z]{2}\//i,'/').split('/').filter(Boolean);const id=String(message.conversationId||'').toLowerCase();
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||parts.length!==3||parts[0]!=='chat'||!DS_REPORT_UUID.test(parts[1])||parts[2].toLowerCase()!==id||!DS_REPORT_UUID.test(id)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!/^[a-f0-9]{64}$/.test(message.accountScope||'')||!Array.isArray(message.refs)||message.refs.length>200||!dsqBackgroundMessageAllowed('DS_CHAT_EXPORT_CHECKPOINT'))return {ok:false};
+    const state=await dsReportStorageCall('get',['settings','dsSettingV1:enabled']);if((state['dsSettingV1:enabled']??state.settings?.enabled)===false)return {ok:false};
+    const scopes=[message.accountScope];if(/^[a-f0-9]{64}$/.test(message.importedScope||'')&&message.importedScope!==message.accountScope)scopes.push(message.importedScope);
+    const results=await Promise.all(scopes.map(scope=>DSQYourStatsStorage.lookupModelEvidence(scope,id,message.refs)));
+    return {ok:true,rows:DSQYourStatsStorage.combineModelEvidence(results.flat())};
+  })().then(respond,()=>respond({ok:false}));return true;
+}
 let dsqMemoryFolderWrites=Promise.resolve();
 function dsqMemoryFolders(message,sender,respond){
   const scope=String(message.conversationId||"").toLowerCase();let allowed=false;
@@ -290,10 +300,36 @@ function dsqBetaCapabilityMessage(message,sender,respond) {
   return true;
 }
 
+// One short-lived shared browser snapshot per restoration burst; no storage
+// or native requests. Return only a bounded relative admission delay to caller.
+let dsqStartupTabSnapshot = null;
+let dsqStartupTabSnapshotAt = 0;
+function dsqStartupPriorityDelay(rows, tabId) {
+  const own=rows.find(t=>t.id===tabId);
+  if(!own || !Number.isFinite(own.lastAccessed) || own.lastAccessed<=0) return null;
+  const rank=rows.filter(t=>t.id!==tabId && Number.isFinite(t.lastAccessed) && t.lastAccessed>own.lastAccessed).length;
+  return Math.min(1400,rank*80);
+}
+async function dsqStartupPriority(sender) {
+  if(sender?.id!==chrome.runtime.id || sender.frameId!==0 || !Number.isInteger(sender.tab?.id) ||
+      !isSpicyChatUrl(sender.url) || !isSpicyChatUrl(sender.tab.url) || isDedicatedWorkerTab(sender.tab)) return {ok:false};
+  if(!dsqStartupTabSnapshot || Date.now()-dsqStartupTabSnapshotAt>3000) {
+    dsqStartupTabSnapshotAt=Date.now();
+    dsqStartupTabSnapshot=Promise.resolve().then(()=>tabsQuery({url:["https://spicychat.ai/*","https://www.spicychat.ai/*"]}))
+      .then(tabs=>tabs.filter(t=>isSpicyChatUrl(t.url)&&!isDedicatedWorkerTab(t)&&!t.discarded).map(t=>({id:t.id,lastAccessed:t.lastAccessed})))
+      .catch(()=>[]);
+  }
+  const delayMs=dsqStartupPriorityDelay(await dsqStartupTabSnapshot,sender.tab.id);
+  return delayMs===null?{ok:false}:{ok:true,delayMs};
+}
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if(message?.type==="DSQ_STARTUP_PRIORITY") {
+    dsqStartupPriority(sender).then(sendResponse,()=>sendResponse({ok:false}));return true;
+  }
   if (message?.type === "DSQ_NATIVE_MEMORY_FOLDERS") return dsqMemoryFolders(message,sender,sendResponse);
   if (message?.type === "DSQ_BETA_CAPABILITY_OBSERVATION") return dsqBetaCapabilityMessage(message,sender,sendResponse);
+  if (message?.type === "DSQ_MESSAGE_METADATA_LOOKUP") return dsqExactModelLookup(message,sender,sendResponse);
   if (message?.type === "DSQ_MESSAGE_METADATA_PATCH") return dsqMessageMetadataPatch(message,sender,sendResponse);
   if (message?.type === "DSQ_COMMUNITY_FEEDBACK") return DSQCommunityFeedback.message(message,sender,sendResponse);
   if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_EXPECTED_ACCOUNT","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);

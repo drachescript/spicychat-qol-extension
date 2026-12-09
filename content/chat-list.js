@@ -30,13 +30,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const normalizedRowTextCache = new WeakMap();
   const messageCountCache = new WeakMap();
 
-  function normalizedRowText(row) {
+  function normalizedRowText(row, signature) {
     if (!(row instanceof Element)) return "";
     const raw = String(row.textContent || "");
     const cached = normalizedRowTextCache.get(row);
-    if (cached?.raw === raw) return cached.normalized;
+    if (cached?.raw === raw && cached.signature === signature) return cached.normalized;
     const normalized = DS.normalize(raw);
-    normalizedRowTextCache.set(row, { raw, normalized });
+    normalizedRowTextCache.set(row, { raw, normalized, signature });
     return normalized;
   }
 
@@ -163,11 +163,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function orderAlreadyCorrect(host, sortedRows, marker) {
     const wanted = sortedRows.map(item => item.row);
+    const wantedSet = new Set(wanted);
     const current = [];
 
     for (const child of [...host.children]) {
       if (child === marker) break;
-      if (wanted.includes(child)) current.push(child);
+      if (wantedSet.has(child)) current.push(child);
     }
 
     if (current.length !== wanted.length) return false;
@@ -217,8 +218,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (looksLikeRow) {
           if (!seen.has(el)) {
             seen.add(el);
-            el.dataset.dsQolChatRow = "1";
-            el.dataset.dsQolChatId = id;
+            setRowDataset(el, "dsQolChatRow", "1");
+            setRowDataset(el, "dsQolChatId", id);
             rows.push({ row: el, anchor, id, index: rows.length });
           }
 
@@ -405,9 +406,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyChatListSearch = function applyChatListSearch(rows) {
     const input = document.getElementById("ds-qol-chat-search");
     const query = DS.normalize(input?.value || "");
+    const settings = DS.state?.settings || {};
+    const signature = [settings.textNormalizationEnabled !== false, settings.normalizeInvisibleCharacters !== false, settings.normalizeFancyUnicode !== false, settings.normalizePunctuation !== false, !!settings.normalizeDecorativeSymbols, !!settings.normalizeEmojis].join(":");
 
     for (const { row } of rows) {
-      const hidden = !!query && !normalizedRowText(row).includes(query);
+      const hidden = !!query && !normalizedRowText(row, signature).includes(query);
       setRowClass(row, "ds-chat-row-hidden-by-search", hidden);
     }
   };
@@ -445,7 +448,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     for (const item of rows) {
       const blocked = !!DS.state.blockedBotIdSet?.has(item.id);
-      const count = DS.getChatRowMessageCount(item.row);
+      const count = messageFilter === "all" ? NaN : DS.getChatRowMessageCount(item.row);
       const messagesMatch = matchesMessageFilter(count, messageFilter);
       const savedMatches = matchesSavedFilter(item.id, savedFilter);
       const blockedMatches = blockedFilter === "all" || (blockedFilter === "blocked" ? blocked : !blocked);
@@ -486,10 +489,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const oldParents = [...new Set(rows.map(item => item.row.parentElement).filter(Boolean))];
 
+      const byCount = mode === "messages-asc" || mode === "messages-desc";
+      const values = new Map(rows.map(item => [item, byCount ? DS.getChatRowMessageCount(item.row) : DS.getChatRowTitle(item.row).toLowerCase()]));
       const sorted = [...rows].sort((a, b) => {
         if (mode === "messages-asc" || mode === "messages-desc") {
-          const aCount = DS.getChatRowMessageCount(a.row);
-          const bCount = DS.getChatRowMessageCount(b.row);
+          const aCount = values.get(a);
+          const bCount = values.get(b);
           if (!Number.isFinite(aCount) && Number.isFinite(bCount)) return 1;
           if (Number.isFinite(aCount) && !Number.isFinite(bCount)) return -1;
           if (Number.isFinite(aCount) && Number.isFinite(bCount)) {
@@ -497,8 +502,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             if (diff !== 0) return diff;
           }
         } else {
-          const nameA = DS.getChatRowTitle(a.row).toLowerCase();
-          const nameB = DS.getChatRowTitle(b.row).toLowerCase();
+          const nameA = values.get(a);
+          const nameB = values.get(b);
           const diff = mode === "alpha-desc"
             ? nameB.localeCompare(nameA)
             : nameA.localeCompare(nameB);
@@ -1051,7 +1056,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.applyChatListSearch(rows);
     DS.applyChatListFilters(rows);
     DS.sortChatRows(rows);
-    DS.applyChatOrganizer?.();
+    const mode = document.getElementById("ds-qol-chat-sort")?.value || settings.chatListSortMode || "default";
+    DS.applyChatOrganizer?.(mode === "default" ? rows : undefined);
+    if (mode === "default" && settings.enableChatOrganizer && DS.applyChatOrganizer) {
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+      perf.chatListSharedRowCollections=Number(perf.chatListSharedRowCollections||0)+1;
+    }
     updateChatFill(rows);
     DS.updateQuickPanel?.();
   };

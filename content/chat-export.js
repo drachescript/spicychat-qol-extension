@@ -985,9 +985,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const date = new Date(record.createdAt);
       if (!Number.isNaN(date.getTime())) lines.push(date.toLocaleString());
     }
-    const requested = cleanInline(record.requestedModel || record.inferenceModel || record.model);
+    const requested = cleanInline(record.requestedModel || record.inferenceModel);
     const engine = cleanInline(record.responseEngine || record.engine);
-    if (requested || engine) lines.push(requested && engine && requested.toLowerCase() !== engine.toLowerCase() ? `${requested} → ${engine}` : (engine || requested));
+    const actual = cleanInline(record.actualModel), hint = cleanInline(record.serverModel || record.model), toolkit = cleanInline(record.toolkitModel);
+    if(record.conflictingModel)lines.push('Conflicting historical model evidence — not resolved');
+    else {
+      if(requested)lines.push('Requested model: '+requested);
+      if(engine)lines.push('Response engine: '+engine);
+      if(actual)lines.push('Actual model: '+actual);
+      if(hint)lines.push('Server model hint (unverified): '+hint);
+      if(toolkit)lines.push('Toolkit historical label (unverified): '+toolkit);
+    }
     if (record.elapsedMs != null && Number.isFinite(Number(record.elapsedMs))) lines.push(`${formatNumber(Number(record.elapsedMs) / 1000, 1)}s generation`);
     const settings = record.settings || record.inferenceSettings;
     if (settings && typeof settings === "object") {
@@ -1014,6 +1022,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  const exportModelFields=['requestedModel','responseEngine','actualModel','serverModel','toolkitModel'];
+  function exportMessageTimestamp(value){
+    const n=typeof value==='number'?value:typeof value==='string'&&/^\d{13}$/.test(value)?Number(value):typeof value==='string'&&/^\d{4}-\d\d-\d\dT/.test(value)?Date.parse(value):NaN;
+    return Number.isSafeInteger(n)&&n>=946684800000&&n<=8640000000000000?n:null;
+  }
+  function exportMetadataFor(message,metadata,ids){
+    const record=metadata[String(message.id||'').toLowerCase()]||metadata[message.id];
+    const time=exportMessageTimestamp;
+    if(record&&String(record.conversationId||'').toLowerCase()===String(ids.conversationId||'').toLowerCase()&&ids.conversationId&&time(message.createdAt)&&time(record.createdAt)===time(message.createdAt)){
+      const {accountScope:_,...safe}=record;return safe;
+    }
+    return time(message.createdAt)?{createdAt:time(message.createdAt)}:null;
+  }
+  async function recoverExportModels(messages,metadata,ids,context){
+    if(!context||context.budget<=0||!ids.conversationId||!exportSameChat(ids)||DS.canStartForegroundWork?.()===false)return;
+    const missing=messages.filter(m=>['bot','assistant','character','ai'].includes(m.role)&&EXPORT_UUID.test(m.id||'')&&exportMessageTimestamp(m.createdAt)&&!['actualModel','responseEngine','toolkitModel','conflictingModel'].some(k=>exportMetadataFor(m,metadata,ids)?.[k])).slice(0,Math.min(context.budget,200));
+    if(!missing.length)return;
+    if(!context.scopePromise)context.scopePromise=Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null);
+    const identity=await context.scopePromise;if(!identity||!exportSameChat(ids)){context.budget=0;return;}
+    const current=await DS.readObservedAccountScope?.();if(current?.scope!==identity.scope||!exportSameChat(ids)){context.budget=0;return;}
+    context.budget-=missing.length;const refs=missing.map(m=>({id:m.id.toLowerCase(),createdAt:exportMessageTimestamp(m.createdAt)}));
+    const reply=await new Promise(resolve=>{let done=false;const timer=setTimeout(()=>finish(null),8000);function finish(v){if(done)return;done=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_LOOKUP',accountScope:identity.scope,importedScope:identity.importedScope&&identity.importedScope===current.importedScope?identity.importedScope:null,conversationId:ids.conversationId,refs},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
+    const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||!exportSameChat(ids)){context.budget=0;return;}
+    const expected=new Set(refs.map(r=>r.id+':'+r.createdAt));for(const r of reply.rows){if(r?.conversationId!==ids.conversationId||!expected.has(r.id+':'+r.createdAt))continue;
+      const prior=metadata[r.id];const exact=prior&&prior.conversationId===r.conversationId&&exportMessageTimestamp(prior.createdAt)===r.createdAt&&(!prior.accountScope||prior.accountScope===identity.scope||prior.accountScope===identity.importedScope)?prior:{};
+      const merged={...exact,...r,role:'bot',source:'retained-local-model-evidence',accountScope:identity.scope};
+      if(exact.conflictingModel||r.conflictingModel||exportModelFields.some(k=>exact[k]&&r[k]&&exact[k]!==r[k]))merged.conflictingModel=true;
+      metadata[r.id]=merged;
+    }
+  }
   function styleSnapshot(el, fallback = {}) {
     if (!el) return { ...fallback };
     try {
@@ -1139,17 +1177,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function buildExportData(settings, messageOverride = null, captureStatus = null) {
     const messages = Array.isArray(messageOverride) ? messageOverride.map(message => ({ ...message })) : collectMessages(settings);
-    const metadata = await loadGenerationMetadata();
-    for (const message of messages) {
-      const captured = metadata[message.id] || null;
-      if (captured && message.createdAt && !captured.createdAt) {
-        message.metadata = { ...captured, createdAt: message.createdAt };
-      } else if (captured) {
-        message.metadata = captured;
-      } else {
-        message.metadata = message.createdAt ? { createdAt: message.createdAt } : null;
-      }
-    }
+    const ids=chatRouteIds(),metadata=await loadGenerationMetadata();
+    if(Array.isArray(messageOverride)&&settings.chatExportIncludeGenerationDetails!==false){const context={budget:1000};for(let i=0;i<messages.length&&context.budget>0;i+=200)await recoverExportModels(messages.slice(i,i+200),metadata,ids,context);}
+    for(const message of messages)message.metadata=exportMetadataFor(message,metadata,ids);
     return {
       exportedAt: new Date().toISOString(),
       chatUrl: location.href,
@@ -1921,7 +1951,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         text,
         avatar: isUser ? userAvatar : groupEvidence ? observed?.avatar || '' : botAvatar,
         images, imageMetadata,
-        createdAt: Number(row?.createdAt || row?.created_at || 0) || null,
+        createdAt: exportMessageTimestamp(row?.createdAt ?? row?.created_at),
         role: role || (isUser ? "user" : "bot")
       };
     }).filter(message => {
@@ -3223,10 +3253,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function exportFormatSpec(format) {
     return format==='json.gz'?{ext:'json.gz',mime:'application/gzip'}:format==='json'?{ext:'json',mime:'application/json;charset=utf-8'}:format==='markdown'?{ext:'md',mime:'text/markdown;charset=utf-8'}:format==='html'?{ext:'html',mime:'text/html;charset=utf-8'}:{ext:'txt',mime:'text/plain;charset=utf-8'};
   }
-  async function* checkpointExportRows(status, includeOoc, metadata, onPage) {
+  async function* checkpointExportRows(status, includeOoc, metadata, onPage, recover=false) {
     const ids=status.checkpointIds;
     const groupEvidence=currentGroupProfile()?groupSpeakerEvidence({}):null;
-    let readPages=0;
+    let readPages=0;const context={budget:recover?1000:0};
     for(const page of checkpointPageOrder(status)){
       const response=await exportCheckpointCall(ids,'page',{jobId:status.jobId,page});
       const messages=response.page.messages;
@@ -3235,9 +3265,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       for(let i=messages.length-1;i>=0;i--){
         const m=groupExportRow(messages[i],groupEvidence);
         if(!exportMessageAllowed(m,{chatExportIncludeOocDirectives:includeOoc}))continue;
-        const captured=metadata[m.id]||null;
-        rows.push({...m,metadata:captured?(m.createdAt&&!captured.createdAt?{...captured,createdAt:m.createdAt}:captured):(m.createdAt?{createdAt:m.createdAt}:null)});
+        rows.push(m);
       }
+      if(recover)await recoverExportModels(rows,metadata,ids,context);
+      for(const m of rows)m.metadata=exportMetadataFor(m,metadata,ids);
       yield rows;onPage?.(++readPages);
     }
   }
@@ -3260,7 +3291,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(disk&&opts.includeBotInfo){data={...data,botInfo:await collectAvailableBotInfo()};}
       if(disk)data=await attachExportMemories(data,opts,onProgress,()=>exportSameChat(status.checkpointIds));
       const metadata=disk?await loadGenerationMetadata():{};
-      const batches=disk?checkpointExportRows(status,data.includesOocDirectives,metadata): (async function*(){for(let i=0;i<data.messages.length;i+=200)yield data.messages.slice(i,i+200);})();
+      const batches=disk?checkpointExportRows(status,data.includesOocDirectives,metadata,undefined,opts.includeGenerationDetails&&!opts.censored): (async function*(){for(let i=0;i<data.messages.length;i+=200)yield data.messages.slice(i,i+200);})();
       async function* fragments(){
         let t=performance.now();const header=streamExportHeader(data,opts,total);serializeCpuMs+=performance.now()-t;yield header;
         const source=batches[Symbol.asyncIterator]();
@@ -3646,7 +3677,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       const messages = collectMessages(nextSettings);
       const metadata = await loadGenerationMetadata();
-      for (const message of messages) message.metadata = metadata[message.id] || null;
+      for (const message of messages) message.metadata = exportMetadataFor(message,metadata,chatRouteIds());
       workingData = { ...workingData, messages, includesOocDirectives: ooc.checked,
         captureStatus: { ...workingData.captureStatus, complete: false, source: "dom", reason: "mounted-ooc-change" } };
       refresh();

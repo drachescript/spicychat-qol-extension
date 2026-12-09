@@ -464,6 +464,23 @@ if (!(() => { try {
     window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt}}));
   });
 
+  // Read-only local identity for Persona history and exact model recovery.
+  // Never expose a bearer token or make a native account request here.
+  window.addEventListener('ds-qol-observed-scope-read-v1', async event=>{
+    const requestId=event.detail;
+    if(typeof requestId!=='string'||! /^[a-f0-9-]{36}$/i.test(requestId)||!active)return;
+    const token=capturedToken, identity=quotaBearerIdentity(token);
+    if(!identity)return;
+    const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
+    try{
+      const scope=await hash('dsq-quota-bearer-v1:'+identity);
+      const verified=statsIdentity?.token===token&&Date.now()-statsIdentity.at<=60000?statsIdentity.id:null;
+      const importedScope=verified?await hash('dsq-quota-account-v1:'+verified):quotaProfile?.bearer===identity?quotaProfile.accountKey:null;
+      if(!active||token!==capturedToken||identity!==quotaBearerIdentity(capturedToken))return;
+      window.dispatchEvent(new CustomEvent('ds-qol-observed-scope-result-v1',{detail:JSON.stringify({requestId,scope,importedScope})}));
+    }catch{}
+  });
+
   // Favorited IDs are taken ONLY from a successful native authenticated
   // settings response. This does not guess endpoints, scrape profile pages or
   // issue any extra account requests. Never expose the settings response itself.

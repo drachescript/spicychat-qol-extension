@@ -54,22 +54,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { meta: output };
   }
 
+  // Cache only the normalized read-only snapshot; callers that edit use a copy.
+  let cachedSource, cachedStore;
   function store() {
-    return normalizeStore(DS.state.chatOrganization);
+    const source=DS.state.chatOrganization;
+    if(source!==cachedSource || !cachedStore){cachedSource=source;cachedStore=normalizeStore(source);}
+    return cachedStore;
+  }
+  function strictFolderStore(raw, baseline) {
+    if(raw===undefined && !Object.keys(baseline.meta).length) return {meta:{}};
+    if(!raw || typeof raw!=="object" || Array.isArray(raw) || !raw.meta || typeof raw.meta!=="object" || Array.isArray(raw.meta)) throw Error('Folder storage unavailable or invalid; existing assignments retained.');
+    for(const row of Object.values(raw.meta)) if(!row || typeof row!=="object" || !Array.isArray(row.collections) || (row.smartExcluded!==undefined&&!Array.isArray(row.smartExcluded))) throw Error('Invalid folder membership; no changes saved.');
+    return normalizeStore(raw);
   }
 
-  async function saveStore(next = store()) {
+  async function saveStore(next = store(), configuration=null) {
     const original = store(), wanted = normalizeStore(next);
     const key = DS.CHAT_ORGANIZER_KEY || "chatOrganization";
     const changed = [...new Set([...Object.keys(original.meta), ...Object.keys(wanted.meta)])].filter(k => JSON.stringify(original.meta[k]||null)!==JSON.stringify(wanted.meta[k]||null));
-    if (!changed.length) return;
+    if (!changed.length&&!configuration) return;
     const ownership=DS.foregroundWorkToken?.();
     const commit=async()=>{
       if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.()) throw Error('Conversation list changed; reopen the folder controls.');
-      const current=normalizeStore((await DS.storageGet([key]))[key]);
+      const fresh=await DS.storageGet(configuration?[key,"settings"]:[key],{strict:true});
+      const current=strictFolderStore(fresh[key],original);
+      if(configuration && (!fresh.settings || String(fresh.settings.chatCollections||"")!==configuration.expected))throw Error("Folder configuration changed; no changes saved.");
       for(const id of changed) if(JSON.stringify(current.meta[id]||null)!==JSON.stringify(original.meta[id]||null)) throw Error('A selected conversation folder changed in another tab. Reopen the folder controls and retry.');
       for(const id of changed){if(wanted.meta[id]) current.meta[id]=wanted.meta[id];else delete current.meta[id];}
       if(DS.foregroundWorkCurrent?.(ownership)===false || !DS.isChatListPage?.()) throw Error('Conversation list changed; nothing saved.');
+      if(configuration){
+        if(await DS.storageSet({[key]:current,settingsPatch:{chatCollections:configuration.next}},{immediate:true})!==true)throw Error('Combined folder save was not confirmed.');
+        return;
+      }
       if(typeof DS.saveChatOrganization==='function') {if(await DS.saveChatOrganization(current)!==true)throw Error('Folder save was not confirmed.');}
       else if(await DS.storageSet?.({[key]:current})!==true)throw Error('Folder save was not confirmed.');
     };
@@ -85,9 +101,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function saveConfiguredFolders(folders) {
     const next = unique(folders);
-    const settings = { ...(DS.state.settings || {}), chatCollections: next.join("\n") };
-    DS.state.settings = settings;
-    await DS.storageSet?.({ settings });
+    const previous=String(DS.state.settings?.chatCollections||'');
+    const current=await DS.storageGet(['settings'],{strict:true});
+    if(!current?.settings || String(current.settings.chatCollections||'')!==previous) throw Error('Folder configuration changed or unavailable. Refresh and retry.');
+    if(typeof DS.saveSettingsPatch!=='function'||await DS.saveSettingsPatch({chatCollections:next.join('\n')},{immediate:true})!==true){
+      if(DS.state.settings?.chatCollections===next.join('\n'))DS.state.settings.chatCollections=previous;
+      throw Error('Folder configuration save not confirmed.');
+    }
     return next;
   }
 
@@ -104,10 +124,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return parents[0] || null;
   }
 
-  function collectEntries() {
+  function collectEntries(sharedRows) {
     const seen = new Set();
     const entries = [];
-    for (const item of DS.collectChatRows?.() || []) {
+    for (const item of sharedRows || DS.collectChatRows?.() || []) {
       const href = item.anchor?.href || item.anchor?.getAttribute?.("href") || "";
       const key = normalizeConversationKey(href);
       if (!key || seen.has(key)) continue;
@@ -305,6 +325,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!folderFilter || folderFilter === "all" || folderFilter === "__unfoldered__") return;
     const folders = configuredFolders();
     const oldName = folderFilter;
+    if(!manualFolders().includes(oldName)||DS.chatSmartFolders?.folderNames?.().includes(oldName))throw Error("Rename Smart Folder names in their rules; manual and automatic memberships are separate.");
     const raw = window.prompt("Rename chat folder:", oldName);
     const nextName = clean(raw);
     if (!nextName || nextName === oldName) return;
@@ -319,8 +340,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       item.smartExcluded=(item.smartExcluded||[]).filter(name=>!item.collections.includes(name));
       item.updatedAt = Date.now();
     }
-    await saveStore(next);
-    await saveConfiguredFolders(manualFolders().map(name => name === oldName ? nextName : name));
+    await saveStore(next,{expected:String(DS.state.settings?.chatCollections||""),next:unique(manualFolders().map(name=>name===oldName?nextName:name)).join("\n")});
     folderFilter = nextName;
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-rename" });
   }
@@ -328,15 +348,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function deleteCurrentFolder() {
     if (!folderFilter || folderFilter === "all" || folderFilter === "__unfoldered__") return;
     const folder = folderFilter;
-    if (!window.confirm(`Delete local chat folder "${folder}"?\n\nThe conversations themselves will not be deleted.`)) return;
+    if(!manualFolders().includes(folder)||DS.chatSmartFolders?.folderNames?.().includes(folder))throw Error("Remove Smart Folder rules in Settings; manual and automatic memberships are separate.");
+    const configBefore = String(DS.state.settings?.chatCollections || "");
+    if (!await DS.confirmLocalAction?.(`Delete local chat folder "${folder}"?\n\nThe conversations themselves will not be deleted.`, () => folderFilter === folder && DS.isChatListPage?.() && DS.state.settings?.enableChatOrganizer === true && DS.canStartForegroundWork?.() !== false && String(DS.state.settings?.chatCollections || "") === configBefore && manualFolders().includes(folder) && !DS.chatSmartFolders?.folderNames?.().includes(folder))) return;
     const next = normalizeStore(store());
     for (const [key, item] of Object.entries(next.meta)) {
       item.collections = unique((item.collections || []).filter(name => name !== folder));
       // Smart rule names are independent; don't discard their explicit exclusions.
       if (!item.collections.length && !item.smartExcluded?.length) delete next.meta[key];
     }
-    await saveStore(next);
-    await saveConfiguredFolders(manualFolders().filter(name => name !== folder));
+    await saveStore(next,{expected:String(DS.state.settings?.chatCollections||""),next:manualFolders().filter(name=>name!==folder).join("\n")});
     folderFilter = "all";
     DS.scheduleRun?.({ priority: "slow", source: "chat-folder-delete" });
   }
@@ -449,7 +470,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Do not overwrite unrelated assignments changed while the dialog was open.
         const live = currentFolderEntry(row, key);
         if (!live || DS.foregroundWorkCurrent?.(ownership) === false) throw new Error("Conversation is no longer available.");
-        const next = folderChanges(store(), live, changes, new Set(configuredFolders()));
+        const next = folderChanges(normalizeStore(store()), live, changes, new Set(configuredFolders()));
         await saveStore(next);
         if (folderDialog?.node === node) closeFolderDialog();
         if (DS.foregroundWorkCurrent?.(ownership) === false || !folderActionAllowed()) return;
@@ -571,7 +592,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, bulkMode ? "ds-chat-org-primary" : "");
     toolbar.appendChild(mode);
 
-    if (folderFilter !== "all" && folderFilter !== "__unfoldered__" && String(DS.state.settings?.chatCollections || "").split(/[\n,]+/g).includes(folderFilter)) {
+    if (folderFilter !== "all" && folderFilter !== "__unfoldered__" && manualFolders().includes(folderFilter) && !DS.chatSmartFolders?.folderNames?.().includes(folderFilter)) {
       toolbar.appendChild(actionButton("Rename folder", renameCurrentFolder));
       toolbar.appendChild(actionButton("Delete folder", deleteCurrentFolder, "ds-chat-org-danger"));
     }
@@ -616,14 +637,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {filter:folderFilter, bulk:bulkMode, assignedKeys};
   };
 
-  DS.applyChatOrganizer = function applyChatOrganizer() {
+  DS.applyChatOrganizer = function applyChatOrganizer(sharedRows) {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !settings.enableChatOrganizer || !DS.isChatListPage?.()) {
       removeOrganizer();
       return;
     }
 
-    const entries = collectEntries();
+    const entries = collectEntries(sharedRows);
     const liveRows = new Set(entries.map(entry => entry.row));
     for (const bar of DS.qsa?.(".ds-chat-folder-card-action") || []) {
       if (!liveRows.has(bar.parentElement)) bar.remove();

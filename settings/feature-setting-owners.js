@@ -167,6 +167,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "showChatTopBarTools",
     "chatTopBarInlineCreator",
     "hideChatTopBarRatingButton",
+    "hideChatReplyRatingButton",
     "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton",
     "hideChatTopBarContextDot",

@@ -2940,7 +2940,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // A missing browser receipt is not proof that a ZIP never reached disk.
     // Do not automatically redownload a possibly verified part.
     if(!['download-not-found','interrupted','size-mismatch'].includes(result.status))throw Error('Previous Speed ZIP verification is pending or unavailable. Check Downloads and resume.');
-    if(!window.confirm(`The previous Speed ZIP (${filename}) could not be verified (${result.status}). Continue only if that file is absent or unusable. Keep any verified ZIPs; do not keep two copies of the same part.`))throw Error('Previous Speed download remains unresolved; all checkpoints retained.');
+    if(!await confirmResearch(`The previous Speed ZIP (${filename}) could not be verified (${result.status}). Continue only if that file is absent or unusable. Keep any verified ZIPs; do not keep two copies of the same part.`, 'speed-download-recovery'))throw Error('Previous Speed download remains unresolved; all checkpoints retained.');
+    ensureNotCancelled();await confirmSameCachedAccount(speedAccountId);ensureNotCancelled();
     const cleared={...state,pendingPart:null};await withStore('put',cleared);return cleared;
   }
   function speedResourceSnapshot(){return {bridgeReadsPending:speedBridgePending,workerJobsPending:workerRequests.size,workerPresent:!!archiveWorker,workerStarting:!!archiveWorkerStartup,progressTimerPending:!!progressTimer,downloadVerificationPending,downloadUrlGracePending,dbConnectionOpen:!!exportDb};}
@@ -2957,6 +2958,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     try {
       if(!DS.state?.settings?.enabled||!DS.state?.settings?.showBulkChatResearchExport)throw Error('Enable Research Export in QoL Settings first.');
       if(!await measure('downloadPermission',()=>DS.requestDownloadPermission?.()))throw Error('Downloads permission is needed to verify saved ZIP parts.');
+      ensureNotCancelled();
+      if(verifiedAccountId)await confirmSameCachedAccount(verifiedAccountId);
       ensureNotCancelled();
       const account=verifiedAccountId?{id:verifiedAccountId}:await speedNativeRequest('account');
       if(typeof account.id!=='string'||!account.id||account.id.length>160)throw Error('Native account identity unavailable.');
@@ -3121,64 +3124,119 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!Number.isSafeInteger(n) || n < 1) throw Error('Choose a whole number of bots (1 or more), or select All bots.');
     return n;
   }
-  function launch(action, fresh = false) {
+  let activeResearchConfirmation = null;
+  function researchPageCurrent(panel, href) {
+    return !!panel?.isConnected && location.href === href && !window.__DSQ_TAB_GATE__?.paused &&
+      DS.state?.settings?.enabled === true && DS.state?.settings?.showBulkChatResearchExport === true;
+  }
+  function confirmResearch(message, stage) {
+    if(activeResearchConfirmation) return Promise.resolve(false);
+    const panel=document.getElementById('ds-bulk-research-panel'),href=location.href;
+    if(!researchPageCurrent(panel,href))return Promise.resolve(false);
+    const dialog=document.createElement('dialog');
+    if(typeof dialog.showModal!=='function'){update('Confirmation UI unavailable in this browser. Nothing changed.');return Promise.resolve(false);}
+    dialog.dataset.dsOwned='1';dialog.id='ds-research-confirmation';
+    dialog.setAttribute('aria-labelledby','ds-research-confirmation-title');
+    dialog.setAttribute('aria-describedby','ds-research-confirmation-description');
+    dialog.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100vw - 32px));max-height:85vh;box-sizing:border-box;overflow:auto;padding:18px;background:#181a22;color:#f5f5f5;border:1px solid #778;border-radius:12px;box-shadow:0 10px 60px #000b;font:14px/1.5 sans-serif;';
+    const title=document.createElement('h3');title.id='ds-research-confirmation-title';title.textContent='Confirm Research Export';title.style.cssText='font-size:17px;margin:0 0 10px';
+    const body=document.createElement('p');body.id='ds-research-confirmation-description';body.textContent=message;body.style.cssText='white-space:pre-wrap;margin:0 0 18px;overflow-wrap:anywhere';
+    const row=document.createElement('div');row.style.cssText='display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap';
+    const no=document.createElement('button'),yes=document.createElement('button');
+    for(const button of [no,yes]){button.type='button';button.style.cssText='padding:8px 14px;border:1px solid #697590;border-radius:7px;background:#343e5e;color:white;font:14px sans-serif;cursor:pointer';}
+    no.textContent='Cancel';no.autofocus=true;yes.textContent='Continue';row.append(no,yes);dialog.append(title,body,row);
+    const started=performance.now(),previous=document.activeElement;
+    return new Promise(resolve=>{
+      let done=false;
+      const finish=accepted=>{
+        if(done)return;done=true;
+        const confirmed=accepted===true&&researchPageCurrent(panel,href)&&!cancelled;
+        activeResearchConfirmation=null;
+        window.removeEventListener('pagehide',cancel);window.removeEventListener('popstate',cancel);
+        try{if(dialog.open)dialog.close();}catch{}dialog.remove();
+        try{if(previous?.isConnected&&!document.hidden)previous.focus({preventScroll:true});}catch{}
+        try{DS.traceEvent?.('research-export','confirmation-closed',{stage,confirmationMode:'async-ui',confirmationWallMs:Math.round(performance.now()-started),confirmed});}catch{}
+        resolve(confirmed);
+      };
+      const cancel=()=>finish(false);activeResearchConfirmation=cancel;
+      no.addEventListener('click',cancel);yes.addEventListener('click',()=>finish(true));
+      dialog.addEventListener('cancel',e=>{e.preventDefault();cancel();});dialog.addEventListener('close',cancel);
+      window.addEventListener('pagehide',cancel,{once:true});window.addEventListener('popstate',cancel,{once:true});
+      try{DS.traceEvent?.('research-export','confirmation-opened',{stage,confirmationMode:'async-ui'});}catch{}
+      try{document.body.append(dialog);dialog.showModal();no.focus({preventScroll:true});}catch{finish(false);update('Confirmation could not be opened. Nothing changed.');}
+    });
+  }
+  async function confirmSameCachedAccount(expected) {
+    // Local bridge identity only: never issue a fresh native account request
+    // solely because the user spent time in an asynchronous dialog.
+    const panel=document.getElementById('ds-bulk-research-panel'),href=location.href;
+    const id=await DS.readPersonaHistoryAccount?.({cachedOnly:true});
+    if(id!==expected||!researchPageCurrent(panel,href)||cancelled)throw Error('The verified native session changed or expired while waiting. Resume again; checkpoints are unchanged.');
+  }
+  async function launch(action, fresh = false) {
     if (running || launching) return;
+    const panel=document.getElementById('ds-bulk-research-panel'),href=location.href;
+    if(!researchPageCurrent(panel,href)||startButton?.disabled)return;
     const handlerAt=performance.now();
     const launchTrace=(event,meta={})=>{try{DS.traceEvent?.('research-export',event,{action,fresh,...meta});}catch{}};
     launchTrace('launch-handler-entered');
     let limit;
-    if (action === 'speed') {
-      if(!window.confirm('Export all chats in messages-only Speed mode? This resumes any unfinished Speed snapshot. It skips Memories, character definitions and GitHub publication. Keep earlier verified Speed ZIP parts.'))return;
-    } else if (action !== 'github') {
+    if (action !== 'speed' && action !== 'github') {
       try { limit=chosenLimit(); } catch (error) { update(error.message); return; }
     }
-    if (limit==='all' && action==='scan-full' && !window.confirm('Full scan will recheck ALL bots and conversations, potentially taking hours. Continue?')) return;
-    if (limit==='all' && (action==='export' || action==='fresh') && !window.confirm('Export all saved conversations? This may take a long time and create many ZIP parts. Continue?')) return;
-    if(action==='verify-all' && !window.confirm('Verify all saved chat histories, including older messages? This may take hours. Previous checkpoints and ZIP files are preserved. Continue?'))return;
-    if (fresh && !window.confirm('Download all selected conversations, native Memories and character metadata again? This resets working research checkpoints but keeps account-matched verified character snapshots as historical fallbacks. Previously downloaded ZIP files are not removed.')) return;
-    const requestAt=performance.now();
-    launchTrace('launch-confirmed',{confirmationWallMs:Math.round(requestAt-handlerAt)});
-    const job=async(exclusive=false)=>{
-      launchTrace('launch-run-granted',{waitMs:Math.round(performance.now()-requestAt),exclusive});
-      if(action==='export'&&!fresh&&exclusive){
-        cancelled=false;
-        const checkAt=performance.now();
-        const pending=await pendingSpeedResume();
-        launchTrace('launch-resume-checked',{durationMs:Math.round(performance.now()-checkAt),hasPendingSpeed:!!pending});
-        if(pending){
-          if(!window.confirm('An unfinished messages-only Speed export was found for this account. Resume Speed with its saved configuration? Cancel leaves all checkpoints unchanged.'))return;
-          return runSpeed(exclusive,pending.accountId);
+    // Claim ownership before the first await, including the confirmation.
+    // Keep all controls frozen until cancellation or the export finishes.
+    launching=true;cancelled=false;
+    const controls=[startButton,freshButton,scanButton,quickScanButton,verifyButton,githubButton,speedButton,limitInput,allBotsInput,characterRetryInput].filter(Boolean);
+    const previous=controls.map(button=>[button,button.disabled]);
+    for(const button of controls)button.disabled=true;
+    try {
+      const confirmLaunch=message=>confirmResearch(message,'launch');
+      if(action==='speed'&&!await confirmLaunch('Export all chats in messages-only Speed mode? This resumes any unfinished Speed snapshot. It skips Memories, character definitions and GitHub publication. Keep earlier verified Speed ZIP parts.'))return;
+      if(limit==='all'&&action==='scan-full'&&!await confirmLaunch('Full scan will recheck ALL bots and conversations, potentially taking hours. Continue?'))return;
+      if(limit==='all'&&(action==='export'||action==='fresh')&&!await confirmLaunch('Export all saved conversations? This may take a long time and create many ZIP parts. Continue?'))return;
+      if(action==='verify-all'&&!await confirmLaunch('Verify all saved chat histories, including older messages? This may take hours. Previous checkpoints and ZIP files are preserved. Continue?'))return;
+      if(fresh&&!await confirmLaunch('Download all selected conversations, native Memories and character metadata again? This resets working research checkpoints but keeps account-matched verified character snapshots as historical fallbacks. Previously downloaded ZIP files are not removed.'))return;
+      if(!researchPageCurrent(panel,href)||cancelled)return;
+      const requestAt=performance.now();
+      launchTrace('launch-confirmed',{confirmationMode:'async-ui',confirmationWallMs:Math.round(requestAt-handlerAt)});
+      const job=async(exclusive=false)=>{
+        if(!researchPageCurrent(panel,href)||cancelled)return;
+        launchTrace('launch-run-granted',{waitMs:Math.round(performance.now()-requestAt),exclusive});
+        if(action==='export'&&!fresh&&exclusive){
+          const checkAt=performance.now();
+          const pending=await pendingSpeedResume();
+          launchTrace('launch-resume-checked',{durationMs:Math.round(performance.now()-checkAt),hasPendingSpeed:!!pending});
+          if(pending){
+            if(!await confirmResearch('An unfinished messages-only Speed export was found for this account. Resume Speed with its saved configuration? Cancel leaves all checkpoints unchanged.','resume-speed'))return;
+            if(!researchPageCurrent(panel,href)||cancelled)return;
+            return runSpeed(exclusive,pending.accountId);
+          }
         }
-      }
-      return action==='speed'?runSpeed(exclusive):action==='github'?sendSavedResearchGithub():action==='scan'?scanOnly(limit,true):action==='scan-full'?scanOnly(limit,false):run(limit,fresh,performance.now()-requestAt,action==='verify-all',exclusive);
-    };
-    // One manual export/scan per browser profile. No extra timers or tab
-    // observers, and a second helper tab cannot race the same checkpoints.
-    launching=true;
-    void (async()=>{
-      try {
-        if (navigator.locks?.request) {
-          const lockName='dsq-research-export-v1';
-          // Give a current stats read time to finish, while preventing the idle
-          // scheduler from launching another read. Never queue behind another export.
-          const queryAt=performance.now();
-          const info=await navigator.locks.query?.();
-          launchTrace('launch-lock-inspected',{durationMs:Math.round(performance.now()-queryAt)});
-          const exclusiveHeld=info&&[...info.held,...info.pending].some(l=>l.name===lockName&&l.mode==='exclusive');
-          if(exclusiveHeld){update('A Research Export is already running in another SpicyChat tab. Finish or cancel it there first.');return;}
-          const sharedHeld=info?.held.some(l=>l.name===lockName&&l.mode==='shared');
-          if(sharedHeld){
-            update('Waiting for the current Your Stats read to finish before starting Research Export…');
-            const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),35000);
-            try{await navigator.locks.request(lockName,{mode:'exclusive',signal:ctl.signal},async()=>{clearTimeout(timer);await job(true);});}finally{clearTimeout(timer);}
-          }else await navigator.locks.request(lockName,{mode:'exclusive',ifAvailable:true},async lock=>{
-            if (!lock) {update('Another Research Export or Your Stats read is active. Wait for that read to finish and try again.');return;}
-            await job(true);
-          });
-        } else await job(); // Browsers without Web Locks keep the old behavior.
-      } catch (error) {update(`Research Export could not start: ${error?.message||error}`);}
-      finally {launching=false;}
-    })();
+        if(!researchPageCurrent(panel,href)||cancelled)return;
+        return action==='speed'?runSpeed(exclusive):action==='github'?sendSavedResearchGithub():action==='scan'?scanOnly(limit,true):action==='scan-full'?scanOnly(limit,false):run(limit,fresh,performance.now()-requestAt,action==='verify-all',exclusive);
+      };
+      // Preserve existing single-flight protection, never hold the lock during
+      // the initial confirmation. The resume decision is under the lock.
+      if(navigator.locks?.request){
+        const lockName='dsq-research-export-v1';
+        const queryAt=performance.now();
+        const info=await navigator.locks.query?.();
+        launchTrace('launch-lock-inspected',{durationMs:Math.round(performance.now()-queryAt)});
+        const exclusiveHeld=info&&[...info.held,...info.pending].some(l=>l.name===lockName&&l.mode==='exclusive');
+        if(exclusiveHeld){update('A Research Export is already running in another SpicyChat tab. Finish or cancel it there first.');return;}
+        const sharedHeld=info?.held.some(l=>l.name===lockName&&l.mode==='shared');
+        if(sharedHeld){
+          update('Waiting for the current Your Stats read to finish before starting Research Export…');
+          const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),35000);
+          try{await navigator.locks.request(lockName,{mode:'exclusive',signal:ctl.signal},async()=>{clearTimeout(timer);await job(true);});}finally{clearTimeout(timer);}
+        }else await navigator.locks.request(lockName,{mode:'exclusive',ifAvailable:true},async lock=>{
+          if(!lock){update('Another Research Export or Your Stats read is active. Wait for that read to finish and try again.');return;}
+          await job(true);
+        });
+      }else await job();
+    }catch(error){update(`Research Export could not start: ${error?.message||error}`);}
+    finally{launching=false;for(const [button,disabled] of previous)if(button.isConnected)button.disabled=disabled;}
   }
   function render() {
     if(document.getElementById('ds-bulk-research-panel')) return;
@@ -3245,13 +3303,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     cancelButton.addEventListener('click',()=>{
       const syncAt=performance.now();
       if(progressState?.mode==='speed'&&running){speedCancelAt=Date.now();speedTrace('speed-cancel-requested',{...speedResourceSnapshot(),at:speedCancelAt});}
-      cancelled=true;cancelButton.disabled=true;stopArchiveWorker('cancelled');
+      cancelled=true;activeResearchConfirmation?.();cancelButton.disabled=true;stopArchiveWorker('cancelled');
       const syncMs=performance.now()-syncAt;
       addPhase('cancelDispatchSync',syncMs);
       if (syncMs >= 32) phaseAttribution('cancelDispatchSync',syncMs);
       update('Stopping; saved research checkpoints are preserved...');
     });
-    close.addEventListener('click',()=>{if(running){update('Cancel the export before closing.');return;}panel.remove();});
+    close.addEventListener('click',()=>{if(running||launching){update('Cancel the export or confirmation before closing.');return;}panel.remove();});
     document.documentElement.append(panel);
     setLimitDisabled(true);
     // Only load the small selection summary at panel startup; thousands of

@@ -43,6 +43,19 @@
   DS.readPrivateReviewAccount=async()=>{const read=()=>request({action:'account'});const r=navigator.locks?.request?await navigator.locks.request('dsq-research-export-v1',{mode:'shared',ifAvailable:true},lock=>lock?read():{ok:false,error:'Research Export is active. Try again after it finishes.'}):await read();if(!r?.ok)throw Error(r?.error||'Account unavailable');return r.id;};
   // One optional account verification only if the native reader has no current identity.
   DS.readPersonaHistoryAccount=async({cachedOnly=false}={})=>{const cached=await request({action:'cachedAccount'});if(cached?.ok)return cached.id;if(cachedOnly)return null;return DS.readPrivateReviewAccount();};
+  // A local bridge read only; scope matches the generation ledger's actual
+  // request-bearer hash. Optional imported scope requires cached native identity.
+  DS.readObservedAccountScope=async()=>{
+    if(DS.canStartForegroundWork?.()===false||DS.isQolWorkerTab?.()||window.__DSQ_TAB_GATE__?.paused)return null;
+    const ownership=DS.foregroundWorkToken?.(),path=location.pathname;
+    if(document.documentElement?.getAttribute('data-ds-card-token-main-auth')!=='1')return null;
+    return new Promise(resolve=>{
+      const requestId=crypto.randomUUID(),type='ds-qol-observed-scope-result-v1';let timer;
+      const finish=value=>{clearTimeout(timer);window.removeEventListener(type,on);resolve(value);};
+      const on=e=>{try{const d=JSON.parse(e.detail);if(d.requestId!==requestId)return;if(path!==location.pathname||DS.foregroundWorkCurrent?.(ownership)===false||!/^[a-f0-9]{64}$/.test(d.scope||''))return finish(null);finish({scope:d.scope,importedScope:/^[a-f0-9]{64}$/.test(d.importedScope||'')?d.importedScope:null});}catch{}};
+      timer=setTimeout(()=>finish(null),750);window.addEventListener(type,on);window.dispatchEvent(new CustomEvent('ds-qol-observed-scope-read-v1',{detail:requestId}));
+    });
+  };
   async function request(data){
     if(DS?.canStartForegroundWork?.()===false)return {ok:false,error:"foreground-tab-required"};
     const ownership=DS?.foregroundWorkToken?.();

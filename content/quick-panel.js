@@ -744,7 +744,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.addEventListener("pointercancel", stopDragging, listenerOptions);
 
     const refreshForComposer = event => {
-      if (!panelMayMove(panel)) return;
+      if (!panelMayMove(panel) || DS.deferAdaptivePresentation?.()) return;
       const target = event?.target;
       if (!target || target.closest?.("#ds-qol-panel")) return;
       if (!target.matches?.("textarea, input[placeholder*='Message'], [contenteditable='true']")) return;
@@ -760,7 +760,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.addEventListener("focusin", refreshForComposer, listenerOptions);
 
     window.addEventListener("resize", () => {
-      if (!panelMayMove(panel)) return;
+      if (!panelMayMove(panel) || DS.deferAdaptivePresentation?.()) return;
       applyQuickPanelPosition(panel);
       fitPanelToVisibleContent(panel);
     }, { signal: listenerController.signal });
@@ -783,6 +783,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
+  DS.cancelHiddenQuickPanelUpdates = function cancelHiddenQuickPanelUpdates() {
+    if (!DS.deferAdaptivePresentation?.()) return;
+    const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+    for (const key of ["quickPanelRenderQuietTimer", "quickPanelTrailingUpdateTimer"]) {
+      if (!DS.state[key]) continue;
+      clearTimeout(DS.state[key]); DS.state[key] = 0;
+      perf.adaptiveLifecyclePanelTimersCancelled = (perf.adaptiveLifecyclePanelTimersCancelled || 0) + 1;
+    }
+  };
+  function deferHiddenPanel() {
+    if (!DS.deferAdaptivePresentation?.()) return false;
+    const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+    perf.adaptiveLifecyclePanelDeferrals = (perf.adaptiveLifecyclePanelDeferrals || 0) + 1;
+    DS.cancelHiddenQuickPanelUpdates();
+    return true;
+  }
+
   DS.createQuickPanel = function createQuickPanel() {
     const { settings } = DS.state;
 
@@ -795,6 +812,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    if (deferHiddenPanel()) return;
     const existing = getSingleQuickPanel();
     if (existing) {
       if (existing.dataset.dsPanelReady === "1") {
@@ -1488,6 +1506,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       removeAllQuickPanels();
       return false;
     }
+    if (deferHiddenPanel()) return false;
     const panel = getSingleQuickPanel();
     if (!panel) {
       // React can remove the panel with a larger native subtree on navigation.
@@ -1889,7 +1908,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       fitPanelToVisibleContent(panel);
 
       requestAnimationFrame(() => {
-        if (!panelMayMove(panel)) return;
+        if (!panelMayMove(panel) || DS.deferAdaptivePresentation?.()) return;
         if (applyOverlapAutoCollapse(panel)) {
           panel.dataset.dsLayoutSignature = "";
           applyQuickPanelPosition(panel);

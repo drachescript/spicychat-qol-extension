@@ -54,12 +54,29 @@ if (!(() => { try {
   });
   let injected = false;
   let enabled = false;
-  let quotaEnabled = false, openedTracking = false, performanceDiagnostics = false;
+  let quotaEnabled = false, openedTracking = false, performanceDiagnostics = false, personaHistory = false, desktopActivity = false;
   window.__DSQ_OPENED_EVIDENCE_BUFFER__ ||= [];
   window.addEventListener("ds-qol-opened-evidence-v1",event=>{if(window.DragonScriptQoL?.state?.openedClickTrackerInstalled)return;try{const row=JSON.parse(event.detail);const buffer=window.__DSQ_OPENED_EVIDENCE_BUFFER__;if(buffer.length<32)buffer.push(row);}catch{}});
   const lifecycle=globalThis.DSQAndroidLifecycle;
   window.addEventListener("ds-qol-android-generation-v1",e=>{try{const row=JSON.parse(e.detail); lifecycle?.activity("generation",row.id,row.phase);}catch{}});
 
+  // Positive evidence only. An empty set is NOT proof of inactivity: streams,
+  // early requests, other clients and unobserved bridges may remain unknown.
+  const desktopGenerationRequests=new Set();let desktopGenerationOverflow=false;
+  window.__DSQ_DESKTOP_GENERATION_OBSERVED__=()=>desktopGenerationOverflow||desktopGenerationRequests.size>0;
+  window.addEventListener("ds-qol-desktop-generation-v1",e=>{
+    let row;try{row=JSON.parse(e.detail);}catch{return;}
+    if(!desktopActivity&&row?.phase!=="end")return;
+    if(!row||!idPattern.test(row.id||""))return;
+    const perf=window.DragonScriptQoL?.state?.runtimePerformance;
+    if(row.phase==="start"&&!desktopGenerationRequests.has(row.id)){
+      if(desktopGenerationRequests.size>=128)desktopGenerationOverflow=true;else desktopGenerationRequests.add(row.id);
+      if(perf)perf.adaptiveGenerationObservedStarts=Number(perf.adaptiveGenerationObservedStarts||0)+1;
+    }else if(row.phase==="end"&&desktopGenerationRequests.delete(row.id)){
+      if(perf)perf.adaptiveGenerationObservedEnds=Number(perf.adaptiveGenerationObservedEnds||0)+1;
+    }
+    if(document.hidden)window.DragonScriptQoL?.syncAdaptiveTabLifecycle?.("generation-observed");
+  });
   window[BUFFER_KEY] = Array.isArray(window[BUFFER_KEY]) ? window[BUFFER_KEY] : [];
 
   // Persist the same event that drives the message display, before any cosmetic
@@ -96,22 +113,120 @@ if (!(() => { try {
     row.settings={};for(const [key,aliases] of Object.entries(mapping)){const v=aliases.map(k=>settings[k]).find(v=>typeof v==="number"&&Number.isFinite(v));if(v!==undefined)row.settings[key]=v;}
     return row;
   }
+  // Failure-only, scoped outbox. Do not add storage writes to the healthy
+  // generation path. A background failure does not imply local storage works.
+  const recoveryChecked=new Set();
+  const outboxKey=row=>`dsqModelRecovery:${row.accountScope}:${row.conversationId}`;
+  const rowKey=row=>`${row.id}:${row.createdAt}`;
+  function recoveryStatus(text){
+    if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
+    storageMeasurements.generationMetadataRecoveryStatus=text;
+    const root=document.documentElement;if(!root)return;
+    root.dataset.dsqModelRecoveryStatus=text;
+    let notice=document.getElementById('dsq-model-recovery-notice');
+    if(!notice){notice=document.createElement('div');notice.id='dsq-model-recovery-notice';notice.dataset.dsOwned='1';notice.setAttribute('role','status');notice.style.cssText='position:fixed;right:12px;bottom:85px;max-width:min(330px,calc(100vw - 24px));z-index:2147483000;padding:9px;background:#25262b;color:white;border:1px solid #a88b43;border-radius:8px;font:12px/1.4 system-ui;';(document.body||root).append(notice);}
+    notice.replaceChildren(document.createTextNode(text+' '));const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';dismiss.onclick=()=>notice.remove();notice.append(dismiss);
+  }
+  function recoveryStorage(method,arg){return new Promise((resolve,reject)=>{let done=false;const timer=setTimeout(()=>finish(Error('Local recovery storage timed out')),8000);function finish(err,value){if(done)return;done=true;clearTimeout(timer);err?reject(err):value===false||value?.ok===false?reject(Error("Recovery storage rejected operation")):resolve(value);}try{const ret=chrome.storage.local[method](arg,value=>finish(chrome.runtime.lastError?Error(chrome.runtime.lastError.message):null,value));ret?.then?.(v=>finish(null,v),e=>finish(e));}catch(e){finish(e);}});}
+  const personaHistoryKey='dsqNativePersonaHistoryV1';
+  let personaPending=new Map(),personaFlush=null,personaSaving=false,personaSaveEpoch=0;
+  function countPersona(key,n=1){storageMeasurements[key]=(storageMeasurements[key]||0)+n;}
+  function flushPersonaHistory(){
+    personaFlush=null;if(personaSaving||!personaHistory||window.__DSQ_TAB_GATE__?.paused||!personaPending.size||lifecycle?.canStart()===false)return;
+    if(!navigator.locks?.request){countPersona('nativePersonaHistoryStorageUnavailable');personaPending.clear();return;}
+    const batch=personaPending,epoch=personaSaveEpoch;personaPending=new Map();personaSaving=true;
+    void navigator.locks.request(personaHistoryKey,async()=>{
+      if(!personaHistory||epoch!==personaSaveEpoch||window.__DSQ_TAB_GATE__?.paused||lifecycle?.canStart()===false)return;
+      const data=await recoveryStorage('get',[personaHistoryKey]);if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid Persona history storage');
+      const raw=data[personaHistoryKey];if(raw!==undefined&&(raw?.version!==1||!raw.accounts||typeof raw.accounts!=='object'||Array.isArray(raw.accounts)))throw Error('Invalid Persona history storage');
+      const saved=raw||{version:1,accounts:{}};let changed=false;let total=Object.values(saved.accounts).reduce((n,g)=>n+Object.keys(g.rows||{}).length,0);
+      for(const [key,rows] of batch){
+        if(!saved.accounts[key]&&Object.keys(saved.accounts).length>=8){countPersona('nativePersonaHistoryLimit',rows.size);continue;}
+        const group=saved.accounts[key]||(saved.accounts[key]={rows:{},limited:false});if(!group.rows||typeof group.rows!=='object'||Array.isArray(group.rows))throw Error('Invalid account history');
+        let size=Object.keys(group.rows).length;
+        for(const r of rows.values()){
+          const old=group.rows[r.conversation];if(old&&old.bot!==r.bot)continue;
+          if(!old&&(size>=4000||total>=4000)){if(!group.limited){group.limited=true;changed=true;}countPersona('nativePersonaHistoryLimit');continue;}
+          const next=mergePersonaRow(old,r);if(old&&JSON.stringify({...old,at:0})===JSON.stringify({...next,at:0}))continue;
+          if(!old){size++;total++;}group.rows[r.conversation]=next;changed=true;
+        }
+      }
+      if(changed&&personaHistory&&epoch===personaSaveEpoch&&!window.__DSQ_TAB_GATE__?.paused&&lifecycle?.canStart()!==false){await recoveryStorage('set',{[personaHistoryKey]:saved});countPersona('nativePersonaHistoryWrites');}
+    }).catch(()=>countPersona('nativePersonaHistoryStorageUnavailable')).finally(()=>{personaSaving=false;if(personaPending.size&&personaHistory&&!personaFlush)personaFlush=setTimeout(flushPersonaHistory,500);});
+  }
+  function mergePersonaRow(old,r){
+    if(!old)return {...r,conflict:!!r.conflict};
+    if(old.bot!==r.bot)return old;
+    // Out-of-order responses cannot replace newer observed association. Preserve
+    // a changed or unknown association as uncertainty rather than ordering by arrival.
+    const newer=r.at>=old.at?r:old,prior=newer===r?old:r;
+    const same=newer.persona===prior.persona;
+    return {...newer,name:newer.name||prior.name||'',title:newer.title||prior.title||'',lastAt:Math.max(newer.lastAt||0,prior.lastAt||0)||null,userAt:same?Math.max(newer.userAt||0,prior.userAt||0)||null:newer.userAt,conflict:!!(old.conflict||r.conflict||!same)};
+  }
+  window.addEventListener('ds-qol-native-persona-history-v1',event=>{
+    if(!personaHistory||window.__DSQ_TAB_GATE__?.paused||window.top!==window||lifecycle?.canStart()===false)return;
+    try{
+      const d=JSON.parse(event.detail);if(!/^[a-f0-9]{64}$/.test(d.key||'')||!Array.isArray(d.rows)||d.rows.length>100)return;
+      if(!personaPending.has(d.key)&&personaPending.size>=8)return;
+      const pending=personaPending.get(d.key)||new Map();personaPending.set(d.key,pending);
+      const stamp=v=>Number.isSafeInteger(v)&&v>=946684800000&&v<=Date.now()+60000?v:null;
+      for(const r of d.rows){if(!idPattern.test(r?.bot||'')||!idPattern.test(r.conversation||'')||!stamp(r.at)||!['native-list','native-history'].includes(r.source))continue;
+        const id=r.conversation.toLowerCase();if(!pending.has(id)&&pending.size>=400)continue;
+        const clean={bot:r.bot.toLowerCase(),conversation:id,persona:idPattern.test(r.persona||'')?r.persona.toLowerCase():null,at:r.at,lastAt:stamp(r.lastAt),userAt:stamp(r.userAt),source:r.source,name:typeof r.name==='string'?r.name.slice(0,200):'',title:typeof r.title==='string'?r.title.slice(0,200):''};
+        if(clean.userAt&&(!clean.lastAt||clean.userAt>clean.lastAt))clean.userAt=null;
+        pending.set(id,mergePersonaRow(pending.get(id),clean));
+      }
+      if(!personaFlush&&!personaSaving&&pending.size)personaFlush=setTimeout(flushPersonaHistory,500);
+    }catch{}
+  });
+  async function withRecovery(row,fn){
+    if(!row.accountScope||!navigator.locks?.request)throw Error('Scoped recovery storage unavailable');
+    const key=outboxKey(row);return navigator.locks.request(key,async()=>{
+      const data=await recoveryStorage('get',[key]);if(!data||typeof data!=='object'||Array.isArray(data)||data.ok===false)throw Error('Invalid recovery read');
+      const saved=data[key];if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid recovery queue');
+      const entries={...(saved||{})};
+      return fn(entries,async()=>{await recoveryStorage('set',{[key]:entries});});
+    });
+  }
+  async function queueRecovery(row){
+    await withRecovery(row,async(entries,save)=>{const k=rowKey(row);if(Object.hasOwn(entries,k)&&JSON.stringify(entries[k])!==JSON.stringify(row))throw Error('Conflicting pending model evidence');if(Object.hasOwn(entries,k))return;if(Object.keys(entries).length>=128)throw Error('Recovery queue full');entries[k]=row;await save();});
+  }
+  async function acknowledgeRecovery(row){await withRecovery(row,async(entries,save)=>{const k=rowKey(row);if(JSON.stringify(entries[k])!==JSON.stringify(row))return;delete entries[k];await save();});}
+  function recoverOnce(row){
+    if(!row.accountScope||!navigator.locks?.request)return;
+    const key=outboxKey(row);if(recoveryChecked.has(key)||recoveryChecked.size>=64)return;recoveryChecked.add(key);
+    void withRecovery(row,async(entries,save)=>{
+      // Exact request-derived account/conversation only. Invalid records stay
+      // untouched; no full storage scans and no unscoped replay.
+      const rows=Object.entries(entries).filter(([k,v])=>v?.accountScope===row.accountScope&&v.conversationId===row.conversationId&&rowKey(v)===k&&nativeGenerationPatch(v)&&modelFields.some(f=>!!v[f])).slice(0,32);
+      if(!rows.length||!enabled||window.__DSQ_TAB_GATE__?.paused)return;
+      const result=await new Promise(resolve=>{let settled=false;const timer=setTimeout(()=>finish(null),15000);function finish(v){if(settled)return;settled=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_PATCH',rows:rows.map(([,v])=>v)},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
+      if(result?.ok&&result.ledgerSaved===rows.length){for(const [k] of rows)delete entries[k];await save();recoveryStatus('QoL recovered saved generation evidence.');}
+      else recoveryStatus('QoL background connection unavailable. Saved recovery records remain pending; retry after reopening the browser and generating normally.');
+    }).catch(()=>{storageMeasurements.generationMetadataRecoveryReadFailures=(storageMeasurements.generationMetadataRecoveryReadFailures||0)+1;});
+  }
   function persistNativeGeneration(value) {
     if (!enabled || window.__DSQ_TAB_GATE__?.paused) return;
     const row=nativeGenerationPatch(value);if(!row)return;
-    const key=row.id+":"+row.createdAt;if(liveWrites.has(key))return;
+    recoverOnce(row);
+    const key=[row.accountScope||"unscoped",row.conversationId,row.id,row.createdAt].join(":");if(liveWrites.has(key))return;
     storageMeasurements.generationMetadataLiveCaptured=(storageMeasurements.generationMetadataLiveCaptured||0)+1;
     if(!row.accountScope)storageMeasurements.generationMetadataLiveUnscoped=(storageMeasurements.generationMetadataLiveUnscoped||0)+1;
-    if(liveWrites.size>=64){liveWrites.delete(liveWrites.keys().next().value);storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;}
-    const job={attempts:0};liveWrites.set(key,job);
+    if(liveWrites.size>=64){
+      storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;
+      recoveryStatus('QoL background queue is busy. A new generation record could not be queued; durable recovery is not confirmed.');return;
+    }
+    const job={attempts:0,queued:false};liveWrites.set(key,job);
     function attempt(){
       if(liveWrites.get(key)!==job||!enabled||window.__DSQ_TAB_GATE__?.paused){liveWrites.delete(key);return;}
       job.attempts++;
       if(job.attempts>1)storageMeasurements.generationMetadataRetries=(storageMeasurements.generationMetadataRetries||0)+1;
       const sentAt=performance.now();
       let settled=false;const timer=setTimeout(()=>finish(null),15000);
-      function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply,"live",1,performance.now()-sentAt);
-        if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?reply.ledgerSaved===1:reply.retained===1)){liveWrites.delete(key);const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+      async function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply,"live",1,performance.now()-sentAt);
+        if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?reply.ledgerSaved===1:reply.retained===1)){liveWrites.delete(key);if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+        if(!job.queued&&row.accountScope&&modelFields.some(k=>!!row[k])){try{await queueRecovery(row);job.queued=true;recoveryStatus('QoL background save interrupted. Generation evidence saved locally for recovery.');}catch{recoveryStatus('QoL background save interrupted. Local recovery could not be confirmed. Keep this tab open and retry normally.');}}
+        else if(!job.queued)recoveryStatus('QoL background save interrupted. Durable recovery is not confirmed.');
         if(job.attempts<3)setTimeout(attempt,job.attempts*1500);else{storageMeasurements.generationMetadataTerminalFailures=(storageMeasurements.generationMetadataTerminalFailures||0)+1;liveWrites.delete(key);const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);}}
       try{chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows:[row]},reply=>finish(chrome.runtime.lastError?null:reply));}catch{finish(null);}
     }attempt();
@@ -135,7 +250,7 @@ if (!(() => { try {
     window.postMessage({
       source: CONTROL_SOURCE,
       type: "DSQ_GENERATION_METADATA_ENABLED",
-      enabled, quotaEnabled, openedTracking, performanceDiagnostics, androidActivity: lifecycle?.managed === true
+      enabled, quotaEnabled, openedTracking, performanceDiagnostics, personaHistory, androidActivity: lifecycle?.managed === true, desktopActivity
     }, "*");
   }
 
@@ -178,22 +293,25 @@ if (!(() => { try {
   function setEnabled(nextEnabled, nextQuota = quotaEnabled) {
     const next = !!nextEnabled, quota = !!nextQuota;
     if (enabled === next && quotaEnabled === quota) {
-      if ((next || quota || openedTracking || lifecycle?.managed) && !injected) injectBridge();
+      if ((next || quota || openedTracking || personaHistory || lifecycle?.managed) && !injected) injectBridge();
       return;
     }
     enabled = next; quotaEnabled = quota;
-    if (enabled || quotaEnabled || openedTracking || lifecycle?.managed) injectBridge();
+    if (enabled || quotaEnabled || openedTracking || personaHistory || lifecycle?.managed) injectBridge();
     else if (injected) sendState();
   }
 
   function applySettings(settings) {
     // Capture generation responses whenever QoL requests metadata or context
     // diagnostics, regardless of which extension draws the visual statistics.
+    const nextPersona=!!settings?.enabled&&settings?.rememberLastPersonaPerBot===true;const changedPersona=nextPersona!==personaHistory;if(changedPersona)personaSaveEpoch++;personaHistory=nextPersona;if(!personaHistory){clearTimeout(personaFlush);personaFlush=null;personaPending.clear();}
     const nextOpened=!!settings?.enabled&&settings?.trackOpenedChats===true;
     const changedOpened=nextOpened!==openedTracking;openedTracking=nextOpened;
+    const nextDesktop=!!settings?.enabled&&settings?.adaptiveTabLifecycle===true&&settings?.pauseQolInHiddenTabs===true&&!lifecycle?.managed&&!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"");
+    const changedDesktop=nextDesktop!==desktopActivity;desktopActivity=nextDesktop;
     const nextDiagnostics=settings?.performanceDiagnostics===true, changedDiagnostics=nextDiagnostics!==performanceDiagnostics;performanceDiagnostics=nextDiagnostics;
     setEnabled(!!settings?.enabled && metadataRequested(settings), !!settings?.enabled && settings?.dailyMessageLimitTrackerEnabled === true);
-    if((changedOpened||changedDiagnostics)&&injected)sendState();
+    if((changedOpened||changedDiagnostics||changedPersona||changedDesktop)&&injected)sendState();
   }
 
 
@@ -213,7 +331,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "adaptiveTabLifecycle", "pauseQolInHiddenTabs"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }
@@ -253,7 +371,7 @@ if (!(() => { try {
   lifecycle?.subscribe((next,previous,reason)=>{
     if(!previous)injectBridge();
     else if(injected)sendState();
-    if(lifecycle.canStart()&&(!previous||!previous.foreground||!previous.appVisible||previous.handoff||reason==='account-change'))refreshWatched();
+    if(lifecycle.canStart()&&(!previous||!previous.foreground||!previous.appVisible||previous.handoff||reason==='account-change')){refreshWatched();if(personaPending.size&&!personaFlush&&!personaSaving)personaFlush=setTimeout(flushPersonaHistory,500);}
   });
   refreshWatched();
   compat?.watchLocal?.((changes, areaName) => {

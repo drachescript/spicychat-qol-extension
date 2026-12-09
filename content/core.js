@@ -1356,6 +1356,44 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.flushStorageWrites = flushStorageWriteQueue;
 
+  let localConfirmation = null;
+  DS.cancelLocalConfirmation = () => localConfirmation?.();
+  DS.confirmLocalAction = function confirmLocalAction(message, current = () => true) {
+    if (localConfirmation || document.hidden || !DS.state?.settings?.enabled || DS.isQolPausedForTab?.()) return Promise.resolve(false);
+    const route = location.href, previous = document.activeElement, dialog = document.createElement("dialog");
+    if (typeof dialog.showModal !== "function" || !document.body) return Promise.resolve(false);
+    dialog.dataset.dsOwned = "1"; dialog.id = "ds-local-action-confirmation";
+    dialog.setAttribute("aria-labelledby", "ds-local-confirm-title");
+    dialog.setAttribute("aria-describedby", "ds-local-confirm-body");
+    dialog.style.cssText = "position:fixed;inset:0;margin:auto;width:min(480px,calc(100vw - 32px));max-height:85vh;box-sizing:border-box;overflow:auto;padding:18px;background:#181a22;color:#f5f5f5;border:1px solid #778;border-radius:12px;font:14px/1.5 sans-serif;";
+    const title = document.createElement("h3"), body = document.createElement("p"), row = document.createElement("div");
+    title.id="ds-local-confirm-title"; title.textContent="Confirm QoL action";
+    body.id="ds-local-confirm-body"; body.textContent=String(message); body.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere";
+    row.style.cssText="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap";
+    const no=document.createElement("button"), yes=document.createElement("button");
+    for(const button of [no,yes]){button.type="button";button.style.cssText="padding:8px 14px;border:1px solid #697590;border-radius:7px;background:#343e5e;color:white;font:14px sans-serif;cursor:pointer";}
+    no.textContent="Cancel";no.autofocus=true;yes.textContent="Continue";row.append(no,yes);dialog.append(title,body,row);
+    const started=performance.now();
+    return new Promise(resolve=>{
+      let done=false;
+      const finish=accepted=>{
+        if(done)return;done=true;let valid=false;
+        try{valid=accepted===true&&dialog.isConnected&&location.href===route&&!document.hidden&&DS.state?.settings?.enabled&&!DS.isQolPausedForTab?.()&&current()===true;}catch{}
+        localConfirmation=null;
+        window.removeEventListener("pagehide",cancel);window.removeEventListener("popstate",cancel);document.removeEventListener("visibilitychange",hidden);
+        try{if(dialog.open)dialog.close();}catch{}dialog.remove();
+        try{if(previous?.isConnected&&!document.hidden)previous.focus({preventScroll:true});}catch{}
+        const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+        perf.localAsyncConfirmations=Number(perf.localAsyncConfirmations||0)+1;perf.localAsyncConfirmationWaitMs=Number(perf.localAsyncConfirmationWaitMs||0)+Math.round(performance.now()-started);
+        resolve(valid);
+      };
+      const cancel=()=>finish(false), hidden=()=>{if(document.hidden)cancel();};localConfirmation=cancel;
+      no.addEventListener("click",cancel);yes.addEventListener("click",()=>finish(true));dialog.addEventListener("cancel",e=>{e.preventDefault();cancel();});dialog.addEventListener("close",cancel);
+      window.addEventListener("pagehide",cancel,{once:true});window.addEventListener("popstate",cancel,{once:true});document.addEventListener("visibilitychange",hidden);
+      try{document.body.append(dialog);dialog.showModal();no.focus({preventScroll:true});}catch{finish(false);}
+    });
+  };
+
   DS.storageGet = async function storageGet(keys, {strict=false}={}) {
     requireForeground(); const ownership = DS.foregroundWorkToken();
     const diagReadStarted = DS.isDiagnosticTraceActive?.("normal") && typeof performance !== "undefined" ? performance.now() : 0;
@@ -2010,6 +2048,16 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     return [...byKey.values()];
   };
 
+  const ADAPTIVE_PROTECTED_KEY = "dsqProtectedConversationsV1";
+  function observeAdaptiveProtectedIds(value) {
+    const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    DS.state.adaptiveProtectedIds=Array.isArray(value)&&value.length<=1000&&value.every(id=>typeof id==="string"&&uuid.test(id))
+      ? new Set(value.map(id=>id.toLowerCase())) : null;
+  }
+  DS.adaptiveConversationProtectionObserved = function() {
+    const match=String(location.pathname||"").match(/^\/(?:[a-z]{2}(?:-[a-z0-9]{2,8})?\/)?chat\/[^/]+\/([^/]+)\/?$/i);
+    return !!(match&&DS.state?.adaptiveProtectedIds?.has(match[1].toLowerCase()));
+  };
   DS.loadState = async function loadState() {
     const ownership = DS.foregroundWorkToken();
     const result = await DS.storageGet([
@@ -2035,10 +2083,12 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       "oocHardPresetMigrationV022",
       "chatExportPanelMigrationV0217",
       "performanceDefaultsMigrationV0230",
-      "lorebookPublicOptInMigrationV031"
+      "lorebookPublicOptInMigrationV031",
+      ...(lifecycle?.managed ? [] : [ADAPTIVE_PROTECTED_KEY])
     ]);
 
     requireCurrent(ownership);
+    observeAdaptiveProtectedIds(result[ADAPTIVE_PROTECTED_KEY]);
     const rawSettings = result.settings || {};
     const settings = {
       ...DS.DEFAULT_SETTINGS,
@@ -2406,10 +2456,21 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
   DS.applyStorageChanges = function applyStorageChanges(changes = {}) {
     let refreshLookups = false;
     let cardFilterStateChanged = false;
+    if (changes[ADAPTIVE_PROTECTED_KEY]) {
+      observeAdaptiveProtectedIds(changes[ADAPTIVE_PROTECTED_KEY].newValue);
+      DS.syncAdaptiveTabLifecycle?.("protection-changed");
+    }
 
     const granularSettings = Object.entries(changes || {})
       .map(([storageKey, change]) => [DS.settingNameFromStorageKey(storageKey), change])
       .filter(([name]) => !!name);
+    // Only known presentation-only settings qualify. Unknown/mixed/legacy events
+    // retain the original full reconciliation, including pending blocked writes.
+    const cosmeticOnly = !changes.settings && DS.state.persistedSettingsReady === true &&
+      granularSettings.length > 0 && !(DS.pendingBlockedBotAdds?.size) && granularSettings.every(([name]) => [
+        "adaptiveTabLifecycle", "adaptiveTabLifecyclePace", "keepChatPositionWhileTyping",
+        "hideChatReplyRatingButton", "showFormattingToolbar"
+      ].includes(name));
 
     if (changes.settings) {
       const previousOoc = DS.state.settings?.oocTemplates;
@@ -2453,8 +2514,13 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.syncNativeTopBarVisibility?.();
       DS.syncNativeSidebarVisibility?.();
       DS.syncForegroundChecks?.();
-      rebuildBlockedStateFromCache();
-      refreshLookups = true;
+      if (!cosmeticOnly) {
+        rebuildBlockedStateFromCache();
+        refreshLookups = true;
+      } else {
+        const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+        perf.cosmeticSettingLookupRebuildSkips = Number(perf.cosmeticSettingLookupRebuildSkips || 0) + 1;
+      }
       cardFilterStateChanged = true;
     }
 
@@ -2593,7 +2659,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     // Opened-history writes are already filtered at capture time and during
     // state load. Re-running the full blocked-vs-opened sweep for every opened
     // metadata write becomes very expensive with thousands of records.
-    if (changes[DS.BLOCKED_BOTS_KEY] || changes.settings || granularSettings.length) {
+    if (changes[DS.BLOCKED_BOTS_KEY] || changes.settings || (granularSettings.length && !cosmeticOnly)) {
       DS.enforceBlockedPriorityOverOpened?.().catch?.(() => {});
     }
   };

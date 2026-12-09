@@ -17,11 +17,12 @@
   function measured(name,n=1){if(measure&&Number.isFinite(n)&&n>=0)measureTotals[name]=Math.round(((measureTotals[name]||0)+n)*10)/10;}
   function publishMeasurements(){if(!measure||performance.now()-lastMeasureAt<30000)return;lastMeasureAt=performance.now();window.postMessage({source:SOURCE,type:"DSQ_METADATA_MEASUREMENTS",payload:{...measureTotals}},"*");}
 
-  let quotaEnabled = false, quotaEpoch = 0, androidActivity = false, openedTracking = false;
+  let quotaEnabled = false, quotaEpoch = 0, androidActivity = false, desktopActivity = false, openedTracking = false, personaHistory = false, personaEpoch = 0;
   function generationActivity(method,url,gen){
-    if(!androidActivity||!gen||!approvedQuotaUrl(url))return ()=>{};
+    if((!androidActivity&&!desktopActivity)||!gen||!approvedQuotaUrl(url))return ()=>{};
+    const channel=androidActivity?"ds-qol-android-generation-v1":"ds-qol-desktop-generation-v1";
     const id=crypto.randomUUID();let done=false;
-    const emit=phase=>{try{window.dispatchEvent(new CustomEvent('ds-qol-android-generation-v1',{detail:JSON.stringify({id,phase})}));}catch{}};
+    const emit=phase=>{try{window.dispatchEvent(new CustomEvent(channel,{detail:JSON.stringify({id,phase})}));}catch{}};
     emit('start');return ()=>{if(!done){done=true;emit('end');}};
   }
   const QUOTA_SOURCE = 'spicychat-qol-generation-quota';
@@ -38,7 +39,9 @@
       enabled = !!event.data.enabled;
       measure = event.data.performanceDiagnostics === true;
       androidActivity = event.data.androidActivity === true;
+      desktopActivity = event.data.desktopActivity === true;
       openedTracking = event.data.openedTracking === true;
+      const nextPersona=event.data.personaHistory===true;if(nextPersona!==personaHistory)personaEpoch++;personaHistory=nextPersona;
       const nextQuota = event.data.quotaEnabled === true;
       if (quotaEnabled !== nextQuota) quotaEpoch++;
       quotaEnabled = nextQuota;
@@ -469,6 +472,41 @@
     }
     try{window.dispatchEvent(new CustomEvent('ds-qol-opened-evidence-v1',{detail:JSON.stringify({botId:scope.botId,evidence:scope.kind,conversationId:conversation})}));}catch{}
   }
+  // Retain only native conversation associations, not chat text or Persona definitions.
+  // A list counter is not evidence that a user sent a message. First-page history
+  // and an explicitly user-authored last_message are separate interaction evidence.
+  function personaObservationRequest(method,url){
+    if(!personaHistory||method!=='GET'||!approvedQuotaUrl(url)||/dsQol|ds-research-export|dsQuick/i.test(location.search))return null;
+    try{const u=new URL(url,location.href),p=u.pathname;
+      const list=p==='/v2/conversations'||/^\/v2\/characters\/[0-9a-f-]{36}\/conversations\/?$/i.test(p);
+      if(list)return {kind:'list',epoch:personaEpoch,path:location.pathname,at:Date.now(),bot:quotaUuid(p.split('/')[3])};
+      const m=location.pathname.match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i);
+      const id=quotaUuid(p.match(/\/messages\/([0-9a-f-]{36})\/?$/i)?.[1]);
+      if(!m||id!==quotaUuid(m[2])||u.searchParams.has('last_id')||u.searchParams.has('cursor'))return null;
+      return {kind:'history',epoch:personaEpoch,path:location.pathname,at:Date.now(),bot:quotaUuid(m[1]),conversation:id};
+    }catch{return null;}
+  }
+  function personaObservationRows(request,data){
+    if(!request||!data||generationApplicationFailed(data))return [];
+    const at=request.at, timestamp=v=>{const n=quotaTimestamp(v);return n&&n>=946684800000&&n<=at+60000?n:null;};
+    const user=v=>['user','human'].includes(String(v?.role||'').toLowerCase());
+    if(request.kind==='list'){
+      const rows=Array.isArray(data)?data:Array.isArray(data.data)?data.data:null;if(!rows||rows.length>100)return [];
+      return rows.flatMap(r=>{const bot=quotaUuid(r?.character_id||r?.character?.id),conversation=quotaUuid(r?.id||r?.conversation_id);if(!bot||!conversation||request.bot&&request.bot!==bot||r.character?.id&&quotaUuid(r.character.id)!==bot)return [];
+        const lastAt=timestamp(r.last_message), persona=quotaUuid(r.user_persona_id);
+        return [{bot,conversation,persona,at,lastAt,userAt:user(r.last_message)?lastAt:null,source:'native-list',name:typeof r.character?.name==='string'?r.character.name.slice(0,200):'',title:typeof r.character?.title==='string'?r.character.title.slice(0,200):''}];});
+    }
+    if(data.conversation_id&&quotaUuid(data.conversation_id)!==request.conversation)return [];
+    const rows=messagesArray(data);if(!rows.length||rows.length>200)return [];
+    let lastAt=null,userAt=null;
+    for(const r of rows){if(r?.conversation_id&&quotaUuid(r.conversation_id)!==request.conversation)return [];if(!quotaUuid(r?.id))continue;const t=timestamp(r);if(t){lastAt=Math.max(lastAt||0,t);if(user(r))userAt=Math.max(userAt||0,t);}}
+    return [{bot:request.bot,conversation:request.conversation,persona:quotaUuid(data.userPersona?.id),at,lastAt,userAt,source:'native-history'}];
+  }
+  function personaObservation(request,data,scope){
+    if(!personaHistory||request?.epoch!==personaEpoch||request.path!==location.pathname)return;
+    const rows=personaObservationRows(request,data);if(!rows.length)return;
+    void Promise.resolve(scope).then(key=>{if(key&&personaHistory&&request.epoch===personaEpoch&&request.path===location.pathname)window.dispatchEvent(new CustomEvent('ds-qol-native-persona-history-v1',{detail:JSON.stringify({key,rows})}));}).catch(()=>{});
+  }
   // If metadata/quota did not already read this response, bound the extra
   // native response inspection. Never clone a stream or issue a history read.
   async function readOpenedResponse(response){
@@ -478,19 +516,19 @@
   const originalFetch = window.fetch;
   if (typeof originalFetch === "function") {
     window.fetch = function (...args) {
-      if ((!enabled && !quotaEnabled && !androidActivity && !openedTracking) || args[1]?.[Symbol.for("dsq.ownedHistoryRead")] === true) return originalFetch.apply(this, args);
+      if ((!enabled && !quotaEnabled && !androidActivity && !openedTracking && !personaHistory) || args[1]?.[Symbol.for("dsq.ownedHistoryRead")] === true) return originalFetch.apply(this, args);
       const input=args[0],init=args[1]||{},url=urlText(input),method=String(init.method||input?.method||'GET').toUpperCase(),body=init.body;
       const gen=isGenerationRequest(method,url,body),generationRequest=enabled&&approvedQuotaUrl(url)&&gen?requestDetails(body):null,opened=openedScope(method,url,body,gen);
       let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
       const accountRead=quotaAccountRequest(method,url), history=enabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url), quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
-      const stats=statsAction(method,url);let scope=Promise.resolve(null);
-      if(generationRequest||quota||accountRead||quotaHistory||stats)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
+      const persona=personaObservationRequest(method,url);const stats=statsAction(method,url);let scope=Promise.resolve(null);
+      if(generationRequest||quota||accountRead||quotaHistory||stats||persona)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
       quotaBindRequest(quota,scope);
       const finishActivity=generationActivity(method,url,gen);
       let result;try{result=originalFetch.apply(this,args);}catch(error){finishActivity();throw error;}
       // Do not consume native response streams. For JSON, completion follows the
       // response clone's parse; for streams activity is bounded by the native observer/TTL.
-      if(gen&&androidActivity)Promise.resolve(result).then(r=>{
+      if(gen&&(androidActivity||desktopActivity))Promise.resolve(result).then(r=>{
         const type=String(r?.headers?.get?.('content-type')||'');
         if(/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type))return;
         if(!r?.clone||!quotaResponseBodyAllowed(type,r.headers?.get?.('content-length'))){finishActivity();return;}
@@ -498,14 +536,14 @@
         if(!generationRequest&&!quota)finishActivity();
       },finishActivity).catch(finishActivity);
       if(stats)Promise.resolve(result).then(r=>statsActionDone(stats,r?.status,scope),()=>{}).catch(()=>{});
-      if(!generationRequest&&!quota&&!accountRead&&!history&&!quotaHistory&&!opened)return result;
+      if(!generationRequest&&!quota&&!accountRead&&!history&&!quotaHistory&&!opened&&!persona)return result;
       Promise.resolve(result).then(response=>{
         const exposed=accessibleFetchHeaders(response), get=n=>exposed.get(n), type=String(get('content-type')||'');
         const stream=/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type);
         if(!response?.clone||stream){if(!stream)finishActivity();quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
         const readMetadata=enabled&&response.ok&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
-        if(!readMetadata&&!readQuota){if(opened&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>openedResponse(opened,response.status,data)).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
+        if(!readMetadata&&!readQuota){if((opened||persona)&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>{if(opened)openedResponse(opened,response.status,data);if(persona)personaObservation(persona,data,scope);}).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
         const measureRead=measure, readAt=measureRead?performance.now():0;
         // Request context belongs to this promise, not a 60-second observer
         // deadline. A slow native response is still eligible on completion.
@@ -517,6 +555,7 @@
           if(measureRead&&measure)measured("generationObserverFetchReadWallMs",performance.now()-readAt);
           const processingAt=measure?performance.now():0;
           if(opened)try{openedResponse(opened,response.status,data);}catch{}
+          if(persona&&response.ok)try{personaObservation(persona,data,scope);}catch{}
           if(enabled&&readMetadata&&history)try{emitLoadedMessages(data);}catch{}
           if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
           if(enabled&&readMetadata&&generationRequest)try{emitGenerationResponse(data,generationRequest,scope);}catch{}
@@ -532,34 +571,35 @@
   const originalSend = XMLHttpRequest.prototype.send;
   const originalSetHeader=XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.setRequestHeader=function(name,value){
-    if((enabled||quotaEnabled)&&String(name).toLowerCase()==='authorization'&&approvedQuotaUrl(this.__dsqMetadataUrl))this.__dsqQuotaScope=quotaScope(value);
+    if((enabled||quotaEnabled||personaHistory)&&String(name).toLowerCase()==='authorization'&&approvedQuotaUrl(this.__dsqMetadataUrl))this.__dsqQuotaScope=quotaScope(value);
     return originalSetHeader.call(this,name,value);
   };
   XMLHttpRequest.prototype.open = function (method,url,...rest) {
     this.__dsqQuotaScope=null;
-    this.__dsqMetadataMethod=enabled||quotaEnabled||androidActivity||openedTracking?String(method||'GET').toUpperCase():'';
-    this.__dsqMetadataUrl=enabled||quotaEnabled||androidActivity||openedTracking?urlText(url):'';
+    this.__dsqMetadataMethod=enabled||quotaEnabled||androidActivity||openedTracking||personaHistory?String(method||'GET').toUpperCase():'';
+    this.__dsqMetadataUrl=enabled||quotaEnabled||androidActivity||openedTracking||personaHistory?urlText(url):'';
     return originalOpen.call(this,method,url,...rest);
   };
   XMLHttpRequest.prototype.send = function (body) {
-    if(!enabled&&!quotaEnabled&&!androidActivity&&!openedTracking)return originalSend.call(this,body);
+    if(!enabled&&!quotaEnabled&&!androidActivity&&!openedTracking&&!personaHistory)return originalSend.call(this,body);
     const method=this.__dsqMetadataMethod||'GET',url=this.__dsqMetadataUrl||'',gen=isGenerationRequest(method,url,body),opened=openedScope(method,url,body,gen);
     const generationRequest=enabled&&approvedQuotaUrl(url)&&gen?requestDetails(body):null,history=enabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url),accountRead=quotaAccountRequest(method,url),quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
     let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
     const finishActivity=generationActivity(method,url,gen);
-    if(gen&&androidActivity)this.addEventListener("loadend",finishActivity,{once:true});
-    const scope=this.__dsqQuotaScope||Promise.resolve(null);quotaBindRequest(quota,scope);const stats=statsAction(method,url);if(stats)this.addEventListener('loadend',()=>statsActionDone(stats,this.status,scope),{once:true});
-    if(history||generationRequest||quota||accountRead||quotaHistory||opened){
+    if(gen&&(androidActivity||desktopActivity))this.addEventListener("loadend",finishActivity,{once:true});
+    const persona=personaObservationRequest(method,url);const scope=this.__dsqQuotaScope||Promise.resolve(null);quotaBindRequest(quota,scope);const stats=statsAction(method,url);if(stats)this.addEventListener('loadend',()=>statsActionDone(stats,this.status,scope),{once:true});
+    if(history||generationRequest||quota||accountRead||quotaHistory||opened||persona){
       this.addEventListener('loadend',()=>{
         const status=this.status,exposed=accessibleXhrHeaders(this),get=n=>exposed.get(n);
         const readMetadata=enabled&&status>=200&&status<300&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length'));
         let data=null;
         const measureRead=measure, readAt=measureRead?performance.now():0;
-        if(readMetadata||readQuota||opened&&status>=200&&status<300&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length')))try{const raw=this.responseType==='json'?null:this.responseText;if(readMetadata||readQuota||raw===null||raw.length<=524288)data=this.responseType==='json'?this.response:JSON.parse(raw);}catch{}
+        if(readMetadata||readQuota||(opened||persona)&&status>=200&&status<300&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length')))try{const raw=this.responseType==='json'?null:this.responseText;if(readMetadata||readQuota||raw===null||raw.length<=524288)data=this.responseType==='json'?this.response:JSON.parse(raw);}catch{}
         if(measureRead&&measure&&(readMetadata||readQuota)){measured("generationObserverXhrReads");measured("generationObserverXhrReadMs",performance.now()-readAt);if(!data)measured("generationObserverParseFailures");}
         const processingAt=measure?performance.now():0;
         if(data&&opened)openedResponse(opened,status,data);
+        if(data&&persona&&status>=200&&status<300)personaObservation(persona,data,scope);
         if(data&&readMetadata){if(history)emitLoadedMessages(data);if(generationRequest)emitGenerationResponse(data,generationRequest,scope);}
         if(data&&quotaHistory&&status>=200&&status<300)quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);
         if(data&&readQuota&&accountRead&&status>=200&&status<300)void quotaAccountObserved(data,scope);

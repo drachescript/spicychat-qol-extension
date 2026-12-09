@@ -84,6 +84,30 @@
     return {contract:classificationContract,categories,potentialConflicts:exclusiveGroups.filter(g=>g.filter(c=>categories[c]).length>1)};
   }
   const topicWords=['WLW','GL','Lesbian','Yuri','MLM','BL','Gay','Yaoi','FemalePOV','MalePOV'];
+  // Native history is a conversation-level association observed at a point in
+  // time. It is not a record of which Persona authored every message.
+  function nativeHistoryGroups(group){
+    const groups=new Map();if(!group?.rows||typeof group.rows!=='object'||Array.isArray(group.rows))return groups;
+    for(const r of Object.values(group.rows)){if(!uuid.test(r?.bot||'')||!uuid.test(r.conversation||''))continue;const list=groups.get(r.bot)||[];list.push(r);groups.set(r.bot,list);}
+    return groups;
+  }
+  function nativeHistoryChoice(group,bot){
+    const rows=nativeHistoryGroups(group).get(bot)||[];if(!rows.length)return {state:'none'};
+    if(group.limited||rows.some(r=>r.conflict||!uuid.test(r.persona||'')||!Number.isSafeInteger(r.lastAt)))return {state:'review'};
+    const last=Math.max(...rows.map(r=>r.lastAt)),latest=rows.filter(r=>r.lastAt===last);
+    if(latest.some(r=>r.persona!==latest[0].persona)||!latest.some(r=>Number.isSafeInteger(r.userAt)&&r.userAt<=r.lastAt))return {state:'review'};
+    // Mixed associations may reflect deliberate switching. Do not automate them.
+    if(rows.some(r=>r.persona!==latest[0].persona))return {state:'review'};
+    return {state:'observed',persona:latest[0].persona,at:last};
+  }
+  function nativeHistorySuggestions(group,personas){
+    const known=new Map(personas.filter(p=>uuid.test(p?.id||'')).map(p=>[normalize(p.id),p]));const result=[];
+    for(const [bot,rows] of nativeHistoryGroups(group)){
+      const ids=new Set(rows.map(r=>r.persona||'')),mixed=ids.size!==1||rows.some(r=>r.conflict)||!!group.limited;
+      for(const id of ids){const p=known.get(id);if(!p)continue;const same=rows.filter(r=>r.persona===id);const evidence=same.find(r=>r.name||r.title);result.push({bot,personaId:id,persona:p.name,name:evidence?.name||evidence?.title||bot,conversations:same.length,interacted:same.filter(r=>Number.isSafeInteger(r.userAt)).length,mixed,rule:id+' | fallback-id | '+bot});}
+    }
+    return result.sort((a,b)=>Number(a.mixed)-Number(b.mixed)||b.interacted-a.interacted||a.name.localeCompare(b.name));
+  }
   function suggestionCandidates(personas, rows=[], archive={}, localMetadata={}) {
     const known=new Map((Array.isArray(personas)?personas:[]).filter(p=>uuid.test(p?.id||'')&&typeof p.name==='string').map(p=>[normalize(p.id),p]));
     const candidates=new Map(), byBot=new Map();
@@ -113,9 +137,9 @@
       // Retain the distinct observed assignments and mark them mixed for review.
       const mixed=data.ids.size!==1||data.ids.has('');
       for(const id of data.ids){const p=known.get(id);if(!p)continue;
-        const addEvidence=(a,source,allowTags,extraConflict=false)=>{
-          const result=classify(a),review=mixed||extraConflict||result.potentialConflicts.length>0;
-          const suffix=(mixed?' (mixed/unknown attribution)':'')+(extraConflict||result.potentialConflicts.length?' (contradictory classification)':'');
+        const addEvidence=(a,source,allowTags,extraConflict=false,historical=false)=>{
+          const result=classify(a),review=historical||mixed||extraConflict||result.potentialConflicts.length>0;
+          const suffix=(mixed?' (mixed/unknown attribution)':'')+(extraConflict||result.potentialConflicts.length?' (conflicting labels across observations)':'');
           const provenance=field=>a.provenance?.[field]?{field,...a.provenance[field]}:null;
           if(allowTags)for(const tag of a.tags||[])if(isKnownTag(tag))add(p,'tag',tag,source+' tags'+suffix,bot,review,provenance('tags'));
           for(const evidence of Object.values(result.categories).flat())if(evidence.kind==='explicit-text-label-candidate'){
@@ -126,11 +150,12 @@
         };
         const local=localMetadata[bot],arch=archive[bot];
         // Compare distinct observations without merging native fields or treating history as current.
-        const seenCategories=new Set([local,arch,...data.rows.map(s=>({name:s.botName,title:s.botTitle}))].filter(Boolean).flatMap(a=>Object.keys(classify(a).categories)));
+        const historicalObservations=(Array.isArray(arch?.history)?arch.history:[]).filter(h=>['name','title','tags'].includes(h?.field)).map(h=>({[h.field]:h.value}));
+        const seenCategories=new Set([local,arch,...historicalObservations,...data.rows.map(s=>({name:s.botName,title:s.botTitle}))].filter(Boolean).flatMap(a=>Object.keys(classify(a).categories)));
         const crossConflict=exclusiveGroups.some(g=>g.filter(c=>seenCategories.has(c)).length>1);
         for(const s of data.rows.filter(s=>normalize(s.personaId)===id))addEvidence({name:s.botName,title:s.botTitle},'Recovered conversation bot',false,crossConflict);
         if(local)addEvidence(local,'Local Bot Status snapshot',true,crossConflict);
-        if(arch)addEvidence(arch,'Archive historical',true,crossConflict);
+        if(arch)addEvidence(arch,'Archive historical',true,crossConflict,true);
       }
     }
     const groups=new Map();for(const c of candidates.values()){const k=c.field+'|'+normalize(c.value);if(!groups.has(k))groups.set(k,new Set());groups.get(k).add(c.personaId);}
@@ -160,6 +185,19 @@
   function readCompactShard(body,bucket){if(body?.schemaVersion!==3||!body.bots||typeof body.bots!=='object'||Array.isArray(body.bots)||!/^([0-3][0-9a-f])$/.test(bucket))throw Error('Unsupported Archive shard');
     const records=Object.create(null);let total=0;for(const [id,row] of Object.entries(body.bots)){if(!uuid.test(id)||id!==normalize(id)||shardFor(id)!==bucket)continue;total++;const f=compactFields(row);if(f)records[id]=f;}return {records,total,projected:Object.keys(records).length};
   }
-  const api=Object.freeze({parse,validate,isValid,resolve,match,merge,normalize,uuid,limits,officialTags,isKnownTag,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard});
+  // Coverage is for the selected local history only, not the whole public index.
+  // An explicitly observed empty tag array is evidence; an absent field is not.
+  function suggestionCoverage(ids,local={},archive={}){
+    const fields=['name','title','tags'], counts={total:0,matchedArchive:0,unresolved:0,fields:{}};
+    for(const k of fields)counts.fields[k]={local:0,historicalOnly:0,unknown:0};
+    const known=(a,k)=>k==='tags'?Array.isArray(a?.tags)&&a.tags.every(t=>typeof t==='string'):typeof a?.[k]==='string'&&!!a[k].trim();
+    for(const id of new Set((ids||[]).map(normalize).filter(id=>uuid.test(id)))){
+      counts.total++;let missing=false,hasArchive=false;
+      for(const k of fields){const l=known(local[id],k),h=known(archive[id],k);hasArchive ||= h;
+        if(l)counts.fields[k].local++;else if(h)counts.fields[k].historicalOnly++;else {counts.fields[k].unknown++;missing=true;}}
+      if(missing)counts.unresolved++;if(hasArchive)counts.matchedArchive++;
+    }return counts;
+  }
+  const api=Object.freeze({parse,validate,isValid,resolve,match,merge,normalize,uuid,limits,officialTags,isKnownTag,nativeHistoryChoice,nativeHistorySuggestions,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard,suggestionCoverage});
   if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQPersonaRules=api;
 })();

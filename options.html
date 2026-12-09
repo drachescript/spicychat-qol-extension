@@ -1270,7 +1270,10 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="showChatWindowControls" type="checkbox" checked/><span>Show floating long-chat folding controls (Show older / Show all)</span></label>
 <p class="hint">Turning this off hides only the floating bar. Long-chat Performance Mode still folds older messages by default. Re-enable the bar to use Show older or Show all; no messages are deleted.</p>
 <label class="row"><input id="desktopAppPerformanceGuard" type="checkbox"/><span>Reduce QoL work while messages stream in the installed desktop web app</span></label>
-<label class="row"><input id="pauseQolInHiddenTabs" type="checkbox"/><span>Pause most QoL checks while this tab is not focused</span></label>
+<label class="row"><input id="pauseQolInHiddenTabs" type="checkbox"/><span>Pause most QoL checks while this tab is not visible</span></label>
+<label class="row"><input id="adaptiveTabLifecycle" type="checkbox"/><span>Adaptive background tab resource saving (experimental)</span></label>
+<label>Background resource-saving pace <select id="adaptiveTabLifecyclePace"><option value="gentle">Gentle (5 / 20 minutes)</option><option value="balanced" selected>Balanced (2 / 10 minutes)</option><option value="fast">Faster (1 / 5 minutes)</option></select></label>
+<p class="hint">Desktop only; requires the hidden-tab pause above. Reduces hidden scheduler wakeups, defers Mini Panel presentation at the first idle threshold, and releases recreatable card-list caches at the second threshold when safe. Visible tabs resume without reloading. Conversations, editor data, active jobs and Auto-AFK discard protections are not modified. No guaranteed memory reduction.</p>
 <label class="row"><input id="autoPerformanceLargeChats" type="checkbox"/><span>Automatically use stronger performance mode on very large chats</span></label>
 <label>Large-chat threshold
 <input id="largeChatPerformanceThreshold" max="5000" min="100" step="50" type="number"/>

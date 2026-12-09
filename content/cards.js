@@ -1087,7 +1087,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     item.lastMs = ms;
     item.lastAt = Date.now();
     item.lastCount = Number(count) || 0;
-    DS.diagPerformance?.("card-phase", { phase: name, durationMs: Math.round(ms * 100) / 100, cards: item.lastCount });
+    if (excludedWaitMs > 0) {
+      const waitKey = `card ${name} yield wait`;
+      const wait = stats[waitKey] || (stats[waitKey] = { calls: 0, totalMs: 0, maxMs: 0 });
+      wait.calls++;
+      wait.totalMs += excludedWaitMs;
+      wait.maxMs = Math.max(wait.maxMs, excludedWaitMs);
+      wait.lastMs = excludedWaitMs;
+      wait.lastAt = item.lastAt;
+    }
+    DS.diagPerformance?.("card-phase", { phase: name, durationMs: Math.round(ms * 100) / 100,
+      yieldMs: Math.round(excludedWaitMs * 100) / 100, measurement: "wall-minus-explicit-yield", cards: item.lastCount });
   }
   function cardTimingStart() {
     return (DS.state?.settings?.performanceDiagnostics || DS.isDiagnosticTraceActive?.("normal")) &&
@@ -1961,6 +1971,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   let cardHidingInFlight = null;
   let cardHidingQueued = null;
+  DS.releaseIdleListingCaches = function releaseIdleListingCaches() {
+    if (!document.hidden || cardHidingInFlight || cardHidingQueued || DS.state.autoFillRunning ||
+        DS.state.favoriteNativeScanActive || DS.state.listingRefillHelperRequestActive || DS.state.manualImportRunning) return null;
+    // Count references, not bytes or guaranteed garbage collection. The native
+    // DOM, filtering decisions, queued dirty cards and persistent lists remain.
+    const cards = Math.max(DS.state.cardCache?.length || 0, discoveryCache?.cards?.length || 0);
+    const rows = discoveryCache?.byRow?.size || 0;
+    if (!cards && !rows) return {cards: 0, rows: 0};
+    DS.clearDiscoveryCardCache();
+    DS.state.cardCache = null;
+    DS.state.cardCacheRevision = -1;
+    DS.state.cardCacheUrl = "";
+    DS.state.cardCacheHitNumber = 0;
+    DS.state.cardHidingLastPassKey = "";
+    DS.state.cardHidingHasFullPass = false;
+    DS.state.listingDirtyNeedsFullPass = true;
+    return {cards, rows};
+  };
   DS.applyCardHiding = function applyCardHiding(options = {}) {
     if (!DS.canStartForegroundWork()) return;
     if (cardHidingInFlight) {
@@ -2100,6 +2128,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const chunkLargeListing = chunkListing;
     let lastCardYieldAt = performance.now();
     let favoriteCreatorLookup, recommendationLookup;
+    function sliceFilterContext() {
+      return {
+        get favoriteCreatorLookup() { return favoriteCreatorLookup ||= DS.createFavoriteCreatorLookup?.(); },
+        get recommendationLookup() { return recommendationLookup ||= DS.createRecommendationFilterLookup?.(); },
+        ignoreOpened: !!DS.smartFilterWantsOpened?.(),
+        ignoreFavorite: !!DS.smartFilterWantsFavorites?.(),
+        ignoreLater: !!DS.smartFilterWantsLater?.()
+      };
+    }
+    let filterContext = sliceFilterContext();
 
     for (const { card, anchor } of cards) {
       processed += 1;
@@ -2122,6 +2160,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           perf.cardFilterCancelledStalePasses = Number(perf.cardFilterCancelledStalePasses || 0) + 1;
           return;
         }
+        filterContext = sliceFilterContext();
       }
       if (!card?.isConnected || !anchor?.isConnected) continue;
       const target = DS.getBestHideTarget(card);
@@ -2153,16 +2192,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // remove it again, producing an apparently empty listing.
       DS.applyArchiveCommunityThemeWarning?.(card,
         DS.botIdFromHref?.(anchor.href || "") || "", DS.state.settings);
-      const reason = DS.shouldHideCard(card, anchor, {
-        get favoriteCreatorLookup() { return favoriteCreatorLookup ||= DS.createFavoriteCreatorLookup?.(); },
-        get recommendationLookup() { return recommendationLookup ||= DS.createRecommendationFilterLookup?.(); },
-        // An explicit membership Smart Filter should temporarily win over the
-        // matching "hide saved/opened" preference. Unrelated safety/content
-        // filters still apply normally.
-        ignoreOpened: !!DS.smartFilterWantsOpened?.(),
-        ignoreFavorite: !!DS.smartFilterWantsFavorites?.(),
-        ignoreLater: !!DS.smartFilterWantsLater?.()
-      });
+      const reason = DS.shouldHideCard(card, anchor, filterContext);
 
       if (target.dataset.dsHidden === "1") {
         const isManagedCardReason =

@@ -125,7 +125,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
     "chatTopBarAddLaterButton", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
-    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatPlayingAsPersona",
+    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
     "hideChatDropdownMemoryItem", "hideUnlockCustomVoices"
   ]);
@@ -142,6 +142,78 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return cachedParams;
   }
   let lastWantedKey = "";
+  const startupDeadline=Date.now()+30000;
+  const coldCosmeticModules=new Set(["alternate-dialogue","animation-control","chat-search","chat-nudges","chat-history-navigator","chat-bookmarks","story-reading-layout","soundscapes","chat-scene-notes","command-palette","quick-panel"]);
+  function startupBackground(){return document.hidden||!document.hasFocus();}
+  let contextInvalidated = false;
+  function contextLost(error) {
+    return /extension context invalidated|extension context (?:was )?destroyed/i.test(String(error?.message || error || ""));
+  }
+  function invalidateLoader() {
+    if (!contextInvalidated) {
+      contextInvalidated = true;
+      // Existing runtime recovery owns reload decisions. Do not retry imports
+      // or create another recovery/reload path from a stale content script.
+      try { DS.diagEvent?.("feature-loader", "context-invalidated", {}); } catch {}
+    }
+    return false;
+  }
+  let startupPriority;
+  function startupPriorityDelay() {
+    if (startupPriority) return startupPriority;
+    startupPriority = new Promise(resolve => {
+      let settled=false;
+      const timer=setTimeout(()=>finish(null), 350);
+      function finish(reply) {
+        if(settled)return;settled=true;clearTimeout(timer);
+        const delay=reply?.ok && Number.isFinite(reply.delayMs) ? Math.max(0,Math.min(1400,reply.delayMs)) : 0;
+        resolve(delay);
+      }
+      try {
+        const pending=chrome.runtime.sendMessage({type:"DSQ_STARTUP_PRIORITY"},reply=>{
+          try { if(chrome.runtime.lastError)return finish(null); } catch { return finish(null); }
+          finish(reply);
+        });
+        if(pending?.then)pending.then(finish,()=>finish(null));
+      }catch(error){if(contextLost(error))invalidateLoader();finish(null);}
+    });
+    return startupPriority;
+  }
+  async function waitStartupPriority(delay, deadline, perf) {
+    if(!startupBackground()||!delay||Date.now()>=deadline)return;
+    const start=performance.now();
+    await new Promise(resolve=>{
+      let timer;
+      const finish=()=>{clearTimeout(timer);window.removeEventListener("focus",foreground);document.removeEventListener("visibilitychange",foreground);resolve();};
+      const foreground=()=>{if(!startupBackground())finish();};
+      timer=setTimeout(finish,Math.max(0,Math.min(delay,deadline-Date.now())));
+      window.addEventListener("focus",foreground);document.addEventListener("visibilitychange",foreground);
+      foreground();
+    });
+    perf.optionalStartupRecencyWaitMs=(perf.optionalStartupRecencyWaitMs||0)+Math.round(performance.now()-start);
+  }
+  async function admitStartupBatch(task, deadline, perf) {
+    if(!startupBackground()||Date.now()>=deadline||!navigator.locks?.request)return task();
+    const ctl=new AbortController(),startedAt=performance.now();let entered=false;
+    const foreground=()=>{if(!startupBackground())ctl.abort();};
+    const timer=setTimeout(()=>ctl.abort(),Math.max(0,deadline-Date.now()));
+    document.addEventListener("visibilitychange",foreground);window.addEventListener("focus",foreground);
+    const clean=()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",foreground);window.removeEventListener("focus",foreground);};
+    try {
+      await navigator.locks.request("dsq-optional-module-startup-v1",{mode:"exclusive",signal:ctl.signal},async()=>{
+        entered=true;clean();perf.optionalStartupBatchGrants=(perf.optionalStartupBatchGrants||0)+1;
+        perf.optionalStartupWaitMs=(perf.optionalStartupWaitMs||0)+Math.round(performance.now()-startedAt);
+        // Only cold optional imports hold this short-lived local lock. Core
+        // state, native page loading and explicit tools never acquire it.
+        await task();
+      });
+    }catch(error){
+      if(entered)throw error;
+      perf.optionalStartupBatchBypasses=(perf.optionalStartupBatchBypasses||0)+1;
+      perf.optionalStartupWaitMs=(perf.optionalStartupWaitMs||0)+Math.round(performance.now()-startedAt);
+      await task(); // focus, unsupported lock or bounded wait expiry
+    }finally{clean();}
+  }
   const dependencies = Object.freeze({ "memory-packs": ["memory-manager"],
     "lorebook-moderation-review": ["creator-moderation-warnings"],
     "chat-history-navigator": ["chat-bookmarks"] });
@@ -152,13 +224,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Module scripts run in the content script's isolated world (not a <script>
   // tag in SpicyChat's MAIN world). Every resource is declared in the manifest.
   function ensure(name) {
-    if (!has(name)) return Promise.resolve(false);
+    if (contextInvalidated || !has(name)) return Promise.resolve(false);
     if (jobs.has(name)) return jobs.get(name);
     if (failed.has(name)) return Promise.resolve(false);
     const path = MODULES[name];
-    if (!path || !chrome?.runtime?.getURL) return Promise.resolve(false);
+    if (!path) return Promise.resolve(false);
     const started = performance.now();
-    const promise = import(chrome.runtime.getURL(path)).then(() => {
+    // getURL can throw synchronously after an extension update; wrapping the
+    // whole operation also catches errors from accessing the stale runtime.
+    const promise = Promise.resolve().then(() => {
+      if (contextInvalidated) return false;
+      if (DS.isExtensionContextValid?.() === false) return invalidateLoader();
+      const runtime = globalThis.chrome?.runtime;
+      if (!runtime?.getURL) { failed.set(name,"Module URL resolver unavailable"); return false; }
+      return import(runtime.getURL(path)).then(() => true);
+    }).then(ok => {
+      if (!ok || contextInvalidated) return false;
       // This also wraps late-loaded creator tools with the existing Private /
       // unknown-visibility guard; no timer or additional observer is needed.
       if (["creator-moderation-warnings", "lorebook-workflow"].includes(name)) {
@@ -169,6 +250,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         durationMs: Math.round((performance.now()-started)*10)/10 });
       return true;
     }).catch(error => {
+      if (contextLost(error)) return invalidateLoader();
       const info=String(error?.message||error).slice(0,180);
       failed.set(name,info);
       console.warn(`[DragonScript QoL] Could not load module: ${name}: ${info}`);
@@ -322,7 +404,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return list;
   }
   DS.prepareOptionalModules = async function prepareOptionalModules(settings = DS.state?.settings||{}) {
-    if(DS.isQolPausedForTab?.() || settings.enabled === false) return;
+    if(contextInvalidated || DS.isQolPausedForTab?.() || settings.enabled === false) return;
     const fullNames = wanted(settings);
     const params=queryParams();
     const explicitWork=params.has("dsQolLorebookExport")||params.has("dsQolLorebookBackupWorker")||params.has("dsPersonaRefresh")||params.get("ds-research-export")==="1"||!!DS.state?.qolBackgroundWorker||!!DS.state?.lorebookImportActive||!!DS.state?.lorebookNativeCaptureActive;
@@ -360,11 +442,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const started=performance.now();
     // Bound optional imports in paused tabs; foreground and explicit jobs
     // retain concurrent loading. This is not a browser-wide native scheduler.
-    const batchSize=hiddenPaused?2:names.length||1;
-    for(let i=0;i<names.length;i+=batchSize){
-      if(DS.isQolPausedForTab?.()||location.href!==href||lastWantedKey!==planKey||!DS.canStartForegroundWork?.()&&DS.androidLifecycle?.managed){if(lastWantedKey===planKey)lastWantedKey="";break;}
-      await Promise.all(names.slice(i,i+batchSize).map(ensureWithDependencies));
+    const current=()=>!contextInvalidated&&!DS.isQolPausedForTab?.()&&location.href===href&&lastWantedKey===planKey&&(!DS.androidLifecycle?.managed||DS.canStartForegroundWork?.());
+    const stagger=!explicitWork&&!DS.isQolWorkerTab?.()&&!DS.androidLifecycle?.managed&&startupBackground()&&Date.now()<startupDeadline&&!!navigator.locks?.request;
+    const cold=stagger?names.filter(name=>coldCosmeticModules.has(name)&&!jobs.has(name)):[];
+    const coldSet=new Set(cold),ordinary=cold.length?names.filter(name=>!coldSet.has(name)):names;
+    const batchSize=hiddenPaused?2:ordinary.length||1;
+    for(let i=0;i<ordinary.length;i+=batchSize){
+      if(!current())break;
+      await Promise.all(ordinary.slice(i,i+batchSize).map(ensureWithDependencies));
     }
+    const deadline=Math.min(startupDeadline,Date.now()+4000);
+    if(cold.length&&current()&&startupBackground()) {
+      const delay=await startupPriorityDelay();
+      if(current())await waitStartupPriority(delay,deadline,perf);
+    }
+    for(let i=0;i<cold.length&&current();i+=2){
+      const batch=cold.slice(i,i+2);
+      await admitStartupBatch(async()=>{if(current())await Promise.all(batch.map(ensureWithDependencies));},deadline,perf);
+    }
+    if(!current()&&lastWantedKey===planKey)lastWantedKey="";
     perf.optionalPreparationLastMs=Math.round((performance.now()-started)*10)/10;
   };
   DS.optionalModuleLoader = Object.freeze({
@@ -374,7 +470,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // without assuming that an APK's native loader can execute every module.
     getStatus: () => ({
       loaded: [...loaded],
-      pending: [...jobs.keys()].filter(k=>!loaded.has(k)&&!failed.has(k)),
+      contextInvalidated,
+      pending: contextInvalidated ? [] : [...jobs.keys()].filter(k=>!loaded.has(k)&&!failed.has(k)),
       failed: [...failed.keys()],
       failedDetails: [...failed].map(([name, error]) => ({ name, path: MODULES[name], error })),
       requested: [...jobs.keys()],
