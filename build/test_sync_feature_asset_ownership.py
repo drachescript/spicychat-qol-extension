@@ -256,6 +256,76 @@ class ReviewedOnDemandPrimaryTests(unittest.TestCase):
         self.assertEqual(self.repair(), [])
 
 
+class ContractDynamicHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(setattr, sync, "ROOT", sync.ROOT)
+        sync.ROOT = Path(self.temp.name)
+        (sync.ROOT / "content").mkdir()
+        self.helper = "content/persona-reader.js"
+        self.primaries = ["content/persona-organizer.js", "content/persona-full-backup.js"]
+        (sync.ROOT / self.helper).write_text("/* shared helper */", encoding="utf-8")
+        self.loader = sync.ROOT / "content/on-demand-modules.js"
+        self.loader.write_text('const MODULES = {"persona-reader": "content/persona-reader.js"};',
+                               encoding="utf-8")
+        self.contracts = {
+            Path(p).stem: (None, {"id": Path(p).stem, "type": "content", "primary": p,
+                                  "requiredHelpers": [self.helper], "browserVerified": False})
+            for p in self.primaries
+        }
+        self.manifest = {"web_accessible_resources": [{"resources": self.primaries + [self.helper]}]}
+        self.modules = {"bundles": {"personas": {"files": self.primaries.copy()},
+                                    "core": {"files": []}}}
+
+    def repair(self):
+        return sync.sync_contract_dynamic_helpers(self.contracts, self.manifest, self.modules)
+
+    def test_shared_helper_repaired_idempotently(self):
+        before = json.dumps(self.contracts)
+        self.assertEqual(self.repair(), [self.helper])
+        self.assertIn(self.helper, self.modules["bundles"]["personas"]["files"])
+        self.assertEqual(self.repair(), [])
+        self.assertEqual(json.dumps(self.contracts), before)
+
+    def test_unknown_helper_not_guessed(self):
+        self.contracts.clear()
+        self.assertEqual(self.repair(), [])
+
+    def test_cross_bundle_claims_not_guessed(self):
+        primary = self.primaries[0]
+        self.modules["bundles"]["personas"]["files"].remove(primary)
+        self.modules["bundles"]["core"]["files"].append(primary)
+        self.assertEqual(self.repair(), [])
+
+    def test_unmapped_consumer_not_guessed(self):
+        self.modules["bundles"]["personas"]["files"].remove(self.primaries[0])
+        self.assertEqual(self.repair(), [])
+
+    def test_no_loader_mapping_not_guessed(self):
+        self.loader.write_text('const MODULES = {};', encoding="utf-8")
+        self.assertEqual(self.repair(), [])
+
+    def test_no_manifest_declaration_not_registered(self):
+        self.manifest["web_accessible_resources"][0]["resources"].remove(self.helper)
+        self.assertEqual(self.repair(), [])
+
+    def test_missing_file_rejected(self):
+        (sync.ROOT / self.helper).unlink()
+        with self.assertRaisesRegex(ValueError, "Missing reviewed on-demand helper"):
+            self.repair()
+
+    def test_existing_bundle_never_rewritten(self):
+        self.modules["bundles"]["core"]["files"].append(self.helper)
+        self.assertEqual(self.repair(), [])
+        self.assertNotIn(self.helper, self.modules["bundles"]["personas"]["files"])
+
+    def test_standalone_primary_not_treated_as_helper(self):
+        self.contracts["persona-reader"] = (None, {"id": "persona-reader",
+                                                  "primary": self.helper, "type": "content"})
+        self.assertEqual(self.repair(), [])
+
+
 class ReviewedGatedBackgroundTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

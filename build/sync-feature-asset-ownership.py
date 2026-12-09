@@ -479,6 +479,60 @@ def sync_contract_shared_content_helpers(contracts, manifest, modules):
     return added
 
 
+def sync_contract_dynamic_helpers(contracts, manifest, modules):
+    """Register new on-demand helpers explicitly claimed by content contracts.
+
+    Only exact manifest resources and loader mappings qualify. All claiming
+    primaries must already belong to one unanimous bundle. Existing ownership,
+    feature isolation and Full load order are never rewritten.
+    """
+    dynamic = {rel for item in manifest.get('web_accessible_resources', [])
+               for rel in item.get('resources', [])}
+    eager = {rel for item in manifest.get('content_scripts', [])
+             for rel in item.get('js', [])}
+    primaries = {c.get('primary') for _, c in contracts.values()
+                 if isinstance(c.get('primary'), str)}
+    owners = {}
+    for bundle, entry in modules['bundles'].items():
+        for rel in entry.get('files', []):
+            owners.setdefault(rel, set()).add(bundle)
+    claims = {}
+    for feature, (_, contract) in contracts.items():
+        for rel in contract.get('requiredHelpers', []):
+            if (isinstance(rel, str) and rel in dynamic and rel not in eager
+                    and rel not in primaries and rel not in owners
+                    and re.fullmatch(r'content/[a-z0-9-]+\.js', rel)):
+                claims.setdefault(rel, []).append((feature, contract))
+    if not claims:
+        return []
+    loader = (ROOT / 'content/on-demand-modules.js').read_text(encoding='utf-8')
+    pending = []
+    for rel, consumers in sorted(claims.items()):
+        key = rel.removeprefix('content/').removesuffix('.js')
+        mapping = (r'["\x27]' + re.escape(key) + r'["\x27]\s*:\s*["\x27]'
+                   + re.escape(rel) + r'["\x27]')
+        if not re.search(mapping, loader):
+            continue
+        bundles = set()
+        for feature, contract in consumers:
+            primary = contract.get('primary')
+            found = owners.get(primary, set())
+            if (contract.get('id') != feature or contract.get('type') != 'content'
+                    or not isinstance(primary, str) or primary not in dynamic | eager
+                    or len(found) != 1):
+                break
+            bundles.update(found)
+        else:
+            if len(bundles) != 1:
+                continue
+            if not (ROOT / rel).is_file():
+                raise ValueError(f'Missing reviewed on-demand helper: {rel}')
+            pending.append((rel, next(iter(bundles))))
+    for rel, bundle in pending:
+        modules['bundles'][bundle]['files'].append(rel)
+    return [rel for rel, _ in pending]
+
+
 def sync_shared_options_assets(modules, shared_helpers=()):
     """Register real, unconditionally loaded Settings JS (never feature panels)."""
     html = (ROOT / 'options.html').read_text(encoding='utf-8')
@@ -588,6 +642,7 @@ def scan(write=True):
                       if re.fullmatch(r'shared/[A-Za-z0-9_-]+\.js', rel)}
     added_options_assets = sync_shared_options_assets(modules, shared_helpers)
     added_dynamic_primaries = sync_reviewed_dynamic_primaries(contracts, manifest, modules)
+    added_content_modules.extend(sync_contract_dynamic_helpers(contracts, manifest, modules))
     added_background_assets = sync_reviewed_background_assets(contracts, entry, modules)
     added_background_assets.extend(sync_full_background_imports(entry, modules, contracts))
     added_background_assets.extend(added_dual_context)
