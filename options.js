@@ -565,7 +565,9 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 
   if (changes[QUICK_DISLIKE_HISTORY_KEY]) {
     quickDislikeHistoryState = normalizeQuickDislikeHistory(changes[QUICK_DISLIKE_HISTORY_KEY].newValue);
-    refreshBlocked = true;
+    // The owner loop updates its status incrementally and renders once at end.
+    // Journal + confirmation writes must not rebuild the blocked grid twice.
+    if (!blockedBulkDislikeRunning) refreshBlocked = true;
   }
 
   if (changes[QUICK_DISLIKE_BULK_STATE_KEY]) {

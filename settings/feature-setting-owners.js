@@ -49,7 +49,12 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "messageTimestampDateFirst", "messageTimestampShowSeconds", "showGenerationModel",
     "showGenerationElapsed", "showGenerationSettings", "compactGenerationMetadata",
     "showMessageTokenEstimate", "enableContextWindowWarning", "contextWarningShowMeter",
-    "contextWarningThreshold", "contextWarningManualLimit", "contextWarningBrowserNotifications"
+    "contextWarningThreshold", "contextWarningManualLimit", "contextWarningBrowserNotifications",
+    "contextMeterDisplay",
+    "contextMeterPlacement",
+    "contextMeterDesktop",
+    "contextMeterMobile",
+    "contextMeterYellowThreshold"
   ],
   "personas": ["showPersonaLimitIndicator", "enableAutoPersonaAssignment", "autoPersonaRules", "rememberLastPersonaPerBot"],
   "selection-memory": ["enableSelectionRemember"],
@@ -101,7 +106,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "replyInstructionOocWrapper",
     "replyInstructionShowChatButton"
   ],
-  "native-memory-probe": ["nativeMemoryQualityProbe", "nativeMemoryProbeEveryReplies"],
+  "native-memory-probe": ["nativeMemoryQualityProbe", "nativeMemoryProbeEveryReplies", "showSavedMemoryIndicator"],
   "context-keeper": [
     "enableContextKeeper",
     "contextKeeperAutoCapture",

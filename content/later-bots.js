@@ -48,6 +48,91 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, 0);
   }
 
+  // Reuse the existing Later store for every recovery/import surface. No native writes.
+  let migrationTail = Promise.resolve();
+  const validMigrationId = id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(id||''));
+  function withMigrationLock(work) {
+    const run = () => navigator.locks?.request ? navigator.locks.request('dsq-favorites-later-migration-v1', work) : work();
+    const task = migrationTail.then(run, run);
+    migrationTail = task.catch(() => {});
+    return task;
+  }
+  async function readMigrationStore(key) {
+    const result = await DS.storageGet?.([key],{strict:true});
+    if (!result || typeof result !== 'object') throw Error('Could not read '+key+'; no data overwritten.');
+    return result[key];
+  }
+  async function writeMigrationStore(key, next) {
+    if (await DS.storageSet?.({[key]:next},{immediate:true}) !== true) throw Error('Could not save '+key);
+    return readMigrationStore(key);
+  }
+  function migrationFolderName(value) {
+    const name=String(value||'').trim();
+    if (!name || name.length>80 || /[\r\n,]/.test(name) || ['all','__none__','__unfoldered__','__proto__','prototype','constructor'].includes(name.toLowerCase())) throw Error('Choose a non-reserved folder name (1–80 characters, no commas or line breaks).');
+    return name;
+  }
+  DS.promptLaterMigrationFolder = (preferredName = "") => {
+    const org=DS.state?.botOrganization||{};
+    const names=[...new Set([...(org.collections||[]),...String(DS.state?.settings?.botCollections||'').split(/[\n,]+/)].map(x=>String(x).trim()).filter(Boolean))]
+      .filter(name=>org.folderScopes?.[name]!=='chatbots');
+    const answer=window.prompt('Copy to a private QoL folder (existing or new). This does not create a native SpicyChat collection.\n'+names.slice(0,30).join(', '),String(preferredName||'').slice(0,80));
+    return answer===null ? null : migrationFolderName(answer);
+  };
+  async function assignMigrationFolder(ids, name) {
+    const key=DS.BOT_ORGANIZER_KEY||'botOrganization', old=await readMigrationStore(key);
+    if (old==null && DS.state?.botOrganization?.collections?.length) throw Error('Folder storage unavailable; retry without overwriting existing folders.');
+    if (old!=null && (typeof old!=='object'||Array.isArray(old)||!old.meta||typeof old.meta!=='object')) throw Error('Existing folder store format is not recognized.');
+    const base=old||{collections:[],meta:{},folderScopes:{}};
+    const names=[...new Set([...(base.collections||[]),...String(DS.state?.settings?.botCollections||'').split(/[\n,]+/)].map(x=>String(x).trim()).filter(Boolean))];
+    const existing=names.find(n=>n.toLowerCase()===name.toLowerCase());
+    const folder=existing||name;
+    if (base.folderScopes?.[folder]==='chatbots') throw Error('That folder belongs to My Creations; choose a Favorites or shared folder.');
+    const next={...base,collections:[...new Set([...(base.collections||[]),folder])],folderScopes:{...(base.folderScopes||{})},meta:{...(base.meta||{})}};
+    if (!existing) next.folderScopes[folder]='favorites';
+    for (const id of ids) {
+      const prior=next.meta[id]||{};
+      if ((prior.collections||[]).includes(folder)) continue;
+      next.meta[id]={...prior,id,collections:[...new Set([...(prior.collections||[]),folder])],updatedAt:Date.now()};
+    }
+    const saved=JSON.stringify(base)===JSON.stringify(next)?base:await writeMigrationStore(key,next);
+    if (!saved?.collections?.includes(folder)||ids.some(id=>!saved.meta?.[id]?.collections?.includes(folder))) throw Error('Folder assignment could not be verified. Later copies remain saved.');
+    DS.state.botOrganization=saved;
+    return folder;
+  }
+  DS.copyFavoritesToLater = (entries, options={}) => withMigrationLock(async()=>{
+    const name=options.folder==null ? null : migrationFolderName(options.folder);
+    const source=new Map();
+    for (const entry of entries||[]) if(validMigrationId(entry?.id)) source.set(entry.id.toLowerCase(),entry);
+    const ids=[...source.keys()];
+    if(!ids.length) throw Error('No verified chatbot IDs selected.');
+    const key=DS.LATER_BOTS_KEY||'laterBots', old=await readMigrationStore(key);
+    if(old==null && DS.state?.laterBots?.ids?.length) throw Error('Later storage unavailable; retry without overwriting saved bots.');
+    if(old!=null && (!Array.isArray(old.ids)||!old.meta||typeof old.meta!=='object')) throw Error('Existing Later store format is not recognized.');
+    const base=old||{ids:[],meta:{}}, priorIds=new Set(base.ids), next={...base,ids:[...new Set([...base.ids,...ids])],meta:{...base.meta}};
+    const now=Date.now();let added=0,changed=false;
+    for(const id of ids){
+      const prior=next.meta[id]||{}, incoming=source.get(id)||{};
+      // Keep existing personal fields and dates; fill only missing metadata. No DOM objects in storage.
+      const meta={...prior,id};
+      for(const field of ['name','title','creator','description','image','chatUrl','profileUrl','visibility','createdAt','numMessages','isNSFW','nsfw']){
+        const v=incoming[field];if((meta[field]==null||meta[field]===''||(field==='name'&&meta[field]===id))&&(typeof v==='string'||typeof v==='number'||typeof v==='boolean')&&v!=='')meta[field]=v;
+      }
+      if((!Array.isArray(meta.tags)||!meta.tags.length)&&Array.isArray(incoming.tags))meta.tags=[...new Set(incoming.tags.filter(x=>typeof x==='string'&&x.trim()))].slice(0,80);
+      meta.name=meta.name||id;meta.savedAt=meta.savedAt||now;
+      if(!priorIds.has(id)){added++;changed=true;}
+      if(JSON.stringify(meta)!==JSON.stringify(prior))changed=true;
+      next.meta[id]=meta;
+    }
+    const saved=changed?await writeMigrationStore(key,next):base;
+    const savedIds=new Set(saved?.ids||[]);
+    if(ids.some(id=>!savedIds.has(id)||!saved.meta?.[id])||base.ids.some(id=>!savedIds.has(id))) throw Error('Later verification failed. No native favorites were changed.');
+    DS.state.laterBots=saved;DS.refreshFastLookupCaches?.();DS.markLaterButtonsSavedStateDirty?.();DS.updateLaterBotButtons?.();
+    let folder=null;
+    if(name) try{folder=await assignMigrationFolder(ids,name);}catch(error){return {count:ids.length,added,folder:null,folderError:String(error?.message||error)};}
+    return {count:ids.length,added,folder};
+  });
+  DS.describeLaterMigration = result => `${result.count.toLocaleString()} verified in Later (${result.added.toLocaleString()} new)${result.folder?' · QoL folder: '+result.folder:''}${result.folderError?' · Folder not verified: '+result.folderError:''}. Native Favorites unchanged.`;
+
   function cleanText(value) {
     return String(value || "")
       .replace(/\s+/g, " ")
@@ -666,7 +751,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const org = DS.state?.botOrganization?.meta || {};
     return [...new Set(store.ids||[])].map((id,index)=>{
       const saved=store.meta?.[id]||{}, backup=fav[id]||{}, organized=org[id]||{};
-      const folders=normalizeTags(organized.collections||saved.collections||saved.folders);
+      const folders=normalizeTags(organized.collections||saved.collections||saved.folders).filter(name=>DS.state?.botOrganization?.folderScopes?.[name]!=='chatbots');
       const tags=[...new Set([
         ...normalizeTags(saved.tags),...normalizeTags(saved.tagNames),
         ...normalizeTags(backup.tags),...normalizeTags(ui.archiveTags.get(id)),
@@ -682,7 +767,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         profileUrl:safeUrl(saved.profileUrl||backup.profileUrl,`${location.origin}/chatbot/${encodeURIComponent(id)}`),
         savedAt:Number(saved.savedAt||0),folders,tags,note:text(saved.note||organized.note),isNSFW,
         opened:!!DS.state?.openedChats?.has?.(id),blocked:!!DS.state?.blockedBotIdSet?.has?.(id),
-        favorited:backup.favoriteMembership==='current'&&!!backup.lastConfirmedFavoriteAt,
+        favorited:!DS.favoritesCollectionLayout?.()&&backup.favoriteMembership==='current'&&!!backup.lastConfirmedFavoriteAt,
         messages:Number(saved.numMessages||saved.num_messages||backup.numMessages||0),
         createdAt:saved.createdAt||backup.createdAt||null};
     });
@@ -753,6 +838,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // mark toolbar, filter row and results individually rather than the header.
   function markNativeSections(native) {
     const mark=(node,key)=>{if(node && node.dataset[key]!=='1')node.dataset[key]='1';};
+    if(native.closest('[data-testid="FavoriteCollectionsListing"]')) {
+      mark(native.querySelector('[data-testid="FilterWrapper"]'),'dsFavoritesNativeControls');
+      mark(native.querySelector('[data-testid="FavoritesSelectBar-ResultsRow"]'),'dsFavoritesNativeControls');
+      mark(native.querySelector('[data-testid="FavoriteCollectionsChips"]'),'dsFavoritesNativeControls');
+      mark(native.querySelector('[data-testid="SearchClientCharacterListingToolbar"]'),'dsFavoritesNativeControls');
+      mark(native.querySelector('[data-testid="CharacterListingResults"]'),'dsFavoritesNativeResults');
+      const listing=native.closest('[data-testid="FavoriteCollectionsListing"]');
+      mark(listing?.querySelector('[data-testid="FavoritesOverCapBanner"]'),'dsFavoritesNativeControls');
+      mark(listing?.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]'),'dsFavoritesNativeControls');
+      listing?.querySelector('[data-testid="ListingPagination"]')?.classList.add('ds-later-native-pagination');
+      return;
+    }
     if(native.matches('[data-testid="SearchClientCharacterListingBody"]')) {
       mark(native.querySelector('[data-testid="SearchClientCharacterListingToolbar"]'),'dsFavoritesNativeControls');
       const filters=native.querySelector('[data-testid="AppliedFiltersBarView"]');
@@ -771,6 +868,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pager=native.parentElement?.querySelector(':scope > [data-testid="ListingPagination"]');
     if(pager && !pager.classList.contains('ds-later-native-pagination'))pager.classList.add('ds-later-native-pagination');
   }
+  // Native collection chips are a separate tab system, not an extension tab bar.
+  DS.getFavoritesQoLNavigation = native => {
+    if(!native?.closest('[data-testid="FavoriteCollectionsListing"]')) return native?.querySelector('[role="tablist"]')||null;
+    const header=native.querySelector('[data-testid="ListingHeader"]');if(!header)return null;
+    let nav=header.querySelector('#ds-favorites-qol-navigation');
+    if(!nav){nav=document.createElement('nav');nav.id='ds-favorites-qol-navigation';nav.dataset.dsOwned='1';nav.setAttribute('aria-label','QoL Favorites views');nav.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;';
+      const back=document.createElement('button');back.type='button';back.textContent='Native Favorites / collections';back.style.cssText='padding:7px 10px;border:1px solid currentColor;border-radius:6px;';
+      back.addEventListener('click',()=>{DS.closeFullFavorites?.();DS.closeLaterFavoritesTab?.();});nav.append(back);header.prepend(nav);}
+    return nav;
+  };
   DS.getFavoritesCollectionHost = host;
   DS.markFavoritesCollectionNativeSections = markNativeSections;
   function setActive(value,reset=true,navigate=true) {
@@ -847,7 +954,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const input=document.querySelector(`#${PANEL_ID} .ds-later-search`);input?.focus();if(pos!=null)input?.setSelectionRange(pos,pos);},220);});
     addField(tools,'select','Sort Later bots',ui.sort,value=>quick(value,'sort'),[
       ['newest','Recently added to Later'],['oldest','Oldest added to Later'],['name','Name A-Z'],['creator','Creator A-Z']]);
-    const folderOptions=[...new Set(all.flatMap(x=>x.folders))].sort();
+    const folderOptions=[...new Set([...(DS.state?.botOrganization?.collections||[]).filter(n=>DS.state?.botOrganization?.folderScopes?.[n]!=='chatbots'),...all.flatMap(x=>x.folders)])].sort();
     if(ui.folder!=='all'&&ui.folder!=='__none__'&&!folderOptions.includes(ui.folder))ui.folder='all';
     addField(tools,'select','Folder',ui.folder,value=>quick(value,'folder'),[['all','All folders'],['__none__','No folder'],...folderOptions.map(x=>[x,x])]);
     addField(tools,'select','Opened',ui.opened,value=>quick(value,'opened'),[['all','All opened states'],['unopened','Not opened'],['opened','Already opened']]);
@@ -864,7 +971,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     enabledOpened.append(checkbox,document.createTextNode('Hide opened on Later only'));tagsRow.append(enabledOpened);fragment.append(tagsRow);
     const actions=document.createElement('div');actions.className='ds-later-tools';
     actions.append(button('Select page','select-page',()=>{for(const x of onPage)ui.selected.add(x.id);render();}),
+      button('Select filtered results','select-filtered',()=>{if(confirm(`Select all ${result.length.toLocaleString()} matching Later bots?`)){ui.selected=new Set(result.map(x=>x.id));render();}}),
       button('Clear selection','clear',()=>{ui.selected.clear();render();}));
+    const folderAction=button('Add selected to QoL folder…','add-folder',async()=>{
+      if(ui.changing||!ui.selected.size)return;
+      let folder;try{folder=DS.promptLaterMigrationFolder();}catch(e){ui.tagStatus=e.message;render();return;}
+      if(!folder)return;
+      const ids=new Set(ui.selected), items=entries().filter(x=>ids.has(x.id));
+      if(items.length!==ids.size||!confirm(`Assign ${items.length.toLocaleString()} saved bots to the private QoL folder “${folder}”?`))return;
+      ui.changing=true;try{ui.tagStatus=DS.describeLaterMigration(await DS.copyFavoritesToLater(items,{folder}));ui.selected.clear();}catch(e){ui.tagStatus=e.message;}finally{ui.changing=false;if(ui.active)render();}
+    });folderAction.disabled=!ui.selected.size||ui.changing;actions.append(folderAction);
+    if(DS.state?.settings?.enableFavoritesRecovery===true){actions.append(button('Recover / migrate Favorites','recover-favorites',()=>DS.openFullFavorites?.()));}
     const remove=button(`Remove selected (${ui.selected.size})`,'remove-selected',()=>{
       const ids=[...ui.selected];if(ids.length&&confirm(`Remove ${ids.length} bot(s) from your QoL Later list?\nYour SpicyChat Favorites will not change.`))void removeSaved(ids);
     });remove.disabled=!ui.selected.size||ui.changing;actions.append(remove);
@@ -963,13 +1080,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         document.documentElement.removeAttribute('data-ds-later-active');
         document.getElementById(PANEL_ID)?.remove();ui.panel=null;
         document.getElementById('ds-favorites-later-tab')?.remove();
+        const nav=document.getElementById('ds-favorites-qol-navigation');if(nav&&!nav.querySelector('#ds-favorites-full-open'))nav.remove();
         ui.active=false;return;
       }
       ensureCss();
       ui.active=location.hash==='#later';
       markNativePagination(where);
       markNativeSections(where.native);
-      const tabs=where.native.querySelector('[role="tablist"]');
+      const tabs=DS.getFavoritesQoLNavigation(where.native);
       let launcher=document.getElementById('ds-favorites-later-tab');
       if(!launcher){
         launcher=document.createElement('a');launcher.id='ds-favorites-later-tab';
@@ -1007,7 +1125,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   document.addEventListener('click',e=>{
     if(!ui.active)return;
     const tab=e.target?.closest?.(':is([data-testid="SearchClientCharacterListing"],[data-testid="SearchClientCharacterListingBody"]) [role="tablist"] [role="tab"]');
-    if(tab&&tab.id!=='ds-favorites-later-tab'&&tab.id!=='ds-favorites-full-open')setActive(false,false);
+    if((tab&&tab.id!=='ds-favorites-later-tab'&&tab.id!=='ds-favorites-full-open')||e.target?.closest?.('[data-testid="FavoriteCollectionsPanelSection-AllFavorites-Button"],[data-testid="FavoriteCollectionsPanelSection-Collection-Button"]'))setActive(false,true,true);
   },true);
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>mount(),{once:true});else mount();
 })();

@@ -252,7 +252,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (style.textContent !== css) style.textContent = css;
   }
 
-  DS.syncNativeSidebarVisibility = () => applyPersistentFooterCss(DS.state?.settings || {enabled:false});
+  DS.syncNativeSidebarVisibility = () => {
+    DS.restoreProtectedNavigationShells?.();
+    return applyPersistentFooterCss(DS.state?.settings || {enabled:false});
+  };
 
   function ensureSidebarShortcutIcon(link, label, paths) {
     if (!link || link.querySelector(".ds-qol-sidebar-shortcut-icon")) return;

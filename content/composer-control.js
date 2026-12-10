@@ -133,8 +133,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
+  // Only known chat draft fields, not editors, modal controls, autosize mirrors or account locks.
+  function lockableComposerTextarea(textarea) {
+    if (!isTypingGuardComposer(textarea) || textarea.closest('[inert],[hidden],[aria-hidden="true"],fieldset:disabled,[role="dialog"],[aria-modal="true"]')) return false;
+    return textarea.matches('[data-testid="ChatV2MessageBox-Textarea-Input"]') ||
+      !!textarea.closest('[data-testid="ChatComposer"],[data-testid="ChatMessageBox"]');
+  }
+  function getLockableComposerTextareas() {
+    return Array.from(document.querySelectorAll('[data-testid="ChatV2MessageBox-Textarea-Input"], [data-testid="ChatComposer"] textarea, [data-testid="ChatMessageBox"] textarea')).filter(lockableComposerTextarea);
+  }
   function forceEnableTextarea(textarea) {
-    if (!shouldKeepComposerEnabled() || !textarea) return;
+    if (!shouldKeepComposerEnabled() || !lockableComposerTextarea(textarea)) return;
 
     if (textarea.disabled) textarea.disabled = false;
     if (textarea.hasAttribute("disabled")) textarea.removeAttribute("disabled");
@@ -272,7 +281,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         for (const mutation of mutations) {
           const textarea = mutation.target;
-          if (!isMessageTextarea(textarea)) continue;
+          if (!lockableComposerTextarea(textarea)) continue;
           forceEnableTextarea(textarea);
           // forceEnableTextarea already coalesces style repairs. Avoid
           // scheduling the same geometry check twice for one mutation.
@@ -280,7 +289,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
     }
 
-    for (const textarea of getMessageTextareas()) {
+    for (const textarea of getLockableComposerTextareas()) {
       if (state.observedTextareas.has(textarea)) continue;
       state.observedTextareas.add(textarea);
       state.composerObserver.observe(textarea, {
@@ -983,7 +992,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.state.composerControlWasActive = true;
     ensureComposerObserver();
-    getMessageTextareas().forEach(textarea => {
+    getLockableComposerTextareas().forEach(textarea => {
       forceEnableTextarea(textarea);
       scheduleComposerHeightRepair(textarea);
     });
@@ -1042,6 +1051,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (document.hidden) return 'Tab hidden';
     if (!wanted() || route() !== run?.scope || location.pathname !== run?.path) return 'Chat or settings changed';
     if (DS.state?.bulkChatHistoryLoadActive) return 'History loading';
+    if (DS.isAutoImageJobRunning?.()) return 'Auto IMG job active';
     if (run && !DS.foregroundWorkCurrent?.(run.owner) && DS.foregroundWorkCurrent) return 'Tab inactive';
     if (Array.from(document.querySelectorAll(ERROR)).some(visible)) return 'Native generation error';
     if (Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]')).some(visible)) return 'Native dialog opened';

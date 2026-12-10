@@ -183,22 +183,50 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : { ok: false, status: "navigation-timeout", botId };
   }
 
-  async function runQuickDislikeWorker(message = {}) {
-    if (!DS.state.quickDislikeWorker) return { ok: false, status: "not-worker" };
+  const dislikeDocumentId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let dislikeJob = null;
+
+  function dislikeWorkerIdentity(message) {
     const params = new URLSearchParams(location.search || "");
-    const botId = String(params.get("dsQuickBotId") || DS.chatIdFromHref?.(location.href) || "").trim().toLowerCase();
+    const botId = String(params.get("dsQuickBotId") || "").trim().toLowerCase();
     const jobId = String(params.get("dsQuickJobId") || "").trim();
-    if (!botId || !jobId || params.get("dsQuickDislike")!=="1" || String(message.botId||"").toLowerCase()!==botId || String(message.jobId||"")!==jobId) return {ok:false,status:"worker-identity-mismatch",requestSent:false};
-    const hasTarget = () => {
-      if (String(new URLSearchParams(location.search).get('dsQuickJobId')||'')!==jobId) return false;
-      if (document.querySelector(`[data-testid="Chatbot-${CSS.escape(botId)}"]`)) return true;
-      return [...document.querySelectorAll('a[aria-label="chatbot-profile"]')].some(link=>{try{return new URL(link.href,location.origin).pathname.replace(/\/$/,'').toLowerCase().endsWith('/chatbot/'+botId);}catch{return false;}});
-    };
+    const routeId = String(location.pathname.match(/^\/chat\/([^/]+)(?:\/|$)/i)?.[1] || "").toLowerCase();
+    if (!DS.state.quickDislikeWorker || params.get("dsQuickDislike") !== "1" ||
+        !botId || !jobId || routeId !== botId || String(message?.botId || "").toLowerCase() !== botId ||
+        String(message?.jobId || "") !== jobId ||
+        (message?.documentId && message.documentId !== dislikeDocumentId)) return null;
+    return { botId, jobId, documentId: dislikeDocumentId };
+  }
+
+  function dislikeTargetMounted(botId) {
+    const links = [...document.querySelectorAll('a[aria-label="chatbot-profile"]')].filter(visibleElement);
+    const matches = link => { try {
+      return new URL(link.href, location.origin).pathname.replace(/\/$/, "").toLowerCase().endsWith("/chatbot/" + botId);
+    } catch { return false; } };
+    if (links.length) return links.every(matches);
+    return [...document.querySelectorAll(`[data-testid="Chatbot-${CSS.escape(botId)}"]`)].some(visibleElement);
+  }
+
+  function quickDislikeReadiness(message) {
+    const identity = dislikeWorkerIdentity(message);
+    if (!identity) return { ok: false, status: "worker-identity-mismatch" };
+    const mounted = dislikeTargetMounted(identity.botId);
+    const unavailable = !mounted && unavailableChatStatus();
+    return { ok: true, ...identity, ready: document.readyState === "complete" &&
+      !ratingModal() && (!!unavailable || mounted) };
+  }
+
+  async function runQuickDislikeWorker(message = {}) {
+    const identity = dislikeWorkerIdentity(message);
+    if (!identity || message.documentId !== dislikeDocumentId) return {ok:false,status:"worker-identity-mismatch",requestSent:false};
+    const { botId, jobId } = identity;
+    const hasTarget = () => !!dislikeWorkerIdentity(message) && dislikeTargetMounted(botId);
+    let submissionPossible = false;
     const token = DS.diagOperationStart?.("quick-dislike", "helper", { botId, jobId });
     const stages = { controlsMs: 0, submitMs: 0, verifyMs: 0 };
     const controlsStartedAt = Date.now();
     const finish = result => {
-      result = { ...result, nativeStages: { ...stages } };
+      result = { ...result, ...identity, nativeStages: { ...stages } };
       DS.diagOperationEnd?.(token, {
         scanned: 1,
         changed: result?.status === "disliked" ? 1 : 0,
@@ -210,89 +238,108 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return result;
     };
 
-    const opening = await waitForNativeRatingElement(() => {
-      const unavailable = unavailableChatStatus();
-      if (unavailable) return { unavailable };
-      const button = hasTarget() ? nativeRatingOpenButton() : null;
-      return button ? { button } : null;
-    }, 10000);
-    if (opening?.unavailable) return finish({ ok: true, status: opening.unavailable });
-    const openButton = opening?.button || null;
-    if (!openButton) {
-      const unavailable = unavailableChatStatus();
-      if (unavailable) return finish({ ok: true, status: unavailable });
-      const mounted=document.querySelector("button[aria-label='ThumbsUp-button'], button[aria-label*='rate chatbot' i], button[title*='rate chatbot' i], button[data-testid='ChatRatingButton'], button[data-testid*='RateChatbot']");
-      const profile=document.querySelector("a[aria-label='chatbot-profile']");
-      const evidence=mounted?(mounted.disabled||mounted.getAttribute('aria-disabled')==='true'?'disabled':'not-visible'):profile?'chat-profile-present':'chat-profile-not-observed';
-      if (!mounted && profile) return finish({ ok: false, skipped: true, retryable: false,
-        status: "rating-unavailable", requestSent: false,
-        reason: "Native chat profile is present, but no rating control is available. No rating sent; try again later if the control returns." });
-      return finish({ ok: false, status: "rating-button-not-found", requestSent: false,
-        reason: `Native rating control not actionable (${evidence}). No rating sent; missing UI does not establish why the control is unavailable.` });
+    try {
+      if (ratingModal()) return finish({ok:false,status:"stale-rating-dialog",requestSent:false});
+      const opening = await waitForNativeRatingElement(() => {
+        const unavailable = dislikeWorkerIdentity(message) && !hasTarget() && unavailableChatStatus();
+        if (unavailable) return { unavailable };
+        const button = hasTarget() ? nativeRatingOpenButton() : null;
+        return button ? { button } : null;
+      }, 10000);
+      if (opening?.unavailable) return finish({ ok: true, status: opening.unavailable });
+      const openButton = opening?.button || null;
+      if (!openButton) {
+        const unavailable = dislikeWorkerIdentity(message) && !hasTarget() && unavailableChatStatus();
+        if (unavailable) return finish({ ok: true, status: unavailable });
+        const mounted=document.querySelector("button[aria-label='ThumbsUp-button'], button[aria-label*='rate chatbot' i], button[title*='rate chatbot' i], button[data-testid='ChatRatingButton'], button[data-testid*='RateChatbot']");
+        const profile=document.querySelector("a[aria-label='chatbot-profile']");
+        const evidence=mounted?(mounted.disabled||mounted.getAttribute('aria-disabled')==='true'?'disabled':'not-visible'):profile?'chat-profile-present':'chat-profile-not-observed';
+        if (!mounted && profile) return finish({ ok: false, skipped: true, retryable: false,
+          status: "rating-unavailable", requestSent: false,
+          reason: "Native chat profile is present, but no rating control is available. No rating sent; try again later if the control returns." });
+        return finish({ ok: false, status: "rating-button-not-found", requestSent: false,
+          reason: `Native rating control not actionable (${evidence}). No rating sent; missing UI does not establish why the control is unavailable.` });
+      }
+
+      if (!hasTarget() || !openButton.isConnected || nativeRatingOpenButton() !== openButton) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
+      openButton.click();
+
+      // A visible dialog title does not mean React has finished mounting its
+      // choices. Wait for the thumb-down button before reporting it missing.
+      const readyChoice = await waitForNativeRatingElement(() => {
+        if (!hasTarget()) return null;
+        const panel = ratingModal();
+        const choice = nativeDislikeButton(panel);
+        return panel && visibleElement(choice) && choice.isConnected ? { panel, choice } : null;
+      }, 8500);
+      if (!readyChoice) {
+        const panel = ratingModal();
+        return finish({ ok: false,
+          status: panel ? "dislike-option-not-found" : "rating-modal-not-found",
+          requestSent: false,
+          reason: panel
+            ? "The native rating dialog opened but its thumbs-down choice did not become available. No rating was sent."
+            : "The native rating dialog did not appear. No rating was sent."
+        });
+      }
+      stages.controlsMs = Date.now() - controlsStartedAt;
+      const { panel: modal, choice: dislike } = readyChoice;
+      if (!hasTarget() || !modal.isConnected || ratingModal() !== modal) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
+      if (dislike.disabled || dislike.getAttribute("aria-disabled") === "true") {
+        return finish({ ok: false, status: "dislike-option-disabled", requestSent: false,
+          reason: "SpicyChat currently disables its native Dislike choice for this chat." });
+      }
+      if (dislikeAlreadySelected(dislike)) {
+        try { modal.querySelector("button[aria-label='Close'], button[aria-label='close'], button[aria-label='X-button'], button[aria-label='Cancel']")?.click(); } catch {}
+        return finish({ ok: true, status: "already-disliked", nativeUiConfirmed: true, requestSent: false });
+      }
+
+      // A previous potentially submitted job is observation-only. Never
+      // click either rating choice or Done while resolving an uncertain vote.
+      if (message.verifyOnly === true) {
+        try { modal.querySelector("button[aria-label='Close'], button[aria-label='close'], button[aria-label='X-button'], button[aria-label='Cancel']")?.click(); } catch {}
+        return finish({ok:false,status:"native-rating-unconfirmed",requestSent:false,verificationOnly:true,retryable:false});
+      }
+      if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
+      submissionPossible = true;
+      dislike.click();
+
+      const done = await waitForNativeRatingElement(() => {
+        if (!hasTarget() || !modal.isConnected || ratingModal() !== modal) return null;
+        const currentChoice = nativeDislikeButton(modal);
+        return dislikeAlreadySelected(currentChoice) ? nativeRatingDoneButton(modal) : null;
+      }, 3500);
+
+      if (!done) return finish({ ok: false, status: "done-button-not-ready", requestSent: true });
+
+      if (!hasTarget() || !done.isConnected || ratingModal() !== modal) return finish({ok:false,status:"worker-identity-mismatch",requestSent:true});
+      const submitStartedAt = Date.now();
+      done.click();
+      const closed = await waitForNativeRatingElement(() => !ratingModal(), 4000).catch?.(() => null);
+      stages.submitMs = Date.now() - submitStartedAt;
+      if (!closed) return finish({ ok: false, status: "submit-not-confirmed", requestSent: true });
+      const verifyStartedAt = Date.now();
+      // Reopen the actual native control to confirm the persisted selection.
+      // A closed dialog or an HTTP 200 on /event is not proof of a Dislike.
+      const freshOpenButton = await waitForNativeRatingElement(() => hasTarget() ? nativeRatingOpenButton() : null, 3500);
+      if (!hasTarget() || !visibleElement(freshOpenButton)) {
+        return finish({ ok: false, status: "native-rating-unverified", requestSent: true });
+      }
+      freshOpenButton.click();
+      const selected = await waitForNativeRatingElement(() => {
+        if (!hasTarget()) return null;
+        const checkModal = ratingModal();
+        const selectedButton = nativeDislikeButton(checkModal);
+        return visibleElement(selectedButton) && selectedButton.isConnected && dislikeAlreadySelected(selectedButton) ? checkModal : null;
+      }, 4000);
+      stages.verifyMs = Date.now() - verifyStartedAt;
+      if (!selected || !hasTarget()) return finish({ ok: false, status: "native-rating-unverified", requestSent: true });
+      const closeButton = selected.querySelector("button[aria-label='Close'], button[aria-label='close'], button[aria-label='X-button'], button[aria-label='Cancel']");
+      try { closeButton?.click(); } catch {}
+      return finish({ ok: true, status: "disliked", nativeUiConfirmed: true, requestSent: true });
+    } catch {
+      return finish({ok:false,status:"native-rating-helper-exception",requestSent:submissionPossible,retryable:false});
     }
-
-    if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
-    try { openButton.click(); } catch { DS.realClick?.(openButton); }
-
-    // A visible dialog title does not mean React has finished mounting its
-    // choices. Wait for the thumb-down button before reporting it missing.
-    const readyChoice = await waitForNativeRatingElement(() => {
-      const panel = ratingModal();
-      const choice = nativeDislikeButton(panel);
-      return panel && choice ? { panel, choice } : null;
-    }, 8500);
-    if (!readyChoice) {
-      const panel = ratingModal();
-      return finish({ ok: false,
-        status: panel ? "dislike-option-not-found" : "rating-modal-not-found",
-        requestSent: false,
-        reason: panel
-          ? "The native rating dialog opened but its thumbs-down choice did not become available. No rating was sent."
-          : "The native rating dialog did not appear. No rating was sent."
-      });
-    }
-    stages.controlsMs = Date.now() - controlsStartedAt;
-    const { panel: modal, choice: dislike } = readyChoice;
-    if (dislike.disabled || dislike.getAttribute("aria-disabled") === "true") {
-      return finish({ ok: false, status: "dislike-option-disabled", requestSent: false,
-        reason: "SpicyChat currently disables its native Dislike choice for this chat." });
-    }
-    if (dislikeAlreadySelected(dislike)) {
-      try { modal.querySelector("button[aria-label='Close'], button[aria-label='close']")?.click(); } catch {}
-      return finish({ ok: true, status: "already-disliked", nativeUiConfirmed: true, requestSent: false });
-    }
-
-    if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
-    try { dislike.click(); } catch { DS.realClick?.(dislike); }
-
-    const done = await waitForNativeRatingElement(() => nativeRatingDoneButton(modal), 3500);
-
-    if (!done) return finish({ ok: false, status: "done-button-not-ready", requestSent: false });
-
-    if (!hasTarget()) return finish({ok:false,status:"worker-identity-mismatch",requestSent:false});
-    const submitStartedAt = Date.now();
-    try { done.click(); } catch { DS.realClick?.(done); }
-    const closed = await waitForNativeRatingElement(() => !ratingModal(), 4000).catch?.(() => null);
-    stages.submitMs = Date.now() - submitStartedAt;
-    if (!closed) return finish({ ok: false, status: "submit-not-confirmed", requestSent: true });
-    const verifyStartedAt = Date.now();
-    // Reopen the actual native control to confirm the persisted selection.
-    // A closed dialog or an HTTP 200 on /event is not proof of a Dislike.
-    const freshOpenButton = nativeRatingOpenButton();
-    if (!visibleElement(freshOpenButton)) {
-      return finish({ ok: false, status: "native-rating-unverified", requestSent: true });
-    }
-    try { freshOpenButton.click(); } catch { DS.realClick?.(freshOpenButton); }
-    const selected = await waitForNativeRatingElement(() => {
-      const checkModal = ratingModal();
-      const selectedButton = nativeDislikeButton(checkModal);
-      return selectedButton && dislikeAlreadySelected(selectedButton) ? checkModal : null;
-    }, 4000);
-    stages.verifyMs = Date.now() - verifyStartedAt;
-    if (!selected) return finish({ ok: false, status: "native-rating-unverified", requestSent: true });
-    const closeButton = selected.querySelector("button[aria-label='Close'], button[aria-label='close']");
-    try { closeButton?.click(); } catch {}
-    return finish({ ok: true, status: "disliked", nativeUiConfirmed: true, requestSent: true });
   }
 
   function workerCardForBotId(botId) {
@@ -1184,8 +1231,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return true;
     }
 
+    if (message?.type === "DS_QUICK_DISLIKE_READY") {
+      sendResponse(quickDislikeReadiness(message));
+      return false;
+    }
+    if (message?.type === "DS_QUICK_DISLIKE_RESULT") {
+      const identity = dislikeWorkerIdentity(message);
+      sendResponse(identity && dislikeJob?.jobId === identity.jobId ? dislikeJob.result || null : null);
+      return false;
+    }
     if (message?.type === "DS_QUICK_DISLIKE_RUN") {
-      runQuickDislikeWorker(message).then(sendResponse);
+      const identity = dislikeWorkerIdentity(message);
+      if (!identity || message.documentId !== dislikeDocumentId) {
+        sendResponse({ok:false,status:"worker-identity-mismatch",requestSent:false});
+        return false;
+      }
+      if (!dislikeJob) {
+        const job = dislikeJob = {jobId:identity.jobId,result:null};
+        job.promise = runQuickDislikeWorker(message).then(result => (job.result = result)).catch(() =>
+          (job.result = {...identity,ok:false,status:"native-rating-helper-exception",requestSent:true}));
+      }
+      if (dislikeJob.jobId !== identity.jobId) {
+        sendResponse({ok:false,status:"worker-identity-mismatch",requestSent:false});
+        return false;
+      }
+      dislikeJob.promise.then(sendResponse);
       return true;
     }
 

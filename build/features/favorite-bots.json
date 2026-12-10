@@ -2,7 +2,9 @@
   "id": "favorite-bots",
   "primary": "content/favorite-bots.js",
   "type": "content",
-  "dependencies": [],
+  "dependencies": [
+    "later-bots"
+  ],
   "settingsKeys": [],
   "requiredHelpers": [],
   "settingsIsolated": false,

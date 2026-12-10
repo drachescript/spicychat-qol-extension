@@ -19,7 +19,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let libraryWrites=Promise.resolve();
   function mutateLibrary(transform){
     const task=libraryWrites.catch(()=>{}).then(()=>{
-      const run=async()=>{const data=await kit.loadStore(true);const next=transform(data.pictureLibrary||[]);await kit.saveStore({...data,pictureLibrary:next});};
+      const run=async()=>{const data=await kit.loadStore(true);const next=transform(data.pictureLibrary||[]);await kit.saveStore({...data,pictureLibrary:next},data);};
       return navigator.locks?.request?navigator.locks.request('dsq-picture-library-edit-v1',run):run();
     });libraryWrites=task;return task;
   }
@@ -71,7 +71,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             const data = await kit.loadStore(); const key = kit.chatKey();
             if (!key) throw new Error("Open a conversation first.");
             const suppressedChats = { ...data.suppressedChats }; delete suppressedChats[key];
-            await kit.saveStore({ ...data, chats:{ ...data.chats, [key]:entry }, suppressedChats });
+            await kit.saveStore({ ...data, chats:{ ...data.chats, [key]:entry }, suppressedChats },data);
             await DS.applyChatBackgrounds?.();
           } else {
             if (typeof DS.pictureEditorCore?.storePicture !== "function") throw new Error("Picture editing not installed.");

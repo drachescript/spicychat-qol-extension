@@ -705,6 +705,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       s.bulkChatHistoryLoadActive || s.chatExportLock?.active || s.lorebookImportActive || s.lorebookNativeCaptureActive ||
       s.autoFillRunning || s.favoriteNativeScanActive || s.listingRefillHelperRequestActive || s.manualImportRunning || s.myCreationsAutoLoadRunning);
   }
+  DS.getAdaptiveLifecycleEligibility=()=>{
+    if(!DS.state?.persistedSettingsReady)return 'settings-not-ready';
+    if(DS.state?.settings?.enabled!==true)return 'master-disabled';
+    if(DS.state?.settings?.adaptiveTabLifecycle!==true)return 'adaptive-disabled';
+    if(DS.state?.settings?.pauseQolInHiddenTabs!==true)return 'hidden-pause-disabled';
+    if(!adaptiveDesktop())return 'platform-not-supported';
+    if(DS.isQolPausedForTab?.())return 'tab-paused';
+    if(!adaptiveOrdinaryRoute()||adaptiveExplicitWork())return 'protected-or-active-work';
+    return document.hidden?'eligible-hidden':'eligible-visible';
+  };
   function adaptiveEnabled() {
     const settings = DS.state?.settings || {};
     return DS.state?.persistedSettingsReady === true && settings.enabled === true && settings.adaptiveTabLifecycle === true && settings.pauseQolInHiddenTabs === true && adaptiveDesktop() && !DS.isQolPausedForTab?.();
@@ -1101,6 +1111,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           return;
         }
         const settingsChanged = !!(DS.hasSettingStorageChanges?.(changes));
+        const masterBefore = DS.state?.globalEnabledSetting !== false;
+        const favoriteChange=changes[DS.FAVORITE_BOTS_KEY];
+        const favoriteMetadataOnly=!!favoriteChange&&DS.sameFavoriteIdMembership?.(favoriteChange.oldValue?.ids,favoriteChange.newValue?.ids)===true;
+        // Keep the saved metadata projection current in every tab, without
+        // invalidating filter decisions or waking every listing feature.
+        if(favoriteMetadataOnly&&Object.keys(changes).length===1&&!settingsChanged&&typeof DS.applyStorageChanges==='function'){
+          DS.applyStorageChanges(changes);
+          const counters=runtimeCounters();counters.favoriteMetadataOnlyRefreshSkips=Number(counters.favoriteMetadataOnlyRefreshSkips||0)+1;
+          return;
+        }
         // A foreground notification can arrive while an older restoration read
         // is pending. Re-read changed keys after it settles, rather than allow
         // that older reply to be the final cached value.
@@ -1152,11 +1172,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settingsChanged && document.hidden && DS.state?.settings?.autoReadNotifications) {
             setTimeout(() => DS.maybeAutoReadNotifications?.("settings-change"), 0);
           }
-          const granularEnabledChange = changes[DS.settingStorageKey?.("enabled") || ""];
-          const masterWasDisabled = !!(
-            (changes.settings && changes.settings.oldValue?.enabled !== false && changes.settings.newValue?.enabled === false) ||
-            (granularEnabledChange && granularEnabledChange.oldValue !== false && granularEnabledChange.newValue === false)
-          );
+          const masterWasDisabled = settingsChanged && masterBefore && DS.state?.globalEnabledSetting === false;
           if (
             settingsChanged ||
             changes[DS.OPENED_KEY] ||
@@ -1200,10 +1216,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // set of QoL DOM changes is removed. Run cleanup first, then reload the
           // current SpicyChat route once when the master switch is turned off so
           // the user is never left with a half-cleaned/blank layout.
-          const masterWasEnabled = !!(
-            (changes.settings && changes.settings.oldValue?.enabled === false && changes.settings.newValue?.enabled !== false) ||
-            (granularEnabledChange && granularEnabledChange.oldValue === false && granularEnabledChange.newValue !== false)
-          );
+          const masterWasEnabled = settingsChanged && !masterBefore && DS.state?.globalEnabledSetting !== false;
           if (masterWasEnabled && !DS.isNativeAndroidStorage?.()) {
             setTimeout(() => { try { location.reload(); } catch {} }, 180);
           }
@@ -1226,6 +1239,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.startMainRuntime = function startMainRuntime() {
     if (mainStartPromise) return mainStartPromise;
     mainStartPromise = (async () => {
+    let failedPhase = "loading-state";
     DS.markRuntimeStartup?.("loading-state");
     try {
     if (DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.()) {
@@ -1245,6 +1259,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       }
     } else await DS.loadState();
+    failedPhase = "state-loaded";
     DS.markRuntimeStartup?.("state-loaded");
     try { await DS.resolveBackgroundWorkerIdentity?.(); } catch {}
     DS.runtimeLog?.("info", "main", "State loaded", {
@@ -1280,6 +1295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    failedPhase = "foreground-checks";
     DS.setForegroundChecksSuspended?.(false);
     DS.startForegroundChecks?.();
     DS.installOpenedClickTracker?.();
@@ -1289,6 +1305,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     installTypingPerformanceTracker();
     applyRuntimePerformancePresentation();
     if (DS.isSingleChatPage?.()) startChatStartupQuietWindow("startup");
+    failedPhase = "page-observer";
     DS.observePage();
     DS.scheduleAutomaticPersonaAssignment?.();
     if (DS.isSingleChatPage?.()) {
@@ -1307,13 +1324,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // work enter the existing idle lane. Previously startup awaited the full slow
     // pass before yielding, which made SpicyChat's first render feel noticeably
     // heavier on busy listings and large chats.
+    failedPhase = "critical-pass";
     await DS.runCritical?.();
     DS.scheduleRun?.({ priority: "slow", immediate: true, source: "initial-idle-injection" });
-    await DS.maybeShowUpdateToast?.();
+    failedPhase = "update-toast";
+    // A cosmetic notification failure must not invalidate an initialized runtime.
+    try { await DS.maybeShowUpdateToast?.(); } catch { DS.runtimeLog?.("warn","startup","Update notice unavailable"); }
     DS.markRuntimeStartup?.("ready");
     } catch (error) {
       // Report only an error class, never chat or account content.
-      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error") });
+      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error"), failedPhase });
       DS.runtimeLog?.("error", "startup", "QoL content runtime failed to start", {
         errorType: String(error?.name || "Error")
       });

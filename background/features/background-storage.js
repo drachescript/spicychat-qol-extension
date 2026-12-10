@@ -97,25 +97,24 @@ async function unpackLargeStorageRecord(row) {
 }
 
 async function unpackLargeStorageRows(rows) {
-  // Plain rows do not need async decompression or one Promise per record.
-  // Compressed rows keep the same six-stream bound and strict codec checks.
+  // Keep the existing six-stream bound, without waiting for the slowest
+  // stream of every group of six before starting the next record.
   const result = new Array(rows.length);
-  let packed = [];
-  const decode = async batch => {
-    await Promise.all(batch.map(async ([index, row]) => {
-      result[index] = { id: row.id, value: await unpackLargeStorageRecord(row) };
-    }));
-  };
+  const packed = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (!row.codec) {
-      result[i] = { id: row.id, value: row.value && typeof row.value === "object" ? row.value : null };
-      continue;
-    }
-    packed.push([i, row]);
-    if (packed.length === 6) { await decode(packed); packed = []; }
+    if (!row.codec) result[i] = {id:row.id,value:row.value && typeof row.value === "object" ? row.value : null};
+    else packed.push([i,row]);
   }
-  if (packed.length) await decode(packed);
+  let cursor = 0, failed = false;
+  async function decodeLane() {
+    while (!failed && cursor < packed.length) {
+      const [index,row] = packed[cursor++];
+      try { result[index] = {id:row.id,value:await unpackLargeStorageRecord(row)}; }
+      catch (error) { failed = true; throw error; }
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(6,packed.length)},decodeLane));
   return result;
 }
 

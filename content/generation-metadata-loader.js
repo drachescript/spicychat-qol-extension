@@ -334,6 +334,7 @@ if (!(() => { try {
       settings?.showGenerationElapsed ||
       settings?.showGenerationSettings ||
       settings?.enableContextWindowWarning ||
+      settings?.contextWarningShowMeter ||
       settings?.nativeMemoryQualityProbe
     );
   }
@@ -341,7 +342,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }

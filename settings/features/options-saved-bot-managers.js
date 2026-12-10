@@ -562,10 +562,13 @@ async function applyBotManagerBulkAction(kind) {
 
 function blockedQuickDislikeCounts() {
   const ids = uniqueClean(blockedState?.ids || []);
-  let handled = 0, sent = 0, legacyUnknown = 0, unavailable = 0;
+  let handled = 0, sent = 0, legacyUnknown = 0, unavailable = 0, unconfirmed = 0;
   ids.forEach(id => {
     const entry = quickDislikeHistoryEntry(id);
-    if (!entry) return;
+    if (!entry) {
+      if (quickDislikeHistoryState?.bots?.[id]?.status === "dislike-event-pending") unconfirmed++;
+      return;
+    }
     handled++;
     // Event/recommendation acknowledgments from earlier builds are not proof
     // of a saved native thumbs-down. Keep them handled for dedupe, but show
@@ -574,7 +577,7 @@ function blockedQuickDislikeCounts() {
     else if (entry.fromBotStatus || entry.status === "unavailable-private-or-deleted") unavailable++;
     else legacyUnknown++;
   });
-  return { total: ids.length, handled, sent, viaLessLike: 0, legacyUnknown, unavailable,
+  return { total: ids.length, handled, sent, viaLessLike: 0, legacyUnknown, unavailable, unconfirmed,
     remaining: Math.max(0, ids.length - handled), nameOnly: uniqueClean(blockedState?.names || []).length };
 }
 
@@ -582,7 +585,7 @@ function updateBlockedDislikeStatus(text = "") {
   const status = $("blockedBotDislikeStatus");
   if (!status) return;
   const counts = blockedQuickDislikeCounts();
-  const next = text || `${counts.handled} handled · ${counts.sent} native Dislikes verified · ${counts.unavailable} unavailable/skipped · ${counts.legacyUnknown} legacy/other (not UI-verified) · ${counts.remaining} remaining`;
+  const next = text || `${counts.handled} handled · ${counts.sent} native Dislikes verified · ${counts.unavailable} unavailable/skipped · ${counts.legacyUnknown} legacy/other (not UI-verified) · ${counts.unconfirmed} unconfirmed · ${counts.remaining} remaining`;
   if (status.textContent !== next) status.textContent = next;
   const shared = $("blockedBotNameOnlyStatus");
   if (shared) {

@@ -189,7 +189,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       await guardedStep(runStep, "performance mode", () => DS.applyPerformanceMode?.());
       if (messageQuickActionsEnabled(settings) || DS.state.messageOptionsWasActive) await guardedStep(runStep, "message options", () => DS.applyMessageOptions?.());
-      if (generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning")) await guardedStep(runStep, "generation metadata", () => DS.applyGenerationMetadata?.());
+      if (generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning,#ds-saved-memory-indicator")) await guardedStep(runStep, "generation metadata", () => DS.applyGenerationMetadata?.());
       if (settings.enableMessageBookmarks || DS.state.chatBookmarksWasActive) await guardedStep(runStep, "chat bookmarks", () => DS.applyChatBookmarks?.());
       if (settings.enableChatContinuationAssistant || DS.state.chatContinuationWasActive) await guardedStep(runStep, "chat continuation", () => DS.applyChatContinuationAssistant?.());
       if (settings.showChatSearch || DS.state.chatSearchWasActive) await guardedStep(runStep, "chat search", () => DS.applyChatSearch?.());

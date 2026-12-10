@@ -1047,7 +1047,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||after?.importedScope!==current.importedScope||!exportSameChat(ids)){context.budget=0;return;}
     const expected=new Set(refs.map(r=>r.id+':'+r.createdAt));for(const r of reply.rows){if(r?.conversationId!==ids.conversationId||!expected.has(r.id+':'+r.createdAt))continue;
       const prior=metadata[r.id];const exact=prior&&prior.conversationId===r.conversationId&&exportMessageTimestamp(prior.createdAt)===r.createdAt&&(!prior.accountScope||prior.accountScope===identity.scope||prior.accountScope===identity.importedScope)?prior:{};
-      const merged={...exact,...r,role:'bot',source:'retained-local-model-evidence',accountScope:identity.scope};
+      const merged={...exact,...r,role:'bot',source:'retained-local-model-evidence',accountScope:identity.scope,modelResponseObserved:exact.modelResponseObserved===true||r.modelResponseObserved===true,settings:{...(r.settings||{}),...(exact.settings||{})}};
+      for(const field of exportModelFields)if(exact[field])merged[field]=exact[field];
       if(exact.conflictingModel||r.conflictingModel||exportModelFields.some(k=>exact[k]&&r[k]&&exact[k]!==r[k]))merged.conflictingModel=true;
       metadata[r.id]=merged;
     }

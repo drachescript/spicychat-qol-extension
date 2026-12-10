@@ -217,8 +217,9 @@ async function feedbackUnavailableSuperseded(botId, handledAt) {
   const previousAt = Number(handledAt || 0);
   if (!previousAt) return false;
   try {
-    const stored = await storageGet(["botAvailability"]);
-    const result = stored?.botAvailability?.meta?.[botId];
+    const result = typeof readLargeStorageRecords === "function"
+      ? (await readLargeStorageRecords("botAvailability",[botId],{strict:true}))[botId]
+      : (await storageGet(["botAvailability"]))?.botAvailability?.meta?.[botId];
     return result?.status === "available" && Number(result.checkedAt || 0) > previousAt;
   } catch { return false; } // Preserve previous dedupe when storage is unavailable.
 }
@@ -455,6 +456,7 @@ async function submitQuickDislikeUsingNativeUi(message, botId) {
   let result = { ok: false, status: "native-rating-incomplete" };
   try {
     let ready = false;
+    let documentId = "";
     stageStartedAt = Date.now();
     // Read-only readiness checks may be repeated. The mutating RUN is sent
     // only once: a lost response must never trigger another rating.
@@ -464,29 +466,55 @@ async function submitQuickDislikeUsingNativeUi(message, botId) {
       }
       const tab = await tabsGet(tabId);
       if (!tab) return (result = { ok: false, status: "native-rating-worker-closed", requestSent: false });
-      const info = await tabsSendMessageWithTimeout(tabId, { type: "DS_GET_PAGE_INFO" }, 1200);
-      if (info?.ok && info?.isSingleChatPage &&
-          String(info.botId || "").toLowerCase() === botId) {
-        ready = true;
-        break;
+      const owner = quickDislikeWorkerUrlInfo(tab.url || "");
+      if (tab.status === "complete" && (!tab.pendingUrl || tab.pendingUrl === tab.url) &&
+          owner?.jobId === jobId && owner?.botId === botId) {
+        const info = await tabsSendMessageWithTimeout(tabId, { type: "DS_QUICK_DISLIKE_READY", botId, jobId }, 1200);
+        if (info?.ok && info.ready && info.botId === botId && info.jobId === jobId && info.documentId) {
+          documentId = info.documentId;
+          ready = true;
+          break;
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 450));
     }
     stageMs.readyMs = Date.now() - stageStartedAt;
     if (!ready) return (result = { ok: false, status: "native-rating-page-not-ready", requestSent: false, stageMs });
     stageStartedAt = Date.now();
-    const response = await tabsSendMessageWithTimeout(tabId, { type: "DS_QUICK_DISLIKE_RUN", botId, jobId }, 35000);
+    if (runId && isQuickDislikeBulkRunCanceled(runId)) return (result = {ok:false,status:"bulk-canceled",requestSent:false,stageMs});
+    // Journal the potentially mutating operation BEFORE dispatch, so losing
+    // the tab, callback or service worker cannot lead to a blind repeat.
+    const journalStartedAt = Date.now();
+    if (!message.verifyOnly) {
+      try {
+        await rememberQuickDislike(botId, message.botName, "dislike-event-pending", {requestSent:true});
+      } catch {
+        return (result = {ok:false,status:"native-rating-journal-write-failed",requestSent:false,bulkPaused:true,stageMs});
+      }
+    }
+    if (runId && isQuickDislikeBulkRunCanceled(runId)) {
+      return (result = {ok:false,status:"bulk-canceled",requestSent:false,journaled:!message.verifyOnly,stageMs});
+    }
+    stageMs.journalMs = Date.now() - journalStartedAt;
+    stageStartedAt = Date.now();
+    const command = { botId, jobId, documentId, verifyOnly: message.verifyOnly === true };
+    let response = await tabsSendMessageWithTimeout(tabId, { type: "DS_QUICK_DISLIKE_RUN", ...command }, 50000);
+    const matches = value => value && value.botId === botId && value.jobId === jobId && value.documentId === documentId;
+    if (!matches(response)) {
+      // Read the existing result only. Never send another mutating RUN.
+      response = await tabsSendMessageWithTimeout(tabId, {type:"DS_QUICK_DISLIKE_RESULT",...command}, 1800);
+    }
     stageMs.nativeMs = Date.now() - stageStartedAt;
-    if (!response || response.__dsTimeout) {
+    if (!matches(response)) {
       return (result = { ok: false, status: "native-rating-result-unknown", requestSent: true,
-        networkAmbiguous: true, retryable: false, stageMs });
+        networkAmbiguous: true, retryable: false, pendingRecorded: true, stageMs });
     }
     // Nested UI timings are measurements only; do not alter rating outcomes.
     for (const key of ["controlsMs", "submitMs", "verifyMs"]) {
       const ms = Number(response.nativeStages?.[key]);
       if (Number.isFinite(ms) && ms >= 0) stageMs[key] = Math.round(ms);
     }
-    return (result = { ...response, stageMs, nativeUiConfirmed: response.nativeUiConfirmed === true });
+    return (result = { ...response, stageMs, journaled: true, nativeUiConfirmed: response.nativeUiConfirmed === true });
   } finally {
     // Keep one dedicated helper for successful ratings and confirmed unavailable
     // bots; the idle GC or bulk release closes it. Failed or ambiguous writes
@@ -526,7 +554,27 @@ async function runQuickDislikeBot(message) {
 
   // Avoid a second recommendation API request; only the native UI path can
   // complete a Dislike. Inconclusive results are never remembered as success.
-  let result = await submitQuickDislikeUsingNativeUi(message, botId);
+  const verifyOnly = remembered?.status === "dislike-event-pending" && remembered.requestSent === true;
+  let result = await submitQuickDislikeUsingNativeUi({...message,verifyOnly}, botId);
+  // Only positive native UI evidence resolves an uncertain earlier vote.
+  if (verifyOnly && result?.status !== "bulk-canceled" && !(result?.ok && result.nativeUiConfirmed === true)) {
+    result = {...result,ok:false,status:"native-rating-unconfirmed",requestSent:false,
+      pendingRecorded:true,verificationOnly:true,retryable:false};
+  } else if (!result?.ok && result?.requestSent === true && (result.journaled || result.pendingRecorded)) {
+    result = {...result,pendingRecorded:true,retryable:false};
+  } else if (!result?.ok && result?.journaled && result.requestSent === false) {
+    // Proven pre-submit failure: restore the preceding history record rather
+    // than permanently quarantining an operation that never reached a vote.
+    const loaded = await getQuickDislikeHistory();
+    const restored = {...loaded,bots:{...loaded.bots}};
+    if (remembered) restored.bots[botId] = remembered;
+    else delete restored.bots[botId];
+    if (!await storageSet({[QUICK_DISLIKE_HISTORY_KEY]:restored})) {
+      recommendationFeedbackQuickDislikeCache = null;
+      return {...result,bulkPaused:true,status:"native-rating-journal-restore-failed"};
+    }
+    recommendationFeedbackQuickDislikeCache = restored;
+  }
   if (result?.ok && result.nativeUiConfirmed === true && ["disliked", "already-disliked"].includes(result.status)) {
     const rememberedNew = await rememberQuickDislike(botId, botName, result.status, {
       requestSent: result.requestSent === true, nativeEventConfirmed: false, nativeUiConfirmed: true
@@ -544,11 +592,19 @@ async function runQuickDislikeBot(message) {
     result = { ...result, handledAt: stored?.handledAt || Date.now(), requestSent: false };
   } else if (result?.ok && !result?.nativeUiConfirmed) {
     result = { ...result, ok: false, status: "native-rating-unverified",
+      pendingRecorded: result.journaled === true, retryable:false,
       reason: "Native UI did not confirm that the dislike was saved." };
   }
-  await recordHelperLifecycle(result?.skipped === true && result?.requestSent === false ? "quickDislikeSkipped" : result?.ok ? "quickDislikeCompleted" : "quickDislikeFailed", {
+  await recordHelperLifecycle(result?.skipped === true && result?.requestSent === false ? "quickDislikeSkipped" : result?.ok ? "quickDislikeCompleted" : result?.pendingRecorded ? "quickDislikeUnconfirmed" : "quickDislikeFailed", {
     botId, status: result?.status || "unknown", executor: "native-chat-rating-worker",
-    elapsedMs: Date.now() - totalStartedAt
+    elapsedMs: Date.now() - totalStartedAt,
+    navigationMode: result?.stageMs?.navigationMode || "",
+    readyMs: result?.stageMs?.readyMs || 0,
+    journalMs: result?.stageMs?.journalMs || 0,
+    nativeMs: result?.stageMs?.nativeMs || 0,
+    requestSent: result?.requestSent === true,
+    nativeUiConfirmed: result?.nativeUiConfirmed === true,
+    pendingRecorded: result?.pendingRecorded === true
   });
   return { ...result, totalMs: Date.now() - totalStartedAt,
     executor: "native-chat-rating-worker" };

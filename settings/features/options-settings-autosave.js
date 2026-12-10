@@ -1145,10 +1145,8 @@ async function persistGranularSettingsPatch(patch, previous = {}, { verify = fal
   granularSettingsMigrationSeen = true;
   if (!verify) { recordSettingsPreferenceChanges(patch, previous); return true; }
   const keys = entries.map(([name]) => granularSettingStorageKey(name));
-  const readback = await new Promise(resolve => {
-    try { chrome.storage.local.get(keys, result => resolve(chrome.runtime.lastError ? {} : (result || {}))); }
-    catch { resolve({}); }
-  });
+  let readback;
+  try { readback = await chromeLocalGetDirect(keys); } catch { return false; }
   const verified = entries.every(([name, expected]) => storageValueMatches(readback[granularSettingStorageKey(name)], expected));
   if (verified) recordSettingsPreferenceChanges(patch, previous);
   return verified;
@@ -1181,7 +1179,8 @@ async function flushSettingsAutosave({ force = false } = {}) {
   });
   settingsAutosaveFlushPromise = (async () => {
     setAutosaveStatus(force ? "Saving now…" : "Saving automatically…", "saving");
-    const ok = await persistGranularSettingsPatch(patch, previous, { verify: force });
+    const pictureToggle = ["enableChatBackgrounds", "chatBackgroundUseAvatar", "enableCustomCharacterPictures", "enableCustomPersonaPictures"].some(key => Object.hasOwn(patch,key));
+    const ok = await persistGranularSettingsPatch(patch, previous, { verify: force || pictureToggle });
     if (!ok) {
       for (const [key, value] of Object.entries(patch)) {
         if (settingsAutosavePending.has(key)) {

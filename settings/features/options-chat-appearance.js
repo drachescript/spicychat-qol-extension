@@ -31,7 +31,7 @@ function normalizeChatBackgroundMediaStore(raw) {
     const dataUrl = String(item.dataUrl || "");
     const url = safeSettingsBackgroundUrl(item.url || "");
     const sourceUrl = safeSettingsBackgroundUrl(item.sourceUrl || url);
-    const sourceMode = item.sourceMode === "link" ? "link" : "local";
+    const sourceMode = item.sourceMode === "link" || (!item.sourceMode && !dataUrl.startsWith("data:image/") && url) ? "link" : "local";
     if (sourceMode === "link" ? !url : !dataUrl.startsWith("data:image/")) return null;
     return {
       ...(sourceMode === "link" ? { url } : { dataUrl }),

@@ -49,7 +49,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
 
   function isSidebarNavigationElement(el) {
-    return !!el?.closest?.("nav, [role='navigation']");
+    return !!(DS.isProtectedNavigationShell?.(el) || el?.closest?.("nav, [role='navigation']"));
   }
 
   function restorePremiumVisibility() {
@@ -128,7 +128,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const nativeDismissAttempts = new WeakSet();
   function tryNativePopupDismiss(root, selector) {
-    if (!root?.isConnected || !root.getClientRects().length || root.closest('[hidden],[aria-hidden="true"]') || nativeDismissAttempts.has(root)) return false;
+    if (!root?.isConnected || DS.isProtectedPageShell?.(root) || isSidebarNavigationElement(root) || !root.getClientRects().length || root.closest('[hidden],[aria-hidden="true"]') || nativeDismissAttempts.has(root)) return false;
     const candidates = [...root.querySelectorAll(selector)].filter(button => !button.disabled && button.getClientRects().length);
     const close = candidates.length === 1 ? candidates[0] : null;
     if (!close || close.disabled || !close.getClientRects().length) return false;
@@ -178,7 +178,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // its fixed wrapper contains "Upgrade Now" even after a native click.
       // Exclude both the wrapper and any broad ancestor of the dedicated X.
       if (el.closest(floatingCtaRootSelector) || el.querySelector(`${floatingCtaRootSelector}, ${floatingCtaCloseSelector}`)) return;
-      if (!isRealContextLimitPopup(el)) return;
+      if (DS.isProtectedPageShell?.(el) || isSidebarNavigationElement(el) || !isRealContextLimitPopup(el)) return;
       // Only close an explicitly identified context-limit dialog; never
       // click an arbitrary descendant of a broad upgrade-text container.
       const exactContext = /context limit reached|reached the context limit|conversation is too long|memory limit reached/.test(normalizedText(el).slice(0, 900));

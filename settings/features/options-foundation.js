@@ -293,13 +293,20 @@ async function readLargeStorageKeyPaged(key) {
       for (const field of ["idbReadWallMs", "decodeWallMs", "resultBuildMs", "preparationWallMs"]) timing[field] += Math.max(0, Number(response.timing[field]) || 0);
     }
     const assemblyStarted = performance.now();
-    for (const row of response.rows) {
+    let sliceStarted = assemblyStarted;
+    for (let index = 0; index < response.rows.length; index++) {
+      const row = response.rows[index];
       const id = String(row?.id || "").trim();
-      if (!id || !row?.value || typeof row.value !== "object") continue;
-      meta[id] = row.value;
+      if (id && row?.value && typeof row.value === "object") meta[id] = row.value;
+      if (index % 64 === 63 && performance.now() - sliceStarted >= 8) {
+        timing.settingsAssemblyMs += performance.now() - sliceStarted;
+        const wait = performance.now();
+        await (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise(resolve=>setTimeout(resolve,0)));
+        optionsPhaseSample("storage:page-assembly-yield-wait", performance.now()-wait);
+        sliceStarted = performance.now();
+      }
     }
-
-    timing.settingsAssemblyMs += performance.now() - assemblyStarted;
+    timing.settingsAssemblyMs += performance.now() - sliceStarted;
     if (response.done || !response.rows.length) {
       optionsPhaseSample(`storage:paging:${key}`, performance.now() - pageStarted);
       optionsPhaseSample(`storage:page-response-wall:${key}`, timing.responseWallMs);
@@ -429,7 +436,13 @@ async function storageGetChecked(keys) {
     stages.localMs += Math.max(0, clock() - localStarted);
     const shouldSynthesize = wantsSettings || requested === null;
     if (shouldSynthesize) {
-      const index = normalizeGranularSettingsIndex(data[GRANULAR_SETTINGS_INDEX_KEY]);
+      let index = normalizeGranularSettingsIndex(data[GRANULAR_SETTINGS_INDEX_KEY]);
+      if(!nativeAndroidOptionsStorage()&&((data[GRANULAR_SETTINGS_MIGRATION_KEY]===true||Object.hasOwn(data,GRANULAR_SETTINGS_INDEX_KEY))&&!Array.isArray(data[GRANULAR_SETTINGS_INDEX_KEY]))){
+        const all=await chromeLocalGetDirect(null);if(!all||typeof all!=='object'||Array.isArray(all))throw Error('Saved settings unavailable');
+        index=normalizeGranularSettingsIndex(Object.keys(all).map(granularSettingName).filter(Boolean));
+        for(const name of index)data[granularSettingStorageKey(name)]=all[granularSettingStorageKey(name)];
+      }
+      if(!nativeAndroidOptionsStorage())index=normalizeGranularSettingsIndex([...index,...Object.keys(data).map(granularSettingName).filter(Boolean)]);
       granularSettingsIndexCache = new Set(index);
       granularSettingsMigrationSeen = data[GRANULAR_SETTINGS_MIGRATION_KEY] === true;
       const granularKeys = index.map(granularSettingStorageKey);
@@ -489,16 +502,36 @@ async function storageGet(keys) {
     ? { settings: { ...result.settings } } : {}) };
 }
 
-function rawStorageSet(obj) {
+async function rawStorageSet(obj) {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
+  const payload = { ...obj };
+  if (!nativeAndroidOptionsStorage() && Object.keys(payload).some(key => key.startsWith(GRANULAR_SETTING_PREFIX))) {
+    try {
+      const fresh = await chromeLocalGetDirect([GRANULAR_SETTINGS_INDEX_KEY]);
+      const raw = fresh[GRANULAR_SETTINGS_INDEX_KEY];
+      let names=raw;
+      if(raw!==undefined&&!Array.isArray(raw)){const all=await chromeLocalGetDirect(null);if(!all||typeof all!=='object'||Array.isArray(all))return false;names=Object.keys(all).map(granularSettingName).filter(Boolean);}
+      const index = new Set(normalizeGranularSettingsIndex(names));
+      for (const key of Object.keys(payload)) if (key.startsWith(GRANULAR_SETTING_PREFIX)) index.add(key.slice(GRANULAR_SETTING_PREFIX.length));
+      const next = [...index].sort();
+      if (!Array.isArray(raw) || !storageValueMatches([...raw].sort(), next)) payload[GRANULAR_SETTINGS_INDEX_KEY] = next;
+      else delete payload[GRANULAR_SETTINGS_INDEX_KEY];
+    } catch { return false; }
+  }
   return new Promise(resolve => {
+    let settled = false;
     const finish = value => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       const elapsed = optionsPerfFinish("write", started);
-      recordSlowStorageWrite(obj, elapsed);
+      recordSlowStorageWrite(payload, elapsed);
       resolve(value);
     };
+    const timer = nativeAndroidOptionsStorage() ? null : setTimeout(() => finish(false), 12000);
     try {
-      chrome.storage.local.set(obj, () => finish(!chrome.runtime.lastError));
+      const pending = chrome.storage.local.set(payload, result => finish(!chrome.runtime.lastError && result?.ok !== false));
+      if (pending && typeof pending.then === "function") pending.then(result => finish(result?.ok !== false), () => finish(false));
     } catch { finish(false); }
   });
 }
@@ -2719,6 +2752,7 @@ function setupSettingsSearch() {
     const card = target?.closest(".card") || null;
     const page = target?.closest(".tab-page") || null;
     const deferredId = candidateIds.find(id => window.dsqDeferredFeaturePanelTabForControl?.(id));
+    if (entry.catalogueHidden && !page && !deferredId) continue;
     const tabName = page?.dataset.page || window.dsqDeferredFeaturePanelTabForControl?.(deferredId) || "features";
     const tabButton = document.querySelector(`.tab-button[data-tab="${CSS.escape(tabName)}"]`);
     const tabLabel = cleanSearchText(tabButton?.textContent) || "Features";

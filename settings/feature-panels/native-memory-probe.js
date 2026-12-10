@@ -14,6 +14,10 @@
   const memoryLabel=document.createElement('span');memoryLabel.textContent='Monitor native Memories after normal replies (OFF by default)';
   memoryRow.append(memoryInput,memoryLabel);
   memoryCard.append(memoryRow);
+  const countRow=document.createElement('label');countRow.className='row';
+  const countInput=document.createElement('input');countInput.type='checkbox';countInput.id='showSavedMemoryIndicator';
+  const countText=document.createElement('span');countText.textContent='Show saved Memory count in chat (manual refresh or existing quality check results)';
+  countRow.append(countInput,countText);memoryCard.append(countRow);
   const cadenceLabel=document.createElement('label');cadenceLabel.textContent='Check after this many successful normal replies';
   const cadence=document.createElement('select');cadence.id='nativeMemoryProbeEveryReplies';
   for(const value of [5,10,15,20,30]){const option=document.createElement('option');option.value=String(value);option.textContent=`${value} replies${value===15?' (recommended)':''}`;cadence.append(option);}
@@ -50,7 +54,7 @@
     const via=raw.authSource==='captured-session'?' · live session':raw.authSource==='browser-storage'?' · storage fallback':'';
     if(!raw.ok){const next=Number(raw.nextCheckAt||0)>Date.now()?` · retry after ${new Date(raw.nextCheckAt).toLocaleTimeString()}`:'';const http=Number(raw.httpStatus||0)?` · HTTP ${Number(raw.httpStatus)}`:'';memoryStatus.textContent=`Memory check: ${raw.status||'unavailable'}${http}${via}${next}${lastGood} · attempted ${when}.`;return;}
     const q=raw.changed&&raw.quality ? ` · quality flags: ${Number(raw.quality.empty||0)} empty, ${Number(raw.quality.veryShort||0)} short, ${Number(raw.quality.long||0)} wordy, ${Number(raw.quality.overNativeLimit||0)} over the documented 250-character limit, ${Number(raw.quality.exactDuplicateTexts||0)} exact duplicates, ${Number(raw.quality.uncertain||0)} uncertain, ${Number(raw.quality.ambiguousReference||0)} unclear references, ${Number(raw.quality.unstructured||0)} unstructured, ${Number(raw.quality.possibleConflicts||0)} possible conflicts (heuristic only)` : '';
-    memoryStatus.textContent=`Memory check: ${raw.baseline?'initial baseline':raw.changed?'changes detected':'unchanged'} · ${Number(raw.count||0)} memories · +${Number(raw.added||0)} / -${Number(raw.removed||0)} / ~${Number(raw.updated||0)}${q}${via} · checked ${when}.`;
+    memoryStatus.textContent=`Memory check: ${raw.baseline?'initial baseline':raw.changed?'changes detected':'unchanged'} · ${Number(raw.count||0)} retrieved Memories (pagination ${raw.paginationComplete===true?'ended':'not verified'}) · +${Number(raw.added||0)} / -${Number(raw.removed||0)} / ~${Number(raw.updated||0)}${q}${via} · checked ${when}.`;
   }
   chrome.storage.local.get('dsNativeMemoryProbeLastResultV1',v=>renderMemoryStatus(v?.dsNativeMemoryProbeLastResultV1));
   chrome.storage.onChanged.addListener((changes,area)=>{
@@ -61,6 +65,8 @@
   host.replaceWith(memoryCard);
   const readers=window.__DSQ_FEATURE_SETTINGS_READERS__ ||= Object.create(null);
   const loaders=window.__DSQ_FEATURE_SETTINGS_LOADERS__ ||= Object.create(null);
+  readers.showSavedMemoryIndicator=()=>!!document.getElementById('showSavedMemoryIndicator')?.checked;
+  loaders.showSavedMemoryIndicator=settings=>{const el=document.getElementById('showSavedMemoryIndicator');if(el)el.checked=settings.showSavedMemoryIndicator===true;};
   readers.nativeMemoryQualityProbe=()=>!!document.getElementById('nativeMemoryQualityProbe')?.checked;
   readers.nativeMemoryProbeEveryReplies=()=>Number(document.getElementById('nativeMemoryProbeEveryReplies')?.value)||15;
   loaders.nativeMemoryQualityProbe=settings=>{const el=document.getElementById('nativeMemoryQualityProbe');if(el)el.checked=settings.nativeMemoryQualityProbe===true;};

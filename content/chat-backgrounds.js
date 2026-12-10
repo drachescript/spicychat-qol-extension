@@ -25,7 +25,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     lastLayerSignature = '';
   }
   async function loadStore(force = false) { mediaStore = await kit.loadStore(force); return mediaStore; }
-  async function saveStore(next) { mediaStore = await kit.saveStore(next); return mediaStore; }
+  async function saveStore(next) { mediaStore = await kit.saveStore(next,mediaStore); return mediaStore; }
   function avatarFromChatHeader() {
     const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
     const profile = (header || document).querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
@@ -722,9 +722,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           applyLayer(item);
           status = document.getElementById("ds-chat-background-layer")?.isConnected ? "applied" : "waiting-for-body";
         } else {
-          removeLayer();
-          status = mediaStore.suppressedChats?.[key] ? "cleared-for-chat" :
-            DS.state?.settings?.chatBackgroundUseAvatar ? "avatar-unavailable" : "no-image-selected";
+          const auto = !mediaStore.suppressedChats?.[key] && DS.state?.settings?.chatBackgroundUseAvatar;
+          const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
+          const nativeAvatar = header?.querySelector("a[aria-label='chatbot-profile'] img, [data-testid='Avatar-Button'] img");
+          // A transient header remount must not blank the last confirmed avatar
+          // for this same chat. Explicit suppression, disabled avatars and
+          // known newly ineligible images still remove the layer.
+          if (auto && key && lastLayerKey === key && lastLayerItem?.avatar &&
+              !nativeAvatar?.currentSrc && !nativeAvatar?.getAttribute('src') &&
+              (DS.state?.settings?.chatBackgroundAnimateAvatar || !/\.gif(?:[?#]|$)/i.test(lastLayerItem.url || ""))) {
+            applyLayer(lastLayerItem);
+            status = "avatar-unavailable";
+          } else {
+            removeLayer();
+            status = mediaStore.suppressedChats?.[key] ? "cleared-for-chat" : auto ? "avatar-unavailable" : "no-image-selected";
+          }
         }
       }
     } else removeLayer();

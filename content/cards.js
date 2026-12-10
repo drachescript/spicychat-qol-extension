@@ -88,7 +88,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const testid = card?.getAttribute?.('data-testid') || '';
     const match = testid.match(/^Discover(Chatbot|Chat)CardView-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
     if (!match) return null;
-    const anchor = match[1].toLowerCase() === 'chat' ? card : card.querySelector(`:scope > a[data-testid="${testid}-Link"]`);
+    const links=match[1].toLowerCase()==='chat'?[card]:[...card.querySelectorAll(`a[data-testid="${testid}-Link"]`)];
+    const anchor=links.length===1?links[0]:null;
     if (!anchor) return null;
     try {
       const url = new URL(anchor.href, location.origin);
@@ -123,6 +124,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const canReuse = !!root && prev?.root === root && prev.url === url && !discoveryRootDirty && discoveryDirtyRows.size > 0;
     const rows = root ? Array.from(root.querySelectorAll(discoveryRowSelector)) : [];
+    // Cards outside the row-slot wrapper can mount during beta layout transitions.
+    // Restrict the fallback to the Discover root, never the entire document.
+    if(root && !rows.length && root.querySelector(discoverySelector))rows.push(root);
     const byRow = new Map(), cards = [], fresh = [];
     const oldByCard = new Map((prev?.url === url ? prev.cards : []).map(e => [e.card,e]));
     const seen = new Set(); let replacements = 0, reusedRows = 0;
@@ -467,7 +471,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const discoveryBot = card?.matches?.(discoveryBotSelector);
     const discoveryTags = discoveryBot ? card.querySelector(`[data-testid="${card.getAttribute('data-testid')}-Tags"]`) : null;
     const nativeTagLabels = discoveryBot
-      ? Array.from(discoveryTags?.children || []).filter(el => el.tagName === 'SPAN' && !el.hasAttribute('role')).map(el=>el.textContent || '')
+      ? Array.from(discoveryTags?.querySelectorAll('button,span') || []).filter(el=>!el.closest('[data-ds-owned="1"]') && (el.tagName==='BUTTON' || !el.hasAttribute('role')&&!el.closest('button')&&!el.querySelector('span,button'))).map(el=>el.getAttribute('aria-label')||el.textContent||'')
       : DS.qsa?.("[data-testid*='tag' i] button, [data-testid*='tag' i] span, a[href*='/tag/'], button[aria-label^='tag:' i]", card)
         .map(element => element.getAttribute?.("aria-label") || element.textContent || "") || [];
     if (discoveryBot) {
@@ -2042,6 +2046,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const dirty = DS.state.listingDirtyCards instanceof Set
       ? DS.state.listingDirtyCards
       : (DS.state.listingDirtyCards = new Set());
+    if(!options.force&&!pendingLanguagePass&&!dirty.size&&!DS.state.listingDirtyNeedsFullPass&&DS.state.cardHidingHasFullPass===true&&DS.state.cardHidingLastPassKey===passKey){
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});perf.cardHidingStablePassSkips=Number(perf.cardHidingStablePassSkips||0)+1;return;
+    }
     const canUseDirty =
       !options.force &&
       !DS.state.listingDirtyNeedsFullPass &&
@@ -2117,6 +2124,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let filterYieldMs = 0;
 
     if (DS.isFavoriteBotsPage() && DS.state.settings.neverHideFavorites !== false && !DS.state.settings.publicPersonalityOnly) {
+      if(passStale()){DS.state.cardHidingHasFullPass=false;DS.state.listingDirtyNeedsFullPass=true;traceOutcome='cancelled';return;}
+      DS.state.cardHidingLastPassKey = passKey;
       DS.state.cardHidingLastFilterKey = filterKey;
       DS.state.cardHidingLastRouteKey = routeKey;
       DS.state.cardHidingHasFullPass = true;
@@ -2276,7 +2285,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Cache only fully-settled passes. Language-hidden cards intentionally need
     // one follow-up confirmation before being unhidden, so leave that pass dirty.
     if (!hasPendingLanguageUnhideVerification()) {
-      DS.state.cardHidingLastPassKey = cardHidingPassKey();
+      DS.state.cardHidingLastPassKey = passKey;
       DS.state.cardHidingLastFilterKey = filterKey;
       DS.state.cardHidingLastRouteKey = routeKey;
       DS.state.cardHidingHasFullPass = true;

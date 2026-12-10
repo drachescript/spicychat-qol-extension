@@ -1,3 +1,0 @@
-# Readable Research copy handoff
-
-Opt-in, off by default, repository-specific confirmation. The existing backup/index/encryption format is unchanged. Separate readable-research/v1/index.json and immutable directly readable catalog/record files; large records use ordered plaintext objects. Each batch verifies repository privacy, source record checksum and readback. Normal Research backup has priority. Disabling or canceling does not delete remote files. Use simulated private repository for testing; never upload real chat data without explicit user authorization. Verify cross-device CAS, pause/lock, service worker restart, large record readback, source revision changes, and private-to-public transition.

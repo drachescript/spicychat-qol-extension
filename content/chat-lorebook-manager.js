@@ -71,6 +71,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       throw Error('The attached Lorebook is not private and owned by this account.');
     return accountId;
   }
+  const participantUUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  function observedGroupParticipants(){
+    if(!document.querySelector('a[aria-label="chatbot-profile"][href*="/group/"], [data-testid="GroupChatCharacterSelector-NextButton"]'))return [];
+    const seen=new Map();
+    // Native member cards and speaker headers are evidence of participant IDs,
+    // not a guarantee that every character is still in the group.
+    for(const link of document.querySelectorAll('[data-testid="GroupChatCharacterSelector-MemberButton"] a[href*="/chatbot/"], [data-testid="ChatBubbleHeader-AvatarName"] a[href*="/chatbot/"]')){
+      try{const u=new URL(link.href,location.href),match=u.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([a-f0-9-]{36})\/?$/i);if(u.origin!==location.origin||!participantUUID.test(match?.[1]||''))continue;
+        const id=match[1].toLowerCase(),name=clamp(link.querySelector('img')?.alt||link.textContent||id,100);seen.set(id,{id,name});}catch{}
+    }
+    return [...seen.values()];
+  }
   async function showEditor(initial = '') {
     document.getElementById(MODAL)?.remove();
     const id = chatId(); if (!id) return;
@@ -87,6 +99,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const title = field(dialog, 'Entry name (max 50)', 'input', '', 50);
     const keywords = field(dialog, 'Keywords (comma-separated, max 12)', 'input', '', 600);
     const content = field(dialog, 'Content (max 2000)', 'textarea', initial, 2000);
+    const participantLabel=$('label','','Participant scope (local only)'),participant=$('select');participant.setAttribute('aria-label','Local Lorebook participant scope');
+    const participants=observedGroupParticipants();participant.append(new Option('Entire conversation',''));
+    for(const p of participants)participant.append(new Option(p.name+' · '+p.id.slice(0,8),p.id));
+    participantLabel.append(participant);participantLabel.hidden=!participants.length;dialog.append(participantLabel);
+    const participantHelp=$('p','ds-lb-description','Participant entries are local drafts only. Group keyword recall and automatic native attachment are disabled. Use the selected participant’s entries for manual review.');participantHelp.hidden=!participants.length;dialog.append(participantHelp);
+    function setParticipant(id){const clean=String(id||'').toLowerCase();if(!clean){participant.value='';return;}if(!participantUUID.test(clean))throw Error('Invalid participant scope');if(![...participant.options].some(o=>o.value===clean))participant.append(new Option('Saved participant · '+clean.slice(0,8)+' (not currently observed)',clean));participantLabel.hidden=false;participantHelp.hidden=false;participant.value=clean;}
+    function participantScope(){const v=participant.value;if(!v)return null;if(!participantUUID.test(v))throw Error('Invalid participant scope');return v;}
+
     // Local Lorebook entries have a stable ID. Historic draft records are kept and
     // are indexed by their original position until their first reviewed edit.
     const suggestionRow=$('div','ds-lb-draft-actions');
@@ -142,7 +162,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(order.value==='cost')visible.sort((a,b)=>String(b.entry.content||'').length-String(a.entry.content||'').length);
       visible.forEach(({entry,index})=>{
         const key=entryKey(entry,index);
-        const option=$('option','',`${entry.organization?.folder?'['+entry.organization.folder+'] ':''}${entry.disabled?'[Inactive] ':''}${entry.name||'Untitled'}${entry.pinned?' ★':''} · ~${Math.ceil(String(entry.content||'').length/4)} tokens`);
+        const option=$('option','',`${entry.participantId?'[Participant '+String(entry.participantId).slice(0,8)+'] ':''}${entry.organization?.folder?'['+entry.organization.folder+'] ':''}${entry.disabled?'[Inactive] ':''}${entry.name||'Untitled'}${entry.pinned?' ★':''} · ~${Math.ceil(String(entry.content||'').length/4)} tokens`);
         option.value=key;options.push(option);
         available.set(key,JSON.stringify(entry));
       });
@@ -176,11 +196,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const data=await takeSelection();if(!data)return;
       const entry=data.record;
       title.value=entry.name||'';keywords.value=(entry.keywords||[]).join(', ');content.value=entry.content||'';
+      setParticipant(entry.participantId);
       currentEntryId=entry.entryId||data.key;
       localStatus.textContent=`Loaded “${entry.name||'Untitled'}”. Review before updating.`;
     });
     addLocalAction('Update selected',async()=>{
       const data=await takeSelection();if(!data)return;
+      if(currentEntryId!==(data.record.entryId||data.key))throw Error('Load the selected entry before updating it.');
       const name=clamp(title.value,50),text=clamp(content.value,2000);
       if(!name||!text)throw Error('Name and content are required.');
       const keys=[...new Map(keywords.value.split(',').map(v=>v.trim()).filter(Boolean).map(v=>[v.toLowerCase(),v])).values()].slice(0,12);
@@ -189,9 +211,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         history.push({at:Date.now(),name:clamp(data.record.name,50),content:clamp(data.record.content,2000),
           keywords:(data.record.keywords||[]).slice(0,12),sourceDetailIds:(data.record.sourceDetailIds||[]).slice(0,30)});
       }
-      const updated={...data.record,name,content:text,keywords:keys,revisionHistory:history.slice(-8),
+      const updated={...data.record,name,content:text,keywords:keys,participantId:participantScope(),revisionHistory:history.slice(-8),
         entryId:data.record.entryId||crypto.randomUUID(),updatedAt:Date.now()};
-      if(!confirm(`Update local entry “${data.record.name}”? This will replace its local content.`))return;
+      if(!confirm(`Update local entry “${data.record.name}”? This will replace its local content and participant scope.`))return;
       if(chatId()!==id)throw Error('Conversation changed during editing.');
       const latest=await storageGet();
       const fresh=locateEntry(Array.isArray(latest[id])?latest[id]:[],data.key);
@@ -225,6 +247,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       await mutate('replace',id,{key:data.key,expected:JSON.stringify(data.record),record:next});
       await refreshSavedEntries(next.entryId);
       localStatus.textContent='Previous local wording restored as INACTIVE. Review before activating; no native Lorebook was changed.';
+    });
+    addLocalAction('Copy selected participant drafts',async()=>{
+      const target=participantScope();if(!target)throw Error('Choose a participant scope first.');
+      const list=(await storageGet())[id]||[];if(chatId()!==id)throw Error('Conversation changed.');
+      const rows=list.filter(e=>e.participantId===target&&!e.disabled);
+      if(!rows.length)throw Error('No active local drafts for that participant.');
+      if(!confirm(`Copy ${rows.length} local drafts for the selected participant? Review the wording before use; nothing is sent.`))return;
+      await copy(rows.map(e=>e.name+'\nKeywords: '+(e.keywords||[]).join(', ')+'\n'+e.content).join('\n\n'));
+      localStatus.textContent='Participant drafts copied for manual review. Nothing was sent or attached.';
     });
     addLocalAction('Activate / deactivate',async()=>{
       const data=await takeSelection();if(!data)return;
@@ -268,7 +299,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
       const message=normalize(triggerTest.value);
       const eligible=entry=>{
-        if(!entry||entry.disabled||!entry.name||!entry.content||!Array.isArray(entry.keywords))return false;
+        if(!entry||entry.disabled||!entry.name||!entry.content||!Array.isArray(entry.keywords)||entry.participantId)return false;
         if(entry.source==='context-keeper'||(entry.sourceDetailIds||[]).length){
           const sources=Array.isArray(entry.sourceDetailIds)?entry.sourceDetailIds:[];
           if(!sources.length||!sources.every(source=>{
@@ -335,6 +366,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||!match){
         state.textContent='Only a SpicyChat Lorebook editor URL is accepted.';return;
       }
+      if(participantScope()){state.textContent='Participant-scoped drafts cannot be queued to a native bot Lorebook. Copy manually if needed.';return;}
       const s=DS.getCurrentChatScope?.();
       if(!s?.persisted||!s.botId||!s.conversationId||chatId()!==id){
         state.textContent='Open a saved conversation before preparing a native Lorebook entry.';return;
@@ -374,21 +406,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const name=clamp(title.value,50), text=clamp(content.value,2000);
       if (!name || !text) {state.textContent='Entry name and content are required.';return;}
       const names = [...new Map(keywords.value.split(',').map(x => x.trim()).filter(Boolean).map(x => [x.toLowerCase(),x])).values()].slice(0,12);
-      const record={name,keywords:names,content:text,chatId:id,createdAt:Date.now(),schema:1};
+      const record={name,keywords:names,content:text,participantId:participantScope(),chatId:id,createdAt:Date.now(),schema:1};
       try {
         const all=await storageGet(); const list=Array.isArray(all[id])?all[id]:[];
         if(list.length>=MAX_ENTRIES){state.textContent=`This conversation has ${MAX_ENTRIES} local entries. Export or remove an older entry before adding another; none were discarded.`;return;}
         record.entryId=crypto.randomUUID();record.disabled=false;record.pinned=false;record.updatedAt=record.createdAt;
         const saved=await mutate('create',id,{record});
         await refreshSavedEntries(record.entryId);
-        state.textContent=`Saved local lorebook entry (${saved.total} for this conversation). It remains editable, with optional keyword recall.`;
+        state.textContent=`Saved local lorebook entry (${saved.total} for this conversation). ${record.participantId?"Participant draft; manual use only.":"It remains editable, with optional keyword recall."}`;
       } catch(error) {state.textContent='Could not save draft: '+String(error?.message||error);}
     });
     add('Load most recent', async () => {
       const list=(await storageGet())[id]||[];
       const last=list.at(-1);
       if (!last) {state.textContent='No draft saved for this chat.';return;}
-      title.value=last.name||'';keywords.value=(last.keywords||[]).join(', ');content.value=last.content||'';
+      title.value=last.name||'';keywords.value=(last.keywords||[]).join(', ');content.value=last.content||'';setParticipant(last.participantId);
       state.textContent='Loaded the most recent draft; edit and save it as a new revision.';
     });
     // Imported backups are conversation-bound and always start inactive;
@@ -408,15 +440,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
              !Array.isArray(entry.keywords)||entry.keywords.length>12||
              entry.keywords.some(k=>typeof k!=='string'||k.length>80))
             throw Error('Backup contains an invalid entry. Nothing was imported.');
-          return {name:entry.name.trim(),content:entry.content.trim(),keywords:[...new Set(entry.keywords.map(x=>x.trim()).filter(Boolean))],
+          if(entry.participantId!=null&&!participantUUID.test(entry.participantId))throw Error('Backup contains an invalid participant scope. Nothing imported.');
+          return {name:entry.name.trim(),content:entry.content.trim(),participantId:entry.participantId?.toLowerCase()||null,keywords:[...new Set(entry.keywords.map(x=>x.trim()).filter(Boolean))],
             schema:1,chatId:id,entryId:crypto.randomUUID(),disabled:true,pinned:entry.pinned===true,
             source:'import',createdAt:Date.now(),updatedAt:Date.now(),...(entry.organization&&typeof entry.organization==='object'?{organization:{folder:clamp(entry.organization.folder,48),tags:[...new Set((Array.isArray(entry.organization.tags)?entry.organization.tags:[]).filter(v=>typeof v==='string').map(v=>clamp(v,32)).filter(Boolean))].slice(0,12),notes:clamp(entry.organization.notes,500)}}:{})};
         });
         if(chatId()!==id)throw Error('Conversation changed while reading the backup.');
         const all=await storageGet(),before=Array.isArray(all[id])?all[id]:[];
-        const hashes=new Set(before.map(r=>JSON.stringify([String(r.name||'').toLowerCase(),String(r.content||'')])));
+        const hashes=new Set(before.map(r=>JSON.stringify([String(r.name||'').toLowerCase(),String(r.content||''),r.participantId||null])));
         const additions=[];
-        for(const record of valid){const hash=JSON.stringify([record.name.toLowerCase(),record.content]);
+        for(const record of valid){const hash=JSON.stringify([record.name.toLowerCase(),record.content,record.participantId||null]);
           if(hashes.has(hash))continue;hashes.add(hash);additions.push(record);}
         if(!additions.length){state.textContent='No new entries in this backup.';return;}
         if(before.length+additions.length>MAX_ENTRIES)throw Error('Not enough space in this conversation’s 200-entry local Lorebook.');

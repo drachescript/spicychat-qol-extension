@@ -342,10 +342,38 @@ function revealSettingsTarget(targetId, options = {}) {
   return true;
 }
 
+// Catalogue links must resolve to a real Settings control, not merely a storage key.
+function featureCatalogueTarget(entry, onlyTab = "") {
+  const ids = [...new Set([entry.target, entry.setting, ...(entry.settings || []), ...(entry.searchSettings || [])].filter(Boolean))]
+    .filter(id => !isSettingOwnedByExcludedFeature(id));
+  for (const id of ids) {
+    const node = $(id);
+    const page = node?.closest(".tab-page");
+    if (page?.dataset.page && page.dataset.page !== "features" && (!onlyTab || onlyTab === page.dataset.page) && !node.matches("[data-dsq-feature-panel]")) return { id, tab: page.dataset.page, ready: true };
+  }
+  for (const id of ids) {
+    const tab = window.dsqDeferredFeaturePanelTabForControl?.(id);
+    if (tab && tab !== "features" && (!onlyTab || onlyTab === tab) && window.dsqHasPendingFeaturePanelsForTab?.(tab) !== false && document.querySelector(`.tab-page[data-page="${CSS.escape(tab)}"]`)) return { id, tab, ready: false };
+  }
+  return null;
+}
+
+async function openFeatureCatalogueTarget(entry, target) {
+  if (!target) return;
+  if (activeOptionsTab() !== target.tab) setActiveTab(target.tab);
+  // Wait for the requested panel, not the entire catalogue. A destination may
+  // become obsolete while the user navigates elsewhere.
+  try { if (!target.ready) await window.dsqHydrateFeaturePanelsForTab?.(target.tab); } catch {}
+  if (activeOptionsTab() !== target.tab) return;
+  const resolved = featureCatalogueTarget(entry, target.tab);
+  if (resolved?.ready && resolved.tab === target.tab && revealSettingsTarget(resolved.id, { fromFeatures: true, exactControl: !entry.target || resolved.id !== entry.target || !!$(resolved.id)?.matches("input, select, textarea" ) })) return;
+  showSettingsToast("Could not load this feature's settings. Use the retry control in its section if available.");
+}
+
 function featureRegistryState(entry) {
   if (entry?.planned) return { key: "planned", label: "Planned" };
   if (entry?.builtIn) return { key: "built-in", label: "Built in" };
-  const keys = Array.isArray(entry?.settings) ? entry.settings : (entry?.setting ? [entry.setting] : []);
+  const keys = Array.isArray(entry?.statusControls) ? entry.statusControls : (Array.isArray(entry?.settings) ? entry.settings : (entry?.setting ? [entry.setting] : []));
   const controls = keys.map(key => ({ key, control: $(key) })).filter(item => item.control);
   if (!controls.length) return { key: "built-in", label: "Available" };
   const states = controls.map(({ key, control }) => {
@@ -482,21 +510,9 @@ function setupFeaturesIndex() {
     return !owners.size || [...owners].some(owner => installedFeatures.has(owner));
   };
   const registry = Array.isArray(window.SpicyChatQoLFeatureRegistry)
-    ? window.SpicyChatQoLFeatureRegistry.filter(entry => entry && entry.id && entry.name && entry.category && hasInstalledOwner(entry)).map(entry => ({ ...entry }))
+    ? window.SpicyChatQoLFeatureRegistry.filter(entry => entry && entry.id && entry.name && entry.category && !entry.planned && !entry.catalogueHidden && hasInstalledOwner(entry)).map(entry => ({ ...entry }))
     : [];
-  if (!registry.some(entry => entry.id === "device-compatibility")) {
-    registry.push({
-      id: "device-compatibility",
-      name: "Device compatibility",
-      category: "Setup & Compatibility",
-      description: "Keeps desktop-only bulk/helper-tab preferences saved but dormant on Android while styles, editing tools and normal current-page features keep working where supported.",
-      builtIn: true,
-      target: "accountSyncCard",
-      added: "0.2.25",
-      aliases: ["android unsupported", "desktop only", "mobile compatibility", "dormant settings", "device support"]
-    });
-  }
-  if (!registry.some(entry => entry.id === "account-sync-foundation")) {
+  if (!registry.some(entry => entry.id === "account-sync" || entry.id === "account-sync-foundation")) {
     registry.push({
       id: "account-sync-foundation",
       name: "QoL Account & Sync",
@@ -572,17 +588,21 @@ function setupFeaturesIndex() {
     if (entry.updated) badges.appendChild(makeElement("span", { className: "feature-badge", text: `Updated ${displayReleaseVersion(entry.updated)}` }));
     else if (entry.added) badges.appendChild(makeElement("span", { className: "feature-badge", text: `Added ${displayReleaseVersion(entry.added)}` }));
 
-    const targetId = entry.target || entry.setting || (Array.isArray(entry.settings) ? entry.settings[0] : "");
-    const button = makeElement("button", {
-      text: entry.planned ? "Planned" : "Open settings",
-      attrs: { type: "button", ...(entry.planned ? { disabled: "" } : {}) }
-    });
-    if (!entry.planned) {
-      button.addEventListener("click", () => {
-        if (!targetId || !revealSettingsTarget(targetId, { fromFeatures: true })) showSettingsToast("That feature does not have a separate settings control yet.");
-      });
+    const target = featureCatalogueTarget(entry);
+    card.append(main, badges);
+    if (entry.catalogueUrl) {
+      const button = makeElement("button", { text: entry.catalogueLabel || "Open website", attrs: { type: "button" } });
+      button.addEventListener("click", () => window.open(entry.catalogueUrl, "_blank", "noopener,noreferrer"));
+      card.append(button);
+    } else if (target) {
+      const button = makeElement("button", { text: entry.catalogueLabel || "Open settings", attrs: { type: "button" } });
+      button.addEventListener("click", () => openFeatureCatalogueTarget(entry, target));
+      card.append(button);
+    } else {
+      card.classList.add("feature-index-no-action");
+      const location = entry.catalogueLocation || "Settings unavailable in this build";
+      main.appendChild(makeElement("div", { className: "feature-index-path", text: location }));
     }
-    card.append(main, badges, button);
     return card;
   }
 
@@ -626,14 +646,13 @@ function setupFeaturesIndex() {
 
     const optional = registry.filter(entry => !entry.planned && !entry.builtIn && (entry.setting || entry.settings));
     const enabled = optional.filter(entry => renderStates.get(entry.id)?.key === "on").length;
-    const planned = registry.filter(entry => entry.planned).length;
     const unavailableHere = PLATFORM_API
       ? registry.filter(entry => {
           const compatibility = renderCompatibility.get(entry.id) || {};
           return compatibility.fullySupported === false && !compatibility.partial;
         }).length
       : 0;
-    summary.textContent = `${filtered.length} shown · ${enabled}/${optional.length} optional features on · ${unavailableHere} unavailable here · ${planned} planned`;
+    summary.textContent = `${filtered.length} shown · ${enabled}/${optional.length} optional features on · ${unavailableHere} unavailable here`;
 
     if (!filtered.length) {
       host.replaceChildren(makeElement("div", { className: "feature-index-empty", text: "No features match this filter." }));
@@ -673,7 +692,6 @@ function setupFeaturesIndex() {
         "Data & Backup": "Backup, storage, cleanup and configuration health tools.",
         "Mobile / Android": "Compact controls shared with supported mobile/WebView environments.",
         "Advanced": "Performance and specialized per-character behavior.",
-        "Planned": "Ideas still on the roadmap and not enabled in this build."
       };
       const summaryRow = makeElement("summary", { className: "feature-index-group-head" }, [
         makeElement("span", { className: "feature-index-group-title", text: groupName }),

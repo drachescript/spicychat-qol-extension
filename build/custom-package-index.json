@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.21",
+  "sourceVersion": "0.3.22",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -1271,7 +1271,9 @@
       "id": "favorite-bots",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [],
+      "dependencies": [
+        "later-bots"
+      ],
       "runtime": "content/favorite-bots.js",
       "settings": [],
       "styles": [],
@@ -1375,7 +1377,12 @@
         "contextWarningShowMeter",
         "contextWarningThreshold",
         "contextWarningManualLimit",
-        "contextWarningBrowserNotifications"
+        "contextWarningBrowserNotifications",
+        "contextMeterDisplay",
+        "contextMeterPlacement",
+        "contextMeterDesktop",
+        "contextMeterMobile",
+        "contextMeterYellowThreshold"
       ],
       "fullyIndependent": false
     },
@@ -1862,7 +1869,9 @@
       ],
       "helpers": [],
       "settingsKeys": [
-        "nativeMemoryQualityProbe"
+        "nativeMemoryQualityProbe",
+        "nativeMemoryProbeEveryReplies",
+        "showSavedMemoryIndicator"
       ],
       "fullyIndependent": false
     },

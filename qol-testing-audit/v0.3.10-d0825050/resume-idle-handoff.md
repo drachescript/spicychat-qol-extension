@@ -1,9 +1,0 @@
-# v0.3.10 Resume, tab protection and rating availability
-
-- Normal export stores an account-hashed interrupted-run marker tied to the saved selection and reuses it when settings match. Already completed staged histories from the same run are reused. Legacy runs lacking the marker still use the existing checkpoint-based discovery path; no unsafe account inference.
-- Speed export persists completed histories before packing. Verified cursor advancement and removal of covered staged histories are one transaction. An unverified download leaves the staged histories available. Interrupted discovery reuses existing page/per-bot checkpoints.
-- Research helper tabs are protected by their explicit URL even when the extension worker restarts; idle target tabs are protected during a read slice. Recheck before close/discard; no change to unrelated tab cleanup. A completed dedicated Research tab remains protected until closed or navigated away. This does not prevent browser/OS suspension or manual close.
-- Idle scanning checks Research helper busy state and defers if unavailable; same-origin Web Locks coordinate reads with export. In-flight native reads may finish. Firefox-compatible JSON response transport for Your Stats; explicit extension-background sender check retains scope.
-- Missing native rating controls on a recognized chat are skipped without confirmed rating or permanent success. No rating requests are added. Still eligible to check later.
-
-376 isolated assertions passed, including 54 new focused Resume/idle/rating checks and updated Speed tests. All runtime JavaScript syntax checks and ZIP integrity passed. No actual browser interruption, overnight export, Firefox live run or native rating test was performed. The recording shows a failed fetch but does not establish Ctrl+S as its cause. No production requests or GitHub commits.

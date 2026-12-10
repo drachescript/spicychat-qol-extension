@@ -47,7 +47,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       deferredModules:list(status.demand?.deferred),deferReason:status.demand?.reason||null,contextInvalidated:status.contextInvalidated===true,
       routeType:route,platform:DS.getAndroidEnvironment?.()?.android?'android':DS.state?.platformEnvironment?.platform||'unknown',nativeCapabilities:capabilities,
       lifecycleActiveSteps:DS.featureLifecycle?.activeFeatures?.()||[],toolkit:toolkit?{detected:toolkit.detected===true,compatibility:toolkit.compatibility===true,deferred:toolkit.deferred||[]}:null,
-      suspension:{tabPaused:!!DS.isQolPausedForTab?.(),adaptivePhase:Number(DS.state?.runtimePerformance?.adaptiveLifecyclePhase)||0,foregroundUnavailable:DS.canStartForegroundWork?.()===false},coverage:'audited-features-and-optional-loader-only'};
+      suspension:{tabPaused:!!DS.isQolPausedForTab?.(),adaptivePhase:Number(DS.state?.runtimePerformance?.adaptiveLifecyclePhase)||0,foregroundUnavailable:DS.canStartForegroundWork?.()===false,adaptiveConfigured:DS.state?.settings?.adaptiveTabLifecycle===true,hiddenPauseConfigured:DS.state?.settings?.pauseQolInHiddenTabs===true,documentHidden:document.hidden,adaptiveEligibility:DS.getAdaptiveLifecycleEligibility?.()||null},coverage:'audited-features-and-optional-loader-only'};
   };
   const VISIBILITY_SUMMARY_KEY = "dsQolChatStyleVisibilityV1";
   function previousVisibilityEvent() {

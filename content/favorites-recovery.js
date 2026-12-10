@@ -4,6 +4,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   'use strict';
   const DS=window.DragonScriptQoL;
   if(!DS)return;
+  const NATIVE_QUEUE='dsFavoritesNativeCollectionJobV1', COLLECTION_RULE='dsFavoritesCollectionSuggestionRuleV1';
+  let nativeJob=null,nativeWriteRunning=false,collectionFilter='',collectionRule=null;
   const HISTORY_STATUS='dsFavoritesHistorySyncStatusV1', OBSERVED_ADDED='dsFavoritesObservedAdditionsV1';
   const COVERAGE='dsFavoritesCoverageV1', META_PREFIX='dsFavoritesCoverageMetaV2:', BACKUP='dsFavoritesIdBackupV1', QUEUE='dsFavoritesLaterCleanupV1', SCAN='dsFavoritesScanStateV1', EXCLUSIONS='dsFavoritesCleanupExclusionsV1';
   const UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -13,6 +15,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const text=x=>String(x||'').trim().slice(0,1200);
   const isPage=()=>/^\/(?:[a-z]{2}\/)?favorite-bots\/?$/i.test(DS.normalizedRoutePath?.() || location.pathname);
   const enabled=()=>isPage() && DS.state?.settings?.enabled!==false && DS.state?.settings?.enableFavoritesRecovery===true;
+  // The native collection rollout changes what 'Favorites' can mean. Never
+  // infer account-wide absence from an unsorted-list observation.
+  const collectionEra=()=>!!(DS.favoritesCollectionLayout?.()||document.querySelector('[data-testid="FavoriteCollectionsListing"]'));
+  const scopedCoverage=()=>collectionEra()||['collection-era-observed','native-collection-read'].includes(coverage?.membershipScope);
   let coverage=null,active=location.hash==='#recovered',busy=false,stop=false,page=1,selected=new Set(),search='',filter='all',sort='name',tag='',target=300;
   let status='No account recovery scan has run on this device.',cleanupExpanded=false,historySyncPending=false;
   let filterRenderTimer=null;
@@ -27,10 +33,67 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   let autoTitles=true, autoTitleRequests=0;
   const attemptedTitles=new Set(), failedTitles=new Set(), scheduledTitlePages=new Set();
   const TITLE_AUTO_LIMIT=36, TITLE_BATCH=12;
+  const cachedArchiveMetadata=new Map(), archiveRequested=new Set();
+  let archiveReadRunning=false;
+  function normalizeTags(raw){
+    const values=typeof raw==='string'?raw.split(/[,\n]/):Array.isArray(raw)?raw:[];
+    const seen=new Set(),result=[];
+    for(const value of values){
+      const label=text(typeof value==='string'?value:value?.name||value?.label||value?.tag||value?.title||'');
+      const key=label.toLowerCase();
+      if(!label||label.length>120||seen.has(key))continue;
+      seen.add(key);result.push(label);if(result.length===45)break;
+    }
+    return result;
+  }
+  function mergeMetadata(id,...sources){
+    // Later sources have priority only when they actually contain a value.
+    // Do not treat an empty tag array or an ID placeholder as observed metadata.
+    const merged={id};let tagTime=0;
+    for(const source of sources){
+      if(!source||typeof source!=='object')continue;
+      for(const [key,value] of Object.entries(source)){
+        if(key==='tags'||key==='tagsObservedAt'||key==='id')continue;
+        if(value==null||value===''||(typeof value==='string'&&!value.trim())||
+           (key==='name'&&String(value).toLowerCase()===id&&merged.name&&merged.name!==id))continue;
+        merged[key]=value;
+      }
+      const tags=normalizeTags(source.tags);
+      const at=Number(source.tagsObservedAt||source.lastSeenAt||source.checkedAt||0)||0;
+      if(tags.length&&(!merged.tags?.length||at>=tagTime)){
+        merged.tags=tags;tagTime=at;
+      }
+    }
+    if(merged.tags?.length)merged.tagsObservedAt=tagTime;
+    return merged;
+  }
+  function localMetadata(id,rec=coverage?.meta?.[id]){
+    return mergeMetadata(id,cachedArchiveMetadata.get(id),DS.state?.laterBots?.meta?.[id],rec,DS.state?.favoriteBots?.meta?.[id]);
+  }
+  function archiveFields(record){
+    return record?.fields||record?.current?.fields||record?.latest?.fields||record;
+  }
+  async function readCachedMetadata(ids){
+    if(!ids.length||typeof DS.largeStorageGetRecords!=='function')return;
+    const records=await DS.largeStorageGetRecords(DS.BOT_ARCHIVE_KEY||'botArchive',ids);
+    for(const id of ids){const fields=archiveFields(records?.[id]);
+      if(fields&&typeof fields==='object')cachedArchiveMetadata.set(id,canonical(id,fields));
+    }
+  }
+  async function hydrateVisibleArchive(shown){
+    if(busy||archiveReadRunning||!active||!enabled()||document.visibilityState!=='visible'||typeof DS.largeStorageGetRecords!=='function')return;
+    const ids=shown.filter(m=>!m.tags.length&&!archiveRequested.has(m.id)).map(m=>m.id);
+    if(!ids.length)return;
+    ids.forEach(id=>archiveRequested.add(id));archiveReadRunning=true;
+    try{await readCachedMetadata(ids);
+      if(!busy&&active&&enabled()&&ids.some(id=>normalizeTags(cachedArchiveMetadata.get(id)?.tags).length))render();
+    }catch{/* Explicit refresh can retry local reads. */}
+    finally{archiveReadRunning=false;}
+  }
 
   const make=(tag,txt='',cls='')=>{const el=document.createElement(tag);if(txt)el.textContent=txt;if(cls)el.className=cls;return el;};
   const button=(label,fn)=>{const el=make('button',label,'ds-full-btn');el.type='button';el.addEventListener('click',fn);return el;};
-  const get=async key=>(await DS.storageGet?.([key]))?.[key];
+  const get=async key=>(await DS.storageGet?.([key],{strict:true}))?.[key];
   const save=async(key,val)=>{if(await DS.storageSet?.({[key]:val},{immediate:true})===false)throw Error('Could not save '+key);const check=await get(key);if(!check||JSON.stringify(check)!==JSON.stringify(val))throw Error('Could not verify '+key);};
   // Keep coverage metadata in small independently verified chunks. A single large
   // V1 local-storage object can fail its readback even after all searches succeed.
@@ -41,10 +104,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const stored=await get(key);
     if(!check(stored,value))throw Error('Could not verify '+key);
   }
+  const retainedIds=c=>uniq([...(c?.ids||[]),...(c?.localRecoveredIds||[])]);
+  const unifiedIds=c=>uniq([...retainedIds(c),...(DS.state?.favoriteBots?.ids||[])]);
   async function readCoverage(){
     const index=await get(COVERAGE);
     if(index?.version!==2||!Array.isArray(index.ids))return index;
-    const keys=Array.from({length:Math.min(500,Math.max(0,Number(index.metaChunks)||0))},(_,i)=>metaKey(index.metaSlot||'',i));
+    const keys=Array.from({length:Math.min(Math.ceil(retainedIds(index).length/META_CHUNK),Math.max(0,Number(index.metaChunks)||0))},(_,i)=>metaKey(index.metaSlot||'',i));
     if(!keys.length)return {...index,meta:{}};
     const parts=await DS.storageGet?.(keys)||{};
     const meta={};let loaded=0;
@@ -53,22 +118,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(!chunk||!Array.isArray(chunk.ids)||!chunk.meta)continue;
       for(const id of chunk.ids)if(chunk.meta[id]){meta[id]=chunk.meta[id];loaded++;}
     }
-    return {...index,meta,metadataIncomplete:loaded!==index.ids.length};
+    return {...index,meta,metadataIncomplete:loaded!==retainedIds(index).length};
   }
   async function saveCoverage(c){
-    const ids=uniq(c.ids),chunks=Math.ceil(ids.length/META_CHUNK);
-    // Alternate two slots: a partial write cannot corrupt the currently indexed snapshot.
-    const previousIndex=await get(COVERAGE);
-    const slot=previousIndex?.metaSlot==='a'?'b':'a';
-    for(let n=0;n<chunks;n++){
-      const group=ids.slice(n*META_CHUNK,(n+1)*META_CHUNK);
-      const records=Object.fromEntries(group.map(id=>[id,c.meta?.[id]||{id,found:false}]));
-      await putChecked(metaKey(slot,n),{ids:group,meta:records},(v)=>
-        Array.isArray(v?.ids)&&v.ids.length===group.length&&group.every(id=>v?.meta?.[id]?.id===id));
-    }
-    const {meta:unused,metadataIncomplete:discard,...other}=c;
-    const index={...other,ids,version:2,metaChunks:chunks,metaSlot:slot};
-    await putChecked(COVERAGE,index,v=>v?.version===2&&v?.ids?.length===ids.length&&v?.metaChunks===chunks&&v?.metaSlot===slot&&v?.checkedAt===index.checkedAt);
+    const write=async()=>{
+      const ids=retainedIds(c),chunks=Math.ceil(ids.length/META_CHUNK);
+      const previousIndex=await get(COVERAGE);
+      if(Number(previousIndex?.checkedAt||0)>Number(c.checkedAt||0))throw Error('A newer Favorites scan was saved in another tab. Reopen the page.');
+      const slot=previousIndex?.metaSlot==='a'?'b':'a';
+      // Compare the inactive slot in bounded groups. Reuse identical chunks;
+      // never modify the active slot before committing its replacement index.
+      for(let start=0;start<chunks;start+=8){
+        const keys=Array.from({length:Math.min(8,chunks-start)},(_,i)=>metaKey(slot,start+i));
+        const old=await DS.storageGet(keys,{strict:true});
+        for(let i=0;i<keys.length;i++){
+          const n=start+i,group=ids.slice(n*META_CHUNK,(n+1)*META_CHUNK);
+          const value={ids:group,meta:Object.fromEntries(group.map(id=>[id,c.meta?.[id]||{id,found:false}]))};
+          const serialized=JSON.stringify(value);
+          if(JSON.stringify(old?.[keys[i]])===serialized)continue;
+          await putChecked(keys[i],value,v=>JSON.stringify(v)===serialized);
+        }
+        if(start+8<chunks)await sleep(0);
+      }
+      if(JSON.stringify(await get(COVERAGE))!==JSON.stringify(previousIndex))throw Error('Favorites snapshot changed during save; rescan.');
+      const {meta:unused,metadataIncomplete:discard,...other}=c;
+      const index={...other,ids:uniq(c.ids),localRecoveredIds:uniq(c.localRecoveredIds),version:2,metaChunks:chunks,metaSlot:slot};
+      await putChecked(COVERAGE,index,v=>JSON.stringify(v)===JSON.stringify(index));
+    };
+    if(navigator.locks?.request)return navigator.locks.request('dsq-favorites-coverage-v2',write);
+    return write();
   }
   // UUIDs need only 16 bytes each. This is a membership backup, NOT an export
   // of private chats or a way to change the user's SpicyChat account.
@@ -85,7 +163,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   function unpackIds(snapshot){
     if(!snapshot||snapshot.encoding!=='uuid16/base64'||typeof snapshot.data!=='string')return [];
-    const raw=atob(snapshot.data);if(raw.length!==snapshot.count*16)return [];
+    if(!Number.isSafeInteger(snapshot.count)||snapshot.count<0||snapshot.count>150000||snapshot.data.length>3200000)return [];
+    let raw;try{raw=atob(snapshot.data);}catch{return [];}if(raw.length!==snapshot.count*16)return [];
     const ids=[];
     for(let i=0;i<raw.length;i+=16){
       let h='';for(let j=0;j<16;j++)h+=raw.charCodeAt(i+j).toString(16).padStart(2,'0');
@@ -100,10 +179,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     backupBusy=true;
     try{
       const pack=packIds(ids),prior=await get(BACKUP);
+      if(collectionEra()){
+        // Keep pre-collection snapshots intact. An observed collection-era list
+        // could be unsorted-only, so it must not rotate out an older full backup.
+        const observed={encoding:'uuid16/base64',...pack,observedAt:Date.now(),source,scope:'collection-era-observed'};
+        const old=prior?.collectionEraObservation;
+        if(old?.checksum===pack.checksum&&old.data===pack.data)return true;
+        await putChecked(BACKUP,{...(prior||{version:1,previous:[]}),collectionEraObservation:observed},v=>v?.collectionEraObservation?.checksum===pack.checksum&&unpackIds(v.collectionEraObservation).length===pack.count);
+        return true;
+      }
       if(prior?.latest?.checksum===pack.checksum&&prior.latest.count===pack.count&&prior.latest.data===pack.data)return true;
       const latest={encoding:'uuid16/base64',...pack,observedAt:Date.now(),source};
       const previous=[prior?.latest,...(prior?.previous||[])].filter(x=>x?.encoding==='uuid16/base64').slice(0,2);
-      const next={version:1,latest,previous};
+      const next={...(prior||{}),version:1,latest,previous};
       await putChecked(BACKUP,next,v=>v?.latest?.checksum===latest.checksum&&v?.latest?.count===ids.length&&unpackIds(v.latest).length===ids.length);
       // Only an observed change from a PREVIOUS complete snapshot can establish
       // that an ID is newly added. A first-time 2k+ snapshot establishes no dates.
@@ -136,15 +224,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // The ordinary read path only uses SpicyChat's recently observed response.
     // No anonymous requests, no searches and no writes to SpicyChat.
     const r=await auth('read');
-    if(r?.ok&&Array.isArray(r.ids))void captureIdBackup(uniq(r.ids));
+    if(r?.ok&&Array.isArray(r.ids)&&uniq(r.ids).length===r.ids.length)void captureIdBackup(uniq(r.ids));
   }
   async function exportIdBackup(){
-    const saved=await get(BACKUP);if(!saved?.latest||unpackIds(saved.latest).length!==saved.latest.count){update('No verified Favorites ID backup saved yet. Enable passive backup and visit Favorites.');return;}
+    const saved=await get(BACKUP);const newest=saved?.nativeCollectionObservation||saved?.collectionEraObservation||saved?.latest;
+    if(!newest||unpackIds(newest).length!==newest.count){update('No verified Favorites ID backup saved yet. Enable passive backup and visit Favorites.');return;}
     const data={format:'spicychat-qol-favorite-ids',version:1,source:'observed SpicyChat account favorites',...saved};
     const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
-    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='spicychat-favorite-ids-'+new Date(saved.latest.observedAt).toISOString().slice(0,10)+'.json';
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='spicychat-favorite-ids-'+new Date(newest.observedAt).toISOString().slice(0,10)+'.json';
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
-    update(`Exported ${saved.latest.count} saved favorite IDs (plus up to two previous snapshots). This backup does not alter SpicyChat.`);
+    update(`Exported ${newest.count} IDs in the newest snapshot and retained available older snapshots. Collection-era observations are not proof of full account membership. Native Favorites unchanged.`);
   }
 
   // Export the account-verified idle snapshot without overwriting the older,
@@ -173,17 +262,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }catch(e){update('Idle Favorites backup unavailable: '+String(e.message||e));}
   }
 
-  function auth(action,id=''){
+  function auth(action,id='',plan=null){
     return new Promise(resolve=>{
       if(!isPage()){resolve({ok:false,status:'not-on-favorites'});return;}
-      const requestId='dsfav-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12);
+      const requestId='dsfav-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)+(['read-collections','collection-write'].includes(action)?'-json':'');
       let done=false;
       const finish=r=>{if(done)return;done=true;clearTimeout(timer);window.removeEventListener('ds-qol-favorites-account-response-v1',receive);resolve(r);};
-      const receive=e=>{if(e.detail?.requestId===requestId)finish(e.detail);};
-      const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),17500);
+      const receive=e=>{try{const detail=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;if(detail?.requestId===requestId)finish(detail);}catch{}};
+      const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),['read-collections','collection-write'].includes(action)?95000:17500);
       window.addEventListener('ds-qol-favorites-account-response-v1',receive);
       window.DSCardTokenBridgeLoader?.ensure?.();
-      window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:{requestId,action,id}}));
+      const detail={requestId,action,id,...(plan?{plan}:{})};window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:requestId.endsWith('-json')?JSON.stringify(detail):detail}));
     });
   }
   async function account(fresh=false){
@@ -206,7 +295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         r.status==='write-auth-not-ready'?'Authenticated writes are not ready on this page':(r.status||'unknown');
       throw Error('Account Favorites read failed ('+reason+(r.httpStatus?' HTTP '+r.httpStatus:'')+'). No changes made.');
     }
-    return uniq(r.ids);
+    const ids=uniq(r.ids);if(ids.length!==r.ids.length)throw Error('Invalid or duplicate account IDs; no snapshot replaced.');return ids;
   }
   function query(ids){return new Promise(resolve=>{chrome.runtime.sendMessage({type:'DS_FAVORITES_RECOVERY_SEARCH',ids},r=>resolve(chrome.runtime.lastError?{ok:false,error:chrome.runtime.lastError.message}:r||{ok:false,error:'No reply'}));});}
   function imageUrl(raw){let s=text(raw);if(!s)return '';if(s.startsWith('avatars/'))s='https://cdn.nd-api.com/'+s;try{const u=new URL(s,location.origin);return u.protocol==='https:'?u.href:'';}catch{return '';}}
@@ -219,7 +308,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const description=text(m.description||m.tagline||m.short_description||'');
     return {id,name,title,creator:text(m.creator||m.creator_username||''),description,
       image:imageUrl(m.image||m.avatar_url||m.avatarUrl||''),
-      tags:Array.isArray(m.tags)?[...new Set(m.tags.map(text).filter(Boolean))].slice(0,45):[],
+      tags:normalizeTags(m.tags),...(m.tagsObservedAt?{tagsObservedAt:m.tagsObservedAt}:{}),
       visibility:text(m.visibility||''),chatUrl:`https://spicychat.ai/chat/${id}`,
       profileUrl:`https://spicychat.ai/chatbot/${id}`,isNSFW:m.isNSFW===true||m.is_nsfw===true};
   };
@@ -227,32 +316,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function update(msg){status=msg;const n=document.getElementById('ds-full-status');if(n)n.textContent=msg;}
   function showStopControl(){const n=document.getElementById('ds-favorites-full-recover');if(n)n.textContent='Stop after current request';}
   function matches(){if(!coverage)return [];
-    const hist=DS.state?.favoriteBots?.meta||{},later=new Set(DS.state?.laterBots?.ids||[]),opened=DS.state?.openedChats;
+    const later=new Set(DS.state?.laterBots?.ids||[]),opened=DS.state?.openedChats;
     const blocked=DS.state?.blockedBotIdSet;
     const organizer=DS.state?.botOrganization?.meta||{};
     const index=new Map(coverage.ids.map((id,i)=>[id,i]));
     const currentIds=new Set(coverage.ids);
+    const nativeMembership=new Map();for(const c of coverage.nativeCollections||[]){if(!Array.isArray(c.ids)||c.ids.length!==c.itemCount)continue;for(const id of c.ids){if(!nativeMembership.has(id))nativeMembership.set(id,[]);nativeMembership.get(id).push(c);}}
+    const apiIds=Array.isArray(coverage.apiIds)?new Set(coverage.apiIds):null;
     // Recovery is not a second copy of the entire native listing. Show only
     // IDs absent from a VERIFIED native scan. Full-account records remain
     // explicitly reachable through the advanced account filter.
-    const recoveryScope = viewMode==='supplement' || (filter!=='account' && filter!=='history');
+    const uncertain=scopedCoverage();
+    const recoveryScope = !uncertain && (viewMode==='supplement' || (filter!=='account' && filter!=='history'));
     const sourceIds=filter==='history' && viewMode!=='supplement'
-      ? uniq(DS.state?.favoriteBots?.ids||[]).filter(id=>!currentIds.has(id))
+      ? unifiedIds(coverage).filter(id=>!currentIds.has(id))
       : recoveryScope ? coverage.ids.filter(id=>coverage.listingVerified===true && coverage.meta?.[id]?.recovered===true)
-        : coverage.ids;
+        : uncertain&&viewMode==='separate'?unifiedIds(coverage):coverage.ids;
     return sourceIds.map(id=>{
-      const rec=coverage.meta?.[id]||{},old=hist[id]||{},m=canonical(id,{...old,...rec});
+      const rec=coverage.meta?.[id]||{},m=canonical(id,localMetadata(id,rec));
       const localOpened=DS.state?.openedChatMeta?.[id]||{};
       const confirmedChat=localOpened.hasConfirmedUserMessage===true||Number(localOpened.userMessageCount||0)>0;
-      return {...m,found:rec.found===true,recovered:rec.recovered===true,inLater:later.has(id),opened:!!opened?.has?.(id),blocked:!!blocked?.has?.(id),unavailable:rec.found===false,
-        historyOnly:!currentIds.has(id),
+      return {...m,found:rec.found===true,recovered:!uncertain&&rec.recovered===true,inLater:later.has(id),opened:!!opened?.has?.(id),blocked:!!blocked?.has?.(id),unavailable:rec.found===false&&(!uncertain||Number(rec.checkedAt)>0),metadataUnknown:uncertain&&!rec.found&&!Number(rec.checkedAt),
+        nativeConfirmed:!!apiIds?.has(id),nativeMemberships:nativeMembership.get(id)||[],historyOnly:!currentIds.has(id),listingEvidenceOnly:!!apiIds&&currentIds.has(id)&&!apiIds.has(id),
         indexedConversation:indexedBots.has(id),confirmedChat,excluded:exclusions.has(id),
         folders:Array.isArray(organizer[id]?.collections)?organizer[id].collections.map(text).filter(Boolean):[]};
     }).filter(m=>{
       const str=`${m.name} ${m.title} ${m.creator} ${m.description} ${m.id} ${m.tags.join(' ')}`.toLowerCase();
       if(search&&!str.includes(search.toLowerCase()))return false;
+      if(collectionFilter==='none'&&m.nativeMemberships.length)return false;
+      if(collectionFilter&&collectionFilter!=='none'&&!m.nativeMemberships.some(c=>c.id===collectionFilter))return false;
+      if(filter==='native-confirmed'&&!m.nativeConfirmed||filter==='local-only'&&(m.nativeConfirmed||!m.historyOnly&&!m.listingEvidenceOnly))return false;
       if(tag&&!m.tags.some(t=>t.toLowerCase().includes(tag.toLowerCase())))return false;
-      if(filter==='recovered'&&!m.recovered||filter==='later'&&!m.inLater||filter==='opened'&&!m.opened||filter==='unopened'&&m.opened||filter==='blocked'&&!m.blocked||filter==='unavailable'&&m.found||
+      if(filter==='missing-tags'&&m.tags.length||filter==='recovered'&&!m.recovered||filter==='later'&&!m.inLater||filter==='opened'&&!m.opened||filter==='unopened'&&m.opened||filter==='blocked'&&!m.blocked||filter==='unavailable'&&!m.unavailable||
          filter==='chatted'&&!m.confirmedChat||filter==='indexed'&&!m.indexedConversation||filter==='opened-no-chat'&&(!m.opened||m.confirmedChat)||filter==='excluded'&&!m.excluded||
          filter==='suggest'&&(!(m.inLater||m.confirmedChat||m.opened)||m.excluded))return false;
       // Local hiding applies only to the QoL view; never delete or remove underlying records.
@@ -299,7 +394,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const update={};
         if(current.found===true){
           for(const field of freshFields){
-            const value=current[field];
+            const value=field==='tags'?normalizeTags(mergeMetadata(id,current,prior).tags):current[field];
             if(!((Array.isArray(value)&&value.length)||(!Array.isArray(value)&&value)))continue;
             // Do not overwrite unrelated personal QoL fields or write exact
             // duplicates just to refresh an account-membership timestamp.
@@ -367,28 +462,69 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     nativeRefreshNeeded=false;
     busy=true;stop=false;render();let partial=null;
     try{
-      update('Reading current account favorites…');const ids=await account(),accountSet=new Set(ids);
-      await captureIdBackup(ids,'manual-recovery');
+      const era=collectionEra();let native=null;
+      update(era?'Reading native favorite ID pages and collection membership…':'Reading current account favorites…');
+      if(era){
+        native=await auth('read-collections');
+        if(stop||!enabled())throw Error('Scan stopped; previous backup retained.');
+        if(!Array.isArray(native.collections)||!Array.isArray(native.ids)||uniq(native.ids).length!==native.ids.length||!/^[a-f0-9]{64}$/.test(native.accountKey||'')||(!native.membershipComplete&&!native.ids.length))throw Error('Native collection scan incomplete ('+(native.status||'unknown')+'); previous backup retained.');
+        filter='account';
+      }
+      const savedMembership=era?await get('dsFavoritesNativeMembershipV1'):null;
+      const listingEvidence=era&&savedMembership?.accountKey===native.accountKey?uniq(savedMembership.verifiedListingIds):[];
+      const ids=era?uniq([...native.ids,...listingEvidence]):await account(),accountSet=new Set(ids);
+      const apiIds=era?uniq(native.ids):[];
+      const verifiedCollections=era?native.collections.filter(c=>Array.isArray(c.ids)&&c.ids.length===c.itemCount):[];
+      if(era){
+        // Do not rotate out a larger pre-collection or collection-era backup.
+        const prior=await get(BACKUP),pack=packIds(apiIds);
+        const snapshot={encoding:'uuid16/base64',...pack,observedAt:native.observedAt,source:'native API favorites and collections',scope:native.listComplete&&native.membershipComplete?'native-collection-read':'native-collection-partial-list',accountKey:native.accountKey};
+        const earlier=prior?.nativeCollectionObservation;
+        const previousNative=[earlier,...(prior?.previousNativeCollections||[])].filter(x=>x?.encoding==='uuid16/base64'&&x.data!==snapshot.data).slice(0,2);
+        const full=native.listComplete&&native.membershipComplete;const field=full?'nativeCollectionObservation':'nativeCollectionPartialObservation';
+        const largest=[prior?.largestNativeCollectionObservation,earlier,prior?.nativeCollectionPartialObservation,snapshot].filter(x=>x?.accountKey===native.accountKey&&x.encoding==='uuid16/base64').sort((a,b)=>b.count-a.count)[0];
+        const next={...(prior||{version:1,previous:[]}),[field]:snapshot,...(largest?{largestNativeCollectionObservation:largest}:{}),...(full?{previousNativeCollections:previousNative}:{})};
+        await putChecked(BACKUP,next,v=>v?.[field]?.checksum===pack.checksum&&unpackIds(v[field]).length===pack.count);
+      }else await captureIdBackup(ids,'manual-recovery');
       const scan=await get(SCAN),previous=await readCoverage()||{};
+      const localRecoveredIds=era&&previous.accountKey===native.accountKey?retainedIds(previous).filter(id=>!accountSet.has(id)):[];
       const liveListing=scan?.listingVerified===true&&Array.isArray(scan.ids)&&scan.ids.length>0;
       const savedListing=previous?.listingVerified===true&&Array.isArray(previous.listingIds)&&previous.listingIds.length>0;
       // No guessed 'recovered' flag when the native list has not been scanned.
       // An older complete listing may be reused, but its age stays visible.
       const listingSource=liveListing?scan.ids:(savedListing?previous.listingIds:[]);
       const listing=uniq(listingSource).filter(x=>accountSet.has(x));
-      const listingVerified=!!(liveListing||savedListing),listingSet=new Set(listing);
-      if(!listingVerified)throw Error('Scan native Favorites through its last page first. A verified listing is needed to identify the bots missing from it.');
+      const listingVerified=!era&&!!(liveListing||savedListing),listingSet=new Set(listing);
+      if(!era&&!listingVerified)throw Error('Scan native Favorites through its last page first. A verified listing is needed to identify the bots missing from it.');
       const meta={};const history=DS.state.favoriteBots?.meta||{};
+      for(const id of localRecoveredIds)meta[id]={...previous.meta?.[id],...canonical(id,mergeMetadata(id,previous.meta?.[id],history[id])),recovered:false,source:'retained-previous-observation'};
       for(const id of ids){
         const prior=previous.meta?.[id];const remembered=history[id]||{};
-        meta[id]={...canonical(id,{...remembered,...(prior?.found?prior:{})}),found:listingSet.has(id)||prior?.found===true,
-          recovered:!listingSet.has(id),source:'account',checkedAt:prior?.checkedAt||0};
+        const known=era?(remembered.cardMetaCaptured===true||prior?.found===true):listingSet.has(id)||prior?.found===true;
+        meta[id]={...canonical(id,mergeMetadata(id,DS.state?.laterBots?.meta?.[id],prior,remembered)),found:known,
+          recovered:!era&&!listingSet.has(id),source:era?'collection-era-observation':'account',checkedAt:prior?.checkedAt||0};
       }
       // Re-query only the omitted IDs, and never re-query thousands of native
       // listing entries as a fallback for a missing coverage baseline.
-      const queryIds=ids.filter(id=>!listingSet.has(id)&&(forceAll||!meta[id].found||!meta[id].checkedAt));
+      // Initial collection-era scan is an ID recovery, not thousands of network
+      // lookups. Read cached Archive records in bounded chunks; explicit metadata
+      // refresh can query missing IDs using the existing read-only search path.
+      if(era&&typeof DS.largeStorageGetRecords==='function'){
+        const missing=ids.filter(id=>!meta[id].tags.length||!meta[id].found);
+        for(let i=0;i<missing.length&&!stop&&enabled();i+=200){
+          const group=missing.slice(i,i+200);
+          try{const records=await DS.largeStorageGetRecords(DS.BOT_ARCHIVE_KEY||'botArchive',group);
+            for(const id of group){const row=records?.[id];const fields=row?.fields||row?.current?.fields||row?.latest?.fields||row;
+              if(!fields||typeof fields!=='object')continue;
+              const old=meta[id];meta[id]={...old,...canonical(id,mergeMetadata(id,fields,old)),archiveMetadata:true};
+            }
+          }catch{ /* cached metadata is optional, membership is not inferred */ }
+          if(i%2000===0){update(`Reading saved Archive metadata · ${Math.min(i+200,missing.length)}/${missing.length}`);await sleep(0);}
+        }
+      }
+      const queryIds=era?(forceAll?ids.filter(id=>!meta[id].found||!meta[id].tags.length):[]):ids.filter(id=>!listingSet.has(id)&&(forceAll||!meta[id].found||!meta[id].checkedAt));
       const maxRequests=Math.ceil(queryIds.length/40);
-      partial={version:1,checkedAt:Date.now(),ids,listingIds:listing,listingCount:listing.length,listingVerified:true,
+      partial={version:1,checkedAt:Date.now(),ids,localRecoveredIds,listingIds:era?[]:listing,listingCount:era?0:listing.length,listingVerified,membershipScope:era?(native.membershipComplete?'native-collection-read':'collection-era-observed'):'legacy-account',nativeListIds:era?native.listIds:undefined,nativeCollections:era?verifiedCollections:undefined,nativeCollectionsTotal:era?native.collections.length:undefined,accountKey:era?native.accountKey:undefined,nativeObservedAt:era?native.observedAt:undefined,apiIds:era?apiIds:undefined,apiListComplete:era?native.listComplete:undefined,verifiedListingIds:era?listingEvidence:undefined,listingEvidenceAt:era?savedMembership?.listingObservedAt||0:undefined,
         listingCheckedAt:liveListing?scan.lastCompleteAt:previous.listingCheckedAt||previous.checkedAt,
         nativeResultCount:Number((liveListing?scan.listingCount:previous.nativeResultCount)||0),accountCount:ids.length,meta,
         batchesDone:0,batchesTotal:maxRequests,partial:true};
@@ -396,16 +532,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(stop||!enabled())break;
         const group=queryIds.slice(start,start+40);
         const r=await query(group);if(!r?.ok)throw Error('Search batch '+(1+start/40)+' failed: '+(r?.error||'unknown'));
-        const found=new Set();for(const b of r.bots||[]){if(!accountSet.has(b.id))continue;found.add(b.id);const prior=meta[b.id];
-          meta[b.id]={...prior,...canonical(b.id,{...prior,...b}),found:true,recovered:!listing.includes(b.id),checkedAt:Date.now()};}
+        const found=new Set(),requested=new Set(group);for(const b of r.bots||[]){if(!requested.has(b.id))continue;found.add(b.id);const prior=meta[b.id];
+          meta[b.id]={...prior,...canonical(b.id,mergeMetadata(b.id,prior,{...b,tagsObservedAt:Date.now()})),found:true,recovered:!era&&!listingSet.has(b.id),checkedAt:Date.now()};}
         for(const id of group)if(!found.has(id)){meta[id].found=false;meta[id].checkedAt=Date.now();}
         partial.batchesDone++;update(`Account ${ids.length} · Listing ${listing.length} · Indexed ${foundCount(partial)} · ${partial.batchesDone}/${maxRequests} searches · ${stop?'stopping':'running'}`);
         if(start+40<queryIds.length)await sleep(300);
       }
       partial.partial=stop||partial.batchesDone<maxRequests;partial.checkedAt=Date.now();
       coverage=partial;await saveCoverage(partial);
+      if(era&&!partial.partial&&native.membershipComplete){try{await refreshCollectionRule(partial);}catch(e){console.warn('[QoL] Collection suggestions not refreshed',e?.message);}}
       let historyIssue='';
-      if(!partial.partial){
+      if(!partial.partial&&!era){
         try{
           const synced=await recordHistory(coverage);
           if(!synced)historyIssue=' · Favorite History sync pending (recovery saved; retry without rescanning)';
@@ -416,7 +553,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           console.warn('[SpicyChat QoL] Favorite History sync deferred:',error?.message||error);
         }
       }
-      update(`Account ${ids.length} · Native listing ${listing.length||'not scanned'} · Recovered ${ids.filter(id=>!listing.includes(id)&&meta[id].found).length} · Unavailable/unindexed ${ids.filter(id=>meta[id].found===false).length}${partial.partial?' · Incomplete, run recovery again':''}${historyIssue}.`);
+      update(era?`Read ${apiIds.length.toLocaleString()} unique IDs from native API and ${verifiedCollections.length}/${native.collections.length} verified collections; ${ids.length.toLocaleString()} combined with saved account-scoped listing evidence.${native.membershipComplete?'':' Some collection counts could not be verified.'}${native.listComplete?'':' API list incomplete: '+native.status+'.'} API coverage beyond returned IDs is not established. Copy to Later or a private QoL folder. ${forceAll?'Metadata refresh':'ID scan'}${partial.partial?' stopped early':''}. Saved historical ID snapshots remain available.`:`Account ${ids.length} · Native listing ${listing.length||'not scanned'} · Recovered ${ids.filter(id=>!listingSet.has(id)&&meta[id].found).length} · Unavailable/unindexed ${ids.filter(id=>meta[id].found===false).length}${partial.partial?' · Incomplete, run recovery again':''}${historyIssue}.`);
     }catch(e){
       if(partial?.batchesDone){coverage=partial;try{partial.partial=true;await saveCoverage(partial);}catch{}}
       nativeRefreshNeeded=/native-observation-needed|http HTTP 403/i.test(String(e?.message||''));
@@ -426,11 +563,55 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     finally{busy=false;stop=false;render();}
   }
+  async function refreshMissingMetadata(){
+    if(busy||!coverage||!active||!enabled()||DS.canStartForegroundWork?.()===false)return;
+    if(!confirm('Refresh missing tags and card details from saved metadata, cached Archive records and small public search batches? Native Favorites and collections will not change.'))return;
+    busy=true;stop=false;render();
+    const snapshot=coverage,ids=scopedCoverage()?unifiedIds(snapshot):retainedIds(snapshot),meta={...snapshot.meta};
+    let checked=0,changed=0,remaining=0,error='';
+    const needs=id=>{const m=canonical(id,localMetadata(id,meta[id]));return !m.tags.length||m.name===id;};
+    const merge=(id,source)=>{
+      const old=meta[id]||{id};const next={...old,...canonical(id,mergeMetadata(id,localMetadata(id,old),source))};
+      if(JSON.stringify(old)!==JSON.stringify(next)){meta[id]=next;changed++;}
+    };
+    try{
+      // Fill from existing local stores first; never replace membership flags.
+      for(const id of ids)merge(id);
+      const cached=ids.filter(needs);
+      for(let i=0;i<cached.length;i+=200){
+        if(stop||!active||!enabled())break;
+        const group=cached.slice(i,i+200);
+        try{await readCachedMetadata(group);for(const id of group)merge(id);}catch{}
+        update(`Reading cached metadata · ${Math.min(i+200,cached.length)}/${cached.length}`);
+        await sleep(0);
+      }
+      const missing=ids.filter(needs);remaining=missing.length;
+      for(let i=0;i<missing.length;i+=40){
+        if(stop||!active||!enabled()||document.visibilityState==='hidden')break;
+        const group=missing.slice(i,i+40),requested=new Set(group);
+        const r=await query(group);
+        if(!r?.ok)throw Error(r?.error||'Public search failed');
+        for(const bot of r.bots||[]){const id=String(bot?.id||'').toLowerCase();if(requested.has(id))merge(id,{...bot,tagsObservedAt:Date.now()});}
+        checked+=group.length;
+        update(`Missing metadata · ${checked}/${missing.length} searched`);
+        if(i+40<missing.length)await sleep(300);
+      }
+    }catch(e){error=String(e?.message||e);}
+    finally{
+      try{
+        if(changed){const next={...snapshot,meta,localRecoveredIds:scopedCoverage()?(()=>{const current=new Set(snapshot.ids);return ids.filter(id=>!current.has(id));})():snapshot.localRecoveredIds,metadataUpdatedAt:Date.now()};await saveCoverage(next);coverage=next;}
+        const noTags=ids.filter(id=>!canonical(id,localMetadata(id,meta[id])).tags.length).length;
+        update(`Metadata ${error?'stopped: '+error:stop||checked<remaining?'paused':'refreshed'} · ${checked}/${remaining} public IDs searched · ${noTags} saved IDs still have no known tags. Membership unchanged.`);
+      }catch(e){update('Metadata save failed: '+String(e?.message||e)+'. Previous saved coverage retained.');}
+      busy=false;stop=false;render();
+    }
+  }
   // Search misses are not proof of deletion. Recheck only unresolved account IDs,
   // using a freshly observed native account snapshot and small, read-only batches.
   // Preserve the old history and never infer an unfavorite from Typesense alone.
   async function recheckUnresolved(){
     if(busy||!coverage||!enabled()||!active)return;
+    if(scopedCoverage()){update('Use Refresh missing metadata. Native collection membership is not verified.');return;}
     const oldIds=uniq(coverage.ids);
     const unresolved=oldIds.filter(id=>coverage.meta?.[id]?.recovered===true&&coverage.meta?.[id]?.found===false);
     if(!unresolved.length){update('No unresolved recovered bot IDs to recheck.');return;}
@@ -464,7 +645,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           if(!group.includes(id))continue;
           returned.add(id);
           const prior=coverage.meta[id]||{};
-          coverage.meta[id]={...prior,...canonical(id,{...prior,...bot}),found:true,recovered:true,checkedAt:Date.now()};
+          coverage.meta[id]={...prior,...canonical(id,mergeMetadata(id,prior,{...bot,tagsObservedAt:Date.now()})),found:true,recovered:true,checkedAt:Date.now()};
           found++;
         }
         for(const id of group){
@@ -492,22 +673,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   async function loadVisibleTitles(automatic=false,retryFailed=false){
     if (!DS.canStartForegroundWork()) return;
     if(busy||!coverage||!enabled()||!active)return;
-    if(automatic && (!autoTitles||document.visibilityState==='hidden'||autoTitleRequests>=TITLE_AUTO_LIMIT||viewMode!=='separate'))return;
+    if(automatic && (scopedCoverage()||!autoTitles||document.visibilityState==='hidden'||autoTitleRequests>=TITLE_AUTO_LIMIT||viewMode!=='separate'))return;
     const reader=DS.fetchPublicCharacterFieldsDetailed;
     if(typeof reader!=='function'){
       update('The shared public bot details reader is unavailable on this tab. No metadata was changed.');return;
     }
     const visible=matches().slice((page-1)*48,page*48);
-    const target=visible.filter(m=>m.found && !m.title && (retryFailed?failedTitles.has(m.id):!attemptedTitles.has(m.id)))
+    const target=visible.filter(m=>coverage.ids.includes(m.id) && (m.found||m.name!==m.id) && (!m.title||(!automatic&&!m.tags.length)) && (retryFailed?failedTitles.has(m.id):!attemptedTitles.has(m.id)))
       .slice(0,automatic?Math.min(TITLE_BATCH,TITLE_AUTO_LIMIT-autoTitleRequests):TITLE_BATCH);
-    if(!target.length){if(!automatic)update(retryFailed?'No previously failed public titles on this page.':'No untried missing public titles on this page. Use Retry failed titles if needed.');return;}
+    if(!target.length){if(!automatic)update(retryFailed?'No previously failed public details on this page.':'No untried missing public titles/tags on this page. Use Retry failed public details if needed.');return;}
     // Do not destroy and recreate 48 picture cards before making network reads.
     busy=true;stop=false;showStopControl();
     let checked=0,filled=0,unavailable=0,failed=0,consecutiveFailures=0;
     try{
       for(const item of target){
         if(stop||!active||!enabled()||document.visibilityState==='hidden')break;
-        update(`Reading public titles ${checked+1}/${target.length}: ${item.name}…`);
+        update(`Reading public details ${checked+1}/${target.length}: ${item.name}…`);
         attemptedTitles.add(item.id);
         if(automatic)autoTitleRequests++;
         let result=null;
@@ -515,15 +696,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         checked++;
         if(result?.ok && result.fields && typeof result.fields==='object'){
           failedTitles.delete(item.id);consecutiveFailures=0;
-          const prior=coverage.meta[item.id]||{};
+          const prior=coverage.meta[item.id]||{id:item.id};
           const fields=result.fields;
           // Never use the name itself as a second subtitle. Do not overwrite
           // existing private/QoL-specific metadata with empty API fields.
           const raw=text(fields.title||fields.description||'');
           const title=raw && raw.toLowerCase()!==text(prior.name||item.name).toLowerCase()?raw:'';
           const description=text(fields.description||'');
-          if(title||description){
-            coverage.meta[item.id]={...prior,...(title?{title}:{}),...(description?{description}:{})};
+          const tags=normalizeTags(fields.tags);
+          if(title||description||tags.length){
+            coverage.meta[item.id]={...prior,id:item.id,...(title?{title}:{}),...(description?{description}:{}),...(tags.length?{tags,tagsObservedAt:Date.now()}: {})};
             filled++;
           }else unavailable++;
         }else{
@@ -548,35 +730,244 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         coverage.metadataUpdatedAt=Date.now();
         await saveCoverage(coverage);
       }
-      update(`Public titles: ${filled} enriched, ${unavailable} not provided, ${failed} unavailable/failed (${checked}/${target.length} checked). ${stop?'Stopped.':'Use Load next 12 missing titles for more.'}`);
+      update(`Public details: ${filled} enriched, ${unavailable} not provided, ${failed} unavailable/failed (${checked}/${target.length} checked). ${stop?'Stopped.':'Use Load next 12 missing titles/tags for more.'}`);
     }catch(error){
-      update(`Title enrichment stopped: ${error?.message||error}. Existing recovered data was kept; ${filled} refreshed in this tab.`);
+      update(`Metadata enrichment stopped: ${error?.message||error}. Existing recovered data was kept; ${filled} refreshed in this tab.`);
     }finally{busy=false;stop=false;render();}
   }
 
-  async function saveLater(ids){
-    const key=DS.LATER_BOTS_KEY||'laterBots',old=await get(key)||DS.state.laterBots||{ids:[],meta:{}};
-    const next={ids:[...new Set([...(old.ids||[]),...ids])],meta:{...(old.meta||{})}};
-    for(const id of ids){const m=canonical(id,{...(DS.state?.favoriteBots?.meta?.[id]||{}),...(coverage?.meta?.[id]||{})});const o=next.meta[m.id]||{};
-      next.meta[m.id]={...canonical(m.id,{...m,...o}),...o,id:m.id,savedAt:o.savedAt||Date.now(),
-        name:o.name||m.name,title:o.title||m.title,creator:o.creator||m.creator,description:o.description||m.description,
-        image:o.image||m.image,tags:o.tags?.length?o.tags:m.tags};}
-    await save(key,next);if(ids.some(id=>!next.ids.includes(id)))throw Error('Later verification failed');
-    DS.state.laterBots=next;DS.refreshFastLookupCaches?.();DS.updateLaterBotButtons?.();
+  async function saveLater(ids,folder=null){
+    if(!DS.copyFavoritesToLater)throw Error('Later migration module is not ready.');
+    return DS.copyFavoritesToLater(uniq(ids).map(id=>canonical(id,localMetadata(id))),{folder});
+  }
+  async function copyBackupSnapshot(raw=null){
+    if(busy)return;busy=true;
+    try{
+      const saved=raw||await get(BACKUP);
+      const choices=[saved?.latest,saved?.largestNativeCollectionObservation,saved?.nativeCollectionObservation,saved?.nativeCollectionPartialObservation,saved?.collectionEraObservation,...(Array.isArray(saved?.previousNativeCollections)?saved.previousNativeCollections:[]),...(Array.isArray(saved?.previous)?saved.previous:[])].filter(s=>s&&Number.isSafeInteger(s.count)&&s.count>0&&s.count<=150000);
+      const valid=[];for(const s of choices){try{const ids=unpackIds(s);if(ids.length===s.count)valid.push({s,ids});}catch{}}
+      if(!valid.length){update('No valid saved ID snapshot found. No data changed.');return;}
+      const pick=valid.length===1?'1':prompt('Choose a saved snapshot (not a live account membership check):\n'+valid.map(({s},i)=>`${i+1}. ${s.count.toLocaleString()} IDs · ${new Date(s.observedAt||0).toLocaleString()} · ${s.scope||s.source||'saved backup'}`).join('\n'),'1');
+      if(pick===null)return;const chosen=valid[Number(pick)-1];if(!chosen)throw Error('Invalid snapshot selection.');
+      if(!confirm(`Copy ${chosen.ids.length.toLocaleString()} IDs from this saved snapshot to Later? Confirm that this backup belongs to the account you intend to organize. No native collection or Favorites will change.`))return;
+      let folder=null;if(confirm('Also assign these copies to a new or existing private QoL folder?')){folder=DS.promptLaterMigrationFolder?.();if(!folder)return;}
+      busy=true;update('Saving snapshot to existing Later storage…');
+      update(DS.describeLaterMigration(await saveLater(chosen.ids,folder)));
+    }catch(e){update('Snapshot copy stopped: '+String(e?.message||e));}finally{busy=false;if(active)render();}
+  }
+  function importBackupSnapshot(){
+    const input=make('input');input.type='file';input.accept='.json,application/json';
+    input.addEventListener('change',async()=>{try{const file=input.files?.[0];if(!file||file.size>20*1024*1024)throw Error('Choose a Favorites ID JSON backup under 20 MiB.');
+      const data=JSON.parse(await file.text());if(data?.format!=='spicychat-qol-favorite-ids'||data?.version!==1)throw Error('Unsupported Favorites ID backup format.');await copyBackupSnapshot(data);
+    }catch(e){update('Import stopped: '+e.message);}},{once:true});input.click();
+  }
+  function observedUncollected(c){
+    const collected=new Set((c?.nativeCollections||[]).flatMap(row=>uniq(row.ids)));
+    return uniq([...(c?.verifiedListingIds||[]),...(c?.nativeListIds||[])]).filter(id=>!collected.has(id));
+  }
+  function buildSplitTargets(ids,base,size,collections){
+    if(!Number.isSafeInteger(size)||size<1)throw Error('Enter a positive whole-number planning size.');
+    base=String(base||'').trim();if(!base||base.length>80||/[\x00-\x1f\x7f]/.test(base))throw Error('Enter a collection name prefix of 1–80 characters.');
+    const clean=uniq(ids);if(!clean.length)throw Error('No observed Favorites to split.');
+    const total=Math.ceil(clean.length/size);if(total>200)throw Error('QoL preview safety limit: at most 200 new collections per plan. Use a larger size or smaller selection. This is not a native collection-count limit.');
+    const used=new Set((collections||[]).map(c=>String(c.name||'').trim().toLowerCase()));
+    const targets=[];let number=1;
+    for(let i=0;i<clean.length;i+=size){
+      let name;do{name=`${base} ${String(number++).padStart(2,'0')}`;}while(used.has(name.toLowerCase()));
+      used.add(name.toLowerCase());targets.push({name,ids:clean.slice(i,i+size)});
+    }
+    return targets;
+  }
+  async function suggestTagCollections(){
+    if(busy||!coverage||coverage.partial||coverage.membershipScope!=='native-collection-read')return;
+    const snapshot=coverage,ids=observedUncollected(snapshot);
+    if(!ids.length){update('No observed uncollected Favorites.');return;}
+    busy=true;stop=false;render();
+    const groups=new Map();let unknown=0;
+    try{
+      for(let offset=0;offset<ids.length;offset+=200){
+        if(stop||!enabled()||!active||coverage!==snapshot){update('Collection suggestion preview cancelled.');return;}
+        const batch=ids.slice(offset,offset+200);
+        let records={};
+        const unresolved=batch.filter(id=>!normalizeTags(localMetadata(id).tags).length);
+        if(unresolved.length&&typeof DS.largeStorageGetRecords==='function'){
+          try{records=await DS.largeStorageGetRecords(DS.BOT_ARCHIVE_KEY||'botArchive',unresolved)||{};}catch{/* No network fallback. */}
+        }
+        for(const id of batch){
+          const tags=normalizeTags(localMetadata(id).tags);
+          const observed=tags.length?tags:normalizeTags(archiveFields(records[id])?.tags);
+          if(!observed.length){unknown++;continue;}
+          for(const label of observed){const key=label.toLowerCase();if(!groups.has(key))groups.set(key,{name:label,ids:[]});groups.get(key).ids.push(id);}
+        }
+        update(`Collection suggestions: ${Math.min(offset+200,ids.length).toLocaleString()}/${ids.length.toLocaleString()} checked locally`);
+        await sleep(0);
+      }
+      if(stop||!active||!enabled()||coverage!==snapshot)return;
+      const rows=[...groups.values()].sort((a,b)=>b.ids.length-a.ids.length||a.name.localeCompare(b.name)).slice(0,40);
+      if(!rows.length){update('No known tags. Refresh missing metadata first.');return;}
+      const answer=prompt('Choose a suggested collection by native/archived tag. Counts may overlap; tags are not proof of current metadata. '+unknown.toLocaleString()+' IDs have unknown tags.\n'+rows.map((r,i)=>`${i+1}. ${r.name} (${r.ids.length.toLocaleString()})`).join('\n'),'1');
+      if(answer===null)return;
+      const row=rows[Number(answer)-1];if(!row)throw Error('Invalid suggestion.');
+      busy=false;
+      // Reuse the native queue: exact account and current membership checks,
+      // explicit destination choice, split capacity, and confirmation.
+      await prepareNativeCollectionJob(row.ids,row.name);
+    }catch(e){update(e.message);}finally{busy=false;stop=false;render();}
+  }
+  async function configureCollectionRule(){
+    if(busy||coverage?.membershipScope!=='native-collection-read'||coverage.partial)return;
+    try{
+      const choices=coverage.nativeCollections||[];
+      if(!choices.length)throw Error('Create a native collection first.');
+      const pick=prompt('Optional rule: suggest assignments for newly observed Favorites when a later manual scan finds them. Native writes always require review.\n0. Disable rule\n'+choices.map((c,i)=>`${i+1}. ${c.name}`).join('\n'),'0');
+      if(pick===null)return;
+      if(pick.trim()==='0'){await putChecked(COLLECTION_RULE,null,v=>v===null);collectionRule=null;update('Automatic suggestions disabled. Existing queue unchanged.');render();return;}
+      const c=choices[Number(pick)-1];if(!c)throw Error('Invalid collection.');
+      const raw=prompt('Match an exact saved tag (case insensitive), or * for every newly observed ID:','*');if(raw===null)return;
+      const tag=raw.trim().toLowerCase();if(!tag||tag.length>120)throw Error('Enter a tag or *.');
+      if(!confirm('Save this local suggestion rule? It prepares review candidates during explicit scans only; it never creates Favorites or runs writes unattended.'))return;
+      const rule={version:1,accountKey:coverage.accountKey,collectionId:c.id,name:c.name,tag,seen:uniq(coverage.apiIds),pending:[],updatedAt:Date.now()};
+      await save(COLLECTION_RULE,rule);collectionRule=rule;update('Collection suggestion rule enabled. Next explicit scan checks for newly observed IDs.');render();
+    }catch(e){update(e.message);}
+  }
+  async function refreshCollectionRule(snapshot){
+    const rule=await get(COLLECTION_RULE);if(rule?.version!==1||rule.accountKey!==snapshot.accountKey||snapshot.membershipScope!=='native-collection-read'||snapshot.partial)return;
+    const dest=(snapshot.nativeCollections||[]).find(c=>c.id===rule.collectionId&&c.name===rule.name);if(!dest)return;
+    const seen=new Set(uniq(rule.seen)),current=new Set(uniq(snapshot.apiIds)),members=new Set(uniq(dest.ids)),pending=new Set(uniq(rule.pending));
+    for(const id of current){if(!seen.has(id))pending.add(id);seen.add(id);}
+    for(const id of pending)if(members.has(id))pending.delete(id);
+    if(seen.size>150000)throw Error('Suggestion history safety bound reached; review or recreate rule.');
+    const next={...rule,seen:[...seen],pending:[...pending],updatedAt:Date.now()};
+    if(JSON.stringify(await get(COLLECTION_RULE))!==JSON.stringify(rule))return;
+    await save(COLLECTION_RULE,next);collectionRule=next;
+  }
+  async function reviewCollectionRule(){
+    if(busy||!collectionRule||coverage?.partial||coverage?.membershipScope!=='native-collection-read'||coverage.accountKey!==collectionRule.accountKey)return;
+    const rule=collectionRule,dest=(coverage.nativeCollections||[]).find(c=>c.id===rule.collectionId&&c.name===rule.name);
+    if(!dest){update('Rule destination no longer verified. Review native collections.');return;}
+    const current=new Set(uniq(coverage.apiIds)),members=new Set(uniq(dest.ids));
+    const ids=uniq(rule.pending).filter(id=>current.has(id)&&!members.has(id)&&(rule.tag==='*'||normalizeTags(localMetadata(id).tags).some(t=>t.toLowerCase()===rule.tag)));
+    if(!ids.length){update('No matching, currently observed candidates. Refresh missing tags or scan again.');return;}
+    if(!confirm(`Prepare ${ids.length} newly observed matching IDs for ${dest.name}? These IDs may be old Favorites newly visible to QoL. Every write pass still requires verification and confirmation.`))return;
+    try{const job={version:1,createdAt:Date.now(),updatedAt:Date.now(),accountKey:rule.accountKey,collectionId:dest.id,name:dest.name,ids,confirmed:[],notCurrent:[]};await withNativeQueueLock(async()=>{if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing queue first.');await save(NATIVE_QUEUE,job);});nativeJob=job;update('Rule candidates saved to native queue. Review and run explicitly.');render();}catch(e){update(e.message);}
+  }
+  function nativePending(job){const done=new Set([...(job.confirmed||[]),...(job.notCurrent||[])]);return uniq(job.ids).filter(id=>!done.has(id));}
+  function nextSplitTarget(job){
+    if(nativePending(job).length||!job.split?.remaining?.length)return null;
+    const [next,...remaining]=job.split.remaining;
+    return {...job,name:next.name,ids:next.ids,collectionId:'',confirmed:[],notCurrent:[],updatedAt:Date.now(),split:{...job.split,remaining,completed:[...job.split.completed,{name:job.name,collectionId:job.collectionId,ids:job.ids,confirmed:job.confirmed,notCurrent:job.notCurrent}]}};
+  }
+  async function withNativeQueueLock(fn){
+    if(!navigator.locks?.request)throw Error('Native bulk migration requires browser Web Locks. Use the native collection picker on this browser.');
+    return navigator.locks.request('dsq-favorites-native-collection-queue',{ifAvailable:true},async lock=>{if(!lock)throw Error('Another tab is processing the native collection queue.');return fn();});
+  }
+  async function prepareSplitJob(sourceIds=null,preferredName='Favorites'){
+    if(busy||coverage?.partial||coverage?.membershipScope!=='native-collection-read'){update('Scan native Favorites & collections first.');return;}
+    try{
+      const source=sourceIds===null?observedUncollected(coverage):uniq(sourceIds);
+      if(!source.length)throw Error('No observed Favorites to split.');
+      let keep=0;
+      if(sourceIds===null){const raw=prompt('Leave the first N observed uncollected Favorites in the main list. 0 sorts all observed IDs. The order is listing/API order, not verified favorite dates.','1800');if(raw===null)return;if(!/^\d+$/.test(raw.trim())||!Number.isSafeInteger(Number(raw))||Number(raw)<0)throw Error('Enter a nonnegative whole number.');keep=Number(raw);}
+      const raw=prompt('Bots per new collection. Staff confirmed collections can display more than 2,000. This is your planning size, not a native maximum.','1800');if(raw===null)return;
+      if(!/^\d+$/.test(raw.trim()))throw Error('Enter a whole number.');const size=Number(raw);
+      const prefix=prompt('Name prefix for the numbered collections:',preferredName||'Favorites');if(prefix===null)return;
+      const targets=buildSplitTargets(source.slice(keep),prefix,size,coverage.nativeCollections);
+      const count=targets.reduce((n,t)=>n+t.ids.length,0);
+      const preview=targets.slice(0,12).map(t=>`${t.name}: ${t.ids.length.toLocaleString()}`).join('\n')+(targets.length>12?`\n… ${targets.length-12} more collections`: '');
+      if(!confirm(`Prepare ${count.toLocaleString()} IDs in ${targets.length} new collections?\n${preview}\n\n${keep?`Leave up to ${Math.min(keep,source.length)} observed IDs unassigned by this plan. `:''}Only currently verified native Favorites will be assigned. Existing collections are not deleted. Each run is confirmed separately. This does not guarantee coverage of hidden or unreturned IDs.`))return;
+      if(!/^[a-f0-9]{64}$/.test(coverage.accountKey||''))throw Error('Native account scope not verified. Rescan first.');
+      const [first,...remaining]=targets;
+      const job={version:1,createdAt:Date.now(),accountKey:coverage.accountKey,collectionId:'',name:first.name,ids:first.ids,confirmed:[],notCurrent:[],updatedAt:Date.now(),split:{size,total:targets.length,remaining,completed:[]}};
+      await withNativeQueueLock(async()=>{if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');await save(NATIVE_QUEUE,job);});
+      nativeJob=job;update(`Saved split plan: ${targets.length} collections, ${count.toLocaleString()} observed IDs. Run the queue when ready.`);render();
+    }catch(e){update(e.message);}
+  }
+  async function prepareNativeCollectionJob(sourceIds=null,preferredName=''){
+    if(busy||coverage?.partial||coverage?.membershipScope!=='native-collection-read'){update('Scan native Favorites & collections first.');return;}
+    try{
+      if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');
+      const current=new Set(coverage.ids||[]),matching=new Set(matches().map(m=>m.id));
+      const requested=uniq(sourceIds||[...selected]);const ids=requested;
+      if(!ids.length||(!sourceIds&&ids.some(id=>!matching.has(id))))throw Error('Select observed Favorites or a QoL folder.');
+      if((sourceIds||ids.some(id=>!current.has(id)))&&!confirm(`All ${ids.length} selected IDs will be checked against native Favorites before assignment. ${ids.filter(id=>!current.has(id)).length} were outside the saved scan. Bots not verified as Favorites will be skipped, not automatically favorited. Continue?`))return;
+      const collections=coverage.nativeCollections||[];
+      const choice=prompt('Choose a native collection:\n'+collections.map((c,i)=>`${i+1}. ${c.name} (${c.itemCount})`).join('\n')+'\n0. Create a new collection\nS. Split into numbered collections','0');if(choice===null)return;
+      if(choice.trim().toLowerCase()==='s'){await prepareSplitJob(ids,preferredName||'Favorites');return;}
+      const target=choice.trim()==='0'?null:collections[Number(choice)-1];if(choice.trim()!=='0'&&!target)throw Error('Invalid collection selection.');
+      const name=target?.name||prompt('Name for the new native collection:',preferredName);if(name===null)return;
+      const cleanName=String(name||'').trim();if(!cleanName||cleanName.length>100||/[\x00-\x1f\x7f]/.test(cleanName))throw Error('Invalid collection name.');
+      if(!confirm(`Prepare ${ids.length.toLocaleString()} native collection assignments to “${cleanName}”? No native changes are made until you run the queue.`))return;
+      const job={version:1,createdAt:Date.now(),accountKey:coverage.accountKey,collectionId:target?.id||'',name:cleanName,ids,confirmed:[],notCurrent:[],updatedAt:Date.now()};
+      if(!/^[a-f0-9]{64}$/.test(job.accountKey||''))throw Error('Native account scope not verified. Rescan first.');
+      await withNativeQueueLock(async()=>{if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');await save(NATIVE_QUEUE,job);});nativeJob=job;update('Native collection queue saved. Run it when ready.');render();
+    }catch(e){update(e.message);}
+  }
+  async function mergeNativeToQolFolder(){
+    if(busy||coverage?.partial||coverage?.membershipScope!=='native-collection-read')return;
+    try{
+      const rows=coverage.nativeCollections||[];if(!rows.length)throw Error('No native collections in the saved scan.');
+      const answer=prompt('Copy a native collection into an existing or new QoL folder:\n'+rows.map((c,i)=>`${i+1}. ${c.name} (${c.itemCount})`).join('\n'),'1');
+      if(answer===null)return;const row=rows[Number(answer)-1];if(!row)throw Error('Invalid collection selection.');
+      const ids=uniq(row.ids);if(!ids.length)throw Error('This collection has no observed bots.');
+      const name=DS.promptLaterMigrationFolder?.(row.name);if(!name)return;
+      if(!confirm(`Copy ${ids.length} bots from “${row.name}” to Later and QoL folder “${name}”? Both original collections are retained.`))return;
+      busy=true;update(DS.describeLaterMigration(await saveLater(ids,name)));
+    }catch(e){update(e.message);}finally{busy=false;render();}
+  }
+  async function mergeQolToNativeFolder(){
+    if(busy||coverage?.partial||coverage?.membershipScope!=='native-collection-read')return;
+    try{
+      const org=await get(DS.BOT_ORGANIZER_KEY||'botOrganization');
+      const folderNames=[...new Set([...(org?.collections||[]),...Object.values(org?.meta||{}).flatMap(m=>Array.isArray(m?.collections)?m.collections:[]),...String(DS.state?.settings?.botCollections||'').split(/[\n,]+/).map(n=>n.trim()).filter(Boolean)])];
+      const rows=folderNames.filter(name=>org?.folderScopes?.[name]!=='chatbots').map(name=>({name,ids:uniq(Object.entries(org?.meta||{}).filter(([,m])=>Array.isArray(m?.collections)&&m.collections.includes(name)).map(([id])=>id))}));
+      if(!rows.length)throw Error('No QoL Favorites/Later folders found.');
+      const answer=prompt('Choose a QoL folder to merge into a native collection:\n'+rows.map((r,i)=>`${i+1}. ${r.name} (${r.ids.length})`).join('\n'),'1');
+      if(answer===null)return;const row=rows[Number(answer)-1];if(!row)throw Error('Invalid folder selection.');
+      await prepareNativeCollectionJob(row.ids,row.name);
+    }catch(e){update(e.message);}
+  }
+  async function runNativeCollectionJob(){
+    if(busy||!enabled()||document.hidden)return;
+    try{await withNativeQueueLock(async()=>{
+      let job=await get(NATIVE_QUEUE);if(!job||job.version!==1||!Array.isArray(job.ids)||!Array.isArray(job.confirmed)||!Array.isArray(job.notCurrent))throw Error('No valid native collection queue.');
+      if(nativeJob&&(nativeJob.createdAt!==job.createdAt||nativeJob.name!==job.name||nativeJob.updatedAt!==job.updatedAt))throw Error('Queue changed in another tab. Reload before running.');
+      const next=nextSplitTarget(job);
+      if(next){await save(NATIVE_QUEUE,next);job=next;nativeJob=next;}
+      const pending=nativePending(job);
+      if(!pending.length){update('Queue is finished. Review skipped IDs or dismiss it.');return;}
+      const group=pending.slice(0,500),requested=new Set(group);
+      nativeWriteRunning=true;busy=true;stop=false;render();update(`Native collection queue: ${job.name} · ${job.confirmed.length}/${job.ids.length} confirmed. Checking next ${group.length}…`);
+      try{
+        const result=await auth('collection-write','',{accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:group,...(job.split?{maxItems:job.split.size}:{})});
+        const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==job.createdAt||latest.name!==job.name||latest.updatedAt!==job.updatedAt)throw Error('Saved queue changed; resume to reconcile native membership.');
+        const verified=uniq(result?.verified),notCurrent=uniq(result?.notCurrent);
+        if([...verified,...notCurrent].some(id=>!requested.has(id)))throw Error('Unexpected native queue result; resume to reconcile.');
+        if(result?.collectionId){if(!UUID.test(result.collectionId)||latest.collectionId&&latest.collectionId!==result.collectionId)throw Error('Target changed.');latest.collectionId=result.collectionId;}
+        latest.confirmed=uniq([...latest.confirmed,...verified]);const done=new Set(latest.confirmed);latest.notCurrent=uniq([...latest.notCurrent,...notCurrent]).filter(id=>!done.has(id));latest.updatedAt=Date.now();latest.lastStatus=String(result?.status||'unknown').slice(0,160);
+        await save(NATIVE_QUEUE,latest);nativeJob=latest;
+        const more=latest.split?.remaining?.length||0;
+        update(`${latest.name}: ${latest.confirmed.length}/${latest.ids.length} confirmed; ${latest.notCurrent.length} not verified Favorites. ${result?.ok?'Pass finished.':'Paused: '+(result?.status||'unknown')+'.'} ${more?`${more} more planned collections. `:''}Run the next pass explicitly; already assigned IDs are rechecked.`);
+      }finally{busy=false;nativeWriteRunning=false;stop=false;render();}
+    });}catch(e){update('Native queue stopped: '+e.message);}
+  }
+  function stopNativeCollectionJob(){
+    stop=true;window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-write'})}));update('Stopping native migration after the current verification…');
   }
   async function prepare(kind){
     if(busy)return;
+    if(scopedCoverage()&&kind!=='later'&&kind!=='folder'){update('Legacy unfavorite queues are paused on native collections.');return;}
+    let folder=null;if(kind==='folder'){try{folder=DS.promptLaterMigrationFolder?.();if(!folder)return;kind='later';}catch(e){update(e.message);return;}}
     const allowed=new Set(matches().map(bot=>bot.id));
     const allSelected=uniq([...selected]);
     if(allSelected.some(id=>!allowed.has(id))){update('Selection changed with the filters. Review the visible bots again before continuing.');selected.clear();render();return;}
     const current=new Set(coverage?.ids||[]);
-    const history=new Set(DS.state?.favoriteBots?.ids||[]);
+    const history=new Set(unifiedIds(coverage));
     const ids=allSelected.filter(id=>kind==='later'?(current.has(id)||history.has(id)):current.has(id));
     if(ids.length!==allSelected.length&&kind!=='later'){update('Selected Favorite History-only bots cannot be unfavorited; select current account favorites instead.');return;}
     if(!ids.length){update('Select relevant favorites first.');return;}
     if(kind==='later'){
-      if(!confirm(`Save ${ids.length} selected bots to Later? Favorite History-only bots are copied safely, without claiming they are still favorited.`))return;
-      busy=true;try{await saveLater(ids);update(`Verified ${ids.length} bots saved to Later.`);}catch(e){update(e.message);}finally{busy=false;render();}return;
+      if(!confirm(`Copy ${ids.length} selected bots to Later${folder?' and QoL folder “'+folder+'”':''}? Saved history and observed IDs do not establish current native membership.`))return;
+      busy=true;try{update(DS.describeLaterMigration(await saveLater(ids,folder)));}catch(e){update(e.message);}finally{busy=false;render();}return;
     }
     if(await get(QUEUE)){update('An existing Favorites cleanup queue is still saved. Finish or dismiss it first.');return;}
     if(!confirm(`${kind==='move'?'Save to Later, verify, then unfavorite':'Unfavorite'} ${ids.length} selected current Favorites? You must separately confirm before starting the write queue. Favorite History will remain intact.`))return;
@@ -595,6 +986,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   DS.stopFavoriteApiCleanupJob=()=>{stop=true;update('Stopping after current verification…');};
   DS.runFavoriteApiCleanupJob=async job=>{
     if(busy||!enabled()||!job||job.mode!=='api')return;
+    if(scopedCoverage()){update('Legacy removal queue paused: native collections are present. Saved queue retained.');return;}
     const queued=await get(QUEUE);if(!queued||queued.createdAt!==job.createdAt)return;
     const pending=uniq(job.ids).filter(id=>!job.confirmed.includes(id)&&!job.skipped.includes(id));
     if(!pending.length){update('No unattempted removals. Retry failures or dismiss the finished queue.');return;}
@@ -602,7 +994,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     busy=true;stop=false;render();
     try{
       for(const id of pending){
-        if(stop||!enabled()||document.visibilityState==='hidden')break;
+        if(stop||!enabled()||scopedCoverage()||document.visibilityState==='hidden')break;
         const latest=await get(QUEUE);if(!latest||latest.createdAt!==job.createdAt)throw Error('Cleanup queue changed.');cleanupQueue=latest;
         if(latest.confirmed.includes(id)||latest.skipped.includes(id))continue;
         const before=await account(true);
@@ -614,6 +1006,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // Mark pending BEFORE the write; an interrupted readback must never issue a duplicate write blindly.
         latest.pending=uniq([...(latest.pending||[]),id]);latest.updatedAt=Date.now();await save(QUEUE,latest);
         update(`Unfavoriting ${latest.confirmed.length}/${latest.ids.length} · verification in progress`);
+        if(scopedCoverage())throw Error('Native collection layout detected; no removal issued.');
         const response=await auth('unfavorite',id);
         if(!response.ok && response.status==='write-auth-not-ready'){
           update('Unfavorite unavailable: browser has not exposed a verified write credential. Queue kept; no PATCH sent.');
@@ -645,20 +1038,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       #${PANEL} *{box-sizing:border-box}#${PANEL} .ds-full-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
       #${PANEL} input,#${PANEL} select,#${PANEL} .ds-full-btn{font:12px system-ui;padding:8px;border:1px solid #575b66;border-radius:7px;background:#22242a;color:inherit}
       #${PANEL} .ds-full-btn{cursor:pointer}#${PANEL} .ds-full-btn:disabled{opacity:.45;cursor:default}
-      #${PANEL} .ds-full-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(182px,1fr));gap:12px}
-      #${PANEL} .ds-full-card{min-width:0;background:#171719;border:1px solid #343438;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
-      #${PANEL} .ds-full-card img{display:block;aspect-ratio:1/1;width:100%;object-fit:cover}
-      #${PANEL} .ds-full-card-main{padding:10px;display:flex;flex-direction:column;flex:1;gap:6px;overflow-wrap:anywhere}
-      /* The hook/title is the primary card copy. Never truncate it to make
-         room for tag pills; the tags and actions follow the full title. */
-      #${PANEL} .ds-full-card-subtitle{font-size:12px;line-height:1.4;font-weight:500;margin:1px 0 0;opacity:.92;display:block;white-space:normal;overflow-wrap:anywhere;overflow:visible;max-height:none;-webkit-line-clamp:unset}
-      #${PANEL} .ds-full-card-description{font-size:11px;line-height:1.4;margin:0;opacity:.78;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-      #${PANEL} .ds-full-tags{display:flex;gap:3px;flex-wrap:wrap;align-items:flex-start}
-      #${PANEL} .ds-full-tags span{border:1px solid #52545a;border-radius:3px;padding:1px 3px;font-size:9px;line-height:1.35;font-weight:400;max-width:100%;overflow-wrap:anywhere}
-      #${PANEL} .ds-full-card-actions{margin-top:auto;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
-      #${PANEL} .ds-full-opened{display:inline-flex;align-items:center;padding:2px 4px;border:1px solid #52545a;border-radius:3px;font-size:9px;line-height:1.2;opacity:.7;white-space:nowrap}
+      /* Match the native Favorites grid and card proportions. Keep QoL's own
+         selectors so native selection and card scanning don't adopt our cards. */
+      #${PANEL} .ds-full-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr));gap:12px;align-items:stretch}
+      #${PANEL} .ds-full-card{min-width:0;position:relative;background:var(--gray-3,#171719);border:1px solid var(--gray-6,#343438);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+      html.light #${PANEL} .ds-full-card{background:var(--gray-3,#f4f4f5);border-color:var(--gray-6,#d4d4d8)}
+      #${PANEL} .ds-full-card:hover{background:var(--gray-4,#222226)}
+      html.light #${PANEL} .ds-full-card:hover{background:var(--gray-4,#e9e9eb)}
+      #${PANEL} .ds-full-picture{position:relative;display:block;aspect-ratio:1/1;width:100%;overflow:hidden;background:var(--gray-4,#292929)}
+      #${PANEL} .ds-full-picture>a{display:grid;place-items:center;width:100%;height:100%;font-size:12px}
+      #${PANEL} .ds-full-picture img,#${PANEL} .ds-full-picture canvas{display:block;width:100%;height:100%;object-fit:cover}
+      #${PANEL} input.ds-full-select{position:absolute;top:8px;left:8px;width:20px;height:20px;margin:0;padding:0;accent-color:#a855f7;cursor:pointer;z-index:2}
+      #${PANEL} .ds-full-card:has(.ds-full-select:checked){outline:2px solid #a855f7;outline-offset:-2px}
+      #${PANEL} .ds-full-card-main{padding:12px 8px;display:flex;flex-direction:column;height:180px;min-height:180px;gap:6px;min-width:0;overflow-wrap:anywhere}
+      #${PANEL} .ds-full-card-header{display:flex;flex-direction:column;justify-content:space-between;height:40px;flex:none;min-width:0}
+      #${PANEL} .ds-full-card-name{font-size:14px;line-height:1.3;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;min-width:0}
+      @media(min-width:768px){#${PANEL} .ds-full-card-name{font-size:18px}}
+      #${PANEL} .ds-full-card-creator{font-size:12px;color:var(--blue-10,#82baff);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:16px}
+      #${PANEL} .ds-full-copy{flex:1 1 0;min-height:0;overflow-y:auto;scrollbar-width:thin;overflow-wrap:anywhere}
+      #${PANEL} .ds-full-card-subtitle,#${PANEL} .ds-full-card-description{font:inherit;font-size:14px;line-height:1.4;display:block;margin:0;white-space:normal;overflow-wrap:anywhere}
+      #${PANEL} .ds-full-card-description{opacity:.87}
+      #${PANEL} .ds-full-card-subtitle+.ds-full-card-description{margin-top:3px}
+      #${PANEL} .ds-full-tags{display:flex;gap:4px;flex-wrap:wrap;align-content:flex-start;flex:0 0 34px;min-height:0;overflow-y:auto;scrollbar-width:thin}
+      #${PANEL} .ds-full-tags span{background:var(--gray-6,#38383d);border-radius:3px;padding:0 4px;font-size:11px;line-height:15px;font-weight:400;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      html.light #${PANEL} .ds-full-tags span{background:var(--gray-6,#e1e1e4)}
+      #${PANEL} .ds-full-card-actions{margin-top:auto;display:flex;gap:4px;flex:none;align-items:center;white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
+      #${PANEL} .ds-full-opened{opacity:.75}
       #${PANEL} .ds-full-card a{color:inherit;text-decoration:none}#${PANEL} .ds-full-card a:hover{text-decoration:underline}
-      #${PANEL} .ds-full-card-actions a,#${PANEL} .ds-full-card-actions button{padding:4px 6px;border:1px solid #555;border-radius:6px;background:transparent;color:inherit;font-size:12px;cursor:pointer}
+      #${PANEL} .ds-full-card-actions a,#${PANEL} .ds-full-card-actions button{flex:none;padding:3px 5px;border:1px solid var(--gray-6,#555);border-radius:6px;background:transparent;color:inherit;font-size:11px;line-height:16px;cursor:pointer}
+      #${PANEL} .ds-full-copy:focus-visible,#${PANEL} .ds-full-tags:focus-visible{outline:1px solid currentColor;outline-offset:-1px}
       #${PANEL} .ds-full-pager{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:22px}
       #${PANEL} [data-current="1"]{border-color:#438af2;background:#163c73}
       #${PANEL} .ds-full-advanced{border:1px solid #343438;border-radius:8px;padding:8px 11px;margin:0 0 14px;color:inherit;font-size:12px}
@@ -691,7 +1099,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     };
     lastRenderedLater=DS.state?.laterBots;lastRenderedHistory=DS.state?.favoriteBots;
     el.replaceChildren();
-    const head=make('div');head.className='ds-full-tools';const h=make('h2','Recovered Favorites (QoL)');h.style.cssText='font-size:23px;margin:0 auto 0 0';
+    const head=make('div');head.className='ds-full-tools';const h=make('h2',scopedCoverage()?'Unified Favorites & recovery (QoL)':'Recovered Favorites (QoL)');h.style.cssText='font-size:23px;margin:0 auto 0 0';
     // State labels looked like action labels. Make the next action explicit:
     // clicking this button must never masquerade as a navigation back to native.
     const changeMode=button(viewMode==='supplement'?'Show Recovered only':'Show with native Favorites',()=>{
@@ -710,15 +1118,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       e.preventDefault();setActive(false);
       document.querySelector(':is([data-testid="SearchClientCharacterListing"],[data-testid="SearchClientCharacterListingBody"]) [role="tablist"]')?.scrollIntoView({block:'start',behavior:'instant'});
     });
-    head.append(h,changeMode,back);el.append(head);
+    const laterLink=button('Open Later',()=>DS.openLaterFavoritesTab?.());
+    head.append(h,changeMode,back,laterLink);el.append(head);
     const toolbar=make('div');toolbar.className='ds-full-tools';
-    const recover=button(busy?'Stop after current request':'Scan / recover favorites',()=>{if(busy){stop=true;update('Stopping after current request…');}else void refreshCoverage();});recover.id='ds-favorites-full-recover';toolbar.append(recover);
-    const all=button('Refresh missing metadata',()=>void refreshCoverage(true));all.disabled=busy||!coverage;
+    const recover=button(busy?'Stop after current request':collectionEra()?'Scan native Favorites & collections':'Scan / recover favorites',()=>{if(busy){if(nativeWriteRunning)stopNativeCollectionJob();else{stop=true;window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-read'})}));update('Stopping after current request…');}}else void refreshCoverage();});recover.id='ds-favorites-full-recover';toolbar.append(recover);
+    const all=button('Refresh missing metadata',()=>void refreshMissingMetadata());all.disabled=busy||!coverage;
     const more=make('details');more.className='ds-full-advanced';more.append(make('summary','Backup & advanced tools'));
     const extra=make('div');extra.className='ds-full-tools';
     const missingCount=coverage?.ids?.filter(id=>coverage.meta?.[id]?.recovered===true&&coverage.meta?.[id]?.found===false).length||0;
-    if(missingCount){const recheck=button(`Recheck unresolved (${missingCount})`,()=>void recheckUnresolved());recheck.disabled=busy;extra.append(recheck);}
-    extra.append(button('Export saved Favorites IDs',()=>void exportIdBackup()),button('Export account-verified idle Favorites backup',()=>void exportIdleIdBackup()));
+    if(missingCount&&!scopedCoverage()){const recheck=button(`Recheck unresolved (${missingCount})`,()=>void recheckUnresolved());recheck.disabled=busy;extra.append(recheck);}
+    extra.append(button('Export saved Favorites IDs',()=>void exportIdBackup()),button('Export account-verified idle Favorites backup',()=>void exportIdleIdBackup()),button('Copy saved ID snapshot to Later…',()=>void copyBackupSnapshot()),button('Import Favorites ID backup to Later…',importBackupSnapshot));
     more.append(extra);
     if(nativeRefreshNeeded&&!busy){extra.append(button('Reload once & scan',()=>{
       if(!confirm('Reload this Favorites page once to capture SpicyChat’s own authenticated account settings response, then resume the read-only recovery scan?'))return;
@@ -726,15 +1135,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       catch{update('Could not request reload. Reload Favorites manually and press Scan again.');}
     }));}
     extra.append(all);
-    if(historySyncPending&&coverage&&!coverage.partial){
+    if(coverage?.membershipScope==='native-collection-read'&&!coverage.partial){
+      extra.append(button('Native collection → QoL folder…',()=>void mergeNativeToQolFolder()),button('QoL folder → native collection…',()=>void mergeQolToNativeFolder()),button('Split uncollected Favorites into collections…',()=>void prepareSplitJob()),button('Suggest collections from saved tags…',()=>void suggestTagCollections()),button('Configure new-observation collection rule…',()=>void configureCollectionRule()));
+      if(collectionRule?.accountKey===coverage.accountKey)extra.append(button(`Review suggested new observations (${collectionRule.pending?.length||0})…`,()=>void reviewCollectionRule()));
+      extra.append(button('Copy Favorites beyond a chosen count to Later…',async()=>{
+        if(busy)return;
+        const raw=prompt('Keep the first N IDs in the saved listing/API order. Copy the rest (excluding collection members) to Later. This order is not a verified favorite date.','2000');if(raw===null)return;
+        const n=Number(raw);if(!/^\d+$/.test(raw.trim())||!Number.isSafeInteger(n)||n<0){update('Enter a nonnegative whole number.');return;}
+        const ids=observedUncollected(coverage).slice(n);
+        if(!ids.length){update('No returned uncollected IDs beyond that count. Try a saved backup for older IDs.');return;}
+        if(!confirm(`Copy ${ids.length.toLocaleString()} IDs to Later? No native Favorites will change. This is based on the saved listing/API order, not a date or proof of overflow.`))return;
+        let folder=null;if(confirm('Also assign to a private QoL folder?')){folder=DS.promptLaterMigrationFolder?.();if(!folder)return;}
+        busy=true;try{update(DS.describeLaterMigration(await saveLater(ids,folder)));}catch(e){update(e.message);}finally{busy=false;render();}
+      }));
+      extra.append(button('Copy favorites outside collections to Later…',async()=>{
+        if(busy)return;const ids=observedUncollected(coverage);
+        if(!ids.length){update('No uncollected IDs in this saved scan.');return;}
+        if(!confirm(`Copy ${ids.length.toLocaleString()} observed uncollected Favorites to Later? This does not unfavorite anything or assume original favorite dates.`))return;
+        busy=true;try{update(DS.describeLaterMigration(await saveLater(ids)));}catch(e){update(e.message);}finally{busy=false;render();}
+      }));
+    }
+    if(historySyncPending&&coverage&&!coverage.partial&&!scopedCoverage()){
       const retryHistory=button('Retry Favorite History sync (no scan)',()=>void retryHistorySync());
       retryHistory.disabled=busy;
       extra.append(retryHistory);
     }
-    const enrich=button('Load next 12 missing titles',()=>void loadVisibleTitles());
+    const enrich=button('Load next 12 missing titles/tags',()=>void loadVisibleTitles());
     enrich.disabled=busy||!coverage;
     extra.append(enrich);
-    if(failedTitles.size){const retry=button(`Retry failed public titles (${failedTitles.size})`,()=>void loadVisibleTitles(false,true));retry.disabled=busy;extra.append(retry);}
+    if(failedTitles.size){const retry=button(`Retry failed public details (${failedTitles.size})`,()=>void loadVisibleTitles(false,true));retry.disabled=busy;extra.append(retry);}
     const autoLabel=make('label');autoLabel.style.cssText='display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer';
     const autoCheck=make('input');autoCheck.type='checkbox';autoCheck.checked=autoTitles;
     autoCheck.addEventListener('change',async()=>{autoTitles=autoCheck.checked;
@@ -742,11 +1171,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // Re-enable one bounded pass when a user switches it on deliberately.
       if(autoTitles){scheduledTitlePages.clear();render();}
     });
-    autoLabel.append(autoCheck,make('span','Load up to 12 missing titles on each Recovered page'));extra.append(autoLabel);
-    const summary=make('span',coverage?`Native listing ${coverage.listingVerified?coverage.listingCount:'unverified'} · Found outside listing ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found).length} · Not returned by search ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found===false).length} · Account ${coverage.ids.length}${coverage.partial?' · partial scan':''}`:'Scan to find bots missing from native Favorites');toolbar.append(summary);el.append(toolbar,more);
+    autoLabel.append(autoCheck,make('span','Load up to 12 missing titles on each Recovered page'));if(!scopedCoverage())extra.append(autoLabel);
+    const summary=make('span',scopedCoverage()?(coverage?`Unified IDs: ${unifiedIds(coverage).length.toLocaleString()} · ${coverage.membershipScope==='native-collection-read'?`${coverage.nativeCollections?.length||0}/${coverage.nativeCollectionsTotal??coverage.nativeCollections?.length??0} native collections verified; ${coverage.apiIds?.length??coverage.ids.length} API IDs; total account coverage unverified`:'native collection membership unverified'}`:'Scan observed IDs or copy an earlier saved backup.'):coverage?`Native listing ${coverage.listingVerified?coverage.listingCount:'unverified'} · Found outside listing ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found).length} · Not returned by search ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found===false).length} · Account ${coverage.ids.length}${coverage.partial?' · partial scan':''}`:'Scan to find bots missing from native Favorites');toolbar.append(summary);el.append(toolbar,more);
+    if(coverage?.membershipScope==='native-collection-read'&&!coverage.partial){
+      const count=observedUncollected(coverage).length;
+      if(count>2000){const notice=make('div',`Saved scan: ${count.toLocaleString()} observed uncollected Favorites. The 2,000 main-list limit is display-only; collections can exceed 2,000. Prepare a plan if desired. `,'ds-full-tools');const plan=button('Prepare overflow collections…',()=>void prepareSplitJob());plan.disabled=busy||!!nativeJob;notice.append(plan);el.append(notice);}
+    }
+    if(scopedCoverage()&&coverage){const collections=coverage.nativeCollections||[],largest=collections.reduce((n,c)=>Math.max(n,Number(c.itemCount)||0),0);const evidence=make('small',`Main Favorites: 2,000 display limit announced; collection maximum and collection-count maximum unknown. Saved evidence: ${collections.length} verified collections${largest?`; largest ${largest.toLocaleString()} bots`:''}. Counts establish observed coverage, not a maximum.`);el.append(evidence);}
     const stat=make('p',status);stat.id='ds-full-status';stat.style.opacity='.8';el.append(stat);
     if(!coverage){finishRender(0,'no-coverage');return;}
-    if(coverage.listingVerified!==true){el.append(make('p','Native listing has not been fully verified yet. Run Scan Favorites first so QoL does not accidentally label every account favorite as recovered.'));finishRender(0,'unverified-listing');return;}
+    if(coverage.listingVerified!==true&&!scopedCoverage()){el.append(make('p','Native listing has not been fully verified yet. Run Scan Favorites first so QoL does not accidentally label every account favorite as recovered.'));finishRender(0,'unverified-listing');return;}
     const controls=make('div');controls.className='ds-full-tools';
     const field=(kind,value,placeholder,cb)=>{const x=make(kind);if(kind==='input'){x.type='search';x.placeholder=placeholder;x.value=value;x.style.minWidth='170px';x.addEventListener('input',()=>{
           cb(x.value);selected.clear();page=1;
@@ -763,7 +1197,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         });}else {for(const [v,label] of placeholder){const o=make('option',label);o.value=v;x.append(o);}x.value=value;x.addEventListener('change',()=>{cb(x.value);selected.clear();page=1;render();});}controls.append(x);return x;};
     field('input',search,'Search recovered favorites',v=>search=v);
     field('input',tag,'Filter by tag',v=>tag=v);
-    field('select',filter,[['all','Recovered favorites'],['recovered','Recovered only'],['account','All account favorites (advanced)'],['later','Already in Later'],['chatted','Confirmed chatted'],['indexed','Conversation indexed (availability unverified)'],['opened-no-chat','Opened without confirmed chat'],['opened','Opened (not necessarily chatted)'],['unopened','Not opened'],['blocked','Blocked'],['unavailable','Not returned by search'],['history','Favorite History only (not current)'],['excluded','Excluded from suggestions'],['suggest','Cleanup candidates']],v=>filter=v);
+    if(scopedCoverage()&&['all','recovered'].includes(filter))filter='account';
+    field('select',filter,[...(scopedCoverage()?[['account','Unified: native + saved recovery'],['native-confirmed','Confirmed by last native API scan'],['local-only','Locally saved / listing-only (unverified)']]:[['all','Recovered favorites'],['recovered','Recovered only'],['account','All account favorites (advanced)']]),['later','Already in Later'],['chatted','Confirmed chatted'],['indexed','Conversation indexed (availability unverified)'],['opened-no-chat','Opened without confirmed chat'],['opened','Opened (not necessarily chatted)'],['unopened','Not opened'],['blocked','Blocked'],['missing-tags','Missing tags'],['unavailable','Not returned by search'],['history',scopedCoverage()?'Saved history outside observed list (membership unknown)':'Favorite History only (not current)'],['excluded','Excluded from suggestions'],['suggest','Cleanup candidates']],v=>filter=v);
+    if(scopedCoverage()){const choices=[['','All native collections'],['none','No collection membership observed (not proof of absence)'],...(coverage.nativeCollections||[]).map(c=>[c.id,`${c.name} (${c.itemCount})`])];if(!choices.some(([id])=>id===collectionFilter))collectionFilter='';field('select',collectionFilter,choices,v=>collectionFilter=v);}
     field('select',sort,[['name','Name A-Z'],['creator','Creator'],
       ['added-new','Recently added to Favorites (observed)'],['added-old','Oldest observed additions'],
       ['recent','Reverse account order (not a date)']],v=>sort=v);
@@ -775,7 +1211,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const result=matches(),count=Math.max(1,Math.ceil(result.length/48));page=Math.min(page,count);
     const shown=result.slice((page-1)*48,page*48);
     const actions=make('div');actions.className='ds-full-tools';
-    actions.append(button(`Select page (${shown.length})`,()=>{shown.forEach(m=>selected.add(m.id));render();}),button('Clear selection',()=>{selected.clear();render();}));
+    actions.append(button(`Select page (${shown.length})`,()=>{shown.forEach(m=>selected.add(m.id));render();}),button(`Select all ${result.length.toLocaleString()} matching`,()=>{if(confirm(`Select ${result.length.toLocaleString()} matching saved IDs?`)){selected=new Set(result.map(m=>m.id));render();}}),button('Clear selection',()=>{selected.clear();render();}));
     const selectedLabel=make('span',String(selected.size));selectedLabel.dataset.dsRecoveredSelectedCount='1';selectedLabel.title='Selected recovered bots';actions.append(make('span','Selected: '),selectedLabel);
     const limit=make('select');for(const n of [100,300,500]){const o=make('option',`Review ${n} bots`);o.value=n;limit.append(o);}limit.value=String(target);limit.addEventListener('change',()=>{target=+limit.value;});actions.append(limit);
     actions.append(button('Select suggested up to target',()=>{
@@ -796,9 +1232,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         bots:ids.map(id=>({id,wasLoaded:false,...(DS.state?.favoriteBots?.meta?.[id]||coverage?.meta?.[id]||{})}))};
       DS.downloadTextFile?.(JSON.stringify(payload,null,2),`favorites-recovery-${Date.now()}.json`,'application/json;charset=utf-8',{requestPermission:true});
     }));
-    actions.append(button(`Add to Later (${selected.size})`,()=>void prepare('later')),
-      button('Unfavorite selected',()=>void prepare('unfavorite')),
-      button('Move to Later + Unfavorite',()=>void prepare('move')));
+    actions.append(button(`Copy to Later (${selected.size})`,()=>void prepare('later')),button('Copy to Later + QoL folder…',()=>void prepare('folder')));
+    if(!scopedCoverage())actions.append(button('Unfavorite selected',()=>void prepare('unfavorite')),button('Move to Later + Unfavorite',()=>void prepare('move')));
+    else {actions.append(button('Review visible selection in native collections…',()=>void DS.reviewFavoriteCollectionSelection?.(uniq([...selected])).catch(e=>update(e.message))));actions.append(make('small','QoL copies leave native Favorites unchanged. Native collection assignments require a fresh scan and explicit confirmation.'));}
+    if(coverage?.membershipScope==='native-collection-read'&&!coverage.partial)actions.append(button('Queue selected for native collection…',()=>void prepareNativeCollectionJob()));
+    if(nativeJob?.ids?.length){
+      const remaining=nativePending(nativeJob).length;
+      const split=nativeJob.split;
+      const nextCount=split?.remaining?.[0]?.ids?.length||0;
+      if(split){const finished=split.completed||[];actions.append(make('span',`Split plan · collection ${finished.length+1}/${split.total} · ${finished.reduce((n,t)=>n+t.confirmed.length,0)+nativeJob.confirmed.length} verified total · ${finished.reduce((n,t)=>n+t.notCurrent.length,0)+nativeJob.notCurrent.length} skipped total`));}
+      actions.append(make('span',`Native queue → ${nativeJob.name}: ${nativeJob.confirmed.length}/${nativeJob.ids.length} verified · ${nativeJob.notCurrent.length} skipped`));
+      if(nativeJob.lastStatus&&nativeJob.lastStatus!=='success')actions.append(make('small','Last native result: '+nativeJob.lastStatus+' (not a confirmed capacity limit)'));
+      const run=button(nativeWriteRunning?'Stop native migration':remaining?`Run next ${Math.min(500,remaining)} native assignments`:nextCount?`Start next collection (${split.remaining[0].name})`:'Queue finished',()=>{if(nativeWriteRunning)stopNativeCollectionJob();else void runNativeCollectionJob();});run.disabled=busy&&!nativeWriteRunning||!nativeWriteRunning&&!remaining&&!nextCount;actions.append(run);
+      if(!busy&&split){const skipped=uniq([...(split.completed||[]).flatMap(t=>t.notCurrent||[]),...nativeJob.notCurrent]);if(skipped.length)actions.append(button(`Copy all skipped IDs to Later (${skipped.length})`,async()=>{if(busy||!confirm(`Copy ${skipped.length} unverified IDs to Later? No native Favorites will change.`))return;busy=true;try{update(DS.describeLaterMigration(await saveLater(skipped)));}catch(e){update(e.message);}finally{busy=false;render();}}));}
+      if(!busy&&nativeJob.notCurrent.length)actions.append(button('Recheck skipped IDs',async()=>{try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');latest.notCurrent=[];latest.updatedAt=Date.now();await save(NATIVE_QUEUE,latest);nativeJob=latest;});render();}catch(e){update(e.message);}}));
+      if(!busy)actions.append(button('Dismiss native queue',async()=>{if(!confirm('Dismiss the saved queue? Native collection assignments already made will remain.'))return;try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');if(await DS.storageSet?.({[NATIVE_QUEUE]:null},{immediate:true})!==true)throw Error('Could not clear queue.');if(await get(NATIVE_QUEUE))throw Error('Queue not cleared.');nativeJob=null;});render();}catch(e){update(e.message);}}));
+    }
     if(cleanupQueue?.mode==='api'&&cleanupQueue.ids?.length){
       const job=cleanupQueue;
       const verified=job.confirmed?.length||0,failed=job.skipped?.length||0,pending=job.pending?.length||0;
@@ -808,7 +1257,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const start=button(busy?'Stop cleanup after current bot':`Run queued removals (${remaining})`,()=>{
         if(busy){DS.stopFavoriteApiCleanupJob?.();return;}
         void DS.runFavoriteApiCleanupJob?.(job);
-      });start.disabled=!busy&&!remaining;actions.append(start);
+      });start.disabled=scopedCoverage()||(!busy&&!remaining);actions.append(start);
       if(!busy&&failed)actions.append(button('Retry failed',async()=>{
         const latest=await get(QUEUE);if(!latest||latest.createdAt!==job.createdAt)return;
         latest.skipped=[];latest.updatedAt=Date.now();await save(QUEUE,latest);cleanupQueue=latest;render();
@@ -820,36 +1269,46 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         cleanupQueue=null;render();
       }));
     }
-    for(const b of actions.querySelectorAll('button'))if(b.textContent!=='Clear selection'&&busy&&!b.textContent.startsWith('Stop cleanup'))b.disabled=true;
+    for(const b of actions.querySelectorAll('button'))if(b.textContent!=='Clear selection'&&busy&&!b.textContent.startsWith('Stop cleanup')&&!(nativeWriteRunning&&b.textContent==='Stop native migration'))b.disabled=true;
     const manage=make('details');manage.className='ds-full-advanced';manage.open=cleanupExpanded;
-    const manageTitle=make('summary',`Cleanup & bulk actions · ${selected.size} selected`);
+    const manageTitle=make('summary',`${scopedCoverage()?'Migration & bulk actions':'Cleanup & bulk actions'} · ${selected.size} selected`);
     manageTitle.addEventListener('click',event=>{event.preventDefault();cleanupExpanded=!cleanupExpanded;manage.open=cleanupExpanded;});
-    manage.append(manageTitle,actions);
-    el.append(manage,make('p',`${result.length} matching ${filter==='account'?'account favorites':filter==='history'?'history records':'favorites missing from the native listing'} · Page ${page}/${count} · ${selected.size} selected. Opened does not imply a chat exists.`));
+    manage.append(manageTitle,actions);if(scopedCoverage()&&!busy)manage.open=true;
+    el.append(manage,make('p',`${result.length} matching ${filter==='history'?'history records':scopedCoverage()?'saved / observed IDs':filter==='account'?'account favorites':'favorites missing from the native listing'} · Page ${page}/${count} · ${selected.size} selected. Opened does not imply a chat exists.`));
     const grid=make('div');grid.className='ds-full-grid';
     for(const m of shown){const card=make('article');card.className='ds-full-card';card.dataset.dsBotId=m.id;
-      const imgLink=make('a');imgLink.href=m.chatUrl;if(m.image){const img=make('img');img.src=m.image;img.alt='';img.loading='lazy';img.decoding='async';imgLink.append(img);}else {imgLink.style.cssText='aspect-ratio:1/1;display:grid;place-items:center;background:#292929';imgLink.textContent='Image unavailable';}card.append(imgLink);
-      const body=make('div');body.className='ds-full-card-main';const top=make('label');top.style.cssText='display:flex;gap:6px;align-items:center';const check=make('input');check.type='checkbox';check.checked=selected.has(m.id);check.addEventListener('change',()=>{check.checked?selected.add(m.id):selected.delete(m.id);const label=el.querySelector('[data-ds-recovered-selected-count]');if(label)label.textContent=String(selected.size);});const name=make('strong',m.name);top.append(check,name);body.append(top);
-      if(m.creator)body.append(make('small','@'+m.creator));
-      if(m.title){const subtitle=make('p',m.title,'ds-full-card-subtitle');subtitle.title=m.title;body.append(subtitle);}
+      const picture=make('div','','ds-full-picture');const imgLink=make('a');imgLink.href=m.chatUrl;imgLink.setAttribute('aria-label','Chat with '+m.name);
+      if(m.image){const img=make('img');img.src=m.image;img.alt='';img.loading='lazy';img.decoding='async';imgLink.append(img);}else imgLink.textContent='Image unavailable';
+      const check=make('input','','ds-full-select');check.type='checkbox';check.checked=selected.has(m.id);check.setAttribute('aria-label','Select '+m.name);check.addEventListener('change',()=>{check.checked?selected.add(m.id):selected.delete(m.id);const label=el.querySelector('[data-ds-recovered-selected-count]');if(label)label.textContent=String(selected.size);});picture.append(imgLink,check);card.append(picture);
+      const body=make('div');body.className='ds-full-card-main';const header=make('div','','ds-full-card-header');const name=make('a',m.name,'ds-full-card-name');name.href=m.chatUrl;name.title=m.name;header.append(name);
+      if(m.creator){const creator=make('span','@'+m.creator.replace(/^@/ ,''),'ds-full-card-creator');creator.title=creator.textContent;header.append(creator);}body.append(header);
+      const copy=make('div','','ds-full-copy');copy.tabIndex=0;copy.setAttribute('aria-label','Bot title and description');
+      if(m.title){const subtitle=make('p',m.title,'ds-full-card-subtitle');subtitle.title=m.title;copy.append(subtitle);}
       if(m.description && m.description.trim().toLowerCase()!==String(m.title||'').trim().toLowerCase()){
-        const desc=make('p',m.description,'ds-full-card-description');desc.title=m.description;body.append(desc);
-      }
+        const desc=make('p',m.description,'ds-full-card-description');desc.title=m.description;copy.append(desc);
+      }body.append(copy);
       const badges=make('div');badges.className='ds-full-tags';
-      for(const t of [...m.tags.slice(0,15),...(m.inLater?['In Later']:[]),...(m.confirmedChat?['Chatted (confirmed)']:[]),...(m.indexedConversation?['Indexed chat']:[]),...(m.excluded?['Excluded']:[]),...(m.historyOnly?['Favorite History only']:[]),...m.folders.map(f=>'Folder: '+f),...(m.unavailable?['Not returned by search']:[])])badges.append(make('span',t));
-      if(badges.childElementCount)body.append(badges);
+      if(!m.tags.length){const missing=make('span','Tags not available');missing.dataset.tagUnknown='1';badges.append(missing);}
+      const evidence=m.nativeConfirmed?'Native confirmed at saved scan':m.historyOnly?'Local history; membership unknown':m.listingEvidenceOnly?'Saved listing; membership unverified':'Membership unverified';
+      card.dataset.dsFavoriteEvidence=evidence;
+      if(scopedCoverage()){const marker=make('span',evidence);marker.title=evidence;marker.style.fontWeight='600';badges.append(marker);for(const c of m.nativeMemberships){const chip=make('span','Collection: '+c.name);chip.title='Verified at saved scan';badges.append(chip);}}
+      for(const t of [...m.tags.slice(0,15),...(m.inLater?['In Later']:[]),...(m.confirmedChat?['Chatted (confirmed)']:[]),...(m.indexedConversation?['Indexed chat']:[]),...(m.excluded?['Excluded']:[]),...(m.historyOnly?[scopedCoverage()?'Saved history; membership unknown':'Favorite History only']:[]),...(m.listingEvidenceOnly?['Saved listing; current membership unverified']:[]),...m.folders.map(f=>'Folder: '+f),...(m.unavailable?['Not returned by search']:[]),...(m.metadataUnknown?['Metadata not checked']:[])])badges.append(make('span',t));
+      if(m.opened)badges.append(make('span','Opened','ds-full-opened'));
+      for(const badge of badges.children)badge.title=badge.textContent;
+      if(badges.childElementCount){badges.tabIndex=0;badges.setAttribute('aria-label','Tags and saved status');}body.append(badges);
       const links=make('div');links.className='ds-full-card-actions';for(const [txt,url] of [['Chat',m.chatUrl],['Profile',m.profileUrl]]){const a=make('a',txt);a.href=url;links.append(a);}
       if(!m.inLater){const laterBtn=button('Add Later',async()=>{
         laterBtn.disabled=true;
         try{await saveLater([m.id]);update(`Saved and verified in Later: ${m.name}`);render();}
         catch(error){update(`Later save failed: ${error.message}`);laterBtn.disabled=false;}
       });links.append(laterBtn);}
-      if(m.opened)links.append(make('span','Opened','ds-full-opened'));body.append(links);card.append(body);grid.append(card);
+      body.append(links);card.append(body);grid.append(card);
     }el.append(grid);
     const paging=make('div');paging.className='ds-full-pager';const go=n=>{page=Math.max(1,Math.min(count,n));render();el.scrollIntoView({block:'start',behavior:'instant'});};
     paging.append(button('‹',()=>go(page-1)));for(let n=1;n<=count;n++)if(n===1||n===count||Math.abs(n-page)<=4){const b=button(String(n),()=>go(n));b.dataset.current=n===page?'1':'0';paging.append(b);}else if(n===2&&page>6||n===page+5&&page<count-5)paging.append(make('span','…'));paging.append(button('›',()=>go(page+1)));el.append(paging);
     finishRender(shown.length);
-    if(autoTitles && !busy && active && viewMode==='separate' && autoTitleRequests<TITLE_AUTO_LIMIT){
+    void hydrateVisibleArchive(shown);
+    if(!scopedCoverage() && autoTitles && !busy && active && viewMode==='separate' && autoTitleRequests<TITLE_AUTO_LIMIT){
       const key=[page,filter,sort,search,tag].join('~');
       if(!scheduledTitlePages.has(key) && shown.some(m=>m.found&&!m.title&&!attemptedTitles.has(m.id))){
         scheduledTitlePages.add(key);
@@ -928,7 +1387,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }}
     // One launch surface beside SpicyChat's own Chatbots/Lorebooks/Groups
     // and QoL Later. Avoid a second floating button above the native controls.
-    const tabs=native.querySelector('[role="tablist"]');
+    const tabs=DS.getFavoritesQoLNavigation?.(native)||native.querySelector('[role="tablist"]');
     let launch=document.getElementById(TAB);
     if(tabs&&(!launch||launch.parentElement!==tabs)){
       launch?.remove();launch=make('a','Recovered (QoL)');
@@ -962,7 +1421,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   document.addEventListener('click',e=>{
     if(!active)return;
     const tab=e.target?.closest?.(':is([data-testid="SearchClientCharacterListing"],[data-testid="SearchClientCharacterListingBody"]) [role="tablist"] [role="tab"]');
-    if(tab&&tab.id!==TAB&&tab.id!=='ds-favorites-later-tab')setActive(false);
+    if((tab&&tab.id!==TAB&&tab.id!=='ds-favorites-later-tab')||e.target?.closest?.('[data-testid="FavoriteCollectionsPanelSection-AllFavorites-Button"],[data-testid="FavoriteCollectionsPanelSection-Collection-Button"]'))setActive(false);
   },true);
   window.addEventListener('ds-qol-favorites-native-observed-v1',()=>{if(isPage()&&DS.state?.settings?.passiveFavoritesIdBackup===true)setTimeout(()=>void capturePassive(),150);});
   DS.openFullFavorites=()=>{if(!recoveryInitialized){void hydrateRecoveryWhenNeeded().then(ok=>{if(ok&&enabled())setActive(true);});return;}mount();setActive(true);};
@@ -977,7 +1436,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (recoveryInitialized) return Promise.resolve(true);
     if (recoveryHydration) return recoveryHydration;
     if (!enabled()) return Promise.resolve(false);
-    recoveryHydration = Promise.all([readCoverage(),get(QUEUE),get('dsQolChatIndexV1'),get(EXCLUSIONS),get(VIEW_MODE),get(AUTO_TITLES),get(HISTORY_STATUS),get(OBSERVED_ADDED)]).then(([saved,queued,chatIndex,excluded,mode,autoPref,historySync,additions]) => {
+    recoveryHydration = Promise.all([readCoverage(),get(QUEUE),get('dsQolChatIndexV1'),get(EXCLUSIONS),get(VIEW_MODE),get(AUTO_TITLES),get(HISTORY_STATUS),get(OBSERVED_ADDED),get(NATIVE_QUEUE),get('dsFavoritesNativeMembershipV1'),get(COLLECTION_RULE)]).then(([saved,queued,chatIndex,excluded,mode,autoPref,historySync,additions,nativeQueued,membership,rule]) => {
+      collectionRule=rule?.version===1?rule:null;
       observedAdditions=additions?.at&&typeof additions.at==='object'?additions.at:{};
       DS.state.favoriteObservedAdditions=observedAdditions;
       autoTitles=autoPref!==false;
@@ -986,12 +1446,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for(const row of Object.values(chatIndex?.entries||{})){
         if(UUID.test(String(row?.botId||'')))indexedBots.set(row.botId.toLowerCase(),true);
       }
+      if(collectionEra())filter='account';
       if((saved?.version===1||saved?.version===2)&&Array.isArray(saved.ids)){
         coverage={...saved,listingVerified:saved.listingVerified===true||(Array.isArray(saved.listingIds)&&saved.listingIds.length>0&&Number(saved.listingCount)===saved.listingIds.length)};
         status=`Saved coverage from ${new Date(saved.checkedAt).toLocaleString()}${saved.metadataIncomplete?' (some card metadata missing)':''}. Refresh for current membership.`;
       }
+      if(collectionEra()&&membership?.membershipComplete===true&&/^[a-f0-9]{64}$/.test(membership.accountKey||'')&&Array.isArray(membership.ids)&&uniq(membership.ids).length===membership.ids.length&&Number(membership.observedAt)>Number(coverage?.nativeObservedAt||coverage?.checkedAt||0)){
+        const apiIds=uniq(membership.ids),listing=uniq(membership.verifiedListingIds),ids=uniq([...apiIds,...listing]),current=new Set(ids),same=coverage?.accountKey===membership.accountKey;
+        const old=same?coverage:null;
+        coverage={...old,version:1,ids,localRecoveredIds:retainedIds(old).filter(id=>!current.has(id)),meta:old?.meta||{},accountKey:membership.accountKey,apiIds,nativeListIds:uniq(membership.listIds),nativeCollections:membership.collections||[],nativeCollectionsTotal:membership.collections?.length||0,verifiedListingIds:listing,listingEvidenceAt:membership.listingObservedAt||0,nativeObservedAt:membership.observedAt,checkedAt:membership.observedAt,apiListComplete:membership.listComplete===true,membershipScope:'native-collection-read',partial:false};
+        status=`Using saved native scan from ${new Date(membership.observedAt).toLocaleString()}. Current account coverage is not guaranteed; refresh to verify.`;
+      }
       historySyncPending=historySync?.state==='pending'&&historySync?.checkedAt===coverage?.checkedAt;
       cleanupQueue=queued?.mode==='api'?queued:null;
+      nativeJob=nativeQueued?.version===1&&Array.isArray(nativeQueued.ids)&&Array.isArray(nativeQueued.confirmed)&&Array.isArray(nativeQueued.notCurrent)?nativeQueued:null;
       recoveryInitialized=true;
       if(enabled()) mount();
       // Keep one-shot recovery behavior, but only on the page where it applies.

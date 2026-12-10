@@ -17,7 +17,12 @@
     "contextWarningShowMeter",
     "contextWarningThreshold",
     "contextWarningManualLimit",
-    "contextWarningBrowserNotifications"
+    "contextWarningBrowserNotifications",
+    "contextMeterDisplay",
+    "contextMeterPlacement",
+    "contextMeterDesktop",
+    "contextMeterMobile",
+    "contextMeterYellowThreshold"
   ],
   "requiredHelpers": [],
   "settingsFiles": [

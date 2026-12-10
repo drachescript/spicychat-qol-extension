@@ -197,6 +197,13 @@ DS.ISSUE_OOC_TEMPLATES = [
     compactGenerationMetadata: false,
     enableContextWindowWarning: false,
     contextWarningThreshold: 85,
+    contextWarningShowMeter: false,
+    contextMeterDisplay: "percent",
+    contextMeterPlacement: "composer",
+    contextMeterDesktop: true,
+    contextMeterMobile: true,
+    contextMeterYellowThreshold: 70,
+    showSavedMemoryIndicator: false,
     contextWarningManualLimit: 0,
     contextWarningBrowserNotifications: false,
 

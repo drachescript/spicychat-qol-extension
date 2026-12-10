@@ -850,7 +850,7 @@ async function importSettings() {
       const importedOrder = uniqueClean(Array.isArray(parsed.personaOrganization.order) ? parsed.personaOrganization.order : []);
       const currentOrder = uniqueClean(Array.isArray(currentOrg.order) ? currentOrg.order : []);
       payload[PERSONA_ORG_KEY] = {
-        meta: mode === "replace" ? importedMeta : { ...currentMeta, ...importedMeta },
+        meta: mode === "replace" ? importedMeta : { ...currentMeta, ...Object.fromEntries(Object.entries(importedMeta).map(([id,row])=>[id,{...(currentMeta[id]||{}),...(row||{})}])) },
         order: mode === "replace" ? importedOrder : uniqueClean([...currentOrder, ...importedOrder]),
         customOrder: mode === "replace" ? !!parsed.personaOrganization.customOrder : !!(currentOrg.customOrder || parsed.personaOrganization.customOrder)
       };

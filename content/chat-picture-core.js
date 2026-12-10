@@ -33,13 +33,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const dataUrl = String(item.dataUrl || "");
       const url = safeBackgroundUrl(item.url || "");
       const sourceUrl = safeBackgroundUrl(item.sourceUrl || url);
-      const sourceMode = item.sourceMode === "link" ? "link" : "local";
+      const sourceMode = item.sourceMode === "link" || (!item.sourceMode && !dataUrl.startsWith("data:image/") && url) ? "link" : "local";
       if (sourceMode === "link" ? !url : !dataUrl.startsWith("data:image/")) return null;
       return {
         ...(sourceMode === "local" ? { dataUrl } : { url }),
         ...(sourceUrl ? { sourceUrl } : {}), sourceMode,
         name: String(item.name || "Background image").slice(0, 180),
-        updatedAt: Number(item.updatedAt) || Date.now()
+        updatedAt: Number(item.updatedAt) || 0
       };
     };
     const chats = {};
@@ -131,7 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // A storage change or completed write received while reading is newer.
       if (revision === mediaRevision) {
         if(raw!==undefined&&(!raw||typeof raw!=='object'||Array.isArray(raw)||(raw.pictureLibrary!==undefined&&!Array.isArray(raw.pictureLibrary))))throw Error('Saved picture data invalid; previous cache retained.');
-        if(raw===undefined&&mediaLoaded&&(mediaStore.pictureLibrary.length||Object.keys(mediaStore.portraits).length))throw Error('Saved picture storage missing; previous cache retained.');
+        if(raw===undefined&&mediaLoaded&&(mediaStore.global||Object.values(mediaStore).some(value=>value&&typeof value==="object"&&Object.keys(value).length)))throw Error('Saved picture storage missing; previous cache retained.');
         if(Array.isArray(raw?.pictureLibrary)&&raw.pictureLibrary.length>30)throw Error('Saved picture library exceeds supported limit; previous cache retained.');
         mediaStore = cleanStore(raw);
         mediaLoaded = true;
@@ -149,15 +149,36 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     } finally { mediaLoadPromise = null; }
   }
 
-  async function saveStore(next) {
-    if (!mediaLoaded) throw new Error("Saved pictures have not been loaded. Reopen Custom Pictures and try again.");
-    const normalized = cleanStore(next);
-    const ok = await DS.storageSet?.({ [STORE_KEY]: normalized });
-    if (!ok) throw new Error("Browser storage rejected the background image");
-    mediaRevision++;
-    mediaStore = normalized;
-    mediaLoaded = true;
-    return mediaStore;
+  const equal=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+  const mapFields=['chats','galleries','suppressedChats','avatarSizes','avatarSideCopies','viewModes','portraits','personaPictures'];
+  let mediaWrites=Promise.resolve();
+  function saveStore(next,base=mediaStore) {
+    if(!mediaLoaded)return Promise.reject(Error('Saved pictures have not been loaded. Reopen Custom Pictures and try again.'));
+    const proposed=cleanStore(next),changes=[];
+    for(const field of mapFields){
+      const old=base[field]||{},wanted=proposed[field]||{};
+      for(const key of new Set([...Object.keys(old),...Object.keys(wanted)]))if(!equal(old[key],wanted[key]))changes.push({field,key,old:old[key],value:wanted[key]});
+    }
+    for(const field of ['global','pictureLibrary'])if(!equal(base[field],proposed[field]))changes.push({field,old:base[field],value:proposed[field]});
+    if(!changes.length)return Promise.resolve(mediaStore);
+    const task=mediaWrites.catch(()=>{}).then(()=>{
+      const run=async()=>{
+        const fresh=await loadStore(true),merged={...fresh};
+        for(const field of mapFields)merged[field]={...(fresh[field]||{})};
+        for(const {field,key,old,value} of changes){
+          const current=key===undefined?fresh[field]:fresh[field]?.[key];
+          if(!equal(current,old)&&!equal(current,value))throw Error('This picture was changed in another tab. Reopen Custom Pictures and retry.');
+          if(key===undefined)merged[field]=value;
+          else if(value===undefined)delete merged[field][key];else merged[field][key]=value;
+        }
+        if(await DS.storageSet?.({[STORE_KEY]:merged},{immediate:true})!==true)throw Error('Browser storage rejected the picture update');
+        const checked=await readMediaStore();if(!checked||typeof checked!=='object'||Array.isArray(checked))throw Error('Picture save could not be verified');
+        const verified=cleanStore(checked);
+        if(changes.some(({field,key,value})=>!equal(key===undefined?verified[field]:verified[field]?.[key],value)))throw Error('Picture changed during save. Reopen Custom Pictures.');
+        mediaRevision++;mediaStore=verified;mediaLoaded=true;return mediaStore;
+      };
+      return navigator.locks?.request?navigator.locks.request('dsq-chat-picture-store-write-v1',run):run();
+    });mediaWrites=task;return task;
   }
 
   function chatKey() {

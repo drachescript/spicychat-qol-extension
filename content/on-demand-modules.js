@@ -352,7 +352,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       any(settings, ["showExactMessageCounts", "showBotRatingScores", "showBotCreationDates", "showNewBotBadge"]));
     add("previously-chatted-indicator", settings.enablePreviouslyChattedIndicator === true &&
       (chat || CHATS.test(path) || LISTING.test(path) || path === "/" || myCreations));
-    add("native-memory-probe", chat && settings.nativeMemoryQualityProbe === true);
+    add("native-memory-probe", chat && (settings.nativeMemoryQualityProbe === true || settings.showSavedMemoryIndicator === true));
     const memory = chat && any(settings,["enableBulkMemoryManager", "showCopyMemoryAction", "memoryAutoLoadAll"]);
     add("memory-manager",memory);
     add("memory-packs",memory);

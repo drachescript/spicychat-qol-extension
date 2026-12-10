@@ -1091,13 +1091,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const stillInitial = () => !initialPicker || (initialPicker.isConnected && automaticPicker() === initialPicker && initial === selected(initialPicker));
     try {
       let decision=engine.resolve(rules,botId,null);
-      let metadataSource='not-required';
+      let metadataSource='not-required',metadataRetryBlocked=false;
       if(decision.unresolved){
         const native=readNativeRuleFields(botId);
         if(native){decision=engine.resolve(rules,botId,native);metadataSource='native-response';}
       }
       if (decision.unresolved && typeof DS.fetchPublicCharacterFieldsDetailed === 'function' && valid()) {
         const result = await DS.fetchPublicCharacterFieldsDetailed(botId,{ruleMetadataOnly:true});
+        metadataRetryBlocked=['unavailable','restricted','id-mismatch','identity-unverified','rate-limited'].includes(result?.status);
         if (result?.ok && ruleNorm(result.fields?.characterId) === botId) {decision=engine.resolve(rules,botId,result.fields);metadataSource='direct-read';}
         else if (valid() && !initialPicker && !['unavailable','restricted','id-mismatch','identity-unverified','rate-limited'].includes(result?.status) && personaAssignmentMetadataRetries<1){
           // One bounded retry before touching any native menu; never retry a write.
@@ -1106,7 +1107,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       }
       (DS.state.runtimePerformance||(DS.state.runtimePerformance={})).lastAutoPersonaMetadataSource=metadataSource;
-      if(decision.unresolved){outcome='metadata-unresolved';return;}
+      if(decision.unresolved){
+        outcome='metadata-unresolved';
+        // A successful but incomplete profile response is common before tags
+        // hydrate. Allow one bounded read-only retry without opening a picker.
+        // Do not bypass unresolved rules using an old archive snapshot.
+        if(valid()&&!initialPicker&&!metadataRetryBlocked&&personaAssignmentMetadataRetries<1){
+          personaAssignmentMetadataRetries++;personaAssignmentConsumed=false;personaAssignmentRetryAt=Date.now()+1500;
+          setTimeout(()=>{if(location.pathname===routeKey&&personaAssignmentEpoch===epoch)DS.scheduleAutomaticPersonaAssignment();},1600);
+        }
+        return;
+      }
       if(!valid()||!stillInitial()){outcome='cancelled';return;}
       let rule=decision.rule, historyFallback=false,nativeHistoryScope=null;
       if(!rule&&s.rememberLastPersonaPerBot){

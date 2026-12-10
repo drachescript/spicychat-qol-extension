@@ -1165,6 +1165,21 @@ html[data-ds-card-density="dense"] .ds-card-density-target [class*="gap-4"] {
 .ds-autofill-extra-grid {
   margin-top: 12px;
 }
+/* Favorites/Discovery hit wrappers are display:contents, but their first
+   child still occupies a grid cell when only the inner content is hidden. */
+[data-testid="Hits-HitCard"]:has(> div > [data-testid="SelectableHitCard"] > [data-testid="SelectableHitCard-Content"]:is(.ds-hidden,.ds-smart-filter-hidden)) {
+  display: none !important;
+}
+/* Join refill and native cards only inside a dedicated listing container. */
+[data-ds-refill-joined="1"]:has(> [data-ds-refill-native="1"] + .ds-autofill-extra-grid) {
+  display: grid !important;
+  grid-template-columns: var(--ds-refill-columns) !important;
+  gap: var(--ds-refill-gap, 12px) !important;
+  align-content: start;
+}
+[data-ds-refill-joined="1"] > [data-ds-refill-native="1"],
+[data-ds-refill-joined="1"] > .ds-autofill-extra-grid { display: contents !important; }
+
 
 
 /* Random Chat */
@@ -2340,3 +2355,28 @@ html[data-ds-chat-bubbles="1"][data-ds-chat-bubble-user-dialogue-mode="custom"]
 .ds-chat-folder-dialog-actions .ds-chat-org-primary { border-color: #6d9bec; }
 .ds-chat-folder-dialog-actions button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 720px) { .ds-chat-folder-card-action > button { min-height: 40px; } }
+
+
+/* v0.3.22: one opt-in, scoped context indicator; no global control overrides. */
+#ds-context-window-warning[data-placement]:not([data-placement="floating"]) {
+  position: relative; inset: auto; transform: none; z-index: auto; width: 100%;
+  max-width: 100%; padding: 3px 8px; margin: 2px 0; box-shadow: none;
+  background: transparent; color: inherit; font-size: 12px; gap: 6px;
+}
+#ds-context-window-warning[data-meter-only="1"] {padding: 3px 8px;}
+#ds-context-window-warning .ds-context-meter-details {min-width:0;max-width:100%;}
+#ds-context-window-warning .ds-context-meter-summary {display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;}
+#ds-context-window-warning .ds-context-meter-summary::-webkit-details-marker {display:none;}
+#ds-context-window-warning .ds-context-meter-summary:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
+#ds-context-window-warning .ds-context-meter-dot {display:inline-block;width:9px;height:9px;border-radius:50%;background:#94a3b8;flex:none;}
+#ds-context-window-warning[data-color="green"] .ds-context-meter-dot {background:#22c55e;}
+#ds-context-window-warning[data-color="yellow"] .ds-context-meter-dot {background:#eab308;}
+#ds-context-window-warning[data-color="red"] .ds-context-meter-dot {background:#ef4444;}
+#ds-context-window-warning .ds-context-meter-progress {display:none;width:54px;height:7px;}
+#ds-context-window-warning[data-mode="bar"] .ds-context-meter-progress {display:block;}
+#ds-context-window-warning[data-mode="icon"] .ds-context-meter-label {display:none;}
+#ds-context-window-warning[data-warning="0"] :is(.ds-context-window-warning-text,.ds-context-window-warning-dismiss) {display:none;}
+#ds-context-window-warning .ds-context-meter-breakdown-text {white-space:pre-line;overflow-wrap:anywhere;line-height:1.4;}
+#ds-context-window-warning .ds-context-meter-breakdown {max-width:min(88vw,480px);padding:8px 0;}
+#ds-context-window-warning[data-meter="0"] .ds-context-meter-details:not([open]) .ds-context-meter-label {display:none;}
+#ds-context-window-warning .ds-context-meter-breakdown button {font:inherit;color:inherit;border:1px solid currentColor;border-radius:5px;padding:3px 7px;margin-top:6px;}

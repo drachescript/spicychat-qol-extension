@@ -702,6 +702,7 @@ function applySettingsSectionDefault(settings = {}) {
     return promise;
   }
   window.dsqHydrateFeaturePanelsForTab = hydrate;
+  window.dsqHasPendingFeaturePanelsForTab = tab => scriptsForTab(tab).some(panel => panel.dataset.dsqLazyLoaded !== "1");
   window.dsqHydrateAllFeaturePanels = async () => {
     // One cached ownership index for all tabs. Search/Feature views may ask
     // explicitly for all panels; normal navigation loads only its own tab.
@@ -719,6 +720,36 @@ function applySettingsSectionDefault(settings = {}) {
       sum + panels.filter(panel => panel.dataset.dsqLazyLoaded !== "1").length, 0);
   };
   const additionalDeferredControls = Object.freeze({
+    archiveBlockingPresetsEnabled: "blocking",
+    archiveBlockingPresetsSelection: "blocking",
+    enableContextLorebookSuggestions: "writing",
+    enableLocalLorebookRecall: "writing",
+    enableChatContinuationAssistant: "chat-ui",
+    enableChatSmartFolders: "chat-list",
+    disableDoubleTapMessageEdit: "chat-ui",
+    messageQuickActionCopy: "chat-ui",
+    messageQuickActionEdit: "chat-ui",
+    messageQuickActionDelete: "chat-ui",
+    messageQuickActionReport: "chat-ui",
+    messageQuickActionRemoveImage: "chat-ui",
+    messageQuickActionResend: "chat-ui",
+    messageBottomMenuShortcut: "chat-ui",
+    enablePrivateLorebookBridge: "writing",
+    chatNudgesCard: "personas-memory",
+    enableChatNudges: "personas-memory",
+    chatNudgeDefaultHours: "personas-memory",
+    chatNudgeBrowserNotifications: "personas-memory",
+    enableModelQuickAccess: "writing",
+    showAutoImageInlineButton: "writing",
+    autoImageEveryReply: "writing",
+    accessibilityCard: "appearance",
+    showBulkChatResearchExport: "chat-ui",
+    characterTokenOptimizerCard: "bot-tools",
+    enableCharacterTokenOptimizer: "bot-tools",
+    showArchiveWebsiteLinks: "blocking",
+    autoAfkEnabled: "browser",
+    androidTopBarMenu: "android",
+
     enableConversationStyleProfiles: "writing",
     enableStoryDashboard: "writing",
     showPersonaLimitIndicator: "personas-memory",
@@ -791,6 +822,12 @@ function applySettingsSectionDefault(settings = {}) {
     "contextWarningBrowserNotifications": "writing",
     "contextWarningManualLimit": "writing",
     "contextWarningShowMeter": "writing",
+    "contextMeterDisplay": "writing",
+    "contextMeterPlacement": "writing",
+    "contextMeterDesktop": "writing",
+    "contextMeterMobile": "writing",
+    "contextMeterYellowThreshold": "writing",
+    "showSavedMemoryIndicator": "personas-memory",
     "contextWarningThreshold": "writing",
     "ds-feature-panel-bot-editor-snippets": "bot-tools",
     "ds-feature-panel-bot-organizer": "saved",

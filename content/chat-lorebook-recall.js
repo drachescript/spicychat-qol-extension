@@ -7,14 +7,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const KEY='dsQolChatLorebookDraftsV1',FACTS='contextKeeperData';
   let loadedScope='', pendingScope='', attemptedScope='', revision=0, matches=[], listening=false;
   const scope=()=>DS.getCurrentChatScope?.()?.key || '';
-  const active=()=>DS.canStartForegroundWork()&&DS.state?.settings?.enabled!==false && DS.state?.settings?.enableLocalLorebookRecall===true && DS.featureBuildProfile?.isInstalled?.('chat-lorebook-recall')!==false && !!DS.isSingleChatPage?.() && !document.querySelector("a[aria-label='chatbot-profile'][href*='/group/']");
+  const active=()=>DS.canStartForegroundWork()&&DS.state?.settings?.enabled!==false && DS.state?.settings?.enableLocalLorebookRecall===true && DS.featureBuildProfile?.isInstalled?.('chat-lorebook-recall')!==false && !!DS.isSingleChatPage?.() && !document.querySelector("a[aria-label='chatbot-profile'][href*='/group/'],[data-testid='GroupChatCharacterSelector-NextButton']");
   const normal=s=>String(s||'').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
   const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   function build(entries,details) {
     const list=[];
     const currentFacts=new Map((Array.isArray(details)?details:[]).filter(f=>f?.id).map(f=>[f.id,f]));
     for(const record of Array.isArray(entries)?entries.slice(-200):[]){
-      if(!record || record.disabled || !record.name || !record.content || !Array.isArray(record.keywords))continue;
+      if(!record || record.disabled || record.participantId || !record.name || !record.content || !Array.isArray(record.keywords))continue;
       // Reviewed CK-linked entries become stale when their source is updated,
       // excluded or superseded. No old canon may be injected while awaiting
       // the next review; manual local entries remain independent.

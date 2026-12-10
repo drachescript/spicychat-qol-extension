@@ -399,10 +399,10 @@
 </div>
 </div>
 </section><div id="ds-feature-panel-premium-notifications" data-dsq-feature-panel="premium-notifications"></div></div>
-<div class="tab-page" data-page="features"><p class="page-intro">A grouped catalogue of current and planned QoL features, with live status and direct links to their settings.</p>
+<div class="tab-page" data-page="features"><p class="page-intro">Browse current QoL features, their status and where to use them.</p>
 <section class="card feature-index-card">
 <h2>Features</h2>
-<p class="hint">Browse QoL features by category. See what's on or off and use Open settings to jump right to it.</p>
+<p class="hint">Browse by category. Open settings for configurable features, or follow the shortcut or location shown for built-in tools.</p>
 <div class="feature-index-toolbar">
 <input autocomplete="off" id="featureIndexSearch" placeholder="Search feature names..." type="search"/>
 <label>Category
@@ -410,7 +410,7 @@
 <option value="all">All categories</option>
 </select>
 </label>
-<label>Status<select id="featureIndexStatus"><option value="all">All statuses</option><option value="on">On</option><option value="off">Off</option><option value="built-in">Built in</option><option value="planned">Planned</option></select></label>
+<label>Status<select id="featureIndexStatus"><option value="all">All statuses</option><option value="on">On</option><option value="off">Off</option><option value="built-in">Built in</option></select></label>
 <label>Device<select id="featureIndexPlatform"><option value="all">All devices</option><option value="here">Works on this device</option><option value="desktop-only">Desktop only</option><option value="android">Android supported</option><option value="unavailable">Unavailable here</option></select></label>
 <label>Order<select id="featureIndexSort"><option value="oldest">Oldest features first</option><option value="newest">Newest features first</option><option value="name">Name A-Z</option></select></label></div>
 <div class="hint" id="featureIndexSummary"></div>
@@ -555,12 +555,12 @@ Testing"></textarea></label>
 <label class="row"><input id="favoritePageFoldersEnabled" type="checkbox"/><span>Show private QoL folder filter directly on Favorites</span></label>
 <label class="row"><input id="favoritePageSortEnabled" type="checkbox"/><span>Show Favorites sorting for loaded cards (observed additions + first-seen)</span></label>
 <p class="hint">Folders use Bot Organizer. Sorting uses loaded cards; old Favorites may not have a reliable added date.</p>
-<label class="row"><input id="showFavoritesBulkSelect" type="checkbox"/><span>Show Select bots on Favorites (bulk Unfavorite / Later)</span></label>
+<label class="row"><input id="showFavoritesBulkSelect" type="checkbox"/><span>Show Favorites bulk tools (Later, QoL folders, native collection review)</span></label>
 <label class="row"><input id="showFavoritesScanButton" type="checkbox"/><span>Show Scan Favorites button</span></label>
-<p class="hint">Compare the Favorites listing with your account total. Missing listing results are kept, not marked as removed.</p>
+<p class="hint">Scan the selected native list and preserve observed IDs. Collection membership and account completeness are not inferred from a capped list.</p>
 <label class="row"><input id="showFavoriteHistoryButton" type="checkbox"/><span>Show the Favorite history button on the Favorites page</span></label>
-<label class="row"><input id="enableFavoritesRecovery" type="checkbox"/><span>Full Favorites (QoL) · account recovery and cleanup assistant</span></label>
-<p class="hint">On request, find account Favorites missing from SpicyChat’s list. Includes search, filters and reviewed cleanup actions; Favorite History stays separate.</p>
+<label class="row"><input id="enableFavoritesRecovery" type="checkbox"/><span>Full Favorites (QoL) · recovery and migration</span></label>
+<p class="hint">Copy observed IDs or saved backups into Later and private QoL folders. Native collection moves require your review; legacy unfavorite queues are paused on the new layout.</p>
 <div class="button-row"><a class="button-link" href="your-stats.html#idle" target="_blank" rel="noopener">Account-verified Favorites backup and idle scanning</a></div>
 <p class="hint">Favorite tracking can stay enabled without adding the extra page button. You can still manage remembered favorites here in Settings.</p>
 <div class="bot-manager-toolbar">
@@ -756,10 +756,10 @@ Testing"></textarea></label>
 </div>
 <p class="hint ds-bulk-selection-hint">Selections stay active after Apply so you can run another bulk action on the same bots. Use Clear selection when you are finished.</p>
 <div class="bot-manager-bulkbar" id="laterFavoriteActions">
-<button id="laterMoveCurrentFavorites" type="button">Move current Favorites to Later</button>
-<button id="laterUnfavoriteOverlap" type="button">Unfavorite bots already in Later</button>
+<button id="laterMoveCurrentFavorites" type="button">Legacy move Favorites to Later</button>
+<button id="laterUnfavoriteOverlap" type="button">Legacy unfavorite Later overlap</button>
 <a href="https://spicychat.ai/favorite-bots" target="_blank" rel="noopener noreferrer">Open Favorites</a>
-<span class="hint" id="laterFavoriteActionStatus">Moves use your last complete Favorites scan. Unfavoriting runs on SpicyChat's Favorites page and can be stopped or resumed.</span>
+<span class="hint" id="laterFavoriteActionStatus">For native collections, open Favorites and use Recovered or Later (QoL). Legacy cleanup requires a verified legacy scan and is paused on the new layout.</span>
 </div>
 <div class="bot-manager-list" id="laterBotManager"></div>
 <div class="bot-manager-pager">
@@ -1167,7 +1167,8 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 <label class="row"><input id="enableContinueQueue" type="checkbox"/><span>Show Continue queue (repeat native Continue a set number of times)</span></label>
 <p class="hint">Start 1–10 presses manually in a saved chat. Waits for each new reply, stops on errors or when leaving the tab, and can be cancelled at any time. Each press uses normal generation quota.</p>
 <div id="ds-native-auto-image-feature-settings"></div>
-<label class="row"><input id="allowTypingWhileAiResponding" type="checkbox"/><span>Keep the message box usable while the AI is responding</span></label>
+<label class="row"><input id="allowTypingWhileAiResponding" type="checkbox"/><span>Prevent unnecessary chat locking: keep the native draft box usable while the AI is responding</span></label>
+<p class="hint">Only verified native draft fields are unlocked. Native send, generation, suggestion, image and other execution guards remain unchanged; disabling this preference restores normal QoL handling.</p>
 <label class="row"><input id="keepChatPositionWhileTyping" type="checkbox"/><span>Keep my current chat position while typing</span></label>
 <label class="row"><input id="protectDraftDuringMessageRemoval" type="checkbox"/><span>Keep typed draft text when using Remove Messages</span></label>
 <label class="row"><input id="failedMessageHelper" type="checkbox"/><span>Save sent drafts for Resubmit errors</span></label>

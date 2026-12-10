@@ -458,7 +458,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.runtimeStartup = {
       stage,
       updatedAt: Date.now(),
-      errorType: String(detail.errorType || "").slice(0, 64),
+      errorType: /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(String(detail.errorType || "")) ? String(detail.errorType) : "",
+      failedPhase: ["loading-state","state-loaded","foreground-checks","page-observer","critical-pass","update-toast"].includes(detail.failedPhase) ? detail.failedPhase : "",
       missingModules: Array.isArray(detail.missingModules)
         ? detail.missingModules.slice(0, 6).map(name => String(name || "").slice(0, 100)) : []
     };
@@ -1229,8 +1230,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try {
         if (!DS.canStartForegroundWork()) return failed(foregroundError());
         if (!DS.isExtensionContextValid()) return failed("Storage context unavailable");
-        // Chrome, Firefox and the Android compatibility shim may return a
-        // callback, a Promise, or both. Only the first reply is applied.
+        // Firefox has both callback and promise providers. Use the existing
+        // bounded compatibility reader on Gecko, without changing the native
+        // Android foreground ownership or the Chromium fast path.
+        if (!lifecycle?.managed && /Firefox\//i.test(navigator.userAgent || "") && typeof globalThis.DSQBrowserApiCompat?.readLocal === "function") {
+          globalThis.DSQBrowserApiCompat.readLocal(keys).then(value => value ? done(value) : failed("Native storage unavailable"), failed);
+          return;
+        }
+        // Chrome and the Android compatibility shim may return a callback,
+        // a Promise, or both. Only the first reply is applied.
         const pending = chrome.storage.local.get(keys, result => {
           try { if (chrome.runtime?.lastError) return failed(chrome.runtime.lastError.message); } catch {}
           done(result);
@@ -1313,6 +1321,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
 
         let localOk = true;
+        if (!lifecycle?.managed && Object.keys(localPayload).some(key => DS.settingNameFromStorageKey(key))) {
+          const fresh = await rawStorageGet([DS.GRANULAR_SETTINGS_INDEX_KEY], true);
+          let names = fresh[DS.GRANULAR_SETTINGS_INDEX_KEY];
+          if (names !== undefined && !Array.isArray(names)) {
+            const all=await rawStorageGet(null,true);
+            names=Object.keys(all).map(DS.settingNameFromStorageKey).filter(Boolean);
+          }
+          const index = new Set((names || []).filter(name => typeof name === "string" && name && !["__proto__","constructor","prototype"].includes(name)));
+          for (const key of Object.keys(localPayload)) { const name = DS.settingNameFromStorageKey(key); if (name) index.add(name); }
+          const next = [...index].sort();
+          if (!Array.isArray(fresh[DS.GRANULAR_SETTINGS_INDEX_KEY]) || !settingStorageValueMatches([...names].sort(), next)) localPayload[DS.GRANULAR_SETTINGS_INDEX_KEY] = next;
+          else delete localPayload[DS.GRANULAR_SETTINGS_INDEX_KEY];
+        }
         if (Object.keys(localPayload).length) {
           if (!DS.canStartForegroundWork() || (lifecycle?.managed && !DS.foregroundWorkCurrent(ownership))) return false;
           localOk = await new Promise(resolve => {
@@ -1436,14 +1457,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (wantsSettings) {
       if (strict || lifecycle?.managed) {
         if (Object.hasOwn(result,"settings") && (!result.settings || typeof result.settings !== "object" || Array.isArray(result.settings))) throw new Error("Invalid shared settings");
-        if (Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
+        if (lifecycle?.managed && Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
       }
-      const index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
+      let index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
       const requestedKeySet=firstKeys?new Set(firstKeys):null;
       const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !requestedKeySet.has(key));
-      const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys,strict)) } : result;
+      let granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys,strict)) } : result;
       requireCurrent(ownership);
-      if(strict && index.some(name=>!Object.hasOwn(granular,DS.settingStorageKey(name))))throw Error("Incomplete settings projection");
+      if (strict && (((result[DS.GRANULAR_SETTINGS_MIGRATION_KEY] === true || Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY)) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) || index.some(name => !Object.hasOwn(granular, DS.settingStorageKey(name))))) {
+        if (lifecycle?.managed) throw Error("Incomplete settings projection");
+        // A concurrently replaced index or legacy orphan index entry must not
+        // strand desktop startup. Only use a successful authoritative read;
+        // never treat an API error as an empty store or overwrite it.
+        const fresh = await rawStorageGet(null, true);
+        requireCurrent(ownership);
+        // On desktop an index is only a projection: actual saved granular keys are authoritative.
+        if (Object.hasOwn(fresh,"settings") && (!fresh.settings || typeof fresh.settings !== "object" || Array.isArray(fresh.settings))) throw Error("Invalid shared settings");
+        const observed = Object.keys(fresh).map(DS.settingNameFromStorageKey).filter(name => name && !["__proto__","constructor","prototype"].includes(name));
+        index = [...new Set(observed)];
+        granular = fresh;
+        if (Object.hasOwn(fresh,"settings")) result.settings = fresh.settings; else delete result.settings;
+        DS.runtimeLog?.("warn","storage","Recovered inconsistent desktop settings index from saved records");
+      }
+      if(!lifecycle?.managed){index=[...new Set([...index,...Object.keys(granular).map(DS.settingNameFromStorageKey).filter(name=>name&&!['__proto__','constructor','prototype'].includes(name))])];}
       DS.state.settingsIndex = new Set(index);
       const hadLegacy = result.settings && typeof result.settings === "object";
       const merged = hadLegacy ? { ...result.settings } : {};
@@ -2224,10 +2260,11 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (shouldSaveMigratedSettings || Object.keys(migrationPayload).length) {
-      await DS.storageSet({
-        ...(shouldSaveMigratedSettings ? { settings } : {}),
-        ...migrationPayload
-      });
+      // Write only migration changes relative to the loaded projection. A
+      // cold tab must not rewrite unrelated preferences with its stale defaults.
+      const before = { ...DS.DEFAULT_SETTINGS, ...rawSettings };
+      const patch = Object.fromEntries(Object.entries(settings).filter(([name,value]) => !settingStorageValueMatches(before[name],value)));
+      await DS.storageSet({ ...(Object.keys(patch).length ? {settingsPatch:patch} : {}), ...migrationPayload });
     }
 
     settings.oocTemplates = DS.normalizeOocTemplates(
@@ -2466,6 +2503,13 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
   // chrome.storage.onChanged already gives us the new values. Applying those
   // directly avoids rereading every large saved list after a small setting
   // change, which is especially noticeable on Android/WebView installs.
+  DS.sameFavoriteIdMembership = function sameFavoriteIdMembership(before,after) {
+    if(!Array.isArray(before)||!Array.isArray(after))return false;
+    if(before===after)return true;
+    if(before.length!==after.length)return false;
+    if(before.every((id,i)=>id===after[i]))return true;
+    const set=new Set(before);return set.size===before.length&&new Set(after).size===after.length&&after.every(id=>set.has(id));
+  };
   DS.applyStorageChanges = function applyStorageChanges(changes = {}) {
     let refreshLookups = false;
     let cardFilterStateChanged = false;
@@ -2489,6 +2533,15 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       const previousOoc = DS.state.settings?.oocTemplates;
       const rawSettings = changes.settings.newValue || {};
       const normalizedSettings = { ...rawSettings };
+      // Granular records are authoritative over the legacy settings blob,
+      // including when both are delivered in the same storage-change event.
+      for (const name of DS.state.settingsIndex || []) {
+        if (Object.hasOwn(DS.state.persistedSettings || {}, name)) normalizedSettings[name] = DS.state.persistedSettings[name];
+      }
+      for (const [name, change] of granularSettings) {
+        normalizedSettings[name] = change?.newValue === undefined ? (rawSettings[name] ?? DS.DEFAULT_SETTINGS[name]) : change.newValue;
+        if (change?.newValue === undefined) DS.state.settingsIndex.delete(name); else DS.state.settingsIndex.add(name);
+      }
       if (!("quickDislikeIdleEnabled" in normalizedSettings)) {
         normalizedSettings.quickDislikeIdleEnabled = !!normalizedSettings.quickDislikeOnBlock;
       }
@@ -2504,7 +2557,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.syncNativeSidebarVisibility?.();
       DS.syncForegroundChecks?.();
       DS.state.settings.oocTemplates = DS.normalizeOocTemplates(
-        changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (rawSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
+        changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (normalizedSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
       );
       DS.state.persistedSettings.oocTemplates = DS.state.settings.oocTemplates;
       rebuildBlockedStateFromCache();
@@ -2514,7 +2567,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       const persisted = { ...(DS.state.persistedSettings || DS.DEFAULT_SETTINGS) };
       for (const [name, change] of granularSettings) {
         persisted[name] = change?.newValue === undefined ? DS.DEFAULT_SETTINGS[name] : change.newValue;
-        DS.state.settingsIndex.add(name);
+        if (change?.newValue === undefined) DS.state.settingsIndex.delete(name); else DS.state.settingsIndex.add(name);
       }
       if (!("quickDislikeIdleEnabled" in persisted)) persisted.quickDislikeIdleEnabled = !!persisted.quickDislikeOnBlock;
       persisted.quickDislikeOnBlock = false;
@@ -2604,13 +2657,12 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.FAVORITE_BOTS_KEY]) {
-      const next = changes[DS.FAVORITE_BOTS_KEY].newValue || {};
-      DS.state.favoriteBots = {
-        ids: DS.uniqueClean(Array.isArray(next.ids) ? next.ids : []),
-        meta: next.meta && typeof next.meta === "object" ? next.meta : {}
-      };
-      refreshLookups = true;
-      cardFilterStateChanged = true;
+      const change=changes[DS.FAVORITE_BOTS_KEY],next=change.newValue||{};
+      const ids=DS.uniqueClean(Array.isArray(next.ids)?next.ids:[]);
+      const membershipChanged=!DS.sameFavoriteIdMembership(change.oldValue?.ids,ids);
+      DS.state.favoriteBots={ids,meta:next.meta&&typeof next.meta==='object'?next.meta:{}};
+      if(membershipChanged){DS.state.favoriteBotIdSet=new Set(ids);cardFilterStateChanged=true;}
+      else if(!DS.sameFavoriteIdMembership([...DS.state.favoriteBotIdSet||[]],ids))DS.state.favoriteBotIdSet=new Set(ids);
     }
 
     if (changes[DS.LATER_BOTS_KEY]) {

@@ -1,3 +1,0 @@
-# QoL v0.3.9 December 1 development inventory
-
-Exact Chrome build identity in build-identity.json. Generate the static source inventory using `node generate-inventory.cjs <runtime> <output>`, then `python build-audit.py <runtime>` in a copy of this directory. The final coverage audit includes manually reviewed test plans carried forward from v0.3.8 plus six new plans; rerunning the earlier audit generator alone will not reproduce those additions. `node dec1-contracts.test.cjs <runtime>` runs the 39 current assertions. Earlier tests remain in historical inventory directories. No browser or Android performance measurement is claimed.

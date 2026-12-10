@@ -23,6 +23,145 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let initializedRoute = "";
   let lastDisplaySignature = "";
   const dirtyRecordIds = new Set();
+  const MODEL_UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  const historicalFields = ["requestedModel", "responseEngine", "actualModel", "serverModel", "toolkitModel"];
+  let historical = null;
+  function historicalTime(value) {
+    const n = typeof value === "number" ? value : typeof value === "string" && /^\d{13}$/.test(value) ? Number(value) : typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value) ? Date.parse(value) : NaN;
+    return Number.isSafeInteger(n) && n >= 946684800000 && n <= 8640000000000000 ? n : null;
+  }
+  function historicalState() {
+    const route = String(location.pathname || "");
+    const conversationId = String(DS.getPageState?.()?.conversationId || "").toLowerCase();
+    if (!historical || historical.route !== route || historical.conversationId !== conversationId) {
+      historical = {route, conversationId, observed: new Map(), attempted: new Set(), rows: new Map(), toolkitAttempted: new Set(), scope: null, auth: null, busy: false, retryAt: 0, failures: 0};
+    }
+    return historical;
+  }
+  const historicalAuth = () => document.documentElement?.getAttribute("data-ds-card-token-main-auth") === "1" ? document.documentElement.getAttribute("data-ds-card-token-main-auth-at") : null;
+  function noteHistoricalVersion(row, conversationId) {
+    const state = historicalState();
+    const id = String(row?.id || "").toLowerCase(), at = historicalTime(row?.createdAt);
+    if (!MODEL_UUID.test(id) || !MODEL_UUID.test(state.conversationId) || String(conversationId || "").toLowerCase() !== state.conversationId || row?.role !== "bot" || at === null) return;
+    // Only message versions observed on this route in this document, not a
+    // possibly outdated cache record or the timestamp of a current model.
+    if ((state.observed.get(id) || 0) > at) return false;
+    const changed = state.observed.get(id) !== at;
+    if (changed) {
+      const old = state.observed.get(id);
+      if (old !== undefined) { state.rows.delete(id); state.attempted.delete(id + ":" + old); }
+      state.observed.set(id, at);
+    }
+    while (state.observed.size > 2400) {
+      const first = state.observed.keys().next().value;
+      state.attempted.delete(first + ":" + state.observed.get(first)); state.rows.delete(first); state.observed.delete(first);
+    }
+    return changed;
+  }
+  function historicalRecord(id, base) {
+    const state = historicalState();
+    const key = String(id).toLowerCase();
+    const row = state.auth && state.auth === historicalAuth() ? state.rows.get(key) : null;
+    if (!row || state.observed.get(key) !== row.createdAt) return base;
+    const exact = base && String(base.conversationId).toLowerCase() === state.conversationId && historicalTime(base.createdAt) === row.createdAt && (!base.accountScope || state.scope?.split(":").includes(base.accountScope)) ? base : {};
+    const result = {...exact, id:key, conversationId:state.conversationId, createdAt:row.createdAt, role:"bot", historicalRecovered:true};
+    for (const field of historicalFields) {
+      if (exact[field] && row[field] && exact[field] !== row[field]) result.conflictingModel = true;
+      if (exact[field] || row[field]) result[field] = exact[field] || row[field];
+    }
+    result.conflictingModel = !!(result.conflictingModel || exact.conflictingModel || row.conflictingModel);
+    // Historical labels do not establish a newly captured live generation.
+    // In particular, do not feed imported prompt counts into the context meter.
+    return result;
+  }
+  async function recoverVisibleModels(roots, settings) {
+    if (!modelDisplayRequested(settings) || !DS.readObservedAccountScope || DS.canStartForegroundWork?.() === false || document.hidden || DS.isQolWorkerTab?.() || DS.state?.bulkChatHistoryLoadActive) return;
+    const state = historicalState(), auth = historicalAuth();
+    if (!auth || !MODEL_UUID.test(state.conversationId) || state.busy || state.failures >= 3 || Date.now() < state.retryAt) return;
+    const wanted = new Map(),toolkitWanted=new Map();
+    for (const root of roots) {
+      if (wanted.size >= 64) break;
+      if (!root?.isConnected || !isAiMessage(root) || DS.isMessageEditPending?.(root)) continue;
+      const id = String(root.id || "").replace(/^message-/, "").toLowerCase(), at = state.observed.get(id);
+      if (!at) continue;
+      const base = records[id];
+      if(settings.saiToolkitCompatibility!==false && settings.toolkitStatsState!=="disabled"){
+        const block=root.querySelector(".generation-stats");
+        const label=observedToolkitLabel(root,block,toolkitDisplayRows(block));
+        if(label&&toolkitWanted.size<64&&!(state.auth===auth&&state.toolkitAttempted.has(id+":"+at+":"+label)))toolkitWanted.set(id,{id,createdAt:at,toolkitModel:label});
+      }
+      if (!toolkitWanted.has(id) && base && historicalTime(base.createdAt) === at && String(base.conversationId).toLowerCase() === state.conversationId && (base.conflictingModel || (base.actualModel && base.responseEngine))) continue;
+      if (state.auth === auth && state.attempted.has(id + ":" + at)) continue;
+      wanted.set(id, {id, createdAt:at});
+    }
+    if (!wanted.size && !toolkitWanted.size && !(state.rows.size && state.auth !== auth)) return;
+    state.busy = true;
+    const ownership = DS.foregroundWorkToken?.();
+    const valid = () => historicalState() === state && !document.hidden && DS.foregroundWorkCurrent?.(ownership) !== false && DS.canStartForegroundWork?.() !== false && DS.state?.settings?.enabled && modelDisplayRequested(DS.state.settings);
+    const identityKey = value => value ? value.scope + ":" + (value.importedScope || "") : "";
+    const repaint = ids => {for (const id of ids) {const root = document.getElementById("message-" + id); if (root?.isConnected) applyToMessage(root, DS.state.settings);}};
+    const defer = () => {state.retryAt=Date.now()+5000;state.failures++;};
+    try {
+      const identity = await DS.readObservedAccountScope();
+      if (!valid() || !identity || historicalAuth() !== auth) {defer();return;}
+      const scopeChanged = state.scope !== identityKey(identity);
+      const authChanged = state.auth !== auth;
+      const oldIds = scopeChanged ? [...state.rows.keys()] : authChanged ? [...wanted.keys()].filter(id=>state.rows.has(id)) : [];
+      // Imported account identity may temporarily become unavailable. If the
+      // bearer identity itself changes, require fresh history observations.
+      const accountChanged = !!state.scope && state.scope.split(":")[0] !== identity.scope;
+      if (scopeChanged) {state.rows.clear();state.attempted.clear();state.toolkitAttempted.clear();state.scope=identityKey(identity);}
+      if (accountChanged) state.observed.clear();
+      state.auth = auth;
+      if (oldIds.length) repaint(oldIds);
+      const refs = [...wanted.values()].filter(ref => !state.attempted.has(ref.id + ":" + ref.createdAt) && state.observed.get(ref.id) === ref.createdAt);
+      const reply = refs.length ? await new Promise(resolve => {
+        let done=false; const timer=setTimeout(()=>finish(null),8000);
+        function finish(value){if(done)return;done=true;clearTimeout(timer);resolve(value);}
+        try {chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_LOOKUP",accountScope:identity.scope,importedScope:identity.importedScope,conversationId:state.conversationId,refs},value=>finish(chrome.runtime.lastError?null:value));}catch{finish(null);}
+      }) : {ok:true,rows:[]};
+      const after = await DS.readObservedAccountScope();
+      if (!valid() || identityKey(after)!==state.scope || historicalAuth()!==auth || !reply?.ok || !Array.isArray(reply.rows)) {defer();return;}
+      state.failures=0;
+      const expected = new Map(refs.map(ref=>[ref.id,ref.createdAt]));
+      for (const ref of refs) if(state.observed.get(ref.id)===ref.createdAt)state.attempted.add(ref.id+":"+ref.createdAt);
+      const changed=[];
+      for (const row of reply.rows) {
+        if (!row || row.conversationId!==state.conversationId || expected.get(row.id)!==row.createdAt || state.observed.get(row.id)!==row.createdAt || !expected.has(row.id)) continue;
+        state.rows.set(row.id,row);changed.push(row.id);
+      }
+      // A Toolkit display label is an unverified hint, not native model evidence.
+      // Do not dump Toolkit storage or overwrite a retained label when its
+      // display detail setting changes. Only exact observed message versions.
+      const hints=[];
+      for(const hint of toolkitWanted.values()){
+        const key=hint.id+":"+hint.createdAt+":"+hint.toolkitModel;
+        if(state.observed.get(hint.id)!==hint.createdAt||state.toolkitAttempted.has(key))continue;
+        const root=document.getElementById('message-'+hint.id),block=root?.querySelector('.generation-stats');
+        if(!root?.isConnected||observedToolkitLabel(root,block,toolkitDisplayRows(block))!==hint.toolkitModel)continue;
+        if(state.rows.get(hint.id)?.toolkitModel){state.toolkitAttempted.add(key);continue;}
+        hints.push({...hint,conversationId:state.conversationId,role:'bot',accountScope:identity.scope});
+      }
+      if(hints.length&&valid()&&historicalAuth()===auth){
+        const saved=await new Promise(resolve=>{let done=false;const timer=setTimeout(()=>finish(null),8000);function finish(v){if(done)return;done=true;clearTimeout(timer);resolve(v);}
+          try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_PATCH',toolkitVisible:true,rows:hints},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
+        const current=await DS.readObservedAccountScope();
+        if(valid()&&identityKey(current)===state.scope&&historicalAuth()===auth&&saved?.ok&&saved.retained===hints.length){
+          for(const hint of hints){if(state.observed.get(hint.id)!==hint.createdAt)continue;
+            state.toolkitAttempted.add(hint.id+":"+hint.createdAt+":"+hint.toolkitModel);
+            const prior=state.rows.get(hint.id)||{};state.rows.set(hint.id,{...prior,id:hint.id,createdAt:hint.createdAt,conversationId:hint.conversationId,toolkitModel:prior.toolkitModel||hint.toolkitModel});changed.push(hint.id);
+          }
+        }else defer();
+      }
+      while(state.toolkitAttempted.size>2400)state.toolkitAttempted.delete(state.toolkitAttempted.values().next().value);
+      repaint(changed);
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
+      perf.historicalModelLocalLookups=(perf.historicalModelLocalLookups||0)+1;
+      perf.historicalModelLocalRefs=(perf.historicalModelLocalRefs||0)+refs.length;
+      perf.historicalModelLocalHits=(perf.historicalModelLocalHits||0)+changed.length;
+    } catch {defer();}
+    finally {state.busy=false;}
+  }
 
   function clean(value) {
     return String(value || "").replace(/\s+/g, " ").trim();
@@ -178,6 +317,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }
     records[incoming.id] = next;
+    contextRecordRevision++;
     pendingRecords.set(incoming.id, next);
     while(pendingRecords.size>2000){const ordinary=[...pendingRecords].find(([,v])=>!v.modelResponseObserved&&!v.requestedModel&&!v.actualModel&&!v.responseEngine&&!v.serverModel);pendingRecords.delete(ordinary?.[0]||pendingRecords.keys().next().value);}
     dirtyRecordIds.add(incoming.id);
@@ -195,6 +335,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       metadataRetryTimers.push(setTimeout(() => {
         const settings = DS.state?.settings || {};
         if (!settings.enabled || !metadataFeatureRequested(settings) || !DS.isSingleChatPage?.()) return;
+        const roots = [];
         for (const id of pending) {
           const root = document.getElementById(`message-${id}`);
           if (!root) continue;
@@ -202,7 +343,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           delete root.dataset.dsGenerationMetadataReady;
           applyToMessage(root, settings);
           dirtyRecordIds.delete(id);
+          roots.push(root);
         }
+        void recoverVisibleModels(roots, settings);
       }, delay));
     }
   }
@@ -215,7 +358,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const conversationId = message.payload?.conversationId || null;
       const ids = [];
       for (const item of message.payload?.messages || []) {
-        if(mergeRecord({ ...item, conversationId: item.conversationId || conversationId })&&item?.id) ids.push(String(item.id));
+        const observed = noteHistoricalVersion(item, item.conversationId || conversationId);
+        const changed = mergeRecord({ ...item, conversationId: item.conversationId || conversationId });
+        if((changed || (observed && modelDisplayRequested(DS.state?.settings||{})))&&item?.id) ids.push(String(item.id));
       }
       scheduleSave();
       if(metadataFeatureRequested(DS.state?.settings||{})){
@@ -226,6 +371,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (message.type === "DSQ_NEW_GENERATION") {
+      noteHistoricalVersion(message.payload, message.payload?.conversationId);
       const changed = mergeRecord(message.payload || {});
       void flushPending();
       if(metadataFeatureRequested(DS.state?.settings||{})){
@@ -262,7 +408,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function hasModelEvidence(record) {
     return !!(record && (record.requestedModel || record.responseEngine || record.actualModel ||
-      record.serverModel || record.modelResponseObserved || record.conflictingModel));
+      record.serverModel || record.toolkitModel || record.modelResponseObserved || record.conflictingModel));
   }
 
   function actualModelStatusText(record) {
@@ -285,6 +431,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!shown.server && serverModel) {
       parts.push(`Server model (unverified): ${serverModel}`);
     }
+    if (record.toolkitModel && !shown.toolkit) parts.push(`Toolkit historical label (unverified): ${clean(record.toolkitModel)}`);
     if (!shown.actual) parts.push(actualModelStatusText(record));
     return parts.join(" · ");
   }
@@ -389,41 +536,55 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function metadataFeatureRequested(settings) {
-    return settings.showGenerationMetadata === true || metadataDetailRequested(settings) || settings.showMessageTokenEstimate === true || settings.enableContextWindowWarning === true;
+    return settings.showGenerationMetadata === true || metadataDetailRequested(settings) || settings.showMessageTokenEstimate === true || settings.enableContextWindowWarning === true || settings.contextWarningShowMeter === true || settings.showSavedMemoryIndicator === true;
   }
 
 
   const CONTEXT_WARNING_ID = "ds-context-window-warning";
   const contextWarningState = { route: "", dismissedAtPercent: 0, meterDismissed: false, lastBrowserNoticeKey: "" };
 
-  function currentChatRecords() {
-    const loadedRoots = DS.getLoadedMessageRoots?.() || [...document.querySelectorAll("[id^='message-']")];
-    const visibleIds = loadedRoots.map(root => String(root.id || "").replace(/^message-/, "")).filter(Boolean);
-    const visible = visibleIds.map(id => records[id]).filter(Boolean);
-    const conversationId = [...visible].reverse().find(record => record?.conversationId)?.conversationId || null;
-
-    // Prefer the active previous-message chain so regenerations/alternate replies
-    // that are stored for the same conversation are not all counted at once.
-    const tailId = [...visibleIds].reverse().find(id => records[id]);
-    const chain = [];
-    const seen = new Set();
-    let cursor = tailId || "";
-    while (cursor && records[cursor] && !seen.has(cursor) && chain.length < 12000) {
-      seen.add(cursor);
-      const record = records[cursor];
-      chain.push(record);
-      cursor = String(record?.previousId || "");
+  // Context observations are snapshots, not a live reconstruction of inference input.
+  // A bounded active-chain sample is diagnostic only: never treat it as usage.
+  let contextSample = null;
+  let contextRecordRevision = 0;
+  function contextEvidence() {
+    const conversationId = String(DS.getPageState?.()?.conversationId || '');
+    if (!conversationId) return {latest:null, historyTokens:null, historyMessages:0};
+    const list = document.querySelector('[data-testid="ChatMessageList"]');
+    let tail = list?.lastElementChild;
+    let tailRecord = null, latest = null;
+    // Prefer the mounted selected branch, not the most recently imported record.
+    for (let n=0;tail && n<12;tail=tail.previousElementSibling,n++) {
+      const root=tail.matches('[id^="message-"]')?tail:tail.querySelector('[id^="message-"]');
+      const rec=records[String(root?.id||'').replace(/^message-/, '')];
+      if (!rec || rec.conversationId !== conversationId) continue;
+      tailRecord ||= rec;
+      if (rec.role === 'bot') { latest=rec; break; }
     }
-    chain.reverse();
-
-    const pool = chain.length >= Math.max(2, visible.length)
-      ? chain
-      : (conversationId ? Object.values(records).filter(record => record?.conversationId && record.conversationId === conversationId && !record?.isAlternative) : visible);
-    return { visible, pool, conversationId };
+    // Legacy chat: use the existing shared root cache, without a full DOM fallback.
+    if (!list) {
+      const roots=DS.getLoadedMessageRoots?.() || [];
+      for (let i=roots.length-1;i>=0 && i>=roots.length-12;i--) {
+        const rec=records[String(roots[i]?.id||'').replace(/^message-/, '')];
+        if (!rec || rec.conversationId !== conversationId) continue;
+        tailRecord ||= rec;
+        if (rec.role === 'bot') { latest=rec; break; }
+      }
+    }
+    const key = `${conversationId}:${tailRecord?.id||''}:${contextRecordRevision}`;
+    if (contextSample?.key===key) return {...contextSample,latest};
+    let cursor=tailRecord, sum=0, measured=0, steps=0;
+    const seen=new Set();
+    while(cursor && cursor.conversationId===conversationId && steps<128 && !seen.has(cursor.id)) {
+      seen.add(cursor.id); steps++;
+      if(Number.isFinite(cursor.estimatedTokens) && cursor.estimatedTokens>=0){sum+=cursor.estimatedTokens;measured++;}
+      cursor=records[cursor.previousId];
+    }
+    contextSample={key,historyTokens:measured?sum:null,historyMessages:measured};
+    return {...contextSample,latest};
   }
 
-  // The native label describes displayed model/tier capacity, not consumed context.
-  // Never retain this value after the panel closes or across conversations.
+  // Native displayed capacity is current only while that native label is mounted.
   function mountedNativeContextLimit() {
     const panel = document.querySelector('[data-testid="ModalGenerationSettings-Panel"]');
     const label = panel?.querySelector('[data-translate-key="chat:modal.generationSettings.contextMemory.description"]');
@@ -433,37 +594,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return Number.isSafeInteger(value) && value >= 512 ? value : 0;
   }
 
+  function contextSnapshot(latest, nativeLimit, manualLimit, historyTokens=null, historyMessages=0) {
+    const validLimit=v=>Number.isSafeInteger(Number(v)) && Number(v)>=512 ? Number(v):null;
+    const validTokens=v=>v!==null && v!==undefined && v!=='' && Number.isFinite(Number(v)) && Number(v)>=0?Number(v):null;
+    const generationLimit=validLimit(latest?.contextLimit);
+    const native=validLimit(nativeLimit), manual=validLimit(manualLimit);
+    const limit=native??generationLimit??manual;
+    const limitSource=native?'native-display':generationLimit?'generation-evidence':manual?'manual':'unknown';
+    const promptTokens=latest?.modelResponseObserved===true?validTokens(latest.promptTokens):null;
+    const outputReserve=latest?.modelResponseObserved===true?validTokens(latest.settings?.maxTokens):null;
+    // Different capacities mean a changed model/tier or conflicting evidence.
+    // Display the old prompt separately, not as a current percentage.
+    const capacityChanged=!!(native && generationLimit && native!==generationLimit);
+    const comparable=promptTokens!==null && limit!==null && !capacityChanged && !latest?.conflictingModel;
+    const used=comparable?promptTokens+(outputReserve??0):null;
+    const percent=used===null?null:Math.min(100,used/limit*100);
+    const observationTime=latest?.createdAt ? new Date(latest.createdAt).getTime():null;
+    return {limit,limitSource,generationLimit,nativeLimit:native,promptTokens,outputReserve,used,percent,
+      source:comparable?'captured':'unknown',capacityChanged,observationTime:Number.isFinite(observationTime)?observationTime:null,
+      historyTokens,historyMessages,historyExceedsCapacity:limit!==null&&historyTokens!==null&&historyTokens>limit,
+      remaining:used===null||outputReserve===null?null:Math.max(0,limit-used)};
+  }
   function contextUsage(settings) {
-    const { visible, pool } = currentChatRecords();
-    const ordered = [...pool].sort((a, b) => Number(a?.updatedAt || 0) - Number(b?.updatedAt || 0));
-    const latest = [...ordered].reverse().find(Boolean) || [...visible].reverse().find(Boolean) || null;
-    const manualLimit = Math.max(0, Number(settings.contextWarningManualLimit) || 0);
-    const autoLimit = Math.max(0, Number(latest?.contextLimit) || 0);
-    const nativeLimit = mountedNativeContextLimit();
-    const limit = nativeLimit || (autoLimit >= 512 ? autoLimit : (manualLimit >= 512 ? manualLimit : 0));
-    const limitSource = nativeLimit ? "native-display" : autoLimit >= 512 ? "generation-evidence" : "manual";
-    if (!limit) return { limit: 0, used: 0, percent: 0, source: "unknown" };
-
-    const exactPrompt = Math.max(0, Number(latest?.promptTokens) || 0);
-    if (exactPrompt && !nativeLimit) {
-      const outputReserve = Math.max(0, Number(latest?.settings?.maxTokens) || 0);
-      const used = Math.min(limit, exactPrompt + Math.min(outputReserve, Math.max(0, limit - exactPrompt)));
-      return { limit, used, percent: Math.min(100, (used / limit) * 100), source: "api", limitSource, promptTokens: exactPrompt, outputReserve };
-    }
-
-    let estimated = ordered.reduce((sum, record) => sum + Math.max(0, Number(record?.estimatedTokens) || 0), 0);
-    if (!estimated) {
-      estimated = visible.reduce((sum, rootRecord) => sum + Math.max(0, Number(rootRecord?.estimatedTokens) || 0), 0);
-    }
-    if (!estimated) {
-      const loadedRoots = DS.getLoadedMessageRoots?.() || document.querySelectorAll("[id^='message-']");
-      for (const root of loadedRoots) estimated += estimateMessageTokens(messageBodyText(root));
-    }
-    // Bot definition, memory, lorebook matches and formatting add prompt overhead that
-    // is not represented by chat-message text. A small safety margin intentionally
-    // warns early instead of promising model-specific tokenizer precision.
-    const used = Math.min(limit, Math.round(estimated * 1.12));
-    return { limit, used, percent: Math.min(100, (used / limit) * 100), source: "estimate", limitSource };
+    const evidence=contextEvidence();
+    return contextSnapshot(evidence.latest,mountedNativeContextLimit(),settings.contextWarningManualLimit,evidence.historyTokens,evidence.historyMessages);
   }
 
   function removeContextWarning() {
@@ -490,57 +644,77 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function applyContextWarning(settings) {
-    if (!settings.enableContextWindowWarning || !DS.isSingleChatPage?.()) {
-      removeContextWarning();
-      return;
+    if ((!settings.enableContextWindowWarning && !settings.contextWarningShowMeter) || !DS.isSingleChatPage?.()) {
+      removeContextWarning(); return;
     }
-    const route = String(location.pathname || "");
+    if (document.hidden) return;
+    const route = String(location.pathname || '');
     if (contextWarningState.route !== route) {
-      contextWarningState.route = route;
-      contextWarningState.dismissedAtPercent = 0;
-      contextWarningState.meterDismissed = false;
-      contextWarningState.lastBrowserNoticeKey = "";
-    }
-    const info = contextUsage(settings);
-    const threshold = Math.min(99, Math.max(50, Number(settings.contextWarningThreshold) || 85));
-    const meterOnly=!!settings.contextWarningShowMeter && info.limit && info.percent < threshold;
-    if (!info.limit || (meterOnly && contextWarningState.meterDismissed) || (!meterOnly && (info.percent < threshold || (contextWarningState.dismissedAtPercent && info.percent < contextWarningState.dismissedAtPercent + 5)))) {
+      contextWarningState.route=route; contextWarningState.dismissedAtPercent=0;
+      contextWarningState.lastBrowserNoticeKey=''; contextWarningState.dismissedReason='';
       removeContextWarning();
-      return;
     }
-
-    let bar = document.getElementById(CONTEXT_WARNING_ID);
+    const info=contextUsage(settings);
+    const red=Math.min(99,Math.max(50,Number(settings.contextWarningThreshold)||85));
+    const yellow=Math.min(red-1,Math.max(1,Number(settings.contextMeterYellowThreshold)||70));
+    const mobile=window.matchMedia?.('(max-width: 760px), (pointer: coarse)')?.matches ?? window.innerWidth<=760;
+    const meter=!!settings.contextWarningShowMeter && (mobile?settings.contextMeterMobile!==false:settings.contextMeterDesktop!==false);
+    const thresholdWarning=!!settings.enableContextWindowWarning && info.percent!==null && info.percent>=red &&
+      (!contextWarningState.dismissedAtPercent || info.percent>=contextWarningState.dismissedAtPercent+5);
+    const reason=info.capacityChanged?'capacity changed':info.historyExceedsCapacity?'history exceeds capacity':'';
+    const evidenceWarning=!!settings.enableContextWindowWarning && !!reason && contextWarningState.dismissedReason!==reason;
+    if (!meter && !thresholdWarning && !evidenceWarning) {removeContextWarning();return;}
+    let bar=document.getElementById(CONTEXT_WARNING_ID);
     if (!bar) {
-      bar = document.createElement("div");
-      bar.id = CONTEXT_WARNING_ID;
-      const text = document.createElement("div");
-      text.className = "ds-context-window-warning-text";
-      const dismiss = document.createElement("button");
-      dismiss.type = "button";
-      dismiss.className = "ds-context-window-warning-dismiss";
-      dismiss.textContent = "×";
-      dismiss.title = "Dismiss until context usage rises another 5%";
-      dismiss.addEventListener("click", () => {
-        if(bar.dataset.meterOnly==='1') contextWarningState.meterDismissed=true;
-        else contextWarningState.dismissedAtPercent = Number(bar.dataset.percent || 0);
-        bar.remove();
-      });
-      bar.append(text, dismiss);
-      document.documentElement.appendChild(bar);
+      bar=document.createElement('div');bar.id=CONTEXT_WARNING_ID;bar.dataset.dsOwned='1';
+      const details=document.createElement('details');details.className='ds-context-meter-details';
+      const summary=document.createElement('summary');summary.className='ds-context-meter-summary';
+      const dot=document.createElement('span');dot.className='ds-context-meter-dot';dot.setAttribute('aria-hidden','true');
+      const label=document.createElement('span');label.className='ds-context-meter-label';
+      const progress=document.createElement('progress');progress.max=100;progress.className='ds-context-meter-progress';progress.setAttribute('aria-label','Last observed context usage');
+      summary.append(dot,label,progress);
+      const panel=document.createElement('div');panel.className='ds-context-meter-breakdown';
+      const breakdown=document.createElement('div');breakdown.className='ds-context-meter-breakdown-text';
+      const refresh=document.createElement('button');refresh.type='button';refresh.textContent='Refresh local evidence';
+      refresh.addEventListener('click',event=>{if(!event.isTrusted)return;contextSample=null;applyContextWarning(DS.state?.settings||{});});
+      panel.append(breakdown,refresh);details.append(summary,panel);
+      const warning=document.createElement('span');warning.className='ds-context-window-warning-text';warning.setAttribute('role','status');
+      const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='ds-context-window-warning-dismiss';dismiss.textContent='×';dismiss.title='Dismiss this warning';dismiss.setAttribute('aria-label','Dismiss context warning');
+      dismiss.addEventListener('click',()=>{contextWarningState.dismissedAtPercent=Number(bar.dataset.percent)||0;contextWarningState.dismissedReason=bar.dataset.reason||'';applyContextWarning(DS.state?.settings||{});});
+      bar.append(details,warning,dismiss);
     }
-    const text = bar.querySelector(".ds-context-window-warning-text");
-    const approx = info.source === "estimate" ? "~" : "";
-    const detail = `${approx}${Math.round(info.used).toLocaleString()} / ${Math.round(info.limit).toLocaleString()} tokens`;
-    const isEstimate=info.source==='estimate';
-    const sourceText=(isEstimate?'local estimate':'captured prompt usage + output reserve')+(info.limitSource==='native-display'?'; native displayed capacity':'');
-    const caution='An exact message cutoff cannot be calculated from token usage alone; bot definitions, Memories and Lorebooks also use context.';
-    const nextText=meterOnly?`Context ${Math.round(info.percent)}% (${detail}; ${sourceText}).`:
-      `Context ${Math.round(info.percent)}% full (${detail}; ${sourceText}). Older RP messages may start dropping from the model context.`;
-    const nextTitle=`${sourceText}. ${caution}`;
-    if(text.textContent!==nextText)text.textContent=nextText;
-    if(bar.title!==nextTitle)bar.title=nextTitle;
-    for(const [key,value] of Object.entries({meterOnly:meterOnly?'1':'0',source:info.source,percent:String(info.percent)}))if(bar.dataset[key]!==value)bar.dataset[key]=value;
-    if (!meterOnly && info.limitSource !== "native-display") sendContextBrowserNotification(info);
+    const mode=['percent','tokens','bar','icon'].includes(settings.contextMeterDisplay)?settings.contextMeterDisplay:'percent';
+    const format=n=>n===null?'Unavailable':Math.round(n).toLocaleString();
+    const ratio=info.percent===null?'?':`${Math.round(info.percent)}%`;
+    const color=info.percent===null||info.outputReserve===null?'unknown':info.percent>=red?'red':info.percent>=yellow?'yellow':'green';
+    const source=info.limitSource==='native-display'?'Native displayed capacity':info.limitSource==='generation-evidence'?'Last generation capacity':info.limitSource==='manual'?'Manual capacity':'Capacity unavailable';
+    const observed=info.observationTime?new Date(info.observationTime).toLocaleString():'Unavailable';
+    const warningText=[thresholdWarning?`Last observed context ${ratio}${info.outputReserve===null?' (prompt only)':''}. Older messages may be omitted.`:'',evidenceWarning?(reason==='capacity changed'?'Current capacity differs from the last generation; ratio unavailable.':'Sampled history alone exceeds the capacity; not all history can fit.'):''].filter(Boolean).join(' ');
+    const label=mode==='tokens'?`Last context ${format(info.used)} / ${format(info.limit)}${info.used!==null&&info.outputReserve===null?' (prompt only)':''}`:mode==='icon'?'':`Last context ${ratio}${info.percent!==null&&info.outputReserve===null?' (prompt only)':''}`;
+    const detail=[`Context capacity: ${format(info.limit)} (${source})`,`Captured prompt tokens: ${format(info.promptTokens)}`,`Last requested response reserve: ${format(info.outputReserve)}`,`Available after prompt and reserve: ${format(info.remaining)}`,`Last observed reply: ${observed}`,`Sampled active-chain message tokens: ${info.historyTokens===null?'Unavailable':'~'+format(info.historyTokens)} (${info.historyMessages} measured messages; partial history, not inference usage)`,info.capacityChanged?`Last generation capacity: ${format(info.generationLimit)}; current capacity differs.`:'','Saved Memories are separate. Exact recalled Memories, message cutoff, and assembled definition/Lorebook/Rulebook contributions are not reported.','A captured ratio describes the last observed generation, not current model/Persona settings or the next prompt.'].filter(Boolean).join('\n');
+    const text=(selector,value)=>{const el=bar.querySelector(selector);if(el.textContent!==value)el.textContent=value;};
+    text('.ds-context-meter-label',label);text('.ds-context-meter-breakdown-text',detail);text('.ds-context-window-warning-text',warningText);
+    const summary=bar.querySelector('summary');const tooltip=`Context ${ratio} · ${source} · last observed ${observed}`;
+    if(summary.title!==tooltip)summary.title=tooltip;
+    if(summary.getAttribute('aria-label')!==tooltip)summary.setAttribute('aria-label',tooltip);
+    const progress=bar.querySelector('progress');if(info.percent===null){if(progress.hasAttribute('value'))progress.removeAttribute('value');}else if(progress.value!==info.percent)progress.value=info.percent;
+    const attrs={meterOnly:warningText?'0':'1',source:info.source,percent:info.percent===null?'':String(info.percent),reason:evidenceWarning?reason:'',meter:meter?'1':'0',warning:warningText?'1':'0',mode,color};
+    for(const [k,v] of Object.entries(attrs))if(bar.dataset[k]!==v)bar.dataset[k]=v;
+    // Put the QoL surface beside native controls, never inside a disabled native fieldset.
+    const box=document.querySelector('[data-testid="ChatV2MessageBox"]');
+    const header=settings.contextMeterPlacement==='header'?document.querySelector('[data-testid="ChatHeader"]'):null;
+    const memory=document.getElementById('ds-saved-memory-indicator');
+    const composerAnchor=memory?.parentElement===box?.parentElement?memory:box;
+    const anchor=settings.contextMeterPlacement==='floating'?null:header||composerAnchor;
+    const parent=anchor?.parentElement;
+    const placement=anchor?(header?'header':'composer'):'floating';
+    if(bar.dataset.placement!==placement)bar.dataset.placement=placement;
+    if(anchor&&parent && !anchor.closest('[inert],[aria-hidden="true"]')) {
+      if(bar.parentElement!==parent || (header?bar.previousElementSibling!==anchor:bar.nextElementSibling!==anchor)) {
+        if(header)anchor.after(bar);else anchor.before(bar);
+      }
+    } else {if(bar.dataset.placement!=='floating')bar.dataset.placement='floating';if(bar.parentElement!==document.documentElement)document.documentElement.appendChild(bar);}
+    if(thresholdWarning)sendContextBrowserNotification(info);
   }
 
   function displayLines(record, root, settings) {
@@ -582,11 +756,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return lines;
   }
 
+  function toolkitDisplayRows(block){return block?Array.from(block.childNodes||[]).map(node=>node.nodeName==='BR'?'\n':node.textContent||'').join('').split(/\n+/).map(clean).filter(Boolean):[];}
+  function observedToolkitLabel(root,block,rows){
+    const id=String(root?.id||'').replace(/^message-/,'').toLowerCase();
+    const state=historicalState();
+    if(!block||!isAiMessage(root)||!MODEL_UUID.test(id)||!state.observed.has(id)||!historicalAuth()||String(block.dataset?.versionId||'').toLowerCase()!==id||rows.length<2)return '';
+    // Toolkit renders its model on line one only when line two contains the
+    // generation settings. Timestamp-only and ID-only blocks are not models.
+    if(!/^(?:Tokens:\s*\d+\s*\|\s*Temp:\s*[\d.]+\s*\|\s*Top P:\s*[\d.]+\s*\|\s*Top K:\s*\d+|\d+\s*\|\s*[\d.]+\s*\|\s*[\d.]+\s*\|\s*\d+)$/i.test(rows[1]))return '';
+    const label=rows[0],parts=label.split(/\s*→\s*/);
+    if(parts.length>2||parts.some(part=>!/[a-z]/i.test(part)||! /^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(part)||/^unknown(?: model)?$|^n\/a$|^null$|^undefined$/i.test(part)))return '';
+    return parts.join(' → ');
+  }
   function applyToMessage(root, settings) {
     const id = String(root.id || "").replace(/^message-/, "");
     if (!id) return;
 
-    const record = records[id];
+    let record = historicalRecord(id, records[id]);
     const existing = root.querySelector(":scope .ds-generation-metadata");
     let messageSettings = settings;
     const compatibility = settings.saiToolkitCompatibility !== false;
@@ -600,7 +786,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const text = String(toolkit?.textContent || "");
       // Toolkit joins display rows with <br>. Keep line boundaries so a
       // decimal temperature cannot be mistaken for a time of day.
-      const rows = toolkit ? Array.from(toolkit.childNodes || []).map(node => node.nodeName === "BR" ? "\n" : node.textContent || "").join("").split(/\n+/).map(clean).filter(Boolean) : [];
+      const rows = toolkitDisplayRows(toolkit);
+      const label=observedToolkitLabel(root,toolkit,rows);
+      if(label && statsState!=="disabled" && (!record?.toolkitModel||record.toolkitModel===label)){
+        record={...record,id,role:"bot",conversationId:historicalState().conversationId,createdAt:historicalState().observed.get(id),toolkitModel:label,toolkitVisibleObserved:true};
+      }
       const combined = settings.showGenerationMetadata === true && !metadataDetailRequested(settings);
       messageSettings.showGenerationMetadata = false;
       messageSettings.showMessageTimestamps = settings.showMessageTimestamps === true || combined;
@@ -615,7 +805,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const actual = pairs.some(parts=>parts.length===2 && matching(parts[1],record?.actualModel));
         const server = pairs.some(parts=>parts.length===2 && matching(parts[1],record?.serverModel));
         const engine = pairs.some(parts=>parts.length===2 && matching(parts[1],record?.responseEngine));
-        messageSettings.toolkitModelEvidence = {requested,actual,engine,server};
+        const toolkitLabel = !!label&&matching(label,record?.toolkitModel)||rows.some(line=>matching(line,record?.toolkitModel));
+        messageSettings.toolkitModelEvidence = {requested,actual,engine,server,toolkit:toolkitLabel};
         // Toolkit verbose and compact generation-slider lines, not timestamp/ID.
         if (/Tokens:\s*\d+.*Temp:/i.test(text) || /\d+\s*\|\s*[\d.]+\s*\|\s*[\d.]+\s*\|\s*\d+/.test(text)) messageSettings.showGenerationSettings = false;
       }
@@ -643,7 +834,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       `Generation duration: ${record.elapsedMs!=null?formatNumber(record.elapsedMs/1000,1)+' s':'Not captured'}`,
       `Prompt tokens: ${record.promptTokens??'Not captured'}`,
       `Estimated message tokens: ${record.estimatedTokens??'Not captured'}`,
-      `Source: ${record.modelResponseObserved?'Captured native response evidence':'Retained local metadata; generation response not established'}`,
+      ...(record.toolkitModel?[`Toolkit historical label (unverified): ${record.toolkitModel}`]:[]),
+      `Source: ${record.historicalRecovered?'Matched local historical evidence (account, conversation, message and timestamp)':record.modelResponseObserved?'Captured native response evidence':'Retained local metadata; generation response not established'}`,
       ...(record.conflictingModel?['Conflicting model evidence — review Your Stats.']:[]),
       'Different identifiers alone do not establish a fallback. Current settings are never substituted.'
     ] : [];
@@ -688,6 +880,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.querySelectorAll("[data-ds-generation-metadata-ready]").forEach(root => delete root.dataset.dsGenerationMetadataReady);
     initializedRoute = "";
     lastDisplaySignature = "";
+    historical = null;
   }
 
   DS.applyGenerationMetadata = async function applyGenerationMetadata() {
@@ -699,6 +892,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ) {
       cleanup();
       removeContextWarning();
+      DS.removeSavedMemoryIndicator?.();
+      return;
+    }
+
+    DS.applySavedMemoryIndicator?.();
+    const detailsWanted=settings.showGenerationMetadata === true || metadataDetailRequested(settings) || settings.showMessageTokenEstimate === true;
+    if (!detailsWanted) {
+      if (initializedRoute || lastDisplaySignature) cleanup();
+      if (settings.enableContextWindowWarning || settings.contextWarningShowMeter) await ensureLoaded();
+      if (DS.state?.settings?.enabled && DS.isSingleChatPage?.()) applyContextWarning(DS.state.settings);
       return;
     }
 
@@ -755,11 +958,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       dirtyRecordIds.clear();
       applyContextWarning(settings);
+      // Reuse the scheduler's selected roots. No native fetch, polling or
+      // extra full-history DOM scan for historical labels.
+      void recoverVisibleModels(applied, displaySettings);
     }
   };
 
   DS.invalidateGenerationMetadataCompatibility = () => { lastDisplaySignature = ""; };
-  DS.removeGenerationMetadata = function removeGenerationMetadata() { cleanup(); removeContextWarning(); };
+  DS.removeGenerationMetadata = function removeGenerationMetadata() { cleanup(); removeContextWarning(); DS.removeSavedMemoryIndicator?.(); };
   DS.MESSAGE_GENERATION_METADATA_KEY = STORAGE_KEY;
 
   window.addEventListener("message", event => {

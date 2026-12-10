@@ -20,7 +20,9 @@ function listingLongTaskReportLine(runtime, page) {
 
 function runtimeProbeStageLine(context) {
   const stage = String(context?.probe?.lightStartupStage || context?.pageDiagnostics?.runtimeStartup?.stage || "");
-  return stage && stage !== "unknown" ? `Lightweight runtime startup stage: ${stage} (an answered probe is separate from full snapshot availability).` : "";
+  const phase = context?.probe?.lightStartupFailedPhase || context?.pageDiagnostics?.runtimeStartup?.failedPhase;
+  const kind = context?.probe?.lightStartupErrorType || context?.pageDiagnostics?.runtimeStartup?.errorType;
+  return stage && stage !== "unknown" ? `Lightweight runtime startup stage: ${stage}${stage === "error" && (phase || kind) ? ` (${[phase,kind].filter(Boolean).join(" / ")})` : ""} (an answered probe is separate from full snapshot availability).` : "";
 }
 
 function runtimeDiagnosticPhaseLine(context) {
@@ -34,7 +36,7 @@ function runtimeDiagnosticPhaseLine(context) {
   if (status === "runtime-tab-loading") return "Live runtime diagnostic state: tab loading; no finished document has been verified.";
   if (status === "runtime-content-script-unavailable") return "Live runtime diagnostic state: content script receiver unavailable; runtime health is unverified.";
   if (status === "runtime-messaging-failure") return "Live runtime diagnostic state: diagnostic message transport error or timeout; runtime health is unverified.";
-  if (status === "runtime-marked-stale-after-update") return "Live runtime diagnostic state: tabs marked stale after an extension update; manually refresh one tab and recheck. Stale is not failure.";
+  if (status === "runtime-marked-stale-after-update") return "Live runtime diagnostic state: tabs marked stale after an extension update. Refresh an idle affected tab manually and recheck; do not reload protected, generating or exporting tabs. No receiver is not proof of intentional suspension or a crash.";
   if (["no-spicychat-tab", "page-found-runtime-unreachable", "runtime-version-mismatch"].includes(status)) return "Live runtime diagnostic state: no verified current live runtime; this does not establish that QoL is disabled.";
   return "Live runtime diagnostic state: unverified; live page counters are unavailable.";
 }
@@ -590,7 +592,7 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
       `Deferred optional modules: ${f.deferredModules?.join(", ")||"none observed"}; reason ${f.deferReason||"none observed"}`,
       `Pending / failed optional modules: ${f.pendingModules?.join(", ")||"none"} / ${f.failedModules?.join(", ")||"none"}`,
       `Missing audited dependencies: ${(f.missingDependencies||[]).map(x=>`${x.feature} needs ${x.dependency}`).join(", ")||"none observed"}`,
-      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}`,
+      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}; adaptive ${f.suspension?.adaptiveConfigured===true?"enabled":f.suspension?.adaptiveConfigured===false?"disabled":"unknown"}; hidden pause ${f.suspension?.hiddenPauseConfigured===true?"enabled":f.suspension?.hiddenPauseConfigured===false?"disabled":"unknown"}; eligibility ${f.suspension?.adaptiveEligibility||"unknown"}`,
       `Native capabilities: ${Object.entries(f.nativeCapabilities||{}).map(([k,v])=>`${k} ${v}`).join(", ")||"unknown"}; Toolkit ${f.toolkit?.detected?"detected":"not confirmed"}`
     ];})(),
     `SpicyChat page: ${sanitizeDiagnosticPath(context?.url || "")}`,
@@ -598,7 +600,8 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
     formatNativeMemoryImportResult(result[DS_MEMORY_IMPORT_RESULT_KEY]),
     `Runtime data: ${context?.runtimeAvailable && context?.pageDiagnostics ? "available" : `unavailable — ${context?.runtimeStatus || "runtime-unreachable"}${context?.runtimeError ? ` (${context.runtimeError})` : ""}; runtime counters below are omitted or unavailable`}`,
     ...(context?.probe ? [`Runtime check: ${Number(context.probe.pingsAnswered || 0)}/${Number(context.probe.tabsPinged || 0)} tab pings answered; lightweight runtime ${context.probe.lightRuntimeAnswered ? "answered" : "unavailable"}; full snapshot ${context.probe.snapshotsAnswered ? "answered" : "unavailable"}.` ] : []),
-    (() => { const q = context?.probe; return q ? `Runtime probe: ping ${Number(q.pingsAnswered || 0)}/${Number(q.tabsPinged || 0)} replied; current-version ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)}; lightweight ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)}; snapshots ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)}; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures), ${Number(q.sampledPausedTabs || 0)} sampled paused; ping failures ${Number(q.pingNoReceiver || 0)} no receiver / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no result"; })(),
+    (() => { const q = context?.probe; return q ? `Runtime probe: ping ${Number(q.pingsAnswered || 0)}/${Number(q.tabsPinged || 0)} replied; current-version ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)}; lightweight ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)}; snapshots ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)}; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures), ${Number(q.sampledPausedTabs || 0)} sampled paused; ping failures ${Number(q.pingNoReceiver || 0)} no receiver${Number.isInteger(q.staleNoReceiver)?` (${q.staleNoReceiver} update-marked / ${q.unmarkedNoReceiver} unmarked)`:""} / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no result"; })(),
+    ...(context?.probe?.staleNoReceiver ? ["Runtime guidance: refresh an idle affected tab manually after updating. Do not reload protected, generating or exporting chats. No receiver is not an intentional suspension observation."] : []),
     ...(runtimeProbeStageLine(context) ? [runtimeProbeStageLine(context)] : []),
     runtimeDiagnosticPhaseLine(context),
     (() => { const p = context?.pageDiagnostics?.diagnosticProtocol; return p ? `Dragon's SpicyChat Diagnostic Extension protocol: v${Number(p.protocolVersion || 1)}; ${p.inspectorConnected ? `paired${p.inspectorVersion ? ` with Inspector ${p.inspectorVersion}` : " with Inspector"}` : "Inspector not currently paired"}; QoL ${p.runState || "unknown"}` : "Dragon's SpicyChat Diagnostic Extension protocol: unavailable with runtime data"; })(),
@@ -854,12 +857,13 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
       `Deferred optional modules: ${f.deferredModules?.join(", ")||"none observed"}; reason ${f.deferReason||"none observed"}`,
       `Pending / failed optional modules: ${f.pendingModules?.join(", ")||"none"} / ${f.failedModules?.join(", ")||"none"}`,
       `Missing audited dependencies: ${(f.missingDependencies||[]).map(x=>`${x.feature} needs ${x.dependency}`).join(", ")||"none observed"}`,
-      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}`,
+      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}; adaptive ${f.suspension?.adaptiveConfigured===true?"enabled":f.suspension?.adaptiveConfigured===false?"disabled":"unknown"}; hidden pause ${f.suspension?.hiddenPauseConfigured===true?"enabled":f.suspension?.hiddenPauseConfigured===false?"disabled":"unknown"}; eligibility ${f.suspension?.adaptiveEligibility||"unknown"}`,
       `Native capabilities: ${Object.entries(f.nativeCapabilities||{}).map(([k,v])=>`${k} ${v}`).join(", ")||"unknown"}; Toolkit ${f.toolkit?.detected?"detected":"not confirmed"}`
     ];})(),
     `SpicyChat page: ${sanitizeDiagnosticPath(context?.url || "")}`,
     `Runtime data: ${runtimeAvailable ? "available" : `unavailable — ${context?.runtimeStatus || "snapshot-request-timeout"}; Options-page measurements below are still valid`}`,
-    (() => { const q = context?.probe; return q ? `Runtime probe: ${Number(q.tabsPinged || 0)}/${Number(q.tabsFound || 0)} tabs pinged; ${Number(q.pingsAnswered || 0)} replies, ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)} current-version; ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)} lightweight; ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)} full snapshots; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures); ${Number(q.tabsDiscarded || 0)} discarded, ${Number(q.tabsLoading || 0)} loading, ${Number(q.tabsNoPingReply || 0)} no reply (not proof of failure); ping failures ${Number(q.pingNoReceiver || 0)} no receiver / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no results received"; })(),
+    (() => { const q = context?.probe; return q ? `Runtime probe: ${Number(q.tabsPinged || 0)}/${Number(q.tabsFound || 0)} tabs pinged; ${Number(q.pingsAnswered || 0)} replies, ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)} current-version; ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)} lightweight; ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)} full snapshots; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures); ${Number(q.tabsDiscarded || 0)} discarded, ${Number(q.tabsLoading || 0)} loading, ${Number(q.tabsNoPingReply || 0)} no reply (not proof of failure); ping failures ${Number(q.pingNoReceiver || 0)} no receiver${Number.isInteger(q.staleNoReceiver)?` (${q.staleNoReceiver} update-marked / ${q.unmarkedNoReceiver} unmarked)`:""} / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no results received"; })(),
+    ...(context?.probe?.staleNoReceiver ? ["Runtime guidance: refresh an idle affected tab manually after updating. Do not reload protected, generating or exporting chats. No receiver is not an intentional suspension observation."] : []),
     ...(runtimeProbeStageLine(context) ? [runtimeProbeStageLine(context)] : []),
     runtimeDiagnosticPhaseLine(context),
     ...(runtimeAvailable && listingLongTaskReportLine(runtime, sampledPath) ? [listingLongTaskReportLine(runtime, sampledPath)] : []),
@@ -984,7 +988,7 @@ async function buildPerformanceSelfCheckText() {
       `Deferred optional modules: ${f.deferredModules?.join(", ")||"none observed"}; reason ${f.deferReason||"none observed"}`,
       `Pending / failed optional modules: ${f.pendingModules?.join(", ")||"none"} / ${f.failedModules?.join(", ")||"none"}`,
       `Missing audited dependencies: ${(f.missingDependencies||[]).map(x=>`${x.feature} needs ${x.dependency}`).join(", ")||"none observed"}`,
-      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}`,
+      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}; adaptive ${f.suspension?.adaptiveConfigured===true?"enabled":f.suspension?.adaptiveConfigured===false?"disabled":"unknown"}; hidden pause ${f.suspension?.hiddenPauseConfigured===true?"enabled":f.suspension?.hiddenPauseConfigured===false?"disabled":"unknown"}; eligibility ${f.suspension?.adaptiveEligibility||"unknown"}`,
       `Native capabilities: ${Object.entries(f.nativeCapabilities||{}).map(([k,v])=>`${k} ${v}`).join(", ")||"unknown"}; Toolkit ${f.toolkit?.detected?"detected":"not confirmed"}`
     ];})(),
     `SpicyChat page: ${sanitizeDiagnosticPath(context?.url || "")}`,

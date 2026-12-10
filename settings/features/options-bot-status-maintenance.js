@@ -337,12 +337,9 @@ async function performConfirmedUnavailableCleanup() {
 
   // Remove dead IDs from unfinished bulk queues so workers do not keep trying
   // them. Completed recommendation-feedback history is deliberately preserved.
-  quickDislikeBulkState = filterBulkStateIds({
-    ...quickDislikeBulkState,
-    pendingIds: (quickDislikeBulkState.pendingIds || []).filter(id => !ids.has(id)),
-    failedIds: (quickDislikeBulkState.failedIds || []).filter(id => !ids.has(id)),
-    currentId: ids.has(quickDislikeBulkState.currentId) ? "" : quickDislikeBulkState.currentId
-  }, normalizeQuickDislikeBulkState);
+  // The Dislike owner may be waiting for native confirmation. Its queue
+  // and pending-vote journal are not owned by saved-list cleanup. Leave
+  // both untouched; confirmed unavailable IDs are skipped by the owner.
   quickLessLikeBulkState = filterBulkStateIds({
     ...quickLessLikeBulkState,
     pendingIds: (quickLessLikeBulkState.pendingIds || []).filter(id => !ids.has(id)),
@@ -389,7 +386,6 @@ async function performConfirmedUnavailableCleanup() {
     [RECENTLY_SEEN_BOTS_KEY]: recentlySeenBotState,
     [BOT_ORGANIZER_KEY]: botOrganizationState,
     [CREATOR_BOT_WATCH_KEY]: creatorBotWatchState,
-    [QUICK_DISLIKE_BULK_STATE_KEY]: quickDislikeBulkState,
     [QUICK_LESS_LIKE_BULK_STATE_KEY]: quickLessLikeBulkState,
     [BOT_AVAILABILITY_KEY]: botAvailabilityState,
     [BOT_UNAVAILABLE_RECOVERY_KEY]: botUnavailableRecoveryState

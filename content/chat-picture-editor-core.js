@@ -15,7 +15,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const records = { ...state[field] };
     if (item) records[key] = item;
     else delete records[key];
-    await kit.saveStore({ ...state, [field]: records });
+    await kit.saveStore({ ...state, [field]: records },state);
     await DS.applyChatBackgrounds?.();
   }
   async function buildEditor(section, kind, label) {
