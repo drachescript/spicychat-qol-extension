@@ -2,6 +2,34 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.23
+- Fixed an issue with chat backgrounds not saving or restoring correctly on Android.
+### Options & performance
+- Reorganized Options and added local layout profiles.
+- Simplified Quick diagnostics.
+- Added customizable chat keyboard shortcuts.
+- Reduced repeated listing and mobile chat work.
+- Added document and route-specific performance reporting.
+
+### Settings
+- Grouped S.AI Toolkit and SC Creators compatibility in General.
+- Moved chat Lorebook tools to Personas & Memory and gave creator wording review its own section.
+- Clarified community wording warnings and fixed inconsistent warning lists.
+
+### Chat export
+- Fixed an issue with Chat Export using outdated messages after the conversation changed.
+- Added clearer warnings for incomplete exports.
+
+### Personas
+- Added sorting by saved message counts and improved Persona usage statistics using Your Stats history. <!-- qol-setting:enablePersonaOrganizer -->
+- Added a folder manager for creating folders and organizing multiple Personas at once. <!-- qol-setting:enablePersonaOrganizer -->
+
+### Performance & compatibility
+- Reduced unnecessary startup work in Bulk Dislike helper tabs.
+- Improved Favorites collection migration recovery and saved Memory checks.
+- Added a private model metadata backup format with better account and source tracking.
+- Improved Persona backup verification and shared Android compatibility.
+
 ## 0.3.22
 
 ### Bulk Dislike and performance

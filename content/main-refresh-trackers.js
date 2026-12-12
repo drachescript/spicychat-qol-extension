@@ -184,6 +184,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               const target = entry.target?.closest?.("button");
               const label = String(target?.getAttribute?.("aria-label") || target?.getAttribute?.("title") || "").slice(0, 60);
               const category = /regenerat|reroll|retry/i.test(label) ? "regenerate" : /send/i.test(label) ? "send" : "other";
+              DS.recordRoutePerformanceInput?.(Number(entry.startTime || 0), delay);
               counters.nativeSlowClickSamples = Number(counters.nativeSlowClickSamples || 0) + 1;
               counters.nativeWorstInputDelayMs = Math.max(Number(counters.nativeWorstInputDelayMs || 0), Math.round(delay));
               counters.nativeWorstClickMs = Math.max(Number(counters.nativeWorstClickMs || 0), Math.round(duration));
@@ -214,6 +215,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       };
       DS.syncListingLongTaskDiagnosticRoute = syncListingLongTaskRoute;
       const recentTasks = [];
+      const scopeDocument = String(document.documentElement.dataset.dsQolPageSession || `${performance.timeOrigin}`);
+      const scopeRoutes = [];
+      let scopeHref = location.href;
+      const family = () => { const path = location.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/)/i, ""); const segment=path.split("/")[1]||"home"; return ["home","chat","chats","creator","chatbot","discover","favorites","personas","lorebooks","rulebooks","my-chatbots","my-lorebooks","my-rulebooks","create","account"].includes(segment)?segment:"other"; };
+      let scopeSequence = 0, scopeReset = 0;
+      const createScope = () => ({visit: ++scopeSequence, route: family(), started: performance.now(), ended: null, count: 0, totalMs: 0, maxMs: 0, overlap: 0, syncOverlap: 0, inputCount: 0, worstInputMs: 0, steps: {}});
+      let activeScope = createScope(); scopeRoutes.push(activeScope);
+      const syncScope = () => { if (location.href !== scopeHref) { activeScope.ended = performance.now(); scopeHref = location.href; activeScope = createScope(); scopeRoutes.push(activeScope); if (scopeRoutes.length > 12) scopeRoutes.shift(); } return activeScope; };
+      const priorSync = DS.syncListingLongTaskDiagnosticRoute;
+      DS.syncListingLongTaskDiagnosticRoute = () => { priorSync?.(); syncScope(); };
+      const scopeFor = start => { syncScope(); return scopeRoutes.findLast ? scopeRoutes.findLast(s => start >= s.started && (s.ended == null || start < s.ended)) : [...scopeRoutes].reverse().find(s => start >= s.started && (s.ended == null || start < s.ended)); };
+      DS.getRoutePerformanceScope = () => { syncScope(); return { schema: 1, document: scopeDocument, documentAgeMs: Math.round(performance.now()), reset: scopeReset, visits: scopeRoutes.map(({started,ended,...s}) => ({...s, elapsedMs: Math.round((ended ?? performance.now()) - started)})) }; };
+      DS.recordRoutePerformanceStep = (name, start, duration) => { const s = scopeFor(start); if (!s) return; const item = s.steps[name] ||= {calls:0,totalWallMs:0,maxWallMs:0}; item.calls++; item.totalWallMs += duration; item.maxWallMs = Math.max(item.maxWallMs,duration); };
+      DS.resetRoutePerformanceScope = () => { scopeReset++; scopeRoutes.length=0; activeScope=createScope(); scopeRoutes.push(activeScope); scopeHref=location.href; };
+      DS.recordRoutePerformanceInput = (start, delay) => { const s=scopeFor(start); if(s){s.inputCount++; s.worstInputMs=Math.max(s.worstInputMs,Math.round(delay));} };
       const consumeLongTasks = entries => {
         if (!DS.state?.settings?.performanceDiagnostics && !DS.isDiagnosticTraceActive?.("normal")) return;
         syncListingLongTaskRoute();
@@ -240,6 +256,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             else listing.noQolOverlapCount += 1;
           }
           if (!Number.isFinite(ms) || ms <= 0) continue;
+          const scoped = scopeFor(start);
+          if (scoped) { scoped.count++; scoped.totalMs = Math.round((scoped.totalMs + ms)*10)/10; scoped.maxMs = Math.max(scoped.maxMs, rounded); if (overlaps.length) scoped.overlap++; if (syncOverlaps.length) scoped.syncOverlap++; }
           counters.longTaskTotalMs = Math.round((Number(counters.longTaskTotalMs || 0) + ms) * 10) / 10;
           recentTasks.push({ end: start + ms, ms });
           if (recentTasks.length > 640) recentTasks.shift();

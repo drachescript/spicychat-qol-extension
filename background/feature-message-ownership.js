@@ -3,6 +3,7 @@
 // Feature recipes may reject messages for services not installed in Custom.
 const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DSQ_PERSONA_LAST": "personas",
+  "DSQ_PERSONA_USAGE": "persona-organizer",
   "DSQ_OPENED_LIFECYCLE_SUMMARY": "opened-chats",
   "DSQ_OPENED_TEMP_REFRESH": "opened-chats",
   "DSQ_OPENED_PROMOTE": "opened-chats",

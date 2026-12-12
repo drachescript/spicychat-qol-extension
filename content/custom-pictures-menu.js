@@ -10,7 +10,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     kit.close();
     if (!DS.isSingleChatPage?.()) return false;
     const route = location.pathname;
-    try { await kit.loadStore(lastRestoreStatus === "storage-unavailable"); }
+    try { await kit.loadStore(lastRestoreStatus === "storage-unavailable" || !kit.hasReadyStore()); }
     catch { DS.setQuickStatus?.("Could not load saved pictures. Try opening Custom Pictures again."); return false; }
     if (route !== location.pathname || !DS.isSingleChatPage?.()) return false;
     const tabs = kit.availableTabs();
@@ -83,6 +83,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function reportRestore(status) {
     if (lastRestoreStatus === status) return;
     lastRestoreStatus = status;
+    if (DS.state) (DS.state.runtimePerformance ||= {}).pictureRestoreStatus = status;
     DS.diagEvent?.("chat-backgrounds", "restore-state", { status });
   }
   function retryRestore(route, token) {
@@ -118,7 +119,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     } finally { phase("picture store load", readAt, "call-and-awaited-wall-not-cpu"); }
     const latest = DS.state?.settings || {};
-    if (token !== initialApplyToken || !latest.enabled || !DS.isSingleChatPage?.() || location.pathname !== route || !kit.availableTabs(latest).length) return;
+    if (token !== initialApplyToken || DS.canStartForegroundWork?.() === false || !latest.enabled || !DS.isSingleChatPage?.() || location.pathname !== route || !kit.availableTabs(latest).length) return;
     if (deferred && Date.now() < (DS.optionalChatQuietDeadline?.() || 0)) {
       scheduledAgain = true;
       metric("pictureRefreshQuietDeferrals");
@@ -131,7 +132,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (status) {
       reportRestore(status);
       if (status === "avatar-unavailable" || status === "waiting-for-body") retryRestore(route, token);
-      else cancelRestore();
+      else { cancelRestore(); restoreAttempts = 0; }
     } else if (latest.enableChatBackgrounds && kit.isInstalled("chat-backgrounds")) reportRestore("module-unavailable");
     if (token !== initialApplyToken || location.pathname !== route || !DS.state?.settings?.enabled) return;
     if (deferred && Date.now() < (DS.optionalChatQuietDeadline?.() || 0)) {

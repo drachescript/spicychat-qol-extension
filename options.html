@@ -68,47 +68,55 @@
 <span aria-hidden="true" class="mobile-sections-chevron">▾</span>
 </button>
 <nav aria-label="Options tabs" class="tabs tabs-grouped" id="optionsTabsNav">
-<div class="tab-group" data-tab-group="core"><span class="tab-group-label">Core</span><div class="tab-group-buttons">
-<button class="tab-button active" data-tab="general" type="button">General</button>
+<div class="tab-group" data-tab-group="core"><span class="tab-group-label">Getting started</span><div class="tab-group-buttons">
+<button class="tab-button active" data-tab="general" type="button">General &amp; Dashboard</button>
 <button class="tab-button" data-tab="control" type="button">Control Center</button>
-<button class="tab-button" data-tab="features" type="button">Features</button>
+<button class="tab-button" data-tab="features" type="button">Feature Library</button>
+<button class="tab-button" data-tab="options-layout" type="button">Options Layout &amp; Customization</button>
 </div></div>
 <div class="tab-group" data-tab-group="discovery"><span class="tab-group-label">Browse &amp; organize</span><div class="tab-group-buttons">
 <button class="tab-button" data-tab="blocking" type="button">Discovery &amp; Filters</button>
-<button class="tab-button" data-tab="saved" type="button">Saved Bots &amp; Lists</button>
-<button class="tab-button" data-tab="chat-list" type="button">Chat List</button>
+<button class="tab-button" data-tab="saved" type="button">Favorites &amp; Collections</button>
+<button class="tab-button" data-tab="chat-list" type="button">Chat History</button>
+<button class="tab-button" data-tab="content-status" type="button">Bot &amp; Content Status</button>
 </div></div>
 <div class="tab-group" data-tab-group="roleplay"><span class="tab-group-label">Chat &amp; roleplay</span><div class="tab-group-buttons">
-<button class="tab-button" data-tab="chat-ui" type="button">Chat</button>
+<button class="tab-button" data-tab="chat-ui" type="button">Chat &amp; Messages</button>
 <button class="tab-button" data-tab="writing" type="button">Writing &amp; Generation</button>
-<button class="tab-button" data-tab="personas-memory" type="button">Personas &amp; Memory</button>
+<button class="tab-button" data-tab="personas-memory" type="button">Personas</button>
+<button class="tab-button" data-tab="memory-context" type="button">Memory &amp; Story Context</button>
 </div></div>
-<div class="tab-group" data-tab-group="creator"><span class="tab-group-label">Creator</span><div class="tab-group-buttons">
+<div class="tab-group" data-tab-group="creator"><span class="tab-group-label">Creation</span><div class="tab-group-buttons">
 <button class="tab-button" data-tab="bot-tools" type="button">Creator Tools</button>
 </div></div>
-<div class="tab-group" data-tab-group="interface"><span class="tab-group-label">Interface &amp; browser</span><div class="tab-group-buttons">
+<div class="tab-group" data-tab-group="interface"><span class="tab-group-label">Interface &amp; device</span><div class="tab-group-buttons">
 <button class="tab-button" data-tab="appearance" type="button">Appearance &amp; Interface</button>
-<button class="tab-button" data-tab="custom-pictures" type="button">Custom Pictures</button>
+<button class="tab-button" data-tab="custom-pictures" type="button">Pictures, Media &amp; Sound</button>
 <button class="tab-button" data-tab="browser" type="button">Browser &amp; Tabs</button>
-<button class="tab-button" data-tab="android" hidden="" id="androidTabButton" type="button">Mobile / Compact</button>
+<button class="tab-button" data-tab="performance" type="button">Performance &amp; Resource Saving</button>
+<button class="tab-button" data-tab="android" hidden="" id="androidTabButton" type="button">Mobile / Android</button>
 </div></div>
-<div class="tab-group" data-tab-group="data"><span class="tab-group-label">Data &amp; advanced</span><div class="tab-group-buttons">
-<button class="tab-button" data-tab="data" type="button">Data &amp; Backup</button>
+<div class="tab-group" data-tab-group="data"><span class="tab-group-label">Data &amp; account</span><div class="tab-group-buttons">
+<button class="tab-button" data-tab="data" type="button">Data, Backup &amp; Recovery</button>
 <button class="tab-button" data-tab="account" type="button">Account &amp; Sync</button>
 <button class="tab-button" data-tab="advanced" type="button">Advanced / Compatibility</button>
 </div></div>
-<div class="tab-group" data-tab-group="about"><span class="tab-group-label">Project</span><div class="tab-group-buttons">
+<div class="tab-group" data-tab-group="about"><span class="tab-group-label">Project &amp; support</span><div class="tab-group-buttons">
 <button class="tab-button" data-tab="changelog" type="button">Changelog <span class="tab-update-badge" hidden="" id="changelogUpdateBadge"></span></button>
-<button class="tab-button" data-tab="help" type="button">Help</button>
+<button class="tab-button" data-tab="help" type="button">Help, Compatibility &amp; Diagnostics</button>
 </div></div>
 </nav>
 
+<div class="tab-page" data-page="options-layout"><p class="page-intro">Personalize Options without changing enabled QoL features.</p><section class="card" id="optionsLayoutProfilesCard"><h2>Options layout profiles</h2><p class="hint">Local presentation only. Edit a draft, then apply or cancel. Hidden pages remain available through search and Feature Library.</p><div id="dsqLayoutEditor"></div></section></div>
+<div class="tab-page" data-page="content-status"><p class="page-intro">Availability, opened history, saved copies and content monitoring.</p></div>
+<div class="tab-page" data-page="memory-context"><p class="page-intro">Saved Memories, context estimates, chat Lorebooks and continuity.</p></div>
+<div class="tab-page" data-page="performance"><p class="page-intro">Reduce unnecessary work and inspect native browser and QoL performance separately.</p></div>
 <div class="tab-page" data-page="control"><p class="page-intro">Fast navigation, creator status, data health, performance comparisons, and support tools in one place.</p>
 <div id="ds-feature-panel-command-palette" data-dsq-feature-panel="command-palette"></div>
 <section class="card" id="creatorWorkspaceCard">
 <h2>Creator Workspace</h2>
 <p class="hint">A quick overview of your locally known chatbot/Lorebook work. Detailed backup history and restore tools stay in Creator Tools.</p>
-<div class="control-summary-grid" id="creatorWorkspaceSummary"><span class="hint">Loading creator data…</span></div>
+<div class="button-row"><button id="refreshGeneralDashboard" type="button">Refresh dashboard summaries</button></div><div class="control-summary-grid" id="creatorWorkspaceSummary"><span class="hint">Load creator and storage summaries on demand.</span></div>
 <div class="button-row"><button id="openCreatorBackupManager" type="button">Backup manager</button><button id="openCreationAuditSettings" type="button">Creation Audit</button><button id="openWikiImporterSettings" type="button">Wiki / Web importer</button></div>
 <div class="creator-relation-list" id="creatorRelationshipView"></div>
 </section>
@@ -219,11 +227,17 @@
 </div>
 </dialog>
 <section class="card" id="compatibilityCard">
-<h2>S.AI Toolkit compatibility</h2>
+<h2>Extension compatibility</h2>
+<div class="sub-card" id="saiCompatibilityGroup"><h3>S.AI Toolkit</h3>
 <label class="row"><input id="saiToolkitCompatibility" type="checkbox"/><span>Enable S.AI Toolkit compatibility handling</span></label>
 <p class="hint">If you also use S.AI Toolkit, QoL can avoid running duplicate tools. Features that don't overlap will still work.</p>
 <button type="button" id="saiToolkitRefreshStatus">Check current SpicyChat tab</button>
 <p class="hint" id="saiToolkitStatus">S.AI Toolkit has not been detected on a SpicyChat page yet.</p>
+</div>
+<div class="sub-card" id="scCreatorsCompatibilityGroup"><h3>SC Creators (SC-C)</h3>
+<label class="row"><input id="scCreatorsCompatibility" type="checkbox" checked/><span>Enable SC Creators compatibility handling</span></label>
+<p class="hint">Keeps QoL card actions separate from SC Creators overlays when both are present. No account or review data is shared.</p>
+</div>
 </section>
 <section class="card" id="androidAppDiscoveryCard">
 <h2>Android app settings</h2>
@@ -1124,8 +1138,8 @@ Testing"></textarea></label>
 <button type="button" id="rulebookHistoryMore" hidden>Next page</button>
 </fieldset></section>
 </div>
-<div class="tab-page" data-page="writing"><p class="page-intro">Composer helpers, generation controls, translation, OOC presets, and reusable text tools.</p>
-<div id="ds-feature-panel-daily-message-limit"></div><div id="ds-feature-panel-model-selector" data-dsq-feature-panel="model-selector"></div><div id="ds-feature-panel-model-quick-access" data-dsq-feature-panel="model-quick-access"></div><div id="ds-feature-panel-chat-lorebook-manager" data-dsq-feature-panel="chat-lorebook-manager"></div><div id="ds-feature-panel-chat-lorebook-recall" data-dsq-feature-panel="chat-lorebook-recall"></div><div id="ds-feature-panel-private-lorebook-bridge" data-dsq-feature-panel="private-lorebook-bridge"></div>
+<div class="tab-page" data-page="writing"><section class="card" id="chatKeyboardShortcutsCard"><h2>Chat keyboard shortcuts</h2><label class="row"><input id="enableChatKeyboardShortcuts" type="checkbox"/><span>Enable custom chat keyboard shortcuts</span></label><p class="hint">Choose a key or combination for each action. Shortcuts use existing native controls and do not fire while typing, editing or using dialogs. Right arrow browses existing replies and can generate a new alternative at the latest reply. Unassigned actions do nothing.</p><input id="chatKeyboardShortcuts" type="hidden"/><div id="chatKeyboardBindings"></div><div class="button-row"><button id="chatKeyboardReset" type="button">Restore default keys</button><button id="chatKeyboardClear" type="button">Clear all keys</button></div><p id="chatKeyboardStatus" class="hint" role="status"></p></section><p class="page-intro">Composer helpers, generation controls, translation, OOC presets, and reusable text tools.</p>
+<div id="ds-feature-panel-daily-message-limit"></div><div id="ds-feature-panel-model-selector" data-dsq-feature-panel="model-selector"></div><div id="ds-feature-panel-model-quick-access" data-dsq-feature-panel="model-quick-access"></div>
 <div id="ds-feature-panel-translation" data-dsq-feature-panel="translation"></div><div id="ds-feature-panel-generation-profiles" data-dsq-feature-panel="generation-profiles"></div><div id="ds-feature-panel-generation-metadata" data-dsq-feature-panel="generation-metadata"></div><div id="ds-feature-panel-rp-format-repair" data-dsq-feature-panel="rp-format-repair"></div>
 <section class="card">
 <h2>Composer and draft helpers</h2>
@@ -1191,7 +1205,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 </div>
 <p class="hint">You can use {user}, {persona}, {bot}, and {character}.</p>
 </section></div>
-<div class="tab-page" data-page="personas-memory"><p class="page-intro">Persona backups and switching, SpicyChat Memory helpers, and Context Keeper.</p><section class="card">
+<div class="tab-page" data-page="personas-memory"><p class="page-intro">Persona backups and switching, SpicyChat Memory, Context Keeper and chat Lorebook tools.</p><section class="card">
 <h2>Native Memory Manager tools</h2>
 <p class="hint">Works independently of Context Keeper. Use these tools to manage native Memories if your account has access; Context Keeper is optional.</p>
 <label class="row"><input id="enableBulkMemoryManager" type="checkbox"/><span>Enable native Memory Manager tools (including V2)</span></label>
@@ -1215,6 +1229,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 <label class="row"><input id="globalMemoryShowChatButton" type="checkbox"/><span>Show a GM button beside the chat composer</span></label>
 <p class="hint">These notes are stored locally. When enabled, QoL adds them as visible text to your outgoing message; it can't change SpicyChat's hidden system instructions.</p>
 </section><div id="ds-feature-panel-selection-memory" data-dsq-feature-panel="selection-memory"></div><div id="ds-feature-panel-context-keeper" data-dsq-feature-panel="context-keeper"></div><div id="ds-feature-panel-native-memory-probe" data-dsq-feature-panel="native-memory-probe"></div>
+<div id="ds-feature-panel-chat-lorebook-manager" data-dsq-feature-panel="chat-lorebook-manager"></div><div id="ds-feature-panel-chat-lorebook-recall" data-dsq-feature-panel="chat-lorebook-recall"></div><div id="ds-feature-panel-private-lorebook-bridge" data-dsq-feature-panel="private-lorebook-bridge"></div>
       <div id="ds-feature-panel-story-day-tracker" data-dsq-feature-panel="story-day-tracker"></div>
       <div id="ds-feature-panel-rp-state-tracker" data-dsq-feature-panel="rp-state-tracker"></div><div id="ds-feature-panel-chat-nudges" data-dsq-feature-panel="chat-nudges"></div><section class="card">
 <h2>Persona helpers</h2>
@@ -1481,12 +1496,26 @@ Testing" spellcheck="false"></textarea></label>
 <p class="hint">Keep earlier drafts while editing a bot. Restoring fills the editor for you to review; it doesn't save or publish anything by itself.</p>
 <p class="hint">Save with SpicyChat first, then stay or open the chat. Nothing redirects until the save is confirmed.</p>
 <label class="row"><input id="showLorebookEntryExpandButtons" type="checkbox"/><span>Show expand buttons for Lorebook entry text</span></label>
-<label class="row"><input id="creatorModerationWarnings" type="checkbox"/><span>Warn about wording that might trigger moderation in Lorebooks</span></label>
-<label class="row"><input id="creatorModerationWarningsChatbots" type="checkbox"/><span>Also show those wording warnings in chatbot editor fields</span></label>
-<label>Moderation warning sensitivity
+<label>Default visibility for new chatbots
+          <select id="botEditorDefaultVisibility">
+<option value="ignore">Leave SpicyChat default</option>
+<option value="public">Public</option>
+<option value="unlisted">Unlisted</option>
+</select>
+</label>
+<label class="row"><input id="autoAgreeCreationGuidelines" type="checkbox"/><span>Automatically tick the Community Guidelines agreement on chatbot and Lorebook creation pages</span></label>
+<p class="hint">The visibility helper only sets the initial choice on /chatbot/create. You can still change it manually before saving.</p>
+<p class="hint">Start New only affects the create chooser. Insert copied splits keywords, skips duplicates and respects SpicyChat’s limits.</p>
+<p class="hint">The guidelines helper only targets the agreement checkbox on /chatbot/create and /lorebook/create.</p>
+</section>
+<section class="card" id="creatorWordingReviewCard">
+<h2>Creator wording review</h2>
+<label class="row"><input id="creatorModerationWarnings" type="checkbox"/><span>Show community wording review in Lorebooks</span></label>
+<label class="row"><input id="creatorModerationWarningsChatbots" type="checkbox"/><span>Also show wording review in chatbot editor fields</span></label>
+<label>Local review sensitivity
           <select id="creatorModerationWarningMode">
 <option value="balanced">Balanced (recommended)</option>
-<option value="all">All reported terms</option>
+<option value="all">All advisory terms</option>
 </select>
 </label>
 <label>Ignore these warning terms locally
@@ -1504,7 +1533,7 @@ Testing" spellcheck="false"></textarea></label>
 <option value="all">All terms</option>
 <option value="active">Active</option>
 <option value="ignored">Ignored locally</option>
-<option value="community">Community list</option>
+<option value="community">Unverified community reports</option>
 <option value="custom">Custom only</option>
 </select>
 </div>
@@ -1519,19 +1548,8 @@ Testing" spellcheck="false"></textarea></label>
 <p class="hint" id="moderationTermSummary"></p>
 <div class="moderation-term-list" id="moderationTermList"></div>
 </details>
-<p class="hint">Community-reported words can cause false positives. Balanced mode avoids broad words without context. Custom and ignored words stay local.</p>
-<p class="hint">Warnings are advisory; Lorebooks and private bots may still be moderated by SpicyChat.</p>
-<label>Default visibility for new chatbots
-          <select id="botEditorDefaultVisibility">
-<option value="ignore">Leave SpicyChat default</option>
-<option value="public">Public</option>
-<option value="unlisted">Unlisted</option>
-</select>
-</label>
-<label class="row"><input id="autoAgreeCreationGuidelines" type="checkbox"/><span>Automatically tick the Community Guidelines agreement on chatbot and Lorebook creation pages</span></label>
-<p class="hint">The visibility helper only sets the initial choice on /chatbot/create. You can still change it manually before saving.</p>
-<p class="hint">Start New only affects the create chooser. Insert copied splits keywords, skips duplicates and respects SpicyChat’s limits.</p>
-<p class="hint">The guidelines helper only targets the agreement checkbox on /chatbot/create and /lorebook/create.</p>
+<p class="hint">Community reports are not an official blacklist or evidence of a moderation decision. Balanced mode is a local review heuristic. Custom and ignored terms stay local.</p>
+<p class="hint">SpicyChat staff clarified on December 11, 2026 that “CNC” and “consent” are not themselves chat guardrail triggers. Other reported terms and substring claims are unverified. Creator moderation, chat guardrails and local word censoring are different systems. QoL does not predict or change native moderation decisions.</p>
 </section>
 <div id="ds-feature-panel-my-creations-filters" data-dsq-feature-panel="my-creations-filters"></div>
 <section class="card" id="myCreationsBackupCard">
@@ -2275,7 +2293,7 @@ step sister" spellcheck="false"></textarea></label>
 <div><strong>Recovery snapshots</strong><span>Make a local safety copy before supported imports or cleanup actions.</span></div>
 <div><strong>Performance tools</strong><span>Reduce extra QoL work on very large chats. QoL also includes improvements that work without turning on a mode.</span></div>
 <div><strong>Diagnostics</strong><span>Download a report to help find bugs or lag. Chat text and private notes are excluded from normal support reports.</span></div>
-<div><strong>S.AI Toolkit compatibility</strong><span>Avoid duplicate features when both extensions are installed.</span></div>
+<div><strong>Extension compatibility</strong><span>Coordinate overlapping features with S.AI Toolkit and SC Creators.</span></div>
 </div></details>
 </div>
 <p class="hint">Need a specific control? Use Find a feature in Settings or open it from the Features tab.</p>
@@ -2306,7 +2324,7 @@ step sister" spellcheck="false"></textarea></label>
 <h2>Credits</h2>
 <p class="hint">This extension includes code adapted from S.AI Toolkit by OnyxMizuna and is compatible with it.</p>
 <a class="help-link" href="https://github.com/OnyxMizuna/SAI-Toolkit" rel="noopener noreferrer" target="_blank"><span><strong>S.AI Toolkit</strong><small>Original project and source code.</small></span><span class="help-arrow">&gt;</span></a>
-<button class="help-link help-link-button" id="openSaiCompatibilitySetting" type="button"><span><strong>S.AI Toolkit compatibility setting</strong><small>Review or change how QoL handles overlapping Toolkit features.</small></span><span class="help-arrow">&gt;</span></button>
+<button class="help-link help-link-button" id="openSaiCompatibilitySetting" type="button"><span><strong>Extension compatibility settings</strong><small>Review S.AI Toolkit and SC Creators compatibility.</small></span><span class="help-arrow">&gt;</span></button>
 <div class="tester-credits">
 <h3>Special thanks to testers</h3>
 <p class="hint">Thanks for poking at builds, finding the weird stuff, and sending useful screenshots and reports.</p>

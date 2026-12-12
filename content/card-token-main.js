@@ -632,12 +632,14 @@ if (!(() => { try {
     if(token!==capturedToken||!collectionReadRoute()){send({ok:false,status:'session-changed'});return;}
     const accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
     if(token!==capturedToken||!collectionReadRoute()){send({ok:false,status:'session-changed'});return;}
-    send({ok:status==='success'&&membershipComplete&&listComplete, status, accountKey, ids:[...new Set([...ids,...collectionIds])], listIds:ids, collections, listComplete,membershipComplete,observedAt:Date.now()});
+    send({schemaVersion:1,ok:status==='success'&&membershipComplete&&listComplete, status, accountKey, ids:[...new Set([...ids,...collectionIds])], listIds:ids, collections, listComplete,membershipComplete,observedAt:Date.now()});
   }
   // The user must confirm each bounded native migration pass. The native
   // favorite check is repeated before writes; saved/history IDs are not enough.
   async function runNativeCollectionBatch(requestId, plan) {
-    const send=result=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...result})}));
+    const transactionId=plan?.transactionId;
+    const send=result=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...(transactionId?{transactionVersion:1,transactionId}:{}),...result})}));
+    if((transactionId!==undefined||plan?.transactionVersion!==undefined)&&(plan?.transactionVersion!==1||!favoriteIdPattern.test(transactionId||''))){send({ok:false,status:'invalid collection transaction'});return;}
     if(!active||!collectionReadRoute()||favoritesReadBusy||favoritesWriteBusy||!isJwt(capturedToken)){send({ok:false,status:'native collection writer unavailable'});return;}
     const token=capturedToken, identity=quotaBearerIdentity(token);
     const name=typeof plan?.name==='string'?plan.name.trim():'';
@@ -650,7 +652,7 @@ if (!(() => { try {
     if(!window.confirm(`Add up to ${ids.length} checked favorite bots to native collection “${name}”?${target?'':' A new collection may be created.'} SpicyChat may move them out of the main Favorites list. QoL will not unfavorite bots. Continue?`)){send({ok:false,status:'cancelled'});return;}
     favoritesWriteBusy=true;favoritesWriteStop=false;
     const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),90000);
-    const verified=[],notCurrent=[];let collectionId=target,status='success';
+    const verified=[],notCurrent=[];let collectionId=target,status='success',verifiedAccountKey=null;
     const check=()=>{if(!active||!collectionReadRoute()||token!==capturedToken||document.hidden||ctl.signal.aborted)throw Error('account or page changed');};
     const request=async(path,body)=>{
       check();const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
@@ -668,7 +670,7 @@ if (!(() => { try {
     };
     try{
       const accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
-      check();if(accountKey!==plan.accountKey)throw Error('different account; saved queue not run');
+      check();if(accountKey!==plan.accountKey)throw Error('different account; saved queue not run');verifiedAccountKey=accountKey;
       const readCollections=async()=>{const rows=await request('/users/favorite-collections');if(!Array.isArray(rows)||rows.some(c=>!favoriteIdPattern.test(String(c?.id||''))||typeof c.name!=='string'))throw Error('invalid native collection list');return rows;};
       let rows=await readCollections();
       if(collectionId){if(!rows.some(c=>c.id.toLowerCase()===collectionId&&c.name===name))throw Error('target collection changed or missing');}
@@ -716,7 +718,7 @@ if (!(() => { try {
     // If the session changed, the saved plan will be reconciled on a later
     // explicit resume rather than accepting results across accounts.
     if(token!==capturedToken||!collectionReadRoute()){send({ok:false,status:'session changed; resume to verify'});return;}
-    send({ok:status==='success',status,collectionId,verified,notCurrent});
+    send({ok:status==='success',status,collectionId,verified,notCurrent,...(transactionId&&verifiedAccountKey?{accountKey:verifiedAccountKey}: {})});
   }
   window.addEventListener(FAVORITES_ACCOUNT_REQUEST, event => {
     if (!active || !collectionReadRoute()) return;

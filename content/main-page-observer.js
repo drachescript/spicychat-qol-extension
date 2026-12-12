@@ -470,7 +470,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // This checks only added/updated links, not the other 48+ listing cards.
       if (cardListing) DS.hideBlockedCardMounts?.(mutations);
       const affectsCards = cardListing ? mutationsMayAffectCards(mutations) : false;
-      if (cardListing && affectsCards) DS.markListingDirtyCards?.(mutations);
+      if (cardListing && affectsCards) {
+        DS.markListingDirtyCards?.(mutations);
+        // Removed card roots or links cannot be represented by connected dirty nodes.
+        const removedCards = mutations.some(m => [...(m.removedNodes || [])].some(n => n instanceof Element &&
+          (n.matches?.("a[href*='/chat/'],a[href*='/chatbot/']") || n.querySelector?.("a[href*='/chat/'],a[href*='/chatbot/']"))));
+        if (removedCards) DS.state.listingDirtyNeedsFullPass = true;
+      }
       if (cardListing && affectsCards) DS.markLaterButtonDirtyCards?.(mutations);
       if (chatLocal) {
         if (messageRootsChanged) DS.bumpDomRevision?.();

@@ -1757,7 +1757,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function cardHidingPassKey() {
     return [
       location.href,
-      Number(DS.state?.domRevision || 0),
       Number(DS.state?.cardFilterStateRevision || 0),
       DS.state?.settings?.hideHomeForYouCards && DS.shouldDeferToSaiToolkit?.("home-for-you") ? 1 : 0,
       Number(DS.state?.archiveThemeRevision || 0),
@@ -2014,6 +2013,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function applyCardHidingPass(options = {}) {
     if (!DS.canStartForegroundWork() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     const ownership = DS.foregroundWorkToken();
+    const stable = !options.force && DS.state.cardHidingHasFullPass === true &&
+      !DS.state.listingDirtyNeedsFullPass && !DS.state.listingDirtyCards?.size &&
+      DS.state.cardHidingLastPassKey === cardHidingPassKey() && !hasPendingLanguageUnhideVerification();
+    if (stable && Date.now() - Number(DS.state.cardHidingLastAuditAt || 0) < 12000) {
+      const p = DS.state.runtimePerformance ||= {}; p.cardHidingStablePassSkips = (p.cardHidingStablePassSkips || 0) + 1;
+      return;
+    }
+    DS.state.cardHidingLastAuditAt = Date.now();
     syncPublicPersonalityControl();
     syncDiscoveryFilterControl();
 
@@ -2060,7 +2067,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let cards;
     if (canUseDirty) {
       // Other listing features share this cache after the dirty queue clears.
-      if (dirty.size) DS.collectCards();
+      if (dirty.size && DS.state.cardCacheRevision !== Number(DS.state.domRevision || 0)) DS.collectCards();
       cards = [...dirty]
         .filter(card => card?.isConnected)
         .map(card => isDiscovery() ? discoveryEntry(card) : ({

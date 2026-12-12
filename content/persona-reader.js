@@ -76,6 +76,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Some CDN/browser combinations reject the page fetch even while the image
     // is visible. The service worker can fetch the approved SpicyChat CDN URL.
     try {
+      if(DS.sharedRuntimeCapability?.("personaAvatarFetch")!==true)return "";
       const response = await runtimeMessage({ type: "DS_FETCH_PERSONA_IMAGE_DATA_URL", url });
       const dataUrl = response?.ok ? String(response.dataUrl || "") : "";
       if (!dataUrl) return "";
@@ -116,6 +117,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const nameField = form?.querySelector("input[name='name']");
     const highlightsField = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
     if (!form || !nameField || !highlightsField || !String(nameField.value || "").trim()) return null;
+    if (captureMethod === "rendered-editor" && (form.closest('[aria-busy="true"]') || form.querySelector('[aria-busy="true"], [data-testid="PersonaForm-Loading"]'))) return null;
     const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src]");
     return {
       id, name: String(nameField.value), highlights: String(highlightsField.value ?? ""),
@@ -178,7 +180,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     if (location.href !== callerRoute) return { ...source, source: "current-persona-editor-unavailable" };
     if (forBackup || !snapshot?.name || snapshot.highlights == null) {
-      const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id, listEvidence });
+      const response = DS.sharedRuntimeCapability?.("renderedPersonaEditor")===true
+        ? await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id, listEvidence }) : null;
       if (response?.ok && response.persona?.id === id) snapshot = response.persona;
       else if (forBackup && snapshot) {
         for (const kind of ["lorebook", "rulebook"]) {
@@ -212,6 +215,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       lorebookAttachment: snapshot.lorebookAttachment || { status: "unavailable" },
       rulebookAttachment: snapshot.rulebookAttachment || { status: "unavailable" },
       observedAt: snapshot.observedAt, captureMethod: snapshot.captureMethod, nativeLimits: snapshot.nativeLimits,
+      editorObservation: snapshot.captureMethod === "rendered-editor" && snapshot.editorObservation?.schemaVersion===1 && snapshot.editorObservation?.kind==="rendered-editor" && snapshot.editorObservation?.personaId===id && snapshot.editorObservation?.hydrated===true && Number(snapshot.editorObservation?.stableForMs)>=1800 ? {schemaVersion:1,kind:"rendered-editor",personaId:id,hydrated:true,stableForMs:snapshot.editorObservation.stableForMs} : {schemaVersion:1,kind:snapshot.captureMethod||"unknown",personaId:id,hydrated:false},
       source: "/personas/edit",
       localCopyVersion: Math.max(5, Number(source.localCopyVersion) || 0),
       capturedFields: {

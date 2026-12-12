@@ -1,5 +1,7 @@
 // Small feature -> Settings ownership map. Values remain untouched when omitted.
 window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
+  "chat-ui": ["enableChatKeyboardShortcuts", "chatKeyboardShortcuts"],
+  "moderation-warnings": ["creatorModerationWarnings", "creatorModerationWarningsChatbots", "creatorModerationWarningMode", "creatorModerationWarningIgnoredTerms", "creatorModerationWarningCustomTerms"],
   "auto-images": ["showAutoImageInlineButton", "autoImageEveryReply"],
   "auto-voice": ["quickPanelShowAutoVoice"],
   "archive-website-link": ["showArchiveWebsiteLinks"],

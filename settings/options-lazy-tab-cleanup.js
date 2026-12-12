@@ -232,7 +232,7 @@ dsqHeavySettingsStubs["updateBlockedLessLikeResumeControls"] = updateBlockedLess
 // One-time work is performed only when the corresponding tab becomes visible.
 let dsqBotStatusRateLoaded = false;
 function dsqRefreshHeavyToolsForTab(tabName, { activateStatus = false } = {}) {
-  if (tabName === "saved" && activateStatus && document.getElementById("scanBotAvailability")) {
+  if (["saved","content-status"].includes(tabName) && activateStatus && document.getElementById("scanBotAvailability")) {
     return ensureBotStatusScanTools().then(async () => {
       if (typeof optionsDataLoaded !== "undefined" && optionsDataLoaded) {
         const queues = await refreshBotStatusPauseButton();

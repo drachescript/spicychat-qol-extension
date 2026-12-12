@@ -43,6 +43,33 @@
       }byBot.set(uuid(bot),byId);
     }return {byBot,matchedCandidates,skipped};
   }
+  const evidenceOrigins=new Set(['local-native','toolkit-hint','retained-legacy','imported-portable','imported-legacy']);
+  const settingsSources=new Set(['native-request','native-response','retained-legacy','unknown']);
+  const modelHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+  function cleanEvidenceObservation(raw){
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+    const out={origin:evidenceOrigins.has(raw.origin)?raw.origin:'retained-legacy'};
+    if(evidenceOrigins.has(raw.sourceOrigin))out.sourceOrigin=raw.sourceOrigin;
+    for(const k of evidenceModels){const m=evidenceModel(raw[k]);if(m)out[k]=m;}
+    const hint=toolkitLabel(raw.toolkitModel);if(hint)out.toolkitModel=hint;
+    if(raw.modelResponseObserved===true)out.modelResponseObserved=true;
+    if(raw.conflictingModel===true)out.conflictingModel=true;
+    const settings={};for(const k of evidenceSettings)if(typeof raw.settings?.[k]==='number'&&Number.isFinite(raw.settings[k])&&Math.abs(raw.settings[k])<=1000000)settings[k]=raw.settings[k];
+    if(Object.keys(settings).length){out.settings=settings;out.settingsProvenance=settingsSources.has(raw.settingsProvenance)?raw.settingsProvenance:'unknown';}
+    return modelFieldsPresent(out)||out.settings||out.modelResponseObserved?out:null;
+  }
+  function mergeEvidenceObservations(...groups){
+    const map=new Map();for(const group of groups){if(!Array.isArray(group))continue;requireValue(group.length<=64,'Too many model evidence observations; existing evidence retained');for(const row of group){const v=cleanEvidenceObservation(row);if(v)map.set(JSON.stringify(v),v);}}
+    requireValue(map.size<=64,'Too many distinct model evidence observations; existing evidence retained');return [...map.values()];
+  }
+  function addObservationDetails(out,observations,sourceScopes){
+    if(observations.length){out.observations=observations;out.evidenceOrigins=[...new Set(observations.map(v=>v.origin))].sort();
+      for(const field of [...evidenceModels,'toolkitModel']){const variants=new Set([out[field],...observations.map(v=>v[field])].filter(Boolean));if(variants.size>1)out.conflictingModel=true;}
+      const provenance=[...new Set(observations.map(v=>v.settingsProvenance).filter(Boolean))];if(provenance.length===1)out.settingsProvenance=provenance[0];else if(provenance.length>1)out.settingsProvenance='mixed';
+    }
+    const scopes=[...new Set((sourceScopes||[]).filter(modelHash))].sort();requireValue(scopes.length<=256,'Too many source scopes; existing evidence retained');if(scopes.length)out.evidenceSourceScopes=scopes;
+    return out;
+  }
   function cleanMessageEvidence(v,conversationId){
     if(!v||!uuid(conversationId)||!uuid(v.id)||uuid(v.conversationId)!==conversationId||!stamp(v.createdAt))return null;
     const out={id:uuid(v.id),conversationId,createdAt:stamp(v.createdAt),modelResponseObserved:v.modelResponseObserved===true};
@@ -50,6 +77,10 @@
     for(const k of evidenceNumbers)if(typeof v[k]==='number'&&Number.isFinite(v[k])&&v[k]>0&&v[k]<=100000000)out[k]=v[k];
     const settings={};for(const k of evidenceSettings)if(typeof v.settings?.[k]==='number'&&Number.isFinite(v.settings[k])&&Math.abs(v.settings[k])<=1000000)settings[k]=v.settings[k];if(Object.keys(settings).length)out.settings=settings;
     if(v.conflictingModel===true)out.conflictingModel=true;
+    if(modelFieldsPresent(out)||out.settings||Array.isArray(v.observations)){
+      const observations=Array.isArray(v.observations)&&v.observations.length?mergeEvidenceObservations(v.observations):mergeEvidenceObservations([{...out,origin:v.evidenceOrigin,settingsProvenance:v.settingsProvenance}]);
+      addObservationDetails(out,observations,Array.isArray(v.evidenceSourceScopes)?v.evidenceSourceScopes:[]);
+    }
     return out.modelResponseObserved||modelFieldsPresent(out)||evidenceNumbers.some(k=>out[k])||out.settings?out:null;
   }
   const evidenceKey=v=>v.id+':'+v.createdAt;
@@ -59,7 +90,8 @@
       if(!old){map.set(k,v);continue;}
       const out={...old};for(const field of [...evidenceModels,"toolkitModel",...evidenceNumbers]){if(out[field]===undefined&&v[field]!==undefined)out[field]=v[field];else if((evidenceModels.includes(field)||field==="toolkitModel")&&v[field]!==undefined&&out[field]!==v[field])out.conflictingModel=true;}
       if(!out.previousId&&v.previousId)out.previousId=v.previousId;else if(out.previousId&&v.previousId&&out.previousId!==v.previousId)out.conflictingModel=true;out.modelResponseObserved ||= v.modelResponseObserved;if(v.conflictingModel)out.conflictingModel=true;
-      if(v.settings)out.settings={...v.settings,...(old.settings||{})};map.set(k,out);
+      if(v.settings)out.settings={...v.settings,...(old.settings||{})};
+      addObservationDetails(out,mergeEvidenceObservations(old.observations,v.observations),[...(old.evidenceSourceScopes||[]),...(v.evidenceSourceScopes||[])]);map.set(k,out);
     }
     requireValue(map.size<=20000,'Matched message metadata limit exceeded; existing evidence retained');
     return [...map.values()].sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
@@ -190,6 +222,43 @@
       if(!latest||at>latest.at){latest={persona,at};tied=false;}else if(at===latest.at&&persona!==latest.persona)tied=true;
     }return latest&&!tied&&!unknown&&latest.persona?latest:null;
   }
+  function createPersonaUsageSummary(nativeGroup){
+    const nativeRows=new Map(), totals=new Map(), seen=new Set();
+    const coverage={savedChats:0,nativeOnlyChats:0,partialChats:0,unknownChats:0,conflicts:0,nativeLimited:nativeGroup?.limited===true};
+    for(const row of Object.values(nativeGroup?.rows||{})){
+      const id=uuid(row?.conversation);if(!id||nativeRows.has(id))continue;
+      nativeRows.set(id,row);
+    }
+    function add(persona,at,snapshot){
+      const v=totals.get(persona)||{count:0,at:0,messageChats:0,partialChats:0,records:0,user:0};
+      v.count++;v.at=Math.max(v.at,stamp(at)||0);
+      if(snapshot){v.messageChats++;v.records+=snapshot.totals.records;v.user+=snapshot.totals.user;if(!snapshot.complete)v.partialChats++;}
+      totals.set(persona,v);
+    }
+    function consume(row){
+      const id=uuid(row?.conversationId);if(!id||seen.has(id))return;seen.add(id);
+      const n=nativeRows.get(id);nativeRows.delete(id);
+      const snapshots=[row.complete,row.partial].filter(s=>s&&uuid(s.conversationId)===id&&['verified-native','explicit-import'].includes(s.attribution));
+      const choices=new Set(snapshots.map(s=>uuid(s.personaId)).filter(Boolean));
+      const nativePersona=uuid(n?.persona);
+      if(n?.conflict||choices.size>1||(nativePersona&&choices.size&&!choices.has(nativePersona))){coverage.conflicts++;return;}
+      const s=snapshots[0], persona=uuid(s?.personaId);
+      // Do not attribute a whole saved transcript using only a separate native observation.
+      // Newer partial snapshots can reveal changes, but never get added to older totals.
+      if(persona&&s&&count(s.totals?.records)!==null&&count(s.totals?.user)!==null&&s.totals.user<=s.totals.records&&s.totals.user>0){
+        coverage.savedChats++;if(!s.complete)coverage.partialChats++;
+        add(persona,Math.max(stamp(s.newest)||0,stamp(n?.userAt)||0),s);return;
+      }
+      if(nativePersona&&stamp(n?.userAt)){coverage.nativeOnlyChats++;add(nativePersona,n.userAt,null);return;}
+      coverage.unknownChats++;
+    }
+    function finish(){for(const n of nativeRows.values()){
+      const persona=uuid(n.persona);if(n.conflict){coverage.conflicts++;continue;}
+      if(!persona||!stamp(n.userAt)){coverage.unknownChats++;continue;}
+      coverage.nativeOnlyChats++;add(persona,n.userAt,null);
+    }nativeRows.clear();return {rows:[...totals].map(([id,v])=>({id,...v})),coverage};}
+    return {consume,finish};
+  }
   async function open({enabled,accountKey}={}){
     requireValue(enabled===true&&typeof accountKey==='string'&&/^[0-9a-f]{64}$/.test(accountKey),'Disabled or missing verified account scope');
     const r=indexedDB.open(DB,VERSION);
@@ -240,9 +309,34 @@
       }));await finished;return result.filter(Boolean);}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
     }finally{db.close();}
   }
-  async function readModelEvidence(scopes){requireValue(Array.isArray(scopes)&&scopes.length<=256&&scopes.every(modelScope),'Invalid model scopes');const db=await modelDb();try{const rows=[];for(const scope of new Set(scopes)){const tx=db.transaction('models'),finished=done(tx);const records=await req(tx.objectStore('models').getAll(IDBKeyRange.bound([scope],[scope,'\uffff']),200001-rows.length));await finished;for(const {scope:_,...v} of records)rows.push(v);requireValue(rows.length<=200000,'Model evidence read limit exceeded; no data removed');}return rows;}finally{db.close();}}
+  async function readModelEvidence(scopes,{includeScope=false}={}){requireValue(Array.isArray(scopes)&&scopes.length<=256&&scopes.every(modelScope),'Invalid model scopes');const db=await modelDb();try{const rows=[];for(const scope of new Set(scopes)){const tx=db.transaction('models'),finished=done(tx);const records=await req(tx.objectStore('models').getAll(IDBKeyRange.bound([scope],[scope,'\uffff']),200001-rows.length));await finished;for(const {scope:sourceScope,...v} of records)rows.push(includeScope?{...v,accountScope:sourceScope}:v);requireValue(rows.length<=200000,'Model evidence read limit exceeded; no data removed');}return rows;}finally{db.close();}}
   async function modelEvidencePage(scope,after=null){requireValue(modelScope(scope)&&(!after||Array.isArray(after)&&after.length===3&&uuid(after[0])===after[0]&&uuid(after[1])===after[1]&&stamp(after[2])===after[2]),'Invalid model page cursor');const db=await modelDb();try{const tx=db.transaction('models'),finished=done(tx),all=await req(tx.objectStore('models').getAll(IDBKeyRange.bound(after?[scope,...after]:[scope],[scope,'\uffff'],!!after,false),501));await finished;const rows=all.slice(0,500).map(({scope:_,...v})=>v),last=rows.at(-1);return {rows,next:all.length>500?[last.conversationId,last.id,last.createdAt]:null};}finally{db.close();}}
   function combineModelEvidence(rows){const byConversation=new Map();for(const v of rows){if(!v||!uuid(v.conversationId)||!modelFieldsPresent(v))continue;const id=uuid(v.conversationId),list=byConversation.get(id)||[];list.push(v);byConversation.set(id,list);}const out=[];for(const [id,list] of byConversation)out.push(...mergeMessageEvidence([],list,id));return out;}
-  const api=Object.freeze({modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
+  const portableModelFormat='dsq-model-evidence-backup-v2';
+  const maxPortableRows=200000;
+  async function portableDigest(rows){const bytes=new TextEncoder().encode(JSON.stringify(rows));requireValue(bytes.length<=128*1024*1024,'Model backup exceeds 128 MiB');return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');}
+  async function createPortableModelBackup(accountKey,accountScope,scopes,rawRows){
+    requireValue(modelHash(accountKey)&&modelHash(accountScope)&&Array.isArray(scopes)&&scopes.length<=256&&scopes.every(modelHash)&&scopes.includes(accountScope),'Verified account scope required');
+    requireValue(Array.isArray(rawRows)&&rawRows.length<=maxPortableRows,'Model backup exceeds 200,000 records');
+    const allowed=new Set(scopes),clean=[];
+    for(const raw of rawRows){requireValue(allowed.has(raw?.accountScope),'Unscoped model evidence cannot be exported');const v=cleanMessageEvidence({...raw,evidenceSourceScopes:[...(Array.isArray(raw.evidenceSourceScopes)?raw.evidenceSourceScopes:[]),raw.accountScope]},uuid(raw.conversationId));requireValue(v&&modelFieldsPresent(v),'Invalid model record');clean.push(v);}
+    const rows=combineModelEvidence(clean).map(v=>({...v,accountScope}));
+    return {format:portableModelFormat,schemaVersion:2,accountKey,accountScope,createdAt:new Date().toISOString(),recordCount:rows.length,rowsSha256:await portableDigest(rows),rows};
+  }
+  async function readPortableModelBackup(payload,accountKey,accountScope){
+    requireValue(modelHash(accountKey)&&modelHash(accountScope)&&payload?.accountKey===accountKey&&Array.isArray(payload.rows)&&payload.rows.length<=maxPortableRows,'Unsupported backup or different account');
+    const portable=payload.format===portableModelFormat&&payload.schemaVersion===2;
+    requireValue(portable||payload.format==='dsq-model-evidence-backup-v1','Unsupported model evidence format');
+    if(portable){requireValue(payload.accountScope===accountScope&&payload.recordCount===payload.rows.length&&modelHash(payload.rowsSha256)&&await portableDigest(payload.rows)===payload.rowsSha256,'Backup scope, count or checksum mismatch');}
+    // The previous v1 exporter could include unscoped cache rows. A matching
+    // envelope alone is insufficient to retroactively establish their scope.
+    const out=[];
+    for(const raw of payload.rows){requireValue(raw?.accountScope===accountScope,'Unscoped or different-account model record; no import performed');const v=cleanMessageEvidence(raw,uuid(raw.conversationId));requireValue(v&&modelFieldsPresent(v),'Invalid model record');
+      const origin=portable?'imported-portable':'imported-legacy';const observations=mergeEvidenceObservations((v.observations||[]).map(o=>({...o,origin,sourceOrigin:o.sourceOrigin||o.origin})));
+      addObservationDetails(v,observations,[...(v.evidenceSourceScopes||[]),accountScope]);out.push(v);
+    }
+    return combineModelEvidence(out);
+  }
+  const api=Object.freeze({createPortableModelBackup,readPortableModelBackup,createPersonaUsageSummary,modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

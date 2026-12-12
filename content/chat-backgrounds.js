@@ -325,6 +325,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function chooseChatImage() {
+    const key = chatKey();
+    if (!key) return false;
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
@@ -332,6 +334,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.body.appendChild(input);
     const file = await new Promise(resolve => {
       input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+      input.addEventListener("cancel", () => resolve(null), { once: true });
       input.click();
     });
     input.remove();
@@ -342,10 +345,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const dataUrl = await fileToDataUrl(file);
     if (!dataUrl.startsWith("data:image/")) return false;
-    const key = chatKey();
-    if (!key) return false;
-    await loadStore();
+    if (chatKey() !== key) { DS.setQuickStatus?.('Chat changed; reopen Custom Pictures to save the image.'); return false; }
     try {
+      await loadStore();
       await saveStore({
         ...mediaStore,
         chats: {
@@ -356,8 +358,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       await DS.applyChatBackgrounds?.();
       return true;
-    } catch {
-      DS.setQuickStatus?.("Could not save that chat background. Try a smaller image.");
+    } catch (error) {
+      DS.setQuickStatus?.(error?.message || 'Could not save that chat background.');
       return false;
     }
   }
@@ -725,11 +727,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const auto = !mediaStore.suppressedChats?.[key] && DS.state?.settings?.chatBackgroundUseAvatar;
           const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
           const nativeAvatar = header?.querySelector("a[aria-label='chatbot-profile'] img, [data-testid='Avatar-Button'] img");
+          const source = nativeAvatar?.currentSrc || nativeAvatar?.getAttribute('src') || '';
+          const temporarilyUnavailable = !source || !/^https?:/i.test(source);
           // A transient header remount must not blank the last confirmed avatar
           // for this same chat. Explicit suppression, disabled avatars and
           // known newly ineligible images still remove the layer.
           if (auto && key && lastLayerKey === key && lastLayerItem?.avatar &&
-              !nativeAvatar?.currentSrc && !nativeAvatar?.getAttribute('src') &&
+              temporarilyUnavailable &&
               (DS.state?.settings?.chatBackgroundAnimateAvatar || !/\.gif(?:[?#]|$)/i.test(lastLayerItem.url || ""))) {
             applyLayer(lastLayerItem);
             status = "avatar-unavailable";

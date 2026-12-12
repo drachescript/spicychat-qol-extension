@@ -485,3 +485,18 @@ body[data-ds-lab-accent="blue"] #optionsTabsNav .tab-button:hover:not(.active) {
 [data-preview-mode="picker"] .ds-preview-nav i:not(:first-child) { display:none; }
 [data-preview-mode="underline"] .ds-preview-nav i { height:3px; border-radius:0; }
 [data-preview-mode="pills"] .ds-preview-nav i { border-radius:20px; }
+/* Options presentation metadata never changes native feature settings. */
+.tab-button.dsq-layout-hidden,.tab-button[data-dsq-legacy-tab="1"]{display:none!important}
+.dsq-keybind-row,.dsq-layout-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0;padding:5px 0;border-bottom:1px solid #8882}
+.dsq-keybind-row>span,.dsq-layout-row>span{flex:1;min-width:130px}
+#dsqLayoutEditor details{margin:10px 0;padding:8px;border:1px solid #8883;border-radius:8px}
+#dsqLayoutEditor button,#dsqPersonalOptionsLinks button{margin:3px}
+body[data-dsq-options-density="compact"] .tab-page>section.card{padding:10px;margin-bottom:8px}
+body[data-dsq-options-density="relaxed"] .tab-page>section.card{padding:24px;margin-bottom:20px}
+body[data-dsq-options-font="small"] .tab-page{font-size:12px}
+body[data-dsq-options-font="large"] .tab-page{font-size:16px}
+body[data-dsq-options-radius="square"] .tab-page>section.card{border-radius:2px}
+body[data-dsq-options-radius="round"] .tab-page>section.card{border-radius:18px}
+body.dsq-options-hide-hints .tab-page .hint:not([id]):not([role]):not([aria-live]){display:none}
+
+.tab-button[data-dsq-legacy-tab="1"]{display:none!important}

@@ -37,7 +37,7 @@ function normalizeChatBackgroundMediaStore(raw) {
       ...(sourceMode === "link" ? { url } : { dataUrl }),
       ...(sourceUrl ? { sourceUrl } : {}), sourceMode,
       name: String(item.name || "Background image").slice(0, 180),
-      updatedAt: Number(item.updatedAt) || Date.now()
+      updatedAt: Number(item.updatedAt) || 0
     };
   };
   const chats = {};
@@ -136,12 +136,33 @@ function renderChatBackgroundOptions() {
   if (clearChats) clearChats.disabled = perChatCount === 0 && galleryCount === 0;
 }
 
-async function saveChatBackgroundMediaStore(next) {
-  const normalized = normalizeChatBackgroundMediaStore(next);
-  const ok = await storageSet({ [CHAT_BACKGROUNDS_KEY]: normalized });
-  if (!ok) throw new Error("Browser storage rejected the background image");
-  chatBackgroundMediaState = normalized;
-  renderChatBackgroundOptions();
+let pictureOptionsWrite = Promise.resolve();
+function saveChatBackgroundMediaStore(next) {
+  const baseline = normalizeChatBackgroundMediaStore(chatBackgroundMediaState);
+  const wanted = normalizeChatBackgroundMediaStore(next);
+  const fields = ['global','chats','galleries'].filter(key => !storageValueMatches(baseline[key], wanted[key]));
+  const run = async () => {
+    if (!fields.length) return;
+    const read = await chromeLocalGetDirect([CHAT_BACKGROUNDS_KEY]);
+    const raw = read[CHAT_BACKGROUNDS_KEY];
+    if (raw === undefined && (baseline.global || Object.keys(baseline.chats).length || Object.keys(baseline.galleries).length || baseline.pictureLibrary.length || Object.keys(baseline.portraits).length || Object.keys(baseline.personaPictures).length || Object.keys(baseline.suppressedChats).length || Object.keys(baseline.avatarSizes).length || Object.keys(baseline.avatarSideCopies).length || Object.keys(baseline.viewModes).length)) throw new Error('Saved pictures unavailable; previous data retained.');
+    const valid = value => !!value && typeof value === 'object' && !Array.isArray(value) && ['chats','galleries','suppressedChats','avatarSizes','avatarSideCopies','viewModes','portraits','personaPictures'].every(key => value[key] === undefined || (value[key] && typeof value[key] === 'object' && !Array.isArray(value[key]))) && (value.pictureLibrary === undefined || (Array.isArray(value.pictureLibrary) && value.pictureLibrary.length <= 30));
+    if (raw !== undefined && !valid(raw)) throw new Error('Saved pictures unavailable.');
+    const fresh = normalizeChatBackgroundMediaStore(raw);
+    const merged = { ...(raw || fresh) };
+    for (const field of fields) {
+      if (!storageValueMatches(fresh[field], baseline[field]) && !storageValueMatches(fresh[field], wanted[field])) throw new Error('Pictures changed in another view. Reopen Settings and retry.');
+      merged[field] = wanted[field];
+    }
+    if (!await rawStorageSet({ [CHAT_BACKGROUNDS_KEY]: merged })) throw new Error('Browser storage rejected the background image');
+    const checked = (await chromeLocalGetDirect([CHAT_BACKGROUNDS_KEY]))[CHAT_BACKGROUNDS_KEY];
+    if (!valid(checked) || fields.some(field => !storageValueMatches(normalizeChatBackgroundMediaStore(checked)[field], wanted[field]))) throw new Error('Background save could not be verified. Reopen Settings and retry.');
+    chatBackgroundMediaState = normalizeChatBackgroundMediaStore(checked);
+    renderChatBackgroundOptions();
+  };
+  const task = pictureOptionsWrite.catch(() => {}).then(run);
+  pictureOptionsWrite = task;
+  return task;
 }
 
 async function importGlobalChatBackground(files) {
@@ -162,8 +183,8 @@ async function importGlobalChatBackground(files) {
       global: { dataUrl, name: file.name || "Global background", updatedAt: Date.now() }
     });
     showSettingsToast("Global chat background saved locally.");
-  } catch {
-    showSettingsToast("Could not save that background image. Try a smaller file.");
+  } catch (error) {
+    showSettingsToast(error?.message || 'Could not save that background image.');
   }
 }
 

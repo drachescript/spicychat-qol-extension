@@ -296,6 +296,7 @@
       serverModel,
       modelResponseObserved: true,
       settings: request?.settings || message.inferenceSettings || null,
+      settingsProvenance: request?.settings ? "native-request" : message.inferenceSettings ? "native-response" : null,
       promptTokens: promptUsageFrom(data),
       contextLimit: contextLimitFrom(data, data?.data, request, request?.settings, message) || request?.contextLimit || message.contextLimit || null,
       elapsedMs: request ? Math.max(0, Math.round(performance.now() - request.startedPerf)) : null,

@@ -247,9 +247,11 @@ function chromeLocalGetDirect(keys) {
     const done = (data, error) => {
       if (settled) return;
       settled = true;
-      if (error) reject(error instanceof Error ? error : new Error(String(error)));
-      else resolve(data || {});
+      clearTimeout(timer);
+      if (error || !data || typeof data !== 'object' || Array.isArray(data) || data.ok === false) reject(error instanceof Error ? error : new Error(String(error || 'Storage read unavailable')));
+      else resolve(data);
     };
+    const timer = setTimeout(() => done(null, new Error('Storage read timed out')), 15000);
     try {
       // Native Android bridges vary: Chrome callbacks, WebExtension promises,
       // or both may be available. Whichever settles first owns the reply.
@@ -456,7 +458,8 @@ async function storageGetChecked(keys) {
         granular = { ...data, ...extra };
       }
 
-      const hadLegacy = Object.prototype.hasOwnProperty.call(data, "settings") && data.settings && typeof data.settings === "object";
+      if (nativeAndroidOptionsStorage() && (((data[GRANULAR_SETTINGS_MIGRATION_KEY] === true || Object.hasOwn(data, GRANULAR_SETTINGS_INDEX_KEY)) && !Array.isArray(data[GRANULAR_SETTINGS_INDEX_KEY])) || granularKeys.some(key => !Object.hasOwn(granular, key)))) throw new Error('Incomplete saved settings; previous values retained');
+      const hadLegacy = Object.prototype.hasOwnProperty.call(data, "settings") && data.settings && typeof data.settings === "object" && !Array.isArray(data.settings);
       const merged = hadLegacy ? { ...(data.settings || {}) } : {};
       let granularFound = false;
       for (const name of index) {
@@ -528,7 +531,7 @@ async function rawStorageSet(obj) {
       recordSlowStorageWrite(payload, elapsed);
       resolve(value);
     };
-    const timer = nativeAndroidOptionsStorage() ? null : setTimeout(() => finish(false), 12000);
+    const timer = setTimeout(() => finish(false), nativeAndroidOptionsStorage() ? 15000 : 12000);
     try {
       const pending = chrome.storage.local.set(payload, result => finish(!chrome.runtime.lastError && result?.ok !== false));
       if (pending && typeof pending.then === "function") pending.then(result => finish(result?.ok !== false), () => finish(false));
@@ -1941,7 +1944,7 @@ let savedRecoveryWork = Promise.resolve();
 const savedRecoveryHostIds = { status: "botAvailabilityManager", copies: "savedBotInfoManager", deleted: "deletedSavedBotManager" };
 function savedRecoverySectionOpen() {
   const section = $("botAvailabilityCard");
-  return activeOptionsTab() === "saved" && !!section && !section.classList.contains("ds-settings-card-collapsed");
+  return ["saved", "content-status"].includes(activeOptionsTab()) && !!section && !section.classList.contains("ds-settings-card-collapsed");
 }
 function savedRecoveryManagerCanRender(kind) {
   if (!savedRecoveryDataLoaded || !savedRecoveryActivated.has(kind) || !savedRecoverySectionOpen() || (kind !== "status" && !savedRecoveryHostVisible(kind))) {
@@ -2106,12 +2109,12 @@ let savedLorebookLoad = null;
 let savedLorebookLoaded = false;
 function activateSavedLorebookIfVisible(force = false) {
   const lore = $("lorebookStatusHistoryCard");
-  if (!lore || activeOptionsTab() !== "saved" || lore.classList.contains("ds-settings-card-collapsed") || savedLorebookLoaded || savedLorebookLoad) return;
+  if (!lore || !["saved", "content-status"].includes(activeOptionsTab()) || lore.classList.contains("ds-settings-card-collapsed") || savedLorebookLoaded || savedLorebookLoad) return;
   const rect = lore.getBoundingClientRect();
   if (!force && !(rect.height > 0 && rect.top < window.innerHeight + 160 && rect.bottom > -160)) return;
   const generation = savedRecoveryGeneration;
   const request = nextOptionsIdleSlice().then(async () => {
-    if (generation !== savedRecoveryGeneration || activeOptionsTab() !== "saved" || lore.classList.contains("ds-settings-card-collapsed")) return;
+    if (generation !== savedRecoveryGeneration || !["saved", "content-status"].includes(activeOptionsTab()) || lore.classList.contains("ds-settings-card-collapsed")) return;
     const started = performance.now();
     await refreshLorebookCenter();
     if (generation === savedRecoveryGeneration) savedLorebookLoaded = true;
@@ -2145,7 +2148,7 @@ function setupSavedRecoveryLazyActivation() {
   savedRecoveryLazySetup = true;
   renderSavedRecoveryPlaceholders();
   const onOpen = () => {
-    if (activeOptionsTab() !== "saved") return;
+    if (!["saved", "content-status"].includes(activeOptionsTab())) return;
     if (typeof IntersectionObserver !== "function") {
       if (savedRecoveryDataLoaded) loadAndRenderSavedRecoveryManagers("section-opened", "status").catch(() => {});
       else loadSavedRecoveryOverview();
@@ -2206,8 +2209,7 @@ async function renderHeavyManagersForTabNow(tabName) {
         ["followedCreatorManager", renderFollowedCreators],
         ["creatorBotRecentList", renderCreatorBotWatchStatus],
         ["favoriteBotManager", () => renderBotManager("favorite")],
-        ["laterBotManager", () => renderBotManager("later")],
-        ["openedBotManager", () => renderBotManager("opened")]
+        ["laterBotManager", () => renderBotManager("later")]
       ]
     : [["blockedBotManager", () => renderBotManager("blocked")], ["notInterestedBotManager", () => renderBotManager("notInterested")]];
 
@@ -2254,6 +2256,11 @@ async function renderHeavyManagersForTabNow(tabName) {
   }
 }
 
+let contentStatusLoading=null;
+function renderContentStatusPage(){
+  if(contentStatusLoading||renderedHeavyTabs.has('content-status'))return;
+  contentStatusLoading=ensureHeavySavedDataLoaded('saved').then(async()=>{if(activeOptionsTab()!=='content-status')return;setupSavedRecoveryLazyActivation();await nextOptionsIdleSlice();if(activeOptionsTab()!=='content-status')return;renderBotManager('opened');renderedHeavyTabs.add('content-status');}).catch(()=>{}).finally(()=>contentStatusLoading=null);
+}
 function releaseTemporaryOptionsMemory() {
   heavyRenderToken += 1;
   renderedHeavyTabs.clear();
@@ -2312,6 +2319,8 @@ function keepActiveOptionsTabVisible() {
 }
 
 function setActiveTab(tabName) {
+  tabName = window.dsqCanonicalOptionsTab?.(tabName) || tabName;
+  window.dsqRevealOptionsPage?.(tabName);
   const tabStarted = performance.now();
   const previousTab = activeOptionsTab();
   if (previousTab && previousTab !== tabName) {
@@ -2353,12 +2362,12 @@ function setActiveTab(tabName) {
   // finished. Heavy managers render only after their tab is actually opened.
   if (tabName === "changelog") loadChangelog();
   if (tabName === "features") {
-    window.dsqHydrateAllFeaturePanels?.().then(() => DS_FEATURE_INDEX_REFRESH?.()).catch(error => console.warn("[QoL Settings] Feature panels unavailable:", error));
+    DS_FEATURE_INDEX_REFRESH?.();
   } else {
     window.dsqHydrateFeaturePanelsForTab?.(tabName).catch(error => console.warn("[QoL Settings] Feature panel unavailable:", error));
   }
   if (tabName === "bot-tools" && optionsDataLoaded) loadCreatorBackupManager().catch(() => {});
-  if (tabName === "control" && optionsDataLoaded) setupControlCenterView().catch(() => {});
+  if (tabName === "general" && optionsDataLoaded) setupControlCenterView().catch(() => {});
   if (tabName === "account" && optionsDataLoaded) refreshAccountSyncUi().catch(() => {});
   if (tabName === "data" && optionsDataLoaded) {
     refreshStorageUsage().catch(() => {});
@@ -2383,6 +2392,7 @@ function setActiveTab(tabName) {
     }
   });
   if (tabName === "saved" && optionsDataLoaded && savedListsDataLoaded) setupSavedRecoveryLazyActivation();
+  if (tabName === "content-status" && optionsDataLoaded) renderContentStatusPage();
 }
 
 function setupTabs() {
@@ -2428,7 +2438,7 @@ function setupTabs() {
   const validTabs = new Set([...document.querySelectorAll(".tab-button")].map(button => button.dataset.tab));
   const preferredTabs = hashTab && hashTab !== "general"
     ? [hashTab, savedTab, persistentTab, "general"]
-    : [savedTab, persistentTab, hashTab, "general"];
+    : [window.dsqOptionsLandingPage, savedTab, persistentTab, hashTab, "general"];
   const targetTab = preferredTabs.find(tab => validTabs.has(tab)) || "general";
   setActiveTab(targetTab);
 }
@@ -2623,6 +2633,11 @@ function setupSettingsSearch() {
   // available as targeted matches. Generic words from long descriptions and
   // entire Settings cards must never turn into hundreds of unrelated results.
   const SEARCH_CONTROL_DETAILS = {
+    enableChatKeyboardShortcuts: {name:'Chat keyboard shortcuts',aliases:['arrow keys','hotkeys','custom controls','continue key','regenerate key']},
+    contextWarningShowMeter: {name:'Context Meter',aliases:['memory full','context usage','remaining tokens','context indicator']},
+    enableContextWindowWarning: {name:'Context window warning',aliases:['memory full','older messages forgotten']},
+    enableFavoritesRecovery: {name:'Favorites Recovery',aliases:['missing favorites','favorite searching','favorite sorting','lost favorites','collections']},
+    runtimePerformanceMode: {name:'Performance mode',aliases:['lag','slow chat','freezes','stutter','resource saving']},
     showChatTags: { name: "Show bot tags in the chat introduction", aliases: ["bot tags", "tags at start of chat", "greeting tags"] },
     showChatTagLinks: { name: "Make bot tags clickable in chats" },
     showChatTagAddButtons: { name: "Add chat tags to saved filters" },
@@ -2771,7 +2786,7 @@ function setupSettingsSearch() {
       description: summarize(entry.description) || "Find the controls for this QoL feature.",
       kind: "feature",
       searchText: cleanSearchText([
-        name, entry.category, entry.description, ...(entry.aliases || []),
+        name, entry.category, entry.description, tabLabel, tabName, ...(entry.aliases || []),
         ...controlIds.map(id => `${id} ${id.replace(/([a-z0-9])([A-Z])/g, "$1 $2")} ${SEARCH_ALIASES[id] || ""}`),
         // Keep the visible control label searchable even for features with a
         // single toggle whose label differs from the catalogue name.

@@ -12,6 +12,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Keep portraits clearly visible without forcing the viewport-wide crop of cover.
   let mediaStore = { global:null, chats:{}, galleries:{}, suppressedChats:{}, avatarSizes:{}, avatarSideCopies:{}, viewModes:{}, portraits:{}, personaPictures:{}, pictureLibrary:[] };
   let mediaLoaded = false;
+  let savedMediaObserved = false;
+  const metric = name => { if (DS.state) { const p = DS.state.runtimePerformance ||= {}; p[name] = Number(p[name] || 0) + 1; } };
+  function invalidateStore() { mediaLoaded = false; mediaRevision++; readRetryAfter = 0; }
+  function validRawStore(raw) {
+    return !!raw && typeof raw === 'object' && !Array.isArray(raw) &&
+      ['chats','galleries','suppressedChats','avatarSizes','avatarSideCopies','viewModes','portraits','personaPictures'].every(key => raw[key] === undefined || (raw[key] && typeof raw[key] === 'object' && !Array.isArray(raw[key]))) &&
+      (raw.pictureLibrary === undefined || (Array.isArray(raw.pictureLibrary) && raw.pictureLibrary.length <= 30));
+  }
   let mediaLoadPromise = null;
   let mediaRevision = 0;
   let readRetryAfter = 0;
@@ -102,14 +110,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // For a large saved picture library that is unsafe: a failed read must not
   // become a cached empty library or a subsequent destructive save.
   async function readMediaStore() {
+    const ownership = DS.foregroundWorkToken?.();
+    if (DS.canStartForegroundWork?.() === false) throw Error('Saved pictures require foreground access.');
     await DS.flushStorageWrites?.();
+    if (DS.foregroundWorkCurrent?.(ownership) === false) throw Error('Saved picture read interrupted.');
     return new Promise((resolve, reject) => {
       let settled = false;
       const finish = (error, result) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (error || !result || typeof result !== "object" || Array.isArray(result) || result.ok===false) reject(new Error("Could not read saved pictures. Try again."));
+        if (error || DS.foregroundWorkCurrent?.(ownership) === false || DS.androidLifecycle?.isRestriction?.(result) || !result || typeof result !== "object" || Array.isArray(result) || result.ok===false) reject(new Error("Could not read saved pictures. Try again."));
         else resolve(result[STORE_KEY]);
       };
       const timer = setTimeout(() => finish(true), 8000);
@@ -130,12 +141,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const raw = await readMediaStore();
       // A storage change or completed write received while reading is newer.
       if (revision === mediaRevision) {
-        if(raw!==undefined&&(!raw||typeof raw!=='object'||Array.isArray(raw)||(raw.pictureLibrary!==undefined&&!Array.isArray(raw.pictureLibrary))))throw Error('Saved picture data invalid; previous cache retained.');
-        if(raw===undefined&&mediaLoaded&&(mediaStore.global||Object.values(mediaStore).some(value=>value&&typeof value==="object"&&Object.keys(value).length)))throw Error('Saved picture storage missing; previous cache retained.');
-        if(Array.isArray(raw?.pictureLibrary)&&raw.pictureLibrary.length>30)throw Error('Saved picture library exceeds supported limit; previous cache retained.');
+        if (raw !== undefined && !validRawStore(raw)) throw Error('Saved picture data invalid; previous cache retained.');
+        if (raw === undefined && savedMediaObserved) throw Error('Saved picture storage missing; previous cache retained.');
+        if (raw !== undefined) savedMediaObserved = true;
         mediaStore = cleanStore(raw);
         mediaLoaded = true;
       }
+      if (!mediaLoaded) throw Error('Saved picture read superseded; retry.');
       return mediaStore;
     })();
     try {
@@ -144,6 +156,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return result;
     } catch (error) {
       readFailures++;
+      metric('pictureStorageReadFailures');
       readRetryAfter = Date.now() + Math.min(30000, 500 * 2 ** Math.min(readFailures - 1, 6));
       throw error;
     } finally { mediaLoadPromise = null; }
@@ -172,13 +185,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           else if(value===undefined)delete merged[field][key];else merged[field][key]=value;
         }
         if(await DS.storageSet?.({[STORE_KEY]:merged},{immediate:true})!==true)throw Error('Browser storage rejected the picture update');
-        const checked=await readMediaStore();if(!checked||typeof checked!=='object'||Array.isArray(checked))throw Error('Picture save could not be verified');
+        const checked=await readMediaStore();if(!validRawStore(checked))throw Error('Picture save could not be verified');
         const verified=cleanStore(checked);
         if(changes.some(({field,key,value})=>!equal(key===undefined?verified[field]:verified[field]?.[key],value)))throw Error('Picture changed during save. Reopen Custom Pictures.');
-        mediaRevision++;mediaStore=verified;mediaLoaded=true;return mediaStore;
+        mediaRevision++;mediaStore=verified;mediaLoaded=true;savedMediaObserved=true;metric('pictureStorageVerifiedWrites');return mediaStore;
       };
       return navigator.locks?.request?navigator.locks.request('dsq-chat-picture-store-write-v1',run):run();
-    });mediaWrites=task;return task;
+    });mediaWrites=task;return task.catch(error => { metric('pictureStorageWriteFailures'); throw error; });
   }
 
   function chatKey() {
@@ -240,6 +253,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const kit = Object.freeze({
     key: STORE_KEY, getStore: () => mediaStore, loadStore, saveStore,
     hasReadyStore: () => mediaLoaded && !mediaLoadPromise,
+    invalidateStore,
     chatKey, safeBackgroundUrl, fileToDataUrl, choosePictureFile,
     pictureUrl: item => item?.dataUrl || item?.url || "",
     appendButton, registerTab, availableTabs,
@@ -252,12 +266,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.customPictureKit = kit;
   try {
     chrome.storage?.onChanged?.addListener((changes, areaName) => {
-      if (areaName !== "local" || !changes?.[STORE_KEY]) return;
-      if (changes[STORE_KEY].newValue===undefined || !changes[STORE_KEY].newValue || typeof changes[STORE_KEY].newValue!=='object' || Array.isArray(changes[STORE_KEY].newValue) || (changes[STORE_KEY].newValue.pictureLibrary!==undefined&&(!Array.isArray(changes[STORE_KEY].newValue.pictureLibrary)||changes[STORE_KEY].newValue.pictureLibrary.length>30))) {mediaLoaded=false;mediaRevision++;return;}
-      mediaRevision++;
-      readFailures = 0; readRetryAfter = 0;
-      mediaStore = cleanStore(changes[STORE_KEY].newValue);
-      mediaLoaded = true;
+      if ((areaName !== 'local' && !(DS.androidLifecycle?.managed && areaName == null)) || !changes?.[STORE_KEY]) return;
+      const raw = changes[STORE_KEY].newValue;
+      // Native bridges can send incomplete invalidations, including while the
+      // chat is suspended. Read once on foreground rather than trusting them.
+      if (DS.androidLifecycle?.managed || !validRawStore(raw)) invalidateStore();
+      else {
+        mediaRevision++;
+        readFailures = 0; readRetryAfter = 0;
+        mediaStore = cleanStore(raw);
+        mediaLoaded = true; savedMediaObserved = true;
+      }
+      if (DS.canStartForegroundWork?.() === false) return;
       // Cross-tab updates are not explicit edits in this document. The same
       // existing coalescer handles them after typing/scrolling settles.
       if (DS.queueChatBackgroundRefresh) {
@@ -265,5 +285,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       } else DS.applyChatBackgrounds?.();
     });
   } catch {}
+  DS.androidLifecycle?.subscribe?.((next, previous, reason) => {
+    if (DS.canStartForegroundWork?.() === false || reason === 'account-change') invalidateStore();
+    // Main foreground restoration schedules the normal picture refresh; do
+    // not launch an additional large storage read from this listener.
+  });
 })();
 }

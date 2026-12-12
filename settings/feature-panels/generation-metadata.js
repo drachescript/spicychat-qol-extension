@@ -64,6 +64,9 @@
   loaders["contextWarningBrowserNotifications"] = settings => { setChecked("contextWarningBrowserNotifications", !!settings.contextWarningBrowserNotifications); };
   readers["contextWarningThreshold"] = () => Math.min(99, Math.max(50, Number(value("contextWarningThreshold", "85")) || 85));
   loaders["contextWarningThreshold"] = settings => { setValue("contextWarningThreshold", Math.min(99, Math.max(50, Number(settings.contextWarningThreshold) || 85))); };
+  const contextGroup=document.getElementById('enableContextWindowWarning')?.closest('.sub-card');
+  const memoryPage=document.querySelector('.tab-page[data-page="memory-context"]');
+  if(contextGroup&&memoryPage){const card=document.createElement('section');card.className='card';card.id='contextMeterSettingsCard';const heading=document.createElement('h2');heading.textContent='Context Meter & context warnings';card.append(heading,contextGroup);memoryPage.prepend(card);}
   readers["contextWarningManualLimit"] = () => Math.max(0, Number(value("contextWarningManualLimit", "0")) || 0);
   loaders["contextWarningManualLimit"] = settings => { setValue("contextWarningManualLimit", Math.max(0, Number(settings.contextWarningManualLimit) || 0)); };
 })();

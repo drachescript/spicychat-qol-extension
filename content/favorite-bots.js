@@ -987,7 +987,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   const journalUuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   async function journalIdentity(){
-    if(DS.isNativeAndroidStorage?.()||!navigator.locks?.request||!DS.readObservedAccountScope)return null;
+    if(DS.sharedRuntimeCapability?.("favoritesScanJournal")!==true||!navigator.locks?.request||!DS.readObservedAccountScope)return null;
     try{const v=await DS.readObservedAccountScope();const key=v?.importedScope||v?.scope;return /^[a-f0-9]{64}$/.test(key||'')?key:null;}catch{return null;}
   }
   function journalRequest(scope,action,extra={}){
@@ -1278,6 +1278,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // which favorites were missed. Run only after an explicit scan, not on a timer.
   function readObservedAccountFavorites(collections = false) {
     if (!isPage() || state.cancelScan) return Promise.resolve({ ids: null, reason: 'scan interrupted' });
+    if(collections&&DS.sharedRuntimeCapability?.('nativeCollectionRead')!==true)return Promise.resolve({ids:null,reason:'Native collection reads unavailable on this runtime'});
     return new Promise(resolve => {
       const requestId = 'dsfav-count-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + (collections ? '-json' : '');
       let settled = false;
@@ -1423,7 +1424,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (announce) DS.setQuickStatus?.(message, true);
   }
   async function scanFavorites(){
-    if(navigator.locks?.request&&!DS.isNativeAndroidStorage?.())return navigator.locks.request('dsq-favorite-scan-journal-v1',{ifAvailable:true},lock=>lock?scanFavoritesUnlocked():setScanStatus('Another Favorites scan is running.',true));
+    if(navigator.locks?.request&&DS.sharedRuntimeCapability?.("favoritesScanJournal")===true)return navigator.locks.request('dsq-favorite-scan-journal-v1',{ifAvailable:true},lock=>lock?scanFavoritesUnlocked():setScanStatus('Another Favorites scan is running.',true));
     return scanFavoritesUnlocked();
   }
   async function scanFavoritesUnlocked() {
@@ -1667,7 +1668,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       scanStatus.title = state.status;
     } else { scan?.remove(); scanStatus?.remove(); }
     let recoverJournal=document.getElementById('ds-favorites-recover-checkpoint');
-    if(scanEnabled()&&!DS.isNativeAndroidStorage?.()&&navigator.locks?.request){if(!recoverJournal){recoverJournal=button('Recover scan checkpoint','recover-scan-checkpoint',()=>void recoverScanJournal());recoverJournal.id='ds-favorites-recover-checkpoint';recoverJournal.title='Recover locally staged metadata from interrupted scans; no native requests';host.append(recoverJournal);}recoverJournal.disabled=state.scanning||state.busy||state.cleanupRunning;}else recoverJournal?.remove();
+    if(scanEnabled()&&DS.sharedRuntimeCapability?.("favoritesScanJournal")===true&&navigator.locks?.request){if(!recoverJournal){recoverJournal=button('Recover scan checkpoint','recover-scan-checkpoint',()=>void recoverScanJournal());recoverJournal.id='ds-favorites-recover-checkpoint';recoverJournal.title='Recover locally staged metadata from interrupted scans; no native requests';host.append(recoverJournal);}recoverJournal.disabled=state.scanning||state.busy||state.cleanupRunning;}else recoverJournal?.remove();
     let accountScan=document.getElementById('ds-favorites-account-scan');
     if(scanEnabled()&&collectionLayout()){if(!accountScan){accountScan=button('Scan account & collections','account-scan',()=>void scanAccountOnly());accountScan.id='ds-favorites-account-scan';host.append(accountScan);}accountScan.disabled=state.scanning||state.cleanupRunning;}else accountScan?.remove();
     let start = document.getElementById('ds-favorites-cleanup-start');

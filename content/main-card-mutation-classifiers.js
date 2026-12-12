@@ -52,7 +52,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const cache = cachedBatch(mutations);
     if (cache.affects !== null) return cache.affects;
     for (const mutation of mutations) {
-      if (elementMayBelongToCardArea(mutation.target)) return (cache.affects = true);
+      if (elementMayBelongToCardArea(mutation.target)) {
+        // Ignore QoL-owned or native animation-only mutations, never ignore
+        // actual card text, visibility or identity changes.
+        const target=mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
+        if (target?.closest?.('[data-ds-owned="1"], [data-dsq-owned="1"]')) continue;
+        if (mutation.type === 'attributes' && ['style','class'].includes(mutation.attributeName) && target?.matches?.('svg,svg *,img') && !target.closest('a[href*="/chat/"],a[href*="/chatbot/"]')) continue;
+        return (cache.affects = true);
+      }
       if (mutation.type !== "childList") continue;
       for (const nodes of [mutation.addedNodes, mutation.removedNodes]) {
         for (const node of nodes || []) {

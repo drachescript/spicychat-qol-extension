@@ -409,8 +409,8 @@ async function performConfirmedUnavailableCleanup() {
       if (activeOptionsTab() === "saved") {
         renderBotManager("favorite");
         renderBotManager("later");
-        renderBotManager("opened");
       }
+      if (activeOptionsTab() === "content-status") renderBotManager("opened");
       refreshStorageUsageIfVisible();
     }).catch(() => {});
   }, 120);

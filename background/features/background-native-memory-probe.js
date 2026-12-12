@@ -5,7 +5,7 @@
 (() => {
   const UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   const JWT=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-  const previous=new Map(),inFlight=new Set(),cooldowns=new Map(),failureCounts=new Map();
+  const inFlight=new Set(),cooldowns=new Map(),failureCounts=new Map();
   const MAX_BACKOFF=30*60*1000;
   const MIN_CHECK_GAP=60*1000;
   function retryAfterMs(response){
@@ -25,7 +25,7 @@
     return Math.min(MAX_BACKOFF,MIN_CHECK_GAP*Math.pow(2,Math.max(0,attempts-1)));
   }
   const storageGet=key=>new Promise(resolve=>chrome.storage.local.get(key,result=>
-    resolve(chrome.runtime.lastError?null:result?.[key]||null)));
+    resolve(chrome.runtime.lastError?{ok:false}:{ok:true,value:result?.[key]||null})));
   const storageSet=(key,value)=>new Promise(resolve=>chrome.storage.local.set({[key]:value},()=>
     resolve(!chrome.runtime.lastError)));
   function accountKey(token){
@@ -103,7 +103,8 @@
     // Persist the baseline in extension storage so a sleeping MV3 background
     // worker or a second tab doesn't reset every comparison to "first read".
     const account=accountKey(token);
-    const key=`${account||token}:${conversationId}`;
+    if(!account){respond({ok:false,status:'account-unverified'});return false;}
+    const key=`${account}:${conversationId}`;
     const cooldown=cooldowns.get(key);
     if(cooldown?.until>Date.now()){
       respond({ok:false,status:'cooldown',httpStatus:cooldown.httpStatus||0,retryAfterMs:cooldown.until-Date.now()});return false;
@@ -137,12 +138,14 @@
       } finally {clearTimeout(timer);}
       if(!snapshot.complete){
         // Never replace the comparison baseline or emit deletion counts from partial pages.
-        return {ok:false,status:snapshot.status||'partial-memory-list',httpStatus:snapshot.httpStatus||0,
+        return {schemaVersion:1,ok:false,status:snapshot.status||'partial-memory-list',httpStatus:snapshot.httpStatus||0,
           retryAfterMs:snapshot.retryAfterMs||0,observedCount:snapshot.items.length,paginationComplete:false};
       }
       const items=snapshot.items;
-      const qualityRequested=message.qualityRequested!==false;
+      const qualityRequested=message.qualityRequested===true;
       const savedTokenEstimate=estimatedSavedMemoryTokens(items);
+      const countResult={schemaVersion:1,ok:true,status:'count-only',count:items.length,observedCount:items.length,paginationComplete:true,savedTokenEstimate,comparisonAvailable:false,comparisonStatus:'not-requested',baseline:null,changed:null,added:null,removed:null,updated:null,quality:null};
+      if(!qualityRequested)return countResult;
       const map=new Map(),lengths=[],canonicalCounts=new Map();
       const weak={uncertain:0,ambiguousReference:0,unstructured:0,possibleConflicts:0};
       const candidates=[];
@@ -175,22 +178,24 @@
         }
       }
       const storeKey='dsNativeMemoryProbeBaselineV1:'+ (await digest(key)).slice(0,40);
-      const stored=await storageGet(storeKey);
-      const prior=previous.get(key) || (stored?.version===2 && Array.isArray(stored.pairs) && stored.pairs.length<=5000
-        ? new Map(stored.pairs.filter(p=>Array.isArray(p)&&p.length===2&&p.every(v=>typeof v==='string'&&v.length<200))) : null);
+      const read=await storageGet(storeKey).catch(()=>({ok:false}));
+      const stored=read.value;
+      const validStored=stored?.version===2&&Array.isArray(stored.pairs)&&stored.pairs.length<=5000&&stored.pairs.every(p=>Array.isArray(p)&&p.length===2&&p.every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)))&&new Set(stored.pairs.map(p=>p[0])).size===stored.pairs.length;
+      // A failed or malformed persistent read must not authorize replacing
+      // comparison history. The retrieved count and quality remain usable.
+      const canCompare=read.ok===true&&(!stored||validStored);
+      const prior=canCompare&&validStored?new Map(stored.pairs):null;
       const added=prior?[...map.keys()].filter(id=>!prior.has(id)).length:0;
       const removed=prior?[...prior.keys()].filter(id=>!map.has(id)).length:0;
       const updated=prior?[...map.entries()].filter(([id,fp])=>prior.has(id)&&prior.get(id)!==fp).length:0;
       // Never persist raw Memory text, Memory IDs or bearer tokens.
-      const persisted=await storageSet(storeKey,{version:2,pairs:[...map.entries()],checkedAt:Date.now()});
-      if(!persisted)return {ok:false,status:'baseline-storage-error'};
-      previous.set(key,map);
-      if(previous.size>24)previous.delete(previous.keys().next().value);
-      // No content, memory identifiers or hashes returned to page/Inspector.
-      const changed=!!prior && !!(added+removed+updated);
-      return {ok:true,changed,baseline:!prior,count:map.size,added,removed,updated,paginationComplete:true,savedTokenEstimate,
-        // Only perform quality checks when a *verified* change occurred.
-        quality:qualityRequested&&changed?{empty: lengths.filter(n=>n===0).length,veryShort:lengths.filter(n=>n>0&&n<30).length,
+      const persisted=canCompare&&await storageSet(storeKey,{version:2,pairs:[...map.entries()],checkedAt:Date.now()}).catch(()=>false);
+      const comparisonAvailable=!!prior;
+      const changed=comparisonAvailable?!!(added+removed+updated):null;
+      return {...countResult,status:!canCompare||!persisted?'comparison-storage-unavailable':'success',
+        comparisonAvailable,comparisonStatus:!canCompare?'baseline-read-unavailable':!persisted?'baseline-write-unavailable':comparisonAvailable?'compared':'baseline-created',
+        baseline:canCompare&&persisted&&!prior,changed,added:comparisonAvailable?added:null,removed:comparisonAvailable?removed:null,updated:comparisonAvailable?updated:null,
+        quality:!comparisonAvailable||changed?{empty: lengths.filter(n=>n===0).length,veryShort:lengths.filter(n=>n>0&&n<30).length,
           long:lengths.filter(n=>n>200).length,overNativeLimit:lengths.filter(n=>n>250).length,
           exactDuplicateTexts:[...canonicalCounts.values()].reduce((n,count)=>n+Math.max(0,count-1),0),
           ...weak}:null};

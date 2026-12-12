@@ -375,7 +375,12 @@ function featureRegistryState(entry) {
   if (entry?.builtIn) return { key: "built-in", label: "Built in" };
   const keys = Array.isArray(entry?.statusControls) ? entry.statusControls : (Array.isArray(entry?.settings) ? entry.settings : (entry?.setting ? [entry.setting] : []));
   const controls = keys.map(key => ({ key, control: $(key) })).filter(item => item.control);
-  if (!controls.length) return { key: "built-in", label: "Available" };
+  if (!controls.length) {
+    const saved=typeof loadedSettingsSnapshot!=="undefined"&&loadedSettingsSnapshot||{};
+    const values=keys.filter(k=>Object.prototype.hasOwnProperty.call(saved,k)).map(k=>{const value=saved[k];const dep=dependencyParentFor(k);return (typeof value==='boolean'?value:!!String(value??'').trim())&&(!dep||saved[dep.parent]!==false);});
+    if(!values.length)return {key:'built-in',label:'Available'};
+    const on=entry.statusMode==='all'?values.every(Boolean):values.some(Boolean);return {key:on?'on':'off',label:on?'On':'Off'};
+  }
   const states = controls.map(({ key, control }) => {
     const raw = control.type === "checkbox" ? !!control.checked : !!String(control.value || "").trim();
     if (!raw) return false;
@@ -557,7 +562,7 @@ function setupFeaturesIndex() {
   );
 
   function featureSearchText(entry) {
-    return clean(entry.name).toLowerCase();
+    return clean([entry.name, entry.description, ...(entry.aliases || []), entry.category].join(" ")).toLowerCase();
   }
 
   // Filled for each visible render; no stale setting status after autosave.
@@ -589,6 +594,11 @@ function setupFeaturesIndex() {
     else if (entry.added) badges.appendChild(makeElement("span", { className: "feature-badge", text: `Added ${displayReleaseVersion(entry.added)}` }));
 
     const target = featureCatalogueTarget(entry);
+    if(target){const pageLabel=document.querySelector(`.tab-button[data-tab="${CSS.escape(target.tab)}"]`)?.textContent?.trim()||target.tab;main.appendChild(makeElement('div',{className:'feature-index-path',text:`Settings: ${pageLabel}`}));}
+    const usage = {"model-quick-access":"Chat header model selector", "memory-manager":"Native Memory Manager in chat", "persona-organizer":"My Personas and the chat Persona picker", "context-keeper":"Chat context tools and message actions", "favorites-recovery":"Favorites page and Favorites & Collections", "ooc":"Chat composer", "chat-keyboard-shortcuts":"Focused chat, outside text fields"}[entry.id];
+    if(usage)main.appendChild(makeElement('div',{className:'feature-index-path',text:`Appears in: ${usage}`}));
+    const dependencies=[...new Set([entry.setting,...(entry.settings||[])].filter(Boolean).map(key=>dependencyParentFor(key)?.parent).filter(Boolean))];
+    if(dependencies.length){const label=dependencies.map(key=>document.getElementById(key)?.closest('label')?.textContent?.trim()||key.replace(/([a-z0-9])([A-Z])/g,'$1 $2'));main.appendChild(makeElement('div',{className:'feature-index-path',text:`Requires: ${label.join(', ')}`}));}
     card.append(main, badges);
     if (entry.catalogueUrl) {
       const button = makeElement("button", { text: entry.catalogueLabel || "Open website", attrs: { type: "button" } });
@@ -1222,14 +1232,14 @@ function reorderOptionsUi() {
   }
 
   const cardOrders = {
-    general: ["Extension", "Quick setup", "Settings layout", "SpicyChat beta / experimental access", "S.AI Toolkit compatibility", "Android app settings", "SpicyChat NSFW switch"],
+    general: ["Extension", "Quick setup", "Settings layout", "SpicyChat beta / experimental access", "Extension compatibility", "Android app settings", "SpicyChat NSFW switch"],
     control: ["Command Palette", "Data health & storage", "Creator Workspace", "Performance & support"],
     blocking: ["Card filters", "Bot Blocking & Dislikes", "Blocked bots manager", "Tag defaults", "Smart filter presets", "Recommendation helpers", "Language filter", "Text normalization", "Card / discovery workflow", "Listing refill", "Not interested", "Favorite protection", "Local tag aliases / emoji", "Random Chat"],
     saved: ["Saved Bots Hub", "Bot Organizer", "Favorite bots", "Favorite creators", "Followed creators", "Later bots", "Bot Status Center", "Lorebook Status & History", "Rulebook Status & History"],
     writing: ["Composer and draft helpers", "OOC presets", "Reply Instructions", "Saved Text / Snippets", "Model quick menu", "Generation profiles", "Timestamps and generation details", "Translation (DeepL)"],
-    "personas-memory": ["Persona helpers", "Memory manager", "Context Keeper", "Global Memory / Baseline Notes", "Internal Day Tracker", "RP State Tracker", "Chat Nudges"],
+    "personas-memory": ["Persona helpers", "Native Memory Manager tools", "Global Memory / Baseline Notes", "Context Keeper", "Chat Lorebook Manager", "Local Lorebook Recall", "Private Lorebook Bridge", "Internal Day Tracker", "RP State Tracker", "Chat Nudges"],
     "chat-ui": ["Chat top bar", "Character shortcuts", "Message options", "Search inside current chat", "Message bookmarks / multiple local pins", "Scroll navigation", "Chat export", "Native rating helpers", "Chat text replacements", "Focus / Immersive Mode"],
-    "bot-tools": ["Creation helpers", "Bot editor snippets", "My Creations filters", "My Creations backup & shortcuts", "Creator Writing Assistant", "Creation audit", "Bot & Lorebook backups", "Backup manager", "Bot / profile export", "Bot tags in chats"],
+    "bot-tools": ["Creation helpers", "Creator wording review", "Bot editor snippets", "My Creations filters", "My Creations backup & shortcuts", "Creator Writing Assistant", "Creation audit", "Bot & Lorebook backups", "Backup manager", "Bot / profile export", "Bot tags in chats"],
     "custom-pictures": ["Custom Pictures", "Custom Pictures → Backgrounds"],
     appearance: ["Accessibility & text size", "Mini panel", "Panel size", "Panel items", "Layout preview", "Top bar cleanup", "Avatar name", "Sidebar cleanup", "Premium & promo cleanup", "Chat bubble customization", "RP Format Repair", "Alternate dialogue styling", "Soundscapes / Ambience", "Animated bot images"],
     browser: ["Extension popup", "Notifications", "Inactive tab cleanup (Auto-AFK)", "Duplicate SpicyChat tab guard", "Tab cleanup & session analysis"],
@@ -1288,12 +1298,13 @@ function refreshSavedManagersFromStorageChange(kinds = []) {
 
   invalidateDuplicateCache();
   renderedHeavyTabs.delete("saved");
+  renderedHeavyTabs.delete("content-status");
   if ($("openedCount")) $("openedCount").textContent = `${currentOpened.length} stored`;
 
   // If the user is looking at another settings page, just invalidate the lazy
   // Saved-tab render. It will rebuild from the fresh in-memory stores on entry.
-  if (activeOptionsTab() !== "saved") return;
-
+  if (!["saved","content-status"].includes(activeOptionsTab())) return;
+  const activePage = activeOptionsTab();
   const changed = new Set(kinds);
   const refresh = (hostId, render) => {
     const host = $(hostId), card = host?.closest("section.card");
@@ -1302,7 +1313,7 @@ function refreshSavedManagersFromStorageChange(kinds = []) {
         host.dataset.dsManagerDeferred = "1";
         card.addEventListener("ds-settings-card-opened", () => {
           delete host.dataset.dsManagerDeferred;
-          if (activeOptionsTab() !== "saved") { invalidateHeavyTab("saved"); return; }
+          if (activeOptionsTab() !== activePage) { invalidateHeavyTab(activePage); return; }
           const start = performance.now();
           render();
           optionsPhaseSample(`manager:${hostId}:render`, performance.now() - start);
@@ -1314,20 +1325,244 @@ function refreshSavedManagersFromStorageChange(kinds = []) {
     render();
     optionsPhaseSample(`manager:${hostId}:render`, performance.now() - start);
   };
+  if(activePage === "saved") {
   if (changed.has("hub")) refresh("savedBotsHubManager", renderSavedBotsHub);
-  if (changed.has("opened")) refresh("openedBotManager", () => renderBotManager("opened"));
   if (changed.has("favorite")) refresh("favoriteBotManager", () => renderBotManager("favorite"));
   if (changed.has("later")) refresh("laterBotManager", () => renderBotManager("later"));
   if (changed.has("favoriteCreators")) refresh("favoriteCreatorManager", renderFavoriteCreators);
   if (changed.has("followedCreators")) refresh("followedCreatorManager", renderFollowedCreators);
   if (changed.has("followedCreators") || changed.has("creatorWatch")) refresh("creatorBotRecentList", renderCreatorBotWatchStatus);
+  }
+  if(activePage === "content-status") {
+  if (changed.has("opened")) refresh("openedBotManager", () => renderBotManager("opened"));
   if (changed.has("availability")) renderBotAvailability();
   if (changed.has("heldEligibility") && !botAvailabilityScanRunning &&
       savedRecoveryDataLoaded && savedRecoveryActivated.has("status") && savedRecoveryHostVisible("status")) {
     loadAndRenderSavedRecoveryManagers("membership-changed", "status").catch(() => {});
   }
 
+  }
   // The tab is already fully mounted; mark it current again after the targeted
   // refresh so a later click does not unnecessarily rebuild every manager.
-  renderedHeavyTabs.add("saved");
+  renderedHeavyTabs.add(activePage);
+}
+
+// Stable page IDs retain legacy links. Move existing elements before any
+// listeners or deferred panel ownership indexes are installed.
+function setupOptionsOrganization() {
+  const page = key => document.querySelector(`.tab-page[data-page="${CSS.escape(key)}"]`);
+  const aliases = {control:"general",advanced:"help"};
+  window.dsqCanonicalOptionsTab = key => aliases[key] || key;
+  for (const card of document.querySelectorAll('.tab-page > section.card')) card.dataset.dsqOriginalPage = card.closest('.tab-page').dataset.page;
+  const moved = new Map();
+  const move = (id, target) => {
+    const node = $(id), to = page(target);
+    if (!node || !to) return;
+    moved.set(id, target); to.append(node);
+  };
+  const moveHeading = (from, heading, to) => {
+    const node = [...(page(from)?.querySelectorAll(':scope > section.card') || [])].find(c => c.querySelector(':scope > h2')?.textContent.trim() === heading);
+    if (node && page(to)) page(to).append(node);
+  };
+  for (const key of ['control','advanced']) {
+    const old = page(key); if (!old) continue;
+    const tab = document.querySelector(`.tab-button[data-tab="${key}"]`);
+    if (tab) { tab.hidden = true; tab.dataset.dsqLegacyTab = '1'; }
+  }
+  move('settingsLayoutCard','options-layout');
+  for (const node of [...(page('control')?.children || [])]) if (!node.matches('.page-intro')) page('general')?.append(node);
+  moved.set('ds-feature-panel-command-palette','general');
+  for (const id of ['botAvailabilityCard','lorebookStatusHistoryCard','savedRulebooksCard']) move(id,'content-status');
+  for (const node of [...(page('personas-memory')?.children || [])]) {
+    if (node.matches('.page-intro,#ds-feature-panel-personas') || node.querySelector(':scope > h2')?.textContent.trim() === 'Persona helpers') continue;
+    if (['ds-feature-panel-chat-nudges','chatNudgesCard'].includes(node.id)) move(node.id,'chat-list');
+    else if (node.id) move(node.id,'memory-context'); else page('memory-context')?.append(node);
+  }
+  for (const [id,target] of Object.entries({
+    'ds-feature-panel-chat-scene-notes':'memory-context','ds-feature-panel-rulebook-diagnostics':'memory-context',
+    'ds-feature-panel-soundscapes':'custom-pictures','ds-feature-panel-bulk-chat-research':'data',
+    'ds-feature-panel-character-qol-profiles':'chat-ui','reportLinkCollectorSettingsCard':'blocking',
+    'chatExportCompatibilityCard':'chat-ui','lowMemoryProtectionCard':'performance',
+    'ds-feature-panel-translation':'chat-ui','ds-feature-panel-rp-format-repair':'appearance',
+    'ds-feature-panel-story-reading-layout':'appearance','ds-feature-panel-chat-list':'chat-list'
+  })) move(id,target);
+  moveHeading('advanced','Performance','performance'); moveHeading('advanced','Debug','help');
+  move('controlSupportCard','performance');
+  const tab = document.querySelector('.tab-button[data-tab="help"]');
+  const changelog = document.querySelector('.tab-button[data-tab="changelog"]'); if(tab&&changelog)tab.before(changelog),changelog.before(tab);
+  // Existing layout settings remain authoritative; profile metadata is additional.
+  const pageNotes={general:'Core controls, setup, extension compatibility and shortcuts.',saved:'Native Favorites, Collections and local QoL lists are separate. Recovered records are not proof of current native membership.', 'personas-memory':'Private aliases, folders, Persona usage and automatic assignment.', 'memory-context':'Saved Memories, recalled context and estimated model context are different measures.', performance:'Performance modes and local diagnostics. Awaited durations are not CPU attribution.'};
+  for(const [k,v] of Object.entries(pageNotes)){const intro=page(k)?.querySelector('.page-intro');if(intro)intro.textContent=v;}
+  moveHeading('browser','Extension popup','appearance'); moveHeading('blocking','Favorite protection','saved');
+  // Loadouts were not present in this source snapshot. Honor the location if
+  // a static loadout section is present in a compatible source build.
+  for (const card of document.querySelectorAll('.tab-page > section.card')) if (/\bloadouts?\b/i.test(card.querySelector(':scope > h2')?.textContent || '')) page('general')?.append(card);
+  // Keep the four quick support actions, but preserve every advanced action.
+  const featureSearch = $('featureIndexSearch');
+  if(featureSearch){const guide=document.createElement('button');guide.type='button';guide.textContent='Open Feature Guide';guide.onclick=()=>{setActiveTab('help');const card=$('simpleFeatureGuideCard');if(card)navigateToSettingsCard(card);};featureSearch.parentElement.append(guide);}
+  const quick = $('diagnosticsCard');
+  if (quick && page('performance')) {
+    const advanced = document.createElement('section'); advanced.className='card'; advanced.id='advancedDiagnosticsCard';
+    const h=document.createElement('h2'); h.textContent='Advanced diagnostics'; advanced.append(h);
+    const details=$('settingsPerformanceCenter'); if(details) advanced.append(details);
+    const row=document.createElement('div'); row.className='button-row';
+    for(const id of ['copyAllSupportInfo','copyDiagnostics','downloadDiagnostics','copyPerformanceReport','downloadPerformanceReport','runPerformanceSelfCheck','downloadPerformanceSelfCheck','resetPerformanceCounters','releaseOptionsTemporaryMemory','dsSupportHistoryRefresh']) { const b=$(id); if(b)row.append(b); }
+    advanced.append(row); page('performance').append(advanced);
+    for(const p of quick.querySelectorAll(':scope > p.hint')) if (/^Use Copy all/.test(p.textContent))p.textContent='Download all support info for a complete report. Individual tools are under Performance & Resource Saving.';
+  }
+  // Deferred IDs use the shared registry's feature ownership and actual host
+  // locations, not the obsolete tab names. No eager feature panel hydration.
+  const movedFeature = Object.fromEntries([...moved].filter(([id])=>id.startsWith('ds-feature-panel-')).map(([id,to])=>[id.slice('ds-feature-panel-'.length),to]));
+  window.dsqResolveDeferredOptionsTab=(id,old)=>{
+    if(moved.has(id))return moved.get(id);
+    for(const [feature,keys] of Object.entries(window.__DSQ_FEATURE_SETTING_OWNERS__ || {})) if(movedFeature[feature] && keys.includes(id))return movedFeature[feature];
+    const registry=window.SpicyChatQoLFeatureRegistry || [];
+    for(const entry of registry) if([entry.target,entry.setting,...(entry.settings||[]),...(entry.searchSettings||[])].includes(id) && movedFeature[entry.id])return movedFeature[entry.id];
+    if (/^(?:contextWarning|contextMeter|enableContextWindowWarning|contextMeterSettingsCard)/.test(id)) return 'memory-context';
+    if(/^(?:chatNudge|enableChatNudges)/i.test(id))return 'chat-list';
+    if(old==='personas-memory' && !/persona/i.test(id))return 'memory-context';
+    return aliases[old] || old;
+  };
+  // Persist the legacy section key even after a static card moves.
+  window.dsqOptionsOriginalPages = moved;
+}
+
+const CHAT_KEYBOARD_DEFAULTS = '{"previous":"ArrowLeft","next":"ArrowRight"}';
+const CHAT_KEYBOARD_ACTIONS = {previous:'Previous reply',next:'Next reply / generate alternative',regenerate:'Regenerate',continue:'Continue',stop:'Stop generation',image:'Generate image',edit:'Edit latest message',copy:'Copy latest reply',top:'Scroll to top',bottom:'Scroll to bottom',ooc:'Insert selected OOC preset'};
+function normalizeChatKeyboardBindings(raw) {
+  try { const input=JSON.parse(raw); const result={}; const used=new Set();
+    if (!input || typeof input!=='object' || Array.isArray(input)) return CHAT_KEYBOARD_DEFAULTS;
+    for(const key of Object.keys(CHAT_KEYBOARD_ACTIONS)) {
+      const chord=String(input[key]||'');
+      if(!/^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Escape|Home|End|PageUp|PageDown|F(?:[1-9]|1[0-2])|[A-Z0-9])$/.test(chord) || used.has(chord))continue;
+      // Unmodified letters and digits interfere with ordinary keyboard input.
+      if(/^[A-Z0-9]$/.test(chord))continue;
+      used.add(chord);result[key]=chord;
+    }
+    return JSON.stringify(result);
+  } catch { return CHAT_KEYBOARD_DEFAULTS; }
+}
+function setupChatKeyboardBindings() {
+  const host=$('chatKeyboardBindings'), field=$('chatKeyboardShortcuts'), status=$('chatKeyboardStatus');
+  if(!host||!field)return;
+  let capture=null;
+  function paint(){
+    const bindings=JSON.parse(normalizeChatKeyboardBindings(field.value||CHAT_KEYBOARD_DEFAULTS));
+    host.replaceChildren();
+    for(const [action,label] of Object.entries(CHAT_KEYBOARD_ACTIONS)){
+      const row=document.createElement('div');row.className='dsq-keybind-row';
+      const name=document.createElement('span');name.textContent=label;
+      const button=document.createElement('button');button.type='button';button.textContent=bindings[action]||'Unassigned';button.setAttribute('aria-label',`Change ${label} shortcut`);
+      button.addEventListener('click',()=>{capture=action;button.textContent='Press key…';button.focus();status.textContent='Press a key combination, or Escape to cancel capture.';});
+      button.addEventListener('keydown',e=>{
+        if(capture!==action)return;e.preventDefault();e.stopPropagation();if(e.repeat||e.isComposing)return;
+        if(e.key==='Escape'&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey){capture=null;paint();status.textContent='Capture cancelled.';return;}
+        const key=e.key.length===1?e.key.toUpperCase():e.key;
+        const chord=`${e.ctrlKey?'Ctrl+':''}${e.altKey?'Alt+':''}${e.shiftKey?'Shift+':''}${e.metaKey?'Meta+':''}${key}`;
+        if(Object.entries(bindings).some(([a,k])=>a!==action&&k===chord)){status.textContent='That shortcut is already assigned.';return;}
+        const next=normalizeChatKeyboardBindings(JSON.stringify({...bindings,[action]:chord}));
+        if(JSON.parse(next)[action]!==chord){status.textContent='Choose an arrow, navigation or function key, or use a modifier with a letter or number.';return;}
+        capture=null;save(next);status.textContent='Shortcut updated.';
+      });
+      button.addEventListener('blur',()=>{if(capture===action){capture=null;button.textContent=bindings[action]||'Unassigned';}});
+      const clear=document.createElement('button');clear.type='button';clear.textContent='Clear';clear.setAttribute('aria-label',`Clear ${label} shortcut`);clear.onclick=()=>{delete bindings[action];save(JSON.stringify(bindings));};
+      row.append(name,button,clear);host.append(row);
+    }
+  }
+  function save(raw){field.value=normalizeChatKeyboardBindings(raw);field.dispatchEvent(new Event('change',{bubbles:true}));paint();}
+  $('chatKeyboardReset')?.addEventListener('click',()=>save(CHAT_KEYBOARD_DEFAULTS));
+  $('chatKeyboardClear')?.addEventListener('click',()=>save('{}'));
+  window.dsqRenderChatKeyboardBindings=paint;paint();
+}
+
+// Layout profiles are intentionally device-local presentation metadata, not
+// functional settings or a second copy of any control. All actions are explicit.
+function setupOptionsPresentationProfiles() {
+  const host=$('dsqLayoutEditor'), nav=$('optionsTabsNav'); if(!host||!nav)return;
+  const key='dsqOptionsLayoutProfilesV1', clone=x=>JSON.parse(JSON.stringify(x));
+  const defaults=[...nav.querySelectorAll('.tab-group')].map(g=>({id:g.dataset.tabGroup,name:g.querySelector('.tab-group-label')?.textContent||g.dataset.tabGroup,pages:[...g.querySelectorAll('.tab-button:not([data-dsq-legacy-tab])')].map(b=>b.dataset.tab)}));
+  const pageButtons=new Map([...nav.querySelectorAll('.tab-button:not([data-dsq-legacy-tab])')].map(b=>[b.dataset.tab,b]));
+  const pageNames=new Map([...pageButtons].map(([id,b])=>[id,b.firstChild?.textContent?.trim()||b.textContent.trim()]));
+  const originalGroups=new Map([...nav.querySelectorAll('.tab-group')].map(g=>[g.dataset.tabGroup,g]));
+  const defaultProfile=()=>({name:'Default',groups:clone(defaults),hidden:[],names:{},pins:[],sections:{},density:'normal',font:'normal',radius:'normal',hints:true,landing:'',dashboard:[]});
+  const cleanText=(v,max=80)=>String(v||'').trim().slice(0,max);
+  function normalize(raw){
+    const p=defaultProfile(); if(!raw||typeof raw!=='object')return p;
+    p.name=cleanText(raw.name)||p.name;
+    const seen=new Set(), groupIds=new Set();
+    if (!Array.isArray(raw.groups)) for (const g of p.groups) for (const id of g.pages) seen.add(id);
+    if(Array.isArray(raw.groups))p.groups=raw.groups.slice(0,30).filter(g=>g&&typeof g==='object'&&/^[a-z0-9_-]{1,64}$/i.test(String(g.id))&&!groupIds.has(g.id)&&groupIds.add(g.id)).map(g=>({id:g.id,name:cleanText(g.name)||g.id,pages:(Array.isArray(g.pages)?g.pages:[]).filter(x=>typeof x==='string'&&/^[a-z0-9_-]{1,64}$/i.test(x)&&!seen.has(x)&&seen.add(x)).slice(0,80)}));
+    // Append newly introduced or previously missing pages to their default groups.
+    for(const g of defaults){let dst=p.groups.find(x=>x.id===g.id);if(!dst){dst={id:g.id,name:g.name,pages:[]};p.groups.push(dst);}for(const id of g.pages)if(!seen.has(id)){dst.pages.push(id);seen.add(id);}}
+    const valid=x=>typeof x==='string'&&/^[a-z0-9_-]{1,64}$/i.test(x);
+    p.hidden=[...new Set((Array.isArray(raw.hidden)?raw.hidden:[]).filter(x=>valid(x)&&!['general','options-layout','features','help'].includes(x)))].slice(0,80);
+    p.pins=[...new Set((Array.isArray(raw.pins)?raw.pins:[]).filter(valid))].slice(0,80);
+    p.names=Object.fromEntries(Object.entries(raw.names||{}).filter(([k])=>valid(k)).slice(0,80).map(([k,v])=>[k,cleanText(v)]));
+    p.sections=Object.fromEntries(Object.entries(raw.sections||{}).filter(([k,v])=>valid(k)&&Array.isArray(v)).slice(0,80).map(([k,v])=>[k,[...new Set(v.filter(x=>typeof x==='string'&&x.length<=220))].slice(0,150)]));
+    p.dashboard=[...new Set((Array.isArray(raw.dashboard)?raw.dashboard:[]).filter(x=>typeof x==='string'&&x.length<=220))].slice(0,40);
+    p.density=['normal','compact','relaxed'].includes(raw.density)?raw.density:'normal';p.font=['small','normal','large'].includes(raw.font)?raw.font:'normal';p.radius=['square','normal','round'].includes(raw.radius)?raw.radius:'normal';p.hints=raw.hints!==false;p.landing=valid(raw.landing)?raw.landing:'';return p;
+  }
+  let store={active:'Default',profiles:[defaultProfile()]};
+  try { const parsed=JSON.parse(localStorage.getItem(key)||'null');if(Array.isArray(parsed?.profiles)&&parsed.profiles.length){store.profiles=parsed.profiles.slice(0,20).map(normalize);store.active=String(parsed.active||'Default');} }catch{}
+  let active=store.profiles.find(p=>p.name===store.active)||store.profiles[0];
+  let draft=null, importing=false, undo=[], redo=[], temporarilyRevealed=new Set();
+  const sectionDefaults=new Map();
+  const persist=()=>{try{localStorage.setItem(key,JSON.stringify({schema:1,active:active.name,profiles:store.profiles}));return true;}catch{return false;}};
+  function applySections(){
+    for(const [tab] of pageNames){
+      const page=document.querySelector(`.tab-page[data-page="${CSS.escape(tab)}"]`);if(!page)continue;
+      const cards=[...page.querySelectorAll(':scope > section.card.ds-settings-card-collapsible')];const by=new Map(cards.map(c=>[settingsCardInfo(c)?.key,c]));
+      const original=sectionDefaults.get(tab)||[];for(const k of by.keys())if(k&&!original.includes(k))original.push(k);sectionDefaults.set(tab,original);
+      const order=[...new Set([...(active.sections[tab]||[]),...original])].map(k=>by.get(k)).filter(Boolean);
+      if(order.length!==cards.length||order.every((c,i)=>c===cards[i]))continue;
+      // Reorder only card slots, leaving lazy placeholder positions intact.
+      const markers=cards.map(c=>{const m=document.createComment('settings-card-slot');c.before(m);return m;});
+      markers.forEach((m,i)=>m.replaceWith(order[i]));
+    }
+  }
+  window.dsqApplyCustomSectionOrder=applySections;
+  function renderDashboard(){
+    const parent=document.querySelector('.tab-page[data-page="general"]');if(!parent)return;
+    let box=$('dsqPersonalOptions');if(!box){box=document.createElement('section');box.id='dsqPersonalOptions';box.className='card';const h=document.createElement('h2');h.textContent='My Options / Loadouts';box.append(h);const target=document.createElement('div');target.id='dsqPersonalOptionsLinks';box.append(target);parent.append(box);}
+    const links=$('dsqPersonalOptionsLinks');links.replaceChildren();
+    const summary=document.createElement('p');summary.className='hint';summary.textContent=`Active layout: ${active.name}. Presentation only.`;links.append(summary);
+    const manage=document.createElement('button');manage.type='button';manage.textContent='Manage layouts & shortcuts';manage.onclick=()=>setActiveTab('options-layout');links.append(manage);
+    for(const k of active.dashboard){const b=document.createElement('button');b.type='button';const c=settingsCardByKey(k);b.textContent=c?settingsCardInfo(c).heading:(k.startsWith('id:')?k.slice(3):k.split(':').pop());b.onclick=()=>{const card=settingsCardByKey(k);if(card)navigateToSettingsCard(card);else if(k.startsWith('id:'))revealSettingsTarget(k.slice(3));};links.append(b);}
+  }
+  function apply(){
+    for(const g of [...nav.querySelectorAll('.tab-group')]) if(g.dataset.dsqCustomGroup==='1') {for(const b of [...g.querySelectorAll('.tab-button')])nav.append(b);g.remove();}
+    for(const group of active.groups){let g=originalGroups.get(group.id);if(!g){g=document.createElement('div');g.className='tab-group';g.dataset.tabGroup=group.id;g.dataset.dsqCustomGroup='1';const title=document.createElement('span');title.className='tab-group-label';const bs=document.createElement('div');bs.className='tab-group-buttons';g.append(title,bs);}g.querySelector('.tab-group-label').textContent=group.name;const wrap=g.querySelector('.tab-group-buttons');
+      const ids=[...group.pages].sort((a,b)=>Number(active.pins.includes(b))-Number(active.pins.includes(a)));
+      for(const id of ids){const b=pageButtons.get(id);if(!b)continue;wrap.append(b);if(b.firstChild?.nodeType===3)b.firstChild.textContent=active.names[id]||pageNames.get(id);b.classList.toggle('dsq-layout-hidden',active.hidden.includes(id)&&!temporarilyRevealed.has(id));}nav.append(g);}
+    document.body.dataset.dsqOptionsDensity=active.density;document.body.dataset.dsqOptionsFont=active.font;document.body.dataset.dsqOptionsRadius=active.radius;document.body.classList.toggle('dsq-options-hide-hints',!active.hints);
+    window.dsqOptionsLandingPage=active.landing;applySections();renderDashboard();
+  }
+  window.dsqRevealOptionsPage=id=>{temporarilyRevealed.add(id);pageButtons.get(id)?.classList.remove('dsq-layout-hidden');};
+  function btn(text,fn){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=fn;return b;}
+  function input(value,change){const e=document.createElement('input');e.type='text';e.value=value;e.maxLength=80;e.addEventListener('change',()=>change(e.value));return e;}
+  function select(options,value,change){const e=document.createElement('select');for(const [v,l] of options)e.append(new Option(l,v));e.value=value;e.onchange=()=>change(e.value);return e;}
+  function labelled(label,el){const l=document.createElement('label');l.append(document.createTextNode(label+' '),el);return l;}
+  function mutate(fn){undo.push(clone(draft));if(undo.length>30)undo.shift();redo=[];fn();render();}
+  function render(){
+    host.replaceChildren();const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');
+    if(!draft){
+      host.append(labelled('Active layout',select(store.profiles.map(p=>[p.name,p.name]),active.name,v=>{active=store.profiles.find(p=>p.name===v)||active;persist();apply();render();})),btn('Edit layout',()=>{draft=clone(active);importing=false;undo=[];redo=[];render();}),btn('New layout',()=>{if(store.profiles.length>=20)return;const name=cleanText(prompt('Layout name','New layout'));if(!name||store.profiles.some(p=>p.name===name))return;active=normalize({...defaultProfile(),name});store.profiles.push(active);persist();apply();render();}),btn('Duplicate layout',()=>{if(store.profiles.length>=20)return;const name=cleanText(prompt('Name for copy',active.name+' copy'));if(!name||store.profiles.some(p=>p.name===name))return;active=normalize({...clone(active),name});store.profiles.push(active);persist();apply();render();}),btn('Delete layout',()=>{if(store.profiles.length<2||!confirm(`Delete layout ${active.name}? Functional settings are unaffected.`))return;store.profiles=store.profiles.filter(p=>p!==active);active=store.profiles[0];persist();apply();render();}),btn('Export layout',()=>{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify({format:'dsq-options-layout',version:1,profile:active},null,2)],{type:'application/json'}));a.href=url;a.download='qol-options-layout.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}),btn('Import layout',()=>file.click()));
+      const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.hidden=true;file.onchange=async()=>{try{const f=file.files[0];if(!f||f.size>250000)throw Error('Invalid layout file');const data=JSON.parse(await f.text());if(data.format!=='dsq-options-layout'||data.version!==1||!data.profile||store.profiles.length>=20)throw Error('Unsupported format or profile limit');let p=normalize(data.profile);while(store.profiles.some(x=>x.name===p.name))p.name=p.name.slice(0,65)+' copy';draft=p;importing=true;undo=[];redo=[];render();}catch(e){status.textContent=e.message;}};host.append(file,status);return;
+    }
+    const row=document.createElement('div');row.className='button-row';row.append(btn('Apply',()=>{const p=normalize(draft),old=store.profiles.indexOf(active),previous=active; if(store.profiles.some((x,i)=>x.name===p.name&&(importing||i!==old))){status.textContent='Layout name already exists.';return;}if(importing){if(store.profiles.length>=20)return;store.profiles.push(p);}else store.profiles[old]=p;active=p;if(!persist()){if(importing)store.profiles.pop();else store.profiles[old]=previous;active=previous;status.textContent='Layout storage failed.';return;}draft=null;importing=false;temporarilyRevealed.clear();apply();render();}),btn('Cancel',()=>{draft=null;importing=false;render();}),btn('Undo',()=>{if(!undo.length)return;redo.push(clone(draft));draft=undo.pop();render();}),btn('Redo',()=>{if(!redo.length)return;undo.push(clone(draft));draft=redo.pop();render();}),btn('Restore defaults',()=>mutate(()=>{draft={...defaultProfile(),name:draft.name};})),btn('Add group',()=>{const name=cleanText(prompt('Group name'));if(name)mutate(()=>draft.groups.push({id:'custom-'+Date.now().toString(36),name,pages:[]}));}));host.append(row,status);
+    host.append(labelled('Layout name',input(draft.name,v=>mutate(()=>draft.name=v))),labelled('Density',select([['normal','Normal'],['compact','Compact'],['relaxed','Relaxed']],draft.density,v=>mutate(()=>draft.density=v))),labelled('Text size',select([['small','Small'],['normal','Normal'],['large','Large']],draft.font,v=>mutate(()=>draft.font=v))),labelled('Card corners',select([['square','Square'],['normal','Normal'],['round','Round']],draft.radius,v=>mutate(()=>draft.radius=v))),labelled('Descriptions',select([['yes','Show'],['no','Hide ordinary hints']],draft.hints?'yes':'no',v=>mutate(()=>draft.hints=v==='yes'))),labelled('Landing page',select([['','Remember last page'],...[...pageNames]],draft.landing,v=>mutate(()=>draft.landing=v))),labelled('Presentation preset',select([['','Choose preset'],['compact','Compact'],['beginner','Beginner'],['creator','Creator'],['roleplay','Roleplay'],['performance','Performance'],['mobile','Mobile']], '',v=>{if(v)mutate(()=>{draft.density=['compact','mobile','performance'].includes(v)?'compact':'normal';draft.landing=({creator:'bot-tools',roleplay:'writing',performance:'performance',mobile:'general',beginner:'general'})[v]||'';});})));
+    const move=(arr,i,delta)=>{const j=i+delta;if(j>=0&&j<arr.length)[arr[i],arr[j]]=[arr[j],arr[i]];};
+    for(const [gi,g] of draft.groups.entries()){
+      const block=document.createElement('details');block.open=true;const summary=document.createElement('summary');summary.textContent=g.name;block.append(summary,labelled('Group name',input(g.name,v=>mutate(()=>g.name=v))),btn('Group up',()=>mutate(()=>move(draft.groups,gi,-1))),btn('Group down',()=>mutate(()=>move(draft.groups,gi,1))));
+      for(const [pi,id] of g.pages.entries()){
+        if(!pageButtons.has(id))continue;
+        const p=document.createElement('div');p.className='dsq-layout-row';p.draggable=true;p.ondragstart=e=>e.dataTransfer.setData('text/plain',id);p.ondragover=e=>e.preventDefault();p.ondrop=e=>{e.preventDefault();const src=e.dataTransfer.getData('text/plain');if(src===id||!pageButtons.has(src))return;mutate(()=>{for(const gg of draft.groups)gg.pages=gg.pages.filter(x=>x!==src);g.pages.splice(g.pages.indexOf(id),0,src);});};
+        p.append(labelled(pageNames.get(id),input(draft.names[id]||'',v=>mutate(()=>draft.names[id]=v))),btn('↑',()=>mutate(()=>move(g.pages,pi,-1))),btn('↓',()=>mutate(()=>move(g.pages,pi,1))),labelled('Group',select(draft.groups.map(x=>[x.id,x.name]),g.id,v=>mutate(()=>{g.pages=g.pages.filter(x=>x!==id);draft.groups.find(x=>x.id===v).pages.push(id);}))),btn(draft.pins.includes(id)?'Unpin':'Pin',()=>mutate(()=>draft.pins=draft.pins.includes(id)?draft.pins.filter(x=>x!==id):[...draft.pins,id])));
+        if(!['general','options-layout','features','help'].includes(id))p.append(btn(draft.hidden.includes(id)?'Show':'Hide',()=>mutate(()=>draft.hidden=draft.hidden.includes(id)?draft.hidden.filter(x=>x!==id):[...draft.hidden,id])));block.append(p);
+      }host.append(block);
+    }
+    const sec=document.createElement('details');const h=document.createElement('summary');h.textContent='Section order & My Options shortcuts (loaded sections)';sec.append(h);
+    for(const [id,name] of pageNames){const page=document.querySelector(`.tab-page[data-page="${CSS.escape(id)}"]`);const cards=[...(page?.querySelectorAll(':scope > section.card.ds-settings-card-collapsible')||[])].map(settingsCardInfo).filter(Boolean);if(!cards.length)continue;const group=document.createElement('details');const title=document.createElement('summary');title.textContent=name;group.append(title);let order=[...(draft.sections[id]||[])];for(const c of cards)if(!order.includes(c.key))order.push(c.key);for(const [i,k] of order.entries()){const card=cards.find(c=>c.key===k);if(!card)continue;const r=document.createElement('div');r.className='dsq-layout-row';const label=document.createElement('span');label.textContent=card.heading;r.append(label,btn('↑',()=>mutate(()=>{move(order,i,-1);draft.sections[id]=order;})),btn('↓',()=>mutate(()=>{move(order,i,1);draft.sections[id]=order;})),btn(draft.dashboard.includes(k)?'Remove shortcut':'Add shortcut',()=>mutate(()=>draft.dashboard=draft.dashboard.includes(k)?draft.dashboard.filter(x=>x!==k):[...draft.dashboard,k])));group.append(r);}sec.append(group);}host.append(sec);
+  }
+  apply();render();
 }

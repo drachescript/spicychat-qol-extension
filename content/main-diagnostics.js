@@ -299,6 +299,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           tabQol: DS.getQolTabState?.() || null,
           runtimeStartup: DS.getRuntimeStartup?.() || null,
           performance: DS.getPerformanceReport?.() || [],
+          routePerformanceScope: DS.getRoutePerformanceScope?.() || null,
           slowFeatureSamples: DS.getSlowFeatureSamples?.().slice(-80) || [],
           runtimePerformance: { ...(DS.state.runtimePerformance || {}), ...(window.__DSQ_MODEL_STORAGE_METRICS__ || {}), mode: runtimeProfile(), loadedChatMessages: loadedChatMessageCount(), desktopAppGuardActive: desktopAppPerformanceGuardActive(), historyBatchActive: Date.now() < Number(DS.state.chatHistoryBatchUntil || 0) || !!DS.state.bulkChatHistoryLoadActive },
           runtimeContext: {
@@ -337,6 +338,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         return false;
       }
       if (message?.type === "DS_RESET_PAGE_PERFORMANCE") {
+        DS.resetRoutePerformanceScope?.();
         DS.state.performanceStats = {};
         DS.state.performanceWindows = [];
         DS.state.performanceInitialCallWindows = [];

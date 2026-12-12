@@ -92,7 +92,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function associationComplete(editor, list) {
-    if (editor?.readiness && editor.readiness !== "settled-observation") return false;
+    if (editor?.readiness !== "settled-observation") return false;
     if (editor?.status === "none") return list?.status !== "attached";
     if (editor?.status !== "attached" || !editor.id) return false;
     return !(list?.status === "attached" && list.name && editor.name && list.name !== editor.name);
@@ -139,13 +139,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             lorebookListObservation: item.lorebookListObservation, rulebookListObservation: item.rulebookListObservation,
             observedAt: live.observedAt || null, captureMethod: live.captureMethod || "unknown", nativeLimits: live.nativeLimits || null,
             source: "current-persona-editor", exportedAt: manifest.exportedAt,
-            completeness: { editor: true, avatar: imageComplete, lorebookAssociation: associationComplete(live.lorebookAttachment, item.lorebookListObservation), rulebookAssociation: associationComplete(live.rulebookAttachment, item.rulebookListObservation) }
+            editorObservation: live.editorObservation || null,
+            completeness: { editor: live.editorObservation?.hydrated === true, avatar: imageComplete, lorebookAssociation: associationComplete(live.lorebookAttachment, item.lorebookListObservation), rulebookAssociation: associationComplete(live.rulebookAttachment, item.rulebookListObservation) }
           };
           const path = `personas/${item.id}.json`;
           const content = JSON.stringify(record, null, 2) + "\n";
           const sha256 = await recordHash(content);
           files.push({ name: path, content });
-          const status = !sha256 ? "partial-integrity" : !imageComplete ? "partial-avatar" : !record.completeness.lorebookAssociation ? "partial-lorebook-association" : !record.completeness.rulebookAssociation ? "partial-rulebook-association" : "complete";
+          const status = !sha256 ? "partial-integrity" : !record.completeness.editor ? "partial-editor" : !imageComplete ? "partial-avatar" : !record.completeness.lorebookAssociation ? "partial-lorebook-association" : !record.completeness.rulebookAssociation ? "partial-rulebook-association" : "complete";
           manifest.personas.push({ id: item.id, name: live.name, status, path, sha256, completeness: record.completeness });
           if (status === "complete") manifest.complete++; else manifest.partial++;
         } catch (error) {

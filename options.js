@@ -385,7 +385,11 @@ if (missingSettingsModules.length) {
   throw new Error(message);
 }
 
+setupOptionsOrganization();
 reorderOptionsUi();
+setupChatKeyboardBindings();
+setupCollapsibleSettingsCards();
+setupOptionsPresentationProfiles();
 setupCollapsibleSettingsCards();
 setupSettingsSectionNavigation();
 setupActiveOptionsPanel();
@@ -505,16 +509,30 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     .map(([key, change]) => [granularSettingName(key), change])
     .filter(([name]) => !!name);
   const settingsChanged = !!changes.settings || granularSettingChanges.length > 0;
-  if (changes.settings?.newValue) loadedSettingsSnapshot = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
+  if (changes.settings?.newValue) {
+    const next = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
+    for (const name of granularSettingsIndexCache) {
+      if (Object.hasOwn(loadedSettingsSnapshot, name)) next[name] = loadedSettingsSnapshot[name];
+    }
+    loadedSettingsSnapshot = next;
+  }
   if (granularSettingChanges.length) {
     const next = { ...loadedSettingsSnapshot };
     for (const [name, change] of granularSettingChanges) {
-      if (change?.newValue === undefined) next[name] = DEFAULT_SETTINGS[name];
-      else next[name] = change.newValue;
+      if (change?.newValue === undefined) { next[name] = DEFAULT_SETTINGS[name]; granularSettingsIndexCache.delete(name); }
+      else { next[name] = change.newValue; granularSettingsIndexCache.add(name); }
+      // Never turn an incoming echo into an outgoing change. Pending user
+      // edits take precedence over a storage event for an older value.
+      if (settingsAutosavePending.has(name)) next[name] = settingsAutosavePending.get(name);
     }
     loadedSettingsSnapshot = next;
   }
   if (settingsChanged && optionsDataLoaded) {
+    if (!settingsAutosaveFlushPromise) for (const [name] of granularSettingChanges) {
+      if (!['enableChatBackgrounds','chatBackgroundUseAvatar','chatBackgroundAnimateAvatar','enableCustomCharacterPictures','enableCustomPersonaPictures','enableCustomPictureLibrary','chatSceneGalleriesEnabled'].includes(name) || settingsAutosavePending.has(name)) continue;
+      const control = $(name);
+      if (control?.type === 'checkbox') control.checked = !!loadedSettingsSnapshot[name];
+    }
     refreshPlatformCompatibilityUi(loadedSettingsSnapshot);
     queueExternalFeatureIndexRefresh();
     if (activeOptionsTab() === "account") refreshAccountSyncUi().catch(() => {});

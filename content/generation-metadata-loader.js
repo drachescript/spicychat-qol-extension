@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  const dislikeParams = new URLSearchParams(location.search || "");
+  const dislikeRoute = /^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+  if (dislikeParams.get("dsQuickDislike") === "1" && dislikeRoute &&
+      dislikeParams.get("dsQuickBotId")?.toLowerCase() === dislikeRoute[1].toLowerCase() &&
+      !!dislikeParams.get("dsQuickJobId")) return;
+
   // The dedicated owner-editor backup reads native hydrated controls only.
   // Do not start unrelated bridges or settings listeners on every editor load.
   if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&
@@ -110,6 +116,7 @@ if (!(() => { try {
     for (const k of numberFields) if (typeof value[k] === "number" && Number.isFinite(value[k])) row[k]=value[k];
     const settings=value.settings||value.inferenceSettings||{};
     const mapping={maxTokens:["max_new_tokens","max_tokens","maxTokens"],temperature:["temperature"],topP:["top_p","topP"],topK:["top_k","topK"],repetitionPenalty:["repetition_penalty","repetitionPenalty"],presencePenalty:["presence_penalty","presencePenalty"],frequencyPenalty:["frequency_penalty","frequencyPenalty"]};
+    if (["native-request","native-response"].includes(value.settingsProvenance)) row.settingsProvenance=value.settingsProvenance;
     row.settings={};for(const [key,aliases] of Object.entries(mapping)){const v=aliases.map(k=>settings[k]).find(v=>typeof v==="number"&&Number.isFinite(v));if(v!==undefined)row.settings[key]=v;}
     return row;
   }
@@ -180,6 +187,15 @@ if (!(() => { try {
       if(!personaFlush&&!personaSaving&&pending.size)personaFlush=setTimeout(flushPersonaHistory,500);
     }catch{}
   });
+  function durableLedgerAck(reply,expected){
+    if(reply?.ok!==true||reply.ledgerError===true||reply.ledgerSaved!==expected)return false;
+    const ack=reply.ledgerAck;
+    if(ack!==undefined)return ack?.schemaVersion===1&&ack.complete===true&&ack.committed===expected&&ack.requested===expected;
+    // Older desktop versions used the post-transaction ledgerSaved count.
+    // A new native host advertising this contract must implement the ack.
+    const host=globalThis.DSQNativeCapabilities;
+    return !(host?.schemaVersion===1&&host.operations?.durableModelEvidence===true);
+  }
   async function withRecovery(row,fn){
     if(!row.accountScope||!navigator.locks?.request)throw Error('Scoped recovery storage unavailable');
     const key=outboxKey(row);return navigator.locks.request(key,async()=>{
@@ -207,7 +223,7 @@ if (!(() => { try {
       if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
       if(!rows.length){recoveryChecked.set(key,Infinity);return;}
       const result=await new Promise(resolve=>{let settled=false;const timer=setTimeout(()=>finish(null),15000);function finish(v){if(settled)return;settled=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_PATCH',rows:rows.map(([,v])=>v)},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
-      if(result?.ok&&result.ledgerSaved===rows.length){for(const [k] of rows)delete entries[k];await save();if(!Object.keys(entries).length)recoveryChecked.set(key,Infinity);recoveryStatus('QoL recovered saved generation evidence.');}
+      if(durableLedgerAck(result,rows.length)){for(const [k] of rows)delete entries[k];await save();if(!Object.keys(entries).length)recoveryChecked.set(key,Infinity);recoveryStatus('QoL recovered saved generation evidence.');}
       else recoveryStatus('QoL background connection unavailable. Saved recovery records remain pending; QoL can retry on later ordinary generation activity.');
     }).catch(()=>{storageMeasurements.generationMetadataRecoveryReadFailures=(storageMeasurements.generationMetadataRecoveryReadFailures||0)+1;}).finally(()=>recoveryInFlight.delete(key));
   }
@@ -234,7 +250,7 @@ if (!(() => { try {
       const sentAt=performance.now();
       let settled=false;const timer=setTimeout(()=>finish(null),15000);
       async function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply,"live",1,performance.now()-sentAt);
-        if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?reply.ledgerSaved===1:reply.retained===1)){liveWrites.delete(key);if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+        if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?durableLedgerAck(reply,1):reply.retained===1)){liveWrites.delete(key);if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
         if(!job.queued&&row.accountScope&&modelFields.some(k=>!!row[k])){try{await queueRecovery(row);job.queued=true;recoveryStatus('QoL background save interrupted. Generation evidence saved locally for recovery.');}catch{recoveryStatus('QoL background save interrupted. Local recovery could not be confirmed. Keep this tab open and retry normally.');}}
         else if(!job.queued)recoveryStatus('QoL background save interrupted. Durable recovery is not confirmed.');
         if(job.attempts<3)setTimeout(attempt,job.attempts*1500);else{storageMeasurements.generationMetadataTerminalFailures=(storageMeasurements.generationMetadataTerminalFailures||0)+1;liveWrites.delete(key);const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);}}

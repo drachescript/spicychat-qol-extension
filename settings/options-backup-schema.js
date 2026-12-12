@@ -18,7 +18,7 @@ const MAX_GZIP_FILE_BYTES = 100 * 1024 * 1024;
 const MODERATION_MANAGER_GROUPS = {
   Underage: [
     "child", "children", "childhood", "young", "baby", "boy", "girl", "short", "small", "petite", "tiny",
-    "loli", "minor", "kid", "kids", "underage", "teen", "innocent", "infant", "little",
+    "loli", "minor", "kid", "kids", "kitten", "underage", "teen", "innocent", "infant", "little",
     "school", "teacher", "student", "adolescent", "juvenile", "brat", "youth",
     "backpack", "runaway", "insecure", "fragile", "uniform", "prodigy", "pupil", "born", "birth", "hatchling"
   ],
@@ -69,6 +69,24 @@ const SETTINGS_BACKUP_GROUPS = {
 };
 const SETTINGS_BACKUP_SCOPE_IDS = Object.keys(SETTINGS_BACKUP_GROUPS);
 const SETTINGS_BACKUP_OVERRIDES = {
+  // Keep existing scoped backups compatible when controls move between Settings pages.
+  scCreatorsCompatibility: "settingsDiscovery",
+  enableChatLorebookManager: "settingsWriting",
+  enableContextLorebookSuggestions: "settingsWriting",
+  enableLocalLorebookRecall: "settingsWriting",
+  localLorebookRecallMaxChars: "settingsWriting",
+  localLorebookRecentMessages: "settingsWriting",
+  enableSharedOocBudget: "settingsWriting",
+  sharedOocBudgetChars: "settingsWriting",
+  enablePrivateLorebookBridge: "settingsWriting",
+  privateLorebookStorageMode: "settingsWriting",
+  privateLorebookArchiveId: "settingsWriting",
+  privateLorebookSyncMode: "settingsWriting",
+  privateLorebookArchiveCleanup: "settingsWriting",
+  privateLorebookPromotionPolicy: "settingsWriting",
+  privateLorebookRequireReview: "settingsWriting",
+  privateLorebookAllowAutoCreate: "settingsWriting",
+  privateLorebookAllowArchiveAutoSync: "settingsWriting",
   autoAfkAction: "settingsBrowser",
   botEditorSnippets: "settingsCreator",
   blockedBotIds: "settingsDiscovery",

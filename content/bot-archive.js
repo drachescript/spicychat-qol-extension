@@ -18,6 +18,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "exampleDialogues", "tags", "visibility", "creator", "image"
   ];
 
+  const chatFreshnessCache = new Map();
   let inflight = false;
   let lastRouteKey = "";
   let chatRefreshTimer = 0;
@@ -26,6 +27,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let writeChain = Promise.resolve();
   const seenPending = new Map();
   let seenFlushTimer = null;
+  try { chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && (changes[KEY] || changes.dsLargeStorageRevisionV1)) chatFreshnessCache.clear(); }); } catch {}
 
   async function readArchiveEntries(ids = []) {
     const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
@@ -868,6 +870,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const timing = profileTimingEnabled();
     const timed = (name, call) => timing ? profileAwait(name, call, "chat") : call();
     let current = null;
+    const cached = chatFreshnessCache.get(id);
+    const hours = [6, 24, 72, 168].includes(Number(DS.state?.settings?.botArchiveRefreshHours)) ? Number(DS.state.settings.botArchiveRefreshHours) : 24;
+    // Only reuse positive observations briefly; do not cache archive misses.
+    if (cached && Date.now() - cached.checkedAt < 30000 && Date.now() - cached.savedAt < hours * 3600000) return false;
     let directRecordRead = false;
     if (typeof DS.largeStorageGetRecord === "function") {
       try {
@@ -887,10 +893,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       profilePhase("fallback record normalization", normalizeAt, "chat");
     }
     if (guard && !guard.active()) return false;
-    const hours = [6, 24, 72, 168].includes(Number(DS.state?.settings?.botArchiveRefreshHours))
-      ? Number(DS.state.settings.botArchiveRefreshHours)
-      : 24;
-    if (current?.lastSavedAt && Date.now() - Number(current.lastSavedAt) < hours * 3600000) return false;
+    if (current?.lastSavedAt && Date.now() - Number(current.lastSavedAt) < hours * 3600000) {
+      chatFreshnessCache.set(id, {checkedAt: Date.now(), savedAt: Number(current.lastSavedAt)});
+      if (chatFreshnessCache.size > 64) chatFreshnessCache.delete(chatFreshnessCache.keys().next().value);
+      return false;
+    }
 
     // A chat route can remain usable from local conversation state after the
     // character/profile itself has disappeared. Never treat merely opening the
@@ -1178,7 +1185,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const current = () => epoch === chatRefreshEpoch && `${location.pathname}|${chatBotIdFromPath()}` === route &&
       DS.canStartForegroundWork() && !DS.isQolPausedForTab?.() && DS.state?.settings?.enabled && DS.state.settings.botArchiveOnChatOpen;
     const clear = () => { if (epoch === chatRefreshEpoch) scheduledChatRefreshRoute = ""; };
-    const quietWait = () => document.hidden ? 0 : Math.max(0, (DS.optionalChatQuietDeadline?.() || 0) - Date.now());
+    const quietStarted = Date.now();
+    const quietWait = () => document.hidden ? 0 : Math.max(0, Math.max(DS.optionalChatQuietDeadline?.() || 0,
+      (DS.getRuntimeEnvironment?.()?.android && Date.now() - quietStarted < 15000 && Number(DS.state.runtimePerformance?.autoPressureLongTask10s || 0) > 500) ? Date.now() + 1800 : 0) - Date.now());
     const run = () => {
       chatRefreshTimer = 0;
       if (!current()) { clear(); return; }

@@ -265,6 +265,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function auth(action,id='',plan=null){
     return new Promise(resolve=>{
       if(!isPage()){resolve({ok:false,status:'not-on-favorites'});return;}
+      const capability=action==='read-collections'?'nativeCollectionRead':action==='collection-write'?'nativeCollectionWrite':null;
+      if(capability&&DS.sharedRuntimeCapability?.(capability)!==true){resolve({ok:false,status:'unsupported-runtime-capability'});return;}
       const requestId='dsfav-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)+(['read-collections','collection-write'].includes(action)?'-json':'');
       let done=false;
       const finish=r=>{if(done)return;done=true;clearTimeout(timer);window.removeEventListener('ds-qol-favorites-account-response-v1',receive);resolve(r);};
@@ -297,7 +299,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     const ids=uniq(r.ids);if(ids.length!==r.ids.length)throw Error('Invalid or duplicate account IDs; no snapshot replaced.');return ids;
   }
-  function query(ids){return new Promise(resolve=>{chrome.runtime.sendMessage({type:'DS_FAVORITES_RECOVERY_SEARCH',ids},r=>resolve(chrome.runtime.lastError?{ok:false,error:chrome.runtime.lastError.message}:r||{ok:false,error:'No reply'}));});}
+  function query(ids){if(DS.sharedRuntimeCapability?.('favoritesRecoverySearch')!==true)return Promise.resolve({ok:false,error:'Favorites recovery search is unavailable on this runtime'});return new Promise(resolve=>{chrome.runtime.sendMessage({type:'DS_FAVORITES_RECOVERY_SEARCH',ids},r=>resolve(chrome.runtime.lastError?{ok:false,error:chrome.runtime.lastError.message}:r||{ok:false,error:'No reply'}));});}
   function imageUrl(raw){let s=text(raw);if(!s)return '';if(s.startsWith('avatars/'))s='https://cdn.nd-api.com/'+s;try{const u=new URL(s,location.origin);return u.protocol==='https:'?u.href:'';}catch{return '';}}
   const canonical=(id,m={})=>{
     const name=text(m.name||m.title||id);
@@ -926,24 +928,43 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       await prepareNativeCollectionJob(row.ids,row.name);
     }catch(e){update(e.message);}
   }
+  function validNativeCollectionQueue(job){
+    if(job?.version!==1||!/^([a-f0-9]{64})$/.test(job.accountKey||'')||!Number.isSafeInteger(job.createdAt)||!Number.isSafeInteger(job.updatedAt)||typeof job.name!=='string'||!job.name.trim()||job.name.length>100||/[\x00-\x1f\x7f]/.test(job.name)||job.collectionId&&!UUID.test(job.collectionId))return false;
+    if(![job.ids,job.confirmed,job.notCurrent].every(a=>Array.isArray(a)&&a.length<=150000&&uniq(a).length===a.length))return false;
+    const ids=new Set(job.ids),done=new Set(job.confirmed);
+    if(!job.ids.length||!job.confirmed.every(id=>ids.has(id))||!job.notCurrent.every(id=>ids.has(id)&&!done.has(id)))return false;
+    const pass=job.pendingPass;
+    if(pass!=null&&(!UUID.test(pass.id||'')||pass.version!==1||pass.accountKey!==job.accountKey||pass.collectionId!==job.collectionId||pass.name!==job.name||!Array.isArray(pass.ids)||!pass.ids.length||pass.ids.length>500||uniq(pass.ids).length!==pass.ids.length||pass.ids.some(id=>!ids.has(id)||done.has(id)||job.notCurrent.includes(id))))return false;
+    if(job.split){const sp=job.split;if(!Number.isSafeInteger(sp.size)||sp.size<1||!Array.isArray(sp.remaining)||!Array.isArray(sp.completed)||sp.remaining.length+sp.completed.length+1!==sp.total)return false;const seen=new Set(ids);for(const entry of [...sp.remaining,...sp.completed]){if(typeof entry?.name!=='string'||!entry.name.trim()||entry.name.length>100||!Array.isArray(entry.ids)||!entry.ids.length||uniq(entry.ids).length!==entry.ids.length||entry.ids.some(id=>seen.has(id)))return false;entry.ids.forEach(id=>seen.add(id));if(seen.size>150000)return false;}for(const entry of sp.completed){if(![entry.confirmed,entry.notCurrent].every(a=>Array.isArray(a)&&uniq(a).length===a.length)||entry.collectionId&&!UUID.test(entry.collectionId))return false;const assigned=new Set(entry.ids),finished=[...entry.confirmed,...entry.notCurrent];if(new Set(finished).size!==entry.ids.length||finished.length!==entry.ids.length||finished.some(id=>!assigned.has(id)))return false;}}
+    return true;
+  }
   async function runNativeCollectionJob(){
     if(busy||!enabled()||document.hidden)return;
     try{await withNativeQueueLock(async()=>{
-      let job=await get(NATIVE_QUEUE);if(!job||job.version!==1||!Array.isArray(job.ids)||!Array.isArray(job.confirmed)||!Array.isArray(job.notCurrent))throw Error('No valid native collection queue.');
+      let job=await get(NATIVE_QUEUE);if(!validNativeCollectionQueue(job))throw Error('No valid native collection queue. Existing queue retained.');
+      if(DS.sharedRuntimeCapability?.('nativeCollectionWrite')!==true)throw Error('Native collection assignments are unavailable on this runtime.');
       if(nativeJob&&(nativeJob.createdAt!==job.createdAt||nativeJob.name!==job.name||nativeJob.updatedAt!==job.updatedAt))throw Error('Queue changed in another tab. Reload before running.');
       const next=nextSplitTarget(job);
       if(next){await save(NATIVE_QUEUE,next);job=next;nativeJob=next;}
       const pending=nativePending(job);
       if(!pending.length){update('Queue is finished. Review skipped IDs or dismiss it.');return;}
-      const group=pending.slice(0,500),requested=new Set(group);
+      // Persist exact intended pass before the native side can submit. A
+      // disconnected reply leaves this pass intact; Resume reads native
+      // membership again before attempting any missing assignments.
+      const pass=job.pendingPass||{version:1,id:crypto.randomUUID(),accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:pending.slice(0,500)};
+      if(!job.pendingPass){job={...job,pendingPass:pass,updatedAt:Date.now()};await save(NATIVE_QUEUE,job);nativeJob=job;}
+      const group=pass.ids,requested=new Set(group);
       nativeWriteRunning=true;busy=true;stop=false;render();update(`Native collection queue: ${job.name} · ${job.confirmed.length}/${job.ids.length} confirmed. Checking next ${group.length}…`);
       try{
-        const result=await auth('collection-write','',{accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:group,...(job.split?{maxItems:job.split.size}:{})});
+        const result=await auth('collection-write','',{transactionVersion:1,transactionId:pass.id,accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:group,...(job.split?{maxItems:job.split.size}:{})});
         const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==job.createdAt||latest.name!==job.name||latest.updatedAt!==job.updatedAt)throw Error('Saved queue changed; resume to reconcile native membership.');
-        const verified=uniq(result?.verified),notCurrent=uniq(result?.notCurrent);
-        if([...verified,...notCurrent].some(id=>!requested.has(id)))throw Error('Unexpected native queue result; resume to reconcile.');
+        if(result?.transactionVersion!==1||result.transactionId!==pass.id||result.accountKey!==job.accountKey||!Array.isArray(result.verified)||!Array.isArray(result.notCurrent))throw Error((result?.status||'Native result unconfirmed')+'; saved pass retained for verification on Resume.');
+        const verified=uniq(result.verified),notCurrent=uniq(result.notCurrent),vset=new Set(verified);
+        if(verified.length!==result.verified.length||notCurrent.length!==result.notCurrent.length||[...verified,...notCurrent].some(id=>!requested.has(id))||notCurrent.some(id=>vset.has(id))||verified.length&&!result.collectionId)throw Error('Unexpected native queue result; resume to reconcile.');
+        if(result.ok===true&&verified.length+notCurrent.length!==group.length)throw Error('Incomplete native success acknowledgement; resume to reconcile.');
         if(result?.collectionId){if(!UUID.test(result.collectionId)||latest.collectionId&&latest.collectionId!==result.collectionId)throw Error('Target changed.');latest.collectionId=result.collectionId;}
         latest.confirmed=uniq([...latest.confirmed,...verified]);const done=new Set(latest.confirmed);latest.notCurrent=uniq([...latest.notCurrent,...notCurrent]).filter(id=>!done.has(id));latest.updatedAt=Date.now();latest.lastStatus=String(result?.status||'unknown').slice(0,160);
+        delete latest.pendingPass;
         await save(NATIVE_QUEUE,latest);nativeJob=latest;
         const more=latest.split?.remaining?.length||0;
         update(`${latest.name}: ${latest.confirmed.length}/${latest.ids.length} confirmed; ${latest.notCurrent.length} not verified Favorites. ${result?.ok?'Pass finished.':'Paused: '+(result?.status||'unknown')+'.'} ${more?`${more} more planned collections. `:''}Run the next pass explicitly; already assigned IDs are rechecked.`);
@@ -1242,6 +1263,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const nextCount=split?.remaining?.[0]?.ids?.length||0;
       if(split){const finished=split.completed||[];actions.append(make('span',`Split plan · collection ${finished.length+1}/${split.total} · ${finished.reduce((n,t)=>n+t.confirmed.length,0)+nativeJob.confirmed.length} verified total · ${finished.reduce((n,t)=>n+t.notCurrent.length,0)+nativeJob.notCurrent.length} skipped total`));}
       actions.append(make('span',`Native queue → ${nativeJob.name}: ${nativeJob.confirmed.length}/${nativeJob.ids.length} verified · ${nativeJob.notCurrent.length} skipped`));
+      if(nativeJob.pendingPass)actions.append(make('small','Interrupted or awaiting native pass verification. Resume rechecks membership before assigning.'));
       if(nativeJob.lastStatus&&nativeJob.lastStatus!=='success')actions.append(make('small','Last native result: '+nativeJob.lastStatus+' (not a confirmed capacity limit)'));
       const run=button(nativeWriteRunning?'Stop native migration':remaining?`Run next ${Math.min(500,remaining)} native assignments`:nextCount?`Start next collection (${split.remaining[0].name})`:'Queue finished',()=>{if(nativeWriteRunning)stopNativeCollectionJob();else void runNativeCollectionJob();});run.disabled=busy&&!nativeWriteRunning||!nativeWriteRunning&&!remaining&&!nextCount;actions.append(run);
       if(!busy&&split){const skipped=uniq([...(split.completed||[]).flatMap(t=>t.notCurrent||[]),...nativeJob.notCurrent]);if(skipped.length)actions.append(button(`Copy all skipped IDs to Later (${skipped.length})`,async()=>{if(busy||!confirm(`Copy ${skipped.length} unverified IDs to Later? No native Favorites will change.`))return;busy=true;try{update(DS.describeLaterMigration(await saveLater(skipped)));}catch(e){update(e.message);}finally{busy=false;render();}}));}

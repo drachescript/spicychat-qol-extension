@@ -7,6 +7,8 @@
     get paused() { try { return sessionStorage.getItem(KEY) === "1" && !this.worker; } catch { return false; } },
     get worker() {
       try {
+        const p=new URLSearchParams(location.search),m=/^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+        if(p.get('dsQuickDislike')==='1'&&m&&p.get('dsQuickBotId')?.toLowerCase()===m[1].toLowerCase()&&p.get('dsQuickJobId'))return true;
         if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) && new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return true;
         if (/dsQol(?:BotStatusWorker|RecommendationWorker|LorebookBackupWorker|ListingRefillWorker|QuickDislikeWorker|QuickLessLikeWorker)=1/i.test(location.search)) return true;
         return /^(?:bot-status|lorebook-backup|recommendation|listing-refill|quick-dislike|less-like)$/.test(String(sessionStorage.getItem("dsQolBackgroundWorkerKind") || ""));

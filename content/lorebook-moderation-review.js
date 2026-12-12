@@ -73,7 +73,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const terms = DS.scanCreatorModerationText?.(parts.content.value) || [];
     const host = panel.querySelector(".ds-mod-review-terms");
     if (host) host.textContent = terms.length
-      ? `Community-reported wording to review: ${[...new Set(terms.map(x => x.word))].slice(0, 12).join(", ")}. These are not confirmed moderation triggers.`
+      ? `Local advisory wording review: ${[...new Set(terms.map(x => x.word))].slice(0, 12).join(", ")}. These matches do not identify the cause of a native moderation decision.`
       : "No community-reported wording matches found. SpicyChat may still reject the entry based on context.";
   }
   function showPanel(parts) {

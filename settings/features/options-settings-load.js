@@ -9,7 +9,7 @@ async function load() {
   invalidateDuplicateCache();
   resetHeavySavedDataState();
 
-  const result = await storageGet([
+  const initialRead = await storageGetChecked([
     "settings",
     PERSONAS_KEY,
     LEGACY_PERSONAS_KEY,
@@ -39,8 +39,17 @@ async function load() {
     "lorebookPublicOptInMigrationV031"
   ]);
 
+  if (!initialRead.ok) {
+    setAutosaveStatus('Could not read saved settings — reopen Settings to retry', 'error');
+    showSettingsToast('Saved settings unavailable. No changes were made.');
+    return;
+  }
+  const result = initialRead.data;
   const rawSettings = result.settings || {};
-  await ensureGranularSettingsMigration(rawSettings);
+  if (!await ensureGranularSettingsMigration(rawSettings)) {
+    setAutosaveStatus('Could not verify settings migration — reopen Settings to retry', 'error');
+    return;
+  }
   const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
   if (!Object.prototype.hasOwnProperty.call(rawSettings, "autoAfkMinutes")) {
     const legacyHours = Math.min(720, Math.max(0.25, Number(rawSettings.autoAfkHours) || 12));
@@ -123,7 +132,8 @@ async function load() {
 
   if (shouldSaveMigratedSettings || Object.keys(migrationPayload).length) {
     await storageSet({
-      ...(shouldSaveMigratedSettings ? { settings } : {}),
+      // Persist only the migration's changes, never all defaults from a stale snapshot.
+      ...(shouldSaveMigratedSettings ? { settings: Object.fromEntries(Object.entries(settings).filter(([key, value]) => !storageValueMatches(loadedSettingsSnapshot[key], value))) } : {}),
       ...migrationPayload
     });
   }
@@ -188,6 +198,7 @@ async function load() {
     }
   }
   setChecked("saiToolkitCompatibility", !!settings.saiToolkitCompatibility);
+  setChecked("scCreatorsCompatibility", settings.scCreatorsCompatibility !== false);
   setValue("globalNsfwMode", settings.globalNsfwMode || "ignore");
 
   const saiStatus = $("saiToolkitStatus");
@@ -454,6 +465,9 @@ async function load() {
   setChecked("replaceChatImageWithOocButton", !!settings.replaceChatImageWithOocButton);
   setChecked("showAsteriskButton", !!settings.showAsteriskButton);
   setValue("composerShortcutPlacement", ["inside-right", "outside-left", "outside-right"].includes(settings.composerShortcutPlacement) ? settings.composerShortcutPlacement : "inside-right");
+  setChecked("enableChatKeyboardShortcuts", settings.enableChatKeyboardShortcuts === true);
+  setValue("chatKeyboardShortcuts", typeof settings.chatKeyboardShortcuts === "string" ? settings.chatKeyboardShortcuts : '{"previous":"ArrowLeft","next":"ArrowRight"}');
+  window.dsqRenderChatKeyboardBindings?.();
   setValue("chatEnterKeyBehavior", ["site-default", "send", "newline"].includes(settings.chatEnterKeyBehavior) ? settings.chatEnterKeyBehavior : "site-default");
   setChecked("autoPairAsterisks", !!settings.autoPairAsterisks);
   setChecked("showFormattingToolbar", !!settings.showFormattingToolbar);
@@ -745,7 +759,8 @@ async function load() {
     });
   }
   if (activeTab === "bot-tools") loadCreatorBackupManager().catch(() => {});
-  if (activeTab === "control") setupControlCenterView().catch(() => {});
+  if (activeTab === "general") setupControlCenterView().catch(() => {});
+  if (activeTab === "content-status") renderContentStatusPage();
   if (activeTab === "account") refreshAccountSyncUi().catch(() => {});
   if (activeTab === "changelog") loadChangelog();
   if (activeOptionsTab() === "appearance") renderMiniPanelPreview();

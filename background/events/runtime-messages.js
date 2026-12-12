@@ -172,7 +172,7 @@ function dsqMergeMessageMetadata(cache, input) {
     if(prior.conflictingModel===true||raw.conflictingModel===true)next.conflictingModel=true;
     for(const k of numeric){const v=raw[k];if(typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100000000)next[k]=v;else if(typeof prior[k]==="number")next[k]=prior[k];}
     const settings={};for(const k of settingsKeys){const v=raw.settings?.[k], p=prior.settings?.[k];if(typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=1000000)settings[k]=v;else if(typeof p==="number"&&Number.isFinite(p))settings[k]=p;}
-    if(Object.keys(settings).length)next.settings=settings;
+    if(Object.keys(settings).length){next.settings=settings;const source=raw.settingsProvenance||prior.settingsProvenance;if(["native-request","native-response"].includes(source))next.settingsProvenance=source;}
     const prev=raw.previousId||prior.previousId;if(DS_REPORT_UUID.test(String(prev||"")))next.previousId=prev.toLowerCase();
     next.continued=raw.continued===true||prior.continued===true;next.isAlternative=raw.isAlternative===true||prior.isAlternative===true;
     const unchanged=old&&Object.keys(next).every(k=>k==="updatedAt"||JSON.stringify(next[k])===JSON.stringify(old[k]))&&Object.keys(old).every(k=>k==="updatedAt"||Object.hasOwn(next,k));
@@ -204,7 +204,7 @@ function dsqToolkitVisibleEvidence(message,sender,respond){
     const settings=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:showGenerationMetadata','dsSettingV1:showGenerationModel','dsSettingV1:saiToolkitCompatibility']);
     if((settings['dsSettingV1:enabled']??settings.settings?.enabled)===false||(settings['dsSettingV1:saiToolkitCompatibility']??settings.settings?.saiToolkitCompatibility)===false||!['showGenerationMetadata','showGenerationModel'].some(k=>(settings['dsSettingV1:'+k]??settings.settings?.[k])===true))throw Error('Model compatibility display disabled');
     // Copy only the Toolkit hint, never a claimed actual model or settings.
-    const result=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({id:v.id.toLowerCase(),conversationId:v.conversationId,createdAt:v.createdAt,toolkitModel:v.toolkitModel,modelResponseObserved:false})));
+    const result=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({id:v.id.toLowerCase(),conversationId:v.conversationId,createdAt:v.createdAt,toolkitModel:v.toolkitModel,modelResponseObserved:false,evidenceOrigin:"toolkit-hint"})));
     return {ok:true,retained:result.retained};
   })().then(respond,()=>respond({ok:false}));return true;
 }
@@ -227,14 +227,14 @@ function dsqMessageMetadataPatch(message,sender,respond){
     // Only approved native response rows are eligible here.
     const groups=new Map();for(const v of message.rows){if(v?.role!=='bot'||v.modelResponseObserved!==true||!(/^[a-f0-9]{64}$/).test(v.accountScope||'')||!DSQYourStatsStorage.modelFieldsPresent(v))continue;const a=groups.get(v.accountScope)||[];a.push(v);groups.set(v.accountScope,a);}
     phaseAt=performance.now();
-    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows);ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
+    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({...v,observations:undefined,evidenceOrigin:"local-native"})));ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
     phases.ledgerMs=Math.round(performance.now()-phaseAt);
     phaseAt=performance.now();
     const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
     phases.mergeMs=Math.round(performance.now()-phaseAt);
     if(result.accepted||result.evicted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
     const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
-    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
+    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,ledgerAck:{schemaVersion:1,committed:ledgerSaved,requested:phases.ledgerCandidates,complete:!ledgerError&&ledgerSaved===phases.ledgerCandidates},modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });
   dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }
@@ -403,6 +403,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!dsqBackgroundMessageAllowed(message?.type)) {
     sendResponse({ ok: false, error: "This feature is not installed in this build." });
     return false;
+  }
+  if (message?.type === "DSQ_PERSONA_USAGE") {
+    (async()=>{
+      let u;try{u=new URL(sender?.url||'');}catch{return {ok:false};}
+      const scope=message.observedScope, key=message.accountKey;
+      if(sender.id!==chrome.runtime.id||sender.frameId!==0||!sender.tab||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!/^\/(?:[a-z]{2}\/)?(?:personas\/?$|(?:chat|story)\/)/i.test(u.pathname)||!/^[a-f0-9]{64}$/.test(scope||'')||(key!==null&&!/^[a-f0-9]{64}$/.test(key||''))||!globalThis.DSQYourStatsStorage)return {ok:false};
+      const data=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:enablePersonaOrganizer','dsqNativePersonaHistoryV1']);
+      if((data['dsSettingV1:enabled']??data.settings?.enabled)===false||(data['dsSettingV1:enablePersonaOrganizer']??data.settings?.enablePersonaOrganizer)!==true)return {ok:false};
+      const aggregator=DSQYourStatsStorage.createPersonaUsageSummary(data.dsqNativePersonaHistoryV1?.accounts?.[scope]);
+      let store;try{
+        if(key){store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});let after=null;do{const page=await store.page({after,limit:16});for(const row of page.rows)aggregator.consume(row);after=page.next;}while(after);}
+        return {ok:true,...aggregator.finish(),savedHistoryRead:!!key};
+      }finally{store?.close();}
+    })().then(sendResponse,()=>sendResponse({ok:false,error:'Saved Persona usage unavailable'}));return true;
   }
   if (message?.type === "DSQ_PERSONA_LAST") {
     (async()=>{let u;try{u=new URL(sender?.url||sender?.tab?.url||'');}catch{return {ok:false};}const id=String(message.botId||'').toLowerCase();if(sender.id!==chrome.runtime.id||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!dsqOpenedUUID.test(id)||!new RegExp('^/(?:[a-z]{2}/)?(?:chat|chatbot)/'+id+'/?$','i').test(u.pathname)||! /^[a-f0-9]{64}$/.test(message.accountKey||''))return {ok:false};const stored=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:enableAutoPersonaAssignment','dsSettingV1:rememberLastPersonaPerBot']);if((stored['dsSettingV1:enabled']??stored.settings?.enabled)===false||(stored['dsSettingV1:enableAutoPersonaAssignment']??stored.settings?.enableAutoPersonaAssignment)!==true||(stored['dsSettingV1:rememberLastPersonaPerBot']??stored.settings?.rememberLastPersonaPerBot)!==true||!globalThis.DSQYourStatsStorage)return {ok:false};const store=await DSQYourStatsStorage.open({enabled:true,accountKey:message.accountKey});try{return {ok:true,persona:(await store.latestPersona(id))?.persona||null};}finally{store.close();}})().then(sendResponse,()=>sendResponse({ok:false}));return true;

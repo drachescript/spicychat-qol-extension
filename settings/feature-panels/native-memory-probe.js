@@ -38,10 +38,11 @@
       const chat=(tabs||[]).filter(tab=>/\/chat\/[0-9a-f-]{36}\/[0-9a-f-]{36}/i.test(tab.url||''))
         .sort((a,b)=>(Number(b.active)-Number(a.active))||(Number(b.lastAccessed||0)-Number(a.lastAccessed||0)))[0];
       if(!chat?.id){memoryStatus.textContent='Open a conversation on SpicyChat first.';manual.disabled=false;return;}
-      chrome.tabs.sendMessage(chat.id,{type:'DSQ_NATIVE_MEMORY_CHECK_NOW'},response=>{
+      chrome.tabs.sendMessage(chat.id,{type:'DSQ_NATIVE_MEMORY_CHECK_NOW',awaitResult:true},response=>{
         const err=chrome.runtime.lastError;
         if(err)memoryStatus.textContent='Chat monitor unavailable. Reload that chat after updating QoL.';
-        else if(response?.ok)memoryStatus.textContent='Manual check started; results will appear here.';
+        else if(response?.checkedAt)renderMemoryStatus(response);
+        else if(response?.ok)memoryStatus.textContent='Manual check started; see the result in the chat.';
         else memoryStatus.textContent='Check not started: '+(response?.status||'unknown')+(response?.nextCheckAt?' · retry after '+new Date(response.nextCheckAt).toLocaleTimeString():'');
         manual.disabled=false;
       });
@@ -53,14 +54,13 @@
     const lastGood=Number(raw.lastSuccessfulCheck||0)?` · last success ${new Date(raw.lastSuccessfulCheck).toLocaleString()}`:'';
     const via=raw.authSource==='captured-session'?' · live session':raw.authSource==='browser-storage'?' · storage fallback':'';
     if(!raw.ok){const next=Number(raw.nextCheckAt||0)>Date.now()?` · retry after ${new Date(raw.nextCheckAt).toLocaleTimeString()}`:'';const http=Number(raw.httpStatus||0)?` · HTTP ${Number(raw.httpStatus)}`:'';memoryStatus.textContent=`Memory check: ${raw.status||'unavailable'}${http}${via}${next}${lastGood} · attempted ${when}.`;return;}
-    const q=raw.changed&&raw.quality ? ` · quality flags: ${Number(raw.quality.empty||0)} empty, ${Number(raw.quality.veryShort||0)} short, ${Number(raw.quality.long||0)} wordy, ${Number(raw.quality.overNativeLimit||0)} over the documented 250-character limit, ${Number(raw.quality.exactDuplicateTexts||0)} exact duplicates, ${Number(raw.quality.uncertain||0)} uncertain, ${Number(raw.quality.ambiguousReference||0)} unclear references, ${Number(raw.quality.unstructured||0)} unstructured, ${Number(raw.quality.possibleConflicts||0)} possible conflicts (heuristic only)` : '';
-    memoryStatus.textContent=`Memory check: ${raw.baseline?'initial baseline':raw.changed?'changes detected':'unchanged'} · ${Number(raw.count||0)} retrieved Memories (pagination ${raw.paginationComplete===true?'ended':'not verified'}) · +${Number(raw.added||0)} / -${Number(raw.removed||0)} / ~${Number(raw.updated||0)}${q}${via} · checked ${when}.`;
+    const q=raw.quality ? ` · quality flags: ${Number(raw.quality.empty||0)} empty, ${Number(raw.quality.veryShort||0)} short, ${Number(raw.quality.long||0)} wordy, ${Number(raw.quality.overNativeLimit||0)} over the documented 250-character limit, ${Number(raw.quality.exactDuplicateTexts||0)} exact duplicates, ${Number(raw.quality.uncertain||0)} uncertain, ${Number(raw.quality.ambiguousReference||0)} unclear references, ${Number(raw.quality.unstructured||0)} unstructured, ${Number(raw.quality.possibleConflicts||0)} possible conflicts (heuristic only)` : '';
+    const comparison=raw.comparisonAvailable===true?`${raw.changed?'changes detected':'unchanged'} · +${raw.added} / -${raw.removed} / ~${raw.updated}`:raw.comparisonStatus==='not-requested'?'count only':raw.baseline?'initial baseline':'comparison unavailable';
+    memoryStatus.textContent=`Memory check: ${Number(raw.count||0)} retrieved Memories · ${comparison}${q}${via} · checked ${when}.`;
   }
-  chrome.storage.local.get('dsNativeMemoryProbeLastResultV1',v=>renderMemoryStatus(v?.dsNativeMemoryProbeLastResultV1));
-  chrome.storage.onChanged.addListener((changes,area)=>{
-    if(area==='local'&&changes.dsNativeMemoryProbeLastResultV1)
-      renderMemoryStatus(changes.dsNativeMemoryProbeLastResultV1.newValue);
-  });
+  // No account-unscoped previous result from extension storage. Display only
+  // the current manual check response; automatic results stay in the chat.
+  memoryStatus.textContent='Check an open chat to see its current result.';
 
   host.replaceWith(memoryCard);
   const readers=window.__DSQ_FEATURE_SETTINGS_READERS__ ||= Object.create(null);

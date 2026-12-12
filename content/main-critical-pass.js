@@ -27,6 +27,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     laneState.criticalRunning = true;
     const routeGuard = DS.makeRouteWorkGuard();
     let optionalChatSliceAt = 0;
+    const mobile = !!(DS.getRuntimeEnvironment?.()?.android || DS.getAndroidEnvironment?.()?.android);
+    const optionalMobileStep = (name, minGap) => {
+      if (!mobile) return true;
+      const s = DS.state;
+      const times = s.androidOptionalChatStepTimes ||= {};
+      const trigger = String(s.lastRunTrigger || "");
+      const epoch = `${location.pathname}|${s.routeWorkEpoch || 0}`;
+      const header = document.querySelector('[data-testid="ChatTopBarSlot"], [data-chat-chrome="header"]');
+      const composer = document.querySelector('[data-testid="ChatV2MessageBox"]');
+      const row = times[name];
+      const now = Date.now();
+      const urgent = trigger === "android-optional-settle" || /route|settings|repair|startup|visible|manual|wake/i.test(trigger);
+      const pressure = Number(s.runtimePerformance?.autoPressureLongTask10s || 0) > 500 || now < Number(s.androidRendererQuietUntil || 0);
+      if (!urgent && row?.epoch === epoch && row.settings === s.settings && row.header === header && row.composer === composer && now - row.at < (pressure ? minGap * 2 : minGap)) {
+        // Defer at most until the next allowed pass; no recurring idle poll.
+        if (!s.androidOptionalChatSettleTimer) {
+          const delay=Math.max(100, (pressure ? minGap*2 : minGap) - (now-row.at));
+          s.androidOptionalChatSettleTimer=setTimeout(()=>{s.androidOptionalChatSettleTimer=0;if(DS.isSingleChatPage?.()&&`${location.pathname}|${s.routeWorkEpoch||0}`===epoch&&!DS.isQolPausedForTab?.()) DS.scheduleRun?.({priority:"critical",source:"android-optional-settle"});},delay);
+        }
+        const p = runtimeCounters(); p.androidOptionalChatStepSkips = (p.androidOptionalChatStepSkips || 0) + 1;
+        return false;
+      }
+      times[name] = { epoch, settings:s.settings, header, composer, at: now }; return true;
+    };
     const yieldOptional = () => {
       if (!optionalChatSliceAt || document.hidden) return null;
       const busy = Date.now() < (DS.optionalChatQuietDeadline?.() || 0);
@@ -239,7 +263,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         DS.refreshMessageEnhancerConfig?.(settings);
         await runFeatureStep("previously chatted recording", !!settings.enablePreviouslyChattedIndicator, () => DS.applyPreviouslyChattedIndicator?.());
-        await runFeatureStep("chat top bar", chatTopBarWanted(settings) || !!DS.state.chatTopBarWasActive, () => DS.applyChatTopBarTools?.());
+        if (optionalMobileStep("chat top bar", 2200)) await runFeatureStep("chat top bar", chatTopBarWanted(settings) || !!DS.state.chatTopBarWasActive, () => DS.applyChatTopBarTools?.());
         const picturesWanted = !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary);
         await runFeatureStep("chat backgrounds", picturesWanted || !!DS.state.chatBackgroundsWasActive, () => {
           if (!picturesWanted && DS.hasCustomPictures?.() === false) return DS.removeChatBackgrounds?.();
@@ -247,7 +271,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         });
         await runFeatureStep("rulebook diagnostics", !!settings.enableRulebookDiagnostics || !!document.getElementById("ds-rulebook-diagnostics"), () => DS.applyRulebookDiagnostics?.());
         await runFeatureStep("chat background button placement", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => DS.applyChatBackgroundControlPlacement?.());
-        await runFeatureStep("chat UI", chatUiWanted(settings) || !!DS.state.chatUiCleanupWasActive, () => DS.applyChatUiCleanup?.());
+        if (optionalMobileStep("chat UI", 1800)) await runFeatureStep("chat UI", chatUiWanted(settings) || !!DS.state.chatUiCleanupWasActive, () => DS.applyChatUiCleanup?.());
         if (settings.enableMessageBookmarks || DS.state.chatBookmarksWasActive) await runStep("chat bookmarks", () => DS.applyChatBookmarks?.());
         if (settings.enableChatContinuationAssistant || DS.state.chatContinuationWasActive) await runStep("chat continuation", () => DS.applyChatContinuationAssistant?.());
         if (settings.showChatSearch || DS.state.chatSearchWasActive) await runStep("chat search", () => DS.applyChatSearch?.());
@@ -260,7 +284,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (settings.enableContinueQueue || document.getElementById("ds-qol-continue-queue")) DS.applyContinueQueue?.();
         await runStep("auto images", () => DS.applyAutoImage?.());
         await runFeatureStep("composer", composerWanted(settings) || !!DS.state.composerControlWasActive, () => DS.applyComposerControl?.());
-        await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
+        if (optionalMobileStep("mobile chat layout", 2400)) await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
         optionalChatSliceAt = performance.now();
         if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || settings.enableRpStateTracker || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
         if (settings.enableChatSceneNotes || document.querySelector(".ds-qol-scene-notes-button")) await runStep("chat scene notes", () => DS.applyChatSceneNotes?.());

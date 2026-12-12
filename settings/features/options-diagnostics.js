@@ -186,12 +186,17 @@ async function comparePerformanceBaseline({ returnText = false } = {}) {
   return lines.join("\n");
 }
 
-async function setupControlCenterView() {
-  if (activeOptionsTab() !== "control") return;
-  await Promise.all([renderCreatorWorkspace(), renderControlStorageBreakdown()]);
+let generalDashboardFlight = null;
+async function setupControlCenterView(explicit = false) {
+  if (!["control", "general"].includes(activeOptionsTab()) || explicit !== true) return;
+  if (generalDashboardFlight) return generalDashboardFlight;
+  const button = $("refreshGeneralDashboard"); if(button)button.disabled=true;
+  generalDashboardFlight = Promise.all([renderCreatorWorkspace(), renderControlStorageBreakdown()]).finally(()=>{generalDashboardFlight=null;if(button)button.disabled=false;});
+  return generalDashboardFlight;
 }
 
 function setupControlCenterControls() {
+  $("refreshGeneralDashboard")?.addEventListener("click",()=>setupControlCenterView(true).catch(error=>{const host=$("creatorWorkspaceSummary");if(host)host.textContent=String(error?.message||error);}));
   setupSupportReportFallbackButtons();
   setupSupportFeaturePrivacyControls();
   $("openCommandPaletteFromOptions")?.addEventListener("click", async () => {
@@ -677,6 +682,9 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
   }
   {
     const archiveRuntime = context?.pageDiagnostics?.runtimePerformance || {};
+  if (context?.runtimeAvailable && (archiveRuntime.pictureRestoreStatus || archiveRuntime.pictureStorageReadFailures || archiveRuntime.pictureStorageWriteFailures || archiveRuntime.pictureStorageVerifiedWrites)) {
+    diagnosticLines.push(`Picture recovery: ${archiveRuntime.pictureRestoreStatus || 'not observed'}; reads failed ${Number(archiveRuntime.pictureStorageReadFailures || 0)}; writes failed ${Number(archiveRuntime.pictureStorageWriteFailures || 0)}; verified saves ${Number(archiveRuntime.pictureStorageVerifiedWrites || 0)}`);
+  }
     diagnosticLines.push(`Bot archive preservation: ${Number(archiveRuntime.botArchiveSeenQueued || 0)} public observations queued; ${Number(archiveRuntime.botArchiveSeenMerged || 0)} merged in ${Number(archiveRuntime.botArchiveSeenBatches || 0)} batched flushes; ${Number(archiveRuntime.botArchiveSeenUnchanged || 0)} unchanged snapshots skipped; ${Number(archiveRuntime.botArchiveWrites || 0)} archive writes; ${Number(archiveRuntime.ownBotBackupSaves || 0)} own-bot editor saves`);
   }
 
@@ -911,6 +919,7 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
     `Notification auto-read: ${Number(runtime.notificationAutoReadAttempts || 0)} attempts; ${Number(runtime.notificationAutoReadClicks || 0)} native clicks; ${Number(runtime.notificationAutoReadSuccesses || 0)} cleared; ${Number(runtime.notificationAutoReadUncleared || 0)} still unread; ${Number(runtime.notificationAutoReadMissingButtons || 0)} missing-button checks; ${Number(runtime.notificationAutoReadFailures || 0)} failures; last source ${runtime.notificationAutoReadLastSource || "none"}`,
     `Message cache: ${Number(runtime.messageCacheHits || 0)} hits; ${Number(runtime.messageCacheMisses || 0)} misses; ${Number(runtime.messageCacheInvalidations || 0)} actual invalidations; ${Number(runtime.messageCacheInvalidationRequests || 0)} requests; ${Number(runtime.messageCacheInvalidationDeduped || 0)} duplicates avoided; ${Number(runtime.messageCacheNonTextSkips || 0)} non-text mutations kept cached; ${Number(runtime.messageCacheFingerprintSkips || 0)} unchanged-text invalidations skipped; observer collapsed ${Number(runtime.messageCacheMutationCandidateNodes || 0)} changed nodes to ${Number(runtime.messageCacheMutationRoots || 0)} message-root targets (${Number(runtime.messageCacheMutationNodesCollapsed || 0)} node walks avoided)`,
     `Message lane empty runs: ${Number(runtime.messageLaneEmptyRuns || 0)}; drained continuation skips: ${Number(runtime.messageLaneEmptyChunkSkips || 0)}; concurrent card filter coalesces: ${Number(runtime.cardFilterConcurrentCoalesces || 0)}`,
+    `Performance scope: ${formatRoutePerformanceScope(context?.pageDiagnostics?.routePerformanceScope)}`,
     `Browser long tasks: ${Number(runtime.longTasks || 0)}; max ${Number(runtime.maxLongTaskMs || 0)} ms; last ${Number(runtime.lastLongTaskMs || 0)} ms; QoL-overlap ${Number(runtime.longTasksWithQolOverlap || 0)}; no-QoL-overlap ${Number(runtime.longTasksWithoutQolOverlap || 0)}; last overlap ${runtime.lastLongTaskOverlap || "none"}`,
     `Native click timing (Event Timing, slow events only): ${Number(runtime.nativeSlowClickSamples || 0)} samples; worst input delay ${Number(runtime.nativeWorstInputDelayMs || 0)} ms; worst click duration ${Number(runtime.nativeWorstClickMs || 0)} ms; last category ${runtime.nativeLastSlowClickCategory || "none"}; optional work delayed for native actions ${Number(runtime.nativeActionQuietDeferrals || 0)} times`,
     `Mobile native text-selection quieting: ${Number(runtime.mobileTextSelectionStarts || 0)} touch starts; ${Number(runtime.mobileTextSelectionChanges || 0)} selected-text changes; no native selection events blocked`,
@@ -1450,4 +1459,9 @@ async function refreshPerformanceTroubleshooter() {
   const emptyTransitions = Number(counters.chatUnexpectedEmptyTransitions || 0);
   if (emptyTransitions) notes.push(`Possible blank-chat transitions: ${emptyTransitions}; recovered ${Number(counters.chatUnexpectedEmptyRecovered || 0)}; still empty after checks ${Number(counters.chatUnexpectedEmptyUnresolved || 0)}; last previous count ${Number(counters.chatUnexpectedEmptyLastBefore || 0)}; generation ${counters.chatUnexpectedEmptyLastGeneration || "unknown"} (DOM-only observation; no proof of deletion)`);
   output.textContent = notes.join("\n");
+}
+
+function formatRoutePerformanceScope(scope) {
+  if (!scope?.visits?.length) return "Document/route breakdown unavailable; existing counters are cumulative for the sampled runtime.";
+  return `document ${scope.document}; age ${scope.documentAgeMs} ms; reset ${Number(scope.reset||0)}; recent route visits (wall timings, not CPU): ` + scope.visits.map(v => `#${v.visit} ${v.route} ${v.elapsedMs}ms; ${v.count} Long Tasks / ${v.totalMs}ms, max ${v.maxMs}ms; overlap ${v.overlap}, measured sync overlap ${v.syncOverlap}; ${v.inputCount} slow clicks; worst input ${v.worstInputMs}ms; steps ${Object.entries(v.steps || {}).sort((a,b)=>b[1].totalWallMs-a[1].totalWallMs).slice(0,4).map(([k,x])=>`${k}: ${x.calls} / ${Math.round(x.totalWallMs)}ms`).join(", ")}`).join(" | ");
 }

@@ -694,6 +694,8 @@ const DEFAULT_SETTINGS = {
   showAsteriskButton: false,
   composerShortcutPlacement: "inside-right",
   chatEnterKeyBehavior: "site-default",
+    enableChatKeyboardShortcuts: false,
+    chatKeyboardShortcuts: '{"previous":"ArrowLeft","next":"ArrowRight"}',
   autoPairAsterisks: false,
   showFormattingToolbar: false,
   formatToolbarAsterisk: true,

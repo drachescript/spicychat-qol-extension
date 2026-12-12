@@ -16,6 +16,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const html = document.documentElement;
   const params = new URLSearchParams(location.search || "");
+  if (DS.isQuickDislikeJobDocument?.()) {
+    DS.state.quickDislikeWorker = true;
+    html.setAttribute("data-ds-qol-background-worker", "quick-dislike");
+    DS.resolveBackgroundWorkerIdentity = async () => ({worker: "quick-dislike", sessionId: ""});
+    return;
+  }
   if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) && params.get("dsQolBotBackupWorker") === "1") {
     DS.state.qolBackgroundWorker = "bot-backup";
     DS.state.quickDislikeWorker = true; // existing scheduler suppression flag only

@@ -63,19 +63,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const key = String(id).toLowerCase();
     const row = state.auth && state.auth === historicalAuth() ? state.rows.get(key) : null;
     if (!row || state.observed.get(key) !== row.createdAt) return base;
-    const exact = base && String(base.conversationId).toLowerCase() === state.conversationId && historicalTime(base.createdAt) === row.createdAt && (!base.accountScope || state.scope?.split(":").includes(base.accountScope)) ? base : {};
+    const exact = base && String(base.conversationId).toLowerCase() === state.conversationId && historicalTime(base.createdAt) === row.createdAt && base.accountScope && state.scope?.split(":").includes(base.accountScope) ? base : {};
     const result = {...exact, id:key, conversationId:state.conversationId, createdAt:row.createdAt, role:"bot", historicalRecovered:true};
     for (const field of historicalFields) {
       if (exact[field] && row[field] && exact[field] !== row[field]) result.conflictingModel = true;
       if (exact[field] || row[field]) result[field] = exact[field] || row[field];
     }
     result.conflictingModel = !!(result.conflictingModel || exact.conflictingModel || row.conflictingModel);
+    result.evidenceOrigins = row.evidenceOrigins;
+    result.importedEvidence = row.evidenceOrigins?.some(x=>x==='imported-portable'||x==='imported-legacy')===true;
     // Historical labels do not establish a newly captured live generation.
     // In particular, do not feed imported prompt counts into the context meter.
     return result;
   }
   async function recoverVisibleModels(roots, settings) {
-    if (!modelDisplayRequested(settings) || !DS.readObservedAccountScope || DS.canStartForegroundWork?.() === false || document.hidden || DS.isQolWorkerTab?.() || DS.state?.bulkChatHistoryLoadActive) return;
+    if (!modelDisplayRequested(settings) || DS.sharedRuntimeCapability?.("historicalModelLookup")!==true || !DS.readObservedAccountScope || DS.canStartForegroundWork?.() === false || document.hidden || DS.isQolWorkerTab?.() || DS.state?.bulkChatHistoryLoadActive) return;
     const state = historicalState(), auth = historicalAuth();
     if (!auth || !MODEL_UUID.test(state.conversationId) || state.busy || state.failures >= 3 || Date.now() < state.retryAt) return;
     const wanted = new Map(),toolkitWanted=new Map();
@@ -835,7 +837,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       `Prompt tokens: ${record.promptTokens??'Not captured'}`,
       `Estimated message tokens: ${record.estimatedTokens??'Not captured'}`,
       ...(record.toolkitModel?[`Toolkit historical label (unverified): ${record.toolkitModel}`]:[]),
-      `Source: ${record.historicalRecovered?'Matched local historical evidence (account, conversation, message and timestamp)':record.modelResponseObserved?'Captured native response evidence':'Retained local metadata; generation response not established'}`,
+      `Source: ${record.historicalRecovered?(record.importedEvidence?'Matched historical evidence (includes imported records)':'Matched local historical evidence (account, conversation, message and timestamp)'):record.modelResponseObserved?'Captured native response evidence':'Retained local metadata; generation response not established'}`,
       ...(record.conflictingModel?['Conflicting model evidence — review Your Stats.']:[]),
       'Different identifiers alone do not establish a fallback. Current settings are never substituted.'
     ] : [];

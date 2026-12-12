@@ -8,7 +8,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const DUPLICATE_SESSION_KEY = "dsPersonaDuplicateDraft";
   const DUPLICATE_MAX_AGE = 10 * 60 * 1000;
 
-  let org = { meta: {}, order: [], customOrder: false };
+  let org = { meta: {}, order: [], customOrder: false, folders: [] };
   let loaded = false;
   let activePersonaMenuId = "";
   let dragPersonaId = "";
@@ -69,43 +69,72 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, delay);
   }
 
-  const SORT_OPTIONS = [["native", "SpicyChat order"], ["custom", "Custom order"], ["name", "Name A–Z"], ["name-desc", "Name Z–A"], ["alias", "QoL name A–Z"], ["alias-desc", "QoL name Z–A"], ["favorites", "Favorites first"], ["usage-desc", "Observed chats: most"], ["usage-asc", "Observed chats: least"], ["used-recent", "Last observed chat"]];
-  let usage = new Map(), usageScope = '', usageLoading = false, usageNotice = 'Usage counts only locally observed, unambiguous chat associations; not lifetime message counts.';
+  const SORT_OPTIONS = [["native", "SpicyChat order"], ["custom", "Custom order"], ["name", "Name A–Z"], ["name-desc", "Name Z–A"], ["alias", "QoL name A–Z"], ["alias-desc", "QoL name Z–A"], ["favorites", "Favorites first"], ["usage-desc", "Observed chats: most"], ["usage-asc", "Observed chats: least"], ["used-recent", "Last observed chat"], ["messages-desc", "Saved messages: most"], ["messages-asc", "Saved messages: least"], ["user-desc", "Saved user messages: most"], ["user-asc", "Saved user messages: least"]];
+  const USAGE_MODES = new Set(["usage-desc","usage-asc","used-recent","messages-desc","messages-asc","user-desc","user-asc"]);
+  const messageMode=mode=>/^(messages|user)-/.test(mode);
+  let usage = new Map(), usageScope = '', usageLoading = false, usageNotice = 'Read saved usage to sort by local chat and message history.';
+  function clearUsage(){usage.clear();usageScope='';usageNotice='Read saved usage to sort by local chat and message history.';}
+  function usageLabel(v){return v?`${v.count} observed chats${v.messageChats?` · ${v.records.toLocaleString()} saved messages (${v.user.toLocaleString()} user; ${v.messageChats} chats${v.partialChats?', partial histories included':''})`:' · saved message count unknown'}`:'Usage unknown';}
   function usageSort(mode,a,b,nameA,nameB) {
     const nameCmp=(x,y)=>cleanText(x).localeCompare(cleanText(y),undefined,{sensitivity:'base',numeric:true});
     const fallback=nameCmp(nameA,nameB)||String(a.id).localeCompare(String(b.id));
     if(mode==='name'||mode==='name-desc')return (mode==='name-desc'?-1:1)*nameCmp(nameA,nameB)||String(a.id).localeCompare(String(b.id));
     if(mode==='alias'||mode==='alias-desc')return (mode==='alias-desc'?-1:1)*nameCmp(org.meta[a.id]?.alias||nameA,org.meta[b.id]?.alias||nameB)||fallback;
-    if(!['usage-desc','usage-asc','used-recent'].includes(mode))return null;
-    const av=usage.get(a.id),bv=usage.get(b.id);
+    if(!USAGE_MODES.has(mode))return null;
+    let av=usage.get(String(a.id).toLowerCase()),bv=usage.get(String(b.id).toLowerCase());
+    if(messageMode(mode)){if(!av?.messageChats)av=null;if(!bv?.messageChats)bv=null;}
     if(!av||!bv)return (bv?1:0)-(av?1:0)||fallback;
-    return (mode==='used-recent'?bv.at-av.at:mode==='usage-asc'?av.count-bv.count:bv.count-av.count)||fallback;
+    const field=mode.startsWith('messages-')?'records':mode.startsWith('user-')?'user':mode==='used-recent'?'at':'count';
+    return (mode.endsWith('-asc')?av[field]-bv[field]:bv[field]-av[field])||fallback;
   }
   async function refreshObservedUsage() {
-    if(usageLoading)return;usageLoading=true;usage.clear();usageScope='';
+    if(usageLoading)return;usageLoading=true;clearUsage();
+    const route=location.href;
     try {
+      let nativeId=null;
+      if(!DS.isNativeAndroidStorage?.()&&DS.readPersonaHistoryAccount){
+        nativeId=await DS.readPersonaHistoryAccount({cachedOnly:true});
+        // This explicit user action may verify the account once, using the existing reader.
+        if(!nativeId&&organizerEnabled()&&location.href===route){try{nativeId=await DS.readPersonaHistoryAccount({cachedOnly:false});}catch{}}
+      }
       const account=await DS.readObservedAccountScope?.();
       if(!account?.scope)throw Error('No verified account scope in this tab. Open a chat and try again.');
-      const data=await DS.storageGet?.(['dsqNativePersonaHistoryV1'],{strict:true});
-      const group=data?.dsqNativePersonaHistoryV1?.accounts?.[account.scope];
-      if((await DS.readObservedAccountScope?.())?.scope!==account.scope||!organizerEnabled())throw Error('Account or settings changed.');
-      if(!group?.rows)throw Error('No saved native Persona history. Enable Remember last Persona per bot to collect observations during normal use.');
-      for(const row of Object.values(group.rows)){
-        if(!row?.persona||row.conflict||!row.userAt)continue;
-        const id=String(row.persona).toLowerCase(),old=usage.get(id)||{count:0,at:0};
-        usage.set(id,{count:old.count+1,at:Math.max(old.at,Number(row.userAt)||0)});
+      const stillCurrent=async()=>organizerEnabled()&&location.href===route&&(await DS.readObservedAccountScope?.())?.scope===account.scope&&(!nativeId||await DS.readPersonaHistoryAccount?.({cachedOnly:true})===nativeId)&&organizerEnabled()&&location.href===route;
+      let result=null;
+      if(!DS.isNativeAndroidStorage?.()){
+        let key=null;
+        if(typeof nativeId==='string'&&nativeId&&nativeId.length<=160&&!/[\s\x00-\x1f\x7f]/.test(nativeId)){
+          const normalized=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(nativeId)?nativeId.toLowerCase():nativeId;
+          const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+normalized));
+          key=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+        }
+        if(!await stillCurrent())throw Error('Account or page changed.');
+        try{result=await chrome.runtime.sendMessage({type:'DSQ_PERSONA_USAGE',observedScope:account.scope,accountKey:key});}catch{}
       }
-      usageScope=account.scope;usageNotice=`Observed chat usage loaded (${usage.size} Personas${group.limited?', history capped':''}). Unknown usage is not zero.`;
-    }catch(e){usageNotice=e.message||'Usage unavailable';}
+      if(result?.ok&&Array.isArray(result.rows)){
+        if(!await stillCurrent())throw Error('Account or page changed.');
+        usage=new Map(result.rows.map(v=>[v.id,v]));usageScope=account.scope;
+        const c=result.coverage||{};
+        usageNotice=`${c.savedChats||0} saved chats with message counts · ${c.nativeOnlyChats||0} observation-only chats · ${c.partialChats||0} partial · ${c.conflicts||0} conflicting associations excluded · ${c.unknownChats||0} unknown${c.nativeLimited?' · native observations capped':''}. ${result.savedHistoryRead?'':'Your Stats history not available. '}Saved chat totals, not per-message Persona attribution or lifetime usage.`;
+      }else{
+        const data=await DS.storageGet?.(['dsqNativePersonaHistoryV1'],{strict:true});
+        if(!await stillCurrent())throw Error('Account or page changed.');
+        const group=data?.dsqNativePersonaHistoryV1?.accounts?.[account.scope];
+        if(!group?.rows)throw Error('No saved Persona history. Import history in Your Stats or enable Remember last Persona per bot.');
+        for(const row of Object.values(group.rows)){
+          if(!row?.persona||row.conflict||!row.userAt)continue;
+          const id=String(row.persona).toLowerCase(),old=usage.get(id)||{count:0,at:0,messageChats:0};
+          usage.set(id,{...old,count:old.count+1,at:Math.max(old.at,Number(row.userAt)||0)});
+        }
+        usageScope=account.scope;usageNotice=`Observed chats only (${usage.size} Personas${group.limited?', history capped':''}); saved message counts unavailable on this device or in this session.`;
+      }
+    }catch(e){clearUsage();usageNotice=e.message||'Usage unavailable';}
     finally{usageLoading=false;DS.setQuickStatus?.(usageNotice);DS.applyPersonaOrganizer?.();}
   }
-  function usageButton(){const b=document.createElement('button');b.type='button';b.className='ds-persona-usage-refresh';b.textContent='Read saved usage';b.title=usageNotice;b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();void refreshObservedUsage();});return b;}
-  function parseFolders(settings) {
-    return [...new Set(String(settings.personaFolders || "")
-      .split(/\r?\n|,/)
-      .map(cleanText)
-      .filter(Boolean))];
-  }
+  function usageButton(){const b=document.createElement('button');b.type='button';b.className='ds-persona-usage-refresh';b.textContent='Read saved usage';b.title=usageNotice+' An explicit refresh may verify your account once; no history download.';b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();void refreshObservedUsage();});return b;}
+  function configuredFolders(settings) {return [...new Set(String(settings.personaFolders || "").split(/\r?\n|,/).map(cleanText).filter(Boolean))];}
+  function parseFolders(settings) {return [...new Set([...configuredFolders(settings),...org.folders,...Object.values(org.meta).map(v=>cleanText(v?.folder)).filter(Boolean)])];}
+
 
   function normalizeOrder(value) {
     const seen = new Set();
@@ -124,7 +153,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {
       meta: next.meta && typeof next.meta === "object" ? next.meta : {},
       order: normalizeOrder(next.order),
-      customOrder: !!next.customOrder
+      customOrder: !!next.customOrder,
+      folders: normalizeOrder(next.folders).map(cleanText).filter(Boolean)
     };
   }
 
@@ -149,7 +179,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(await DS.storageSet?.({[ORG_KEY]:next},{immediate:true})!==true)throw Error('Persona organization not saved');
         const check=await DS.storageGet?.([ORG_KEY],{strict:true});
         if(JSON.stringify(check?.[ORG_KEY])!==JSON.stringify(next))throw Error('Persona organization changed during save; retry');
-        org=next;loaded=true;
+        org=next;loaded=true;return true;
       };
       return navigator.locks?.request?navigator.locks.request('dsq-persona-organizer-write-v1',run):run();
     });orgWrites=task;return task.catch(e=>{DS.setQuickStatus?.(e.message||'Could not save Persona organization');return false;});
@@ -594,7 +624,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const note = cleanText(org.meta[entry.id]?.note || "");
     const alias = cleanText(org.meta[entry.id]?.alias || "");
     let el = entry.card.querySelector(".ds-persona-local-note");
-    if (!note && !alias && !(usageScope&&["usage-desc","usage-asc","used-recent"].includes(DS.state.personaOrgSort)&&usage.has(entry.id))) {
+    const showUsage=!!usageScope&&USAGE_MODES.has(DS.state.personaOrgSort);
+    if (!note && !alias && !showUsage) {
       el?.remove();
       return;
     }
@@ -603,10 +634,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       el.className = "ds-persona-local-note";
     }
     if (el.parentElement !== host) host.appendChild(el);
-    const observed=usageScope&&["usage-desc","usage-asc","used-recent"].includes(DS.state.personaOrgSort)?usage.get(entry.id):null;
-    const label=[alias?`QoL name: ${alias}`:"",note?`QoL note: ${note}`:"",observed?`${observed.count} observed chats`:""].filter(Boolean).join(" · ");
+    const observed=usageScope&&USAGE_MODES.has(DS.state.personaOrgSort)?usage.get(String(entry.id).toLowerCase()):null;
+    const label=[alias?`QoL name: ${alias}`:"",note?`QoL note: ${note}`:"",showUsage?usageLabel(observed):""].filter(Boolean).join(" · ");
     if(el.textContent!==label)el.textContent=label;
-    el.title = label;
+    el.title = showUsage?label+" — "+usageNotice:label;
   }
 
   function bindDragTarget(entry) {
@@ -1093,6 +1124,42 @@ ${description}`);
     return search.closest("div.flex")?.parentElement || search.parentElement?.parentElement || null;
   }
 
+  function showFolderManager(){
+    if(!organizerEnabled()||!isListRoute()||!loaded)return;
+    document.getElementById('ds-persona-folder-manager')?.remove();
+    const route=location.href, dialog=document.createElement('dialog');dialog.id='ds-persona-folder-manager';dialog.className='ds-persona-saved-copy-dialog';
+    dialog.style.cssText='width:min(620px,92vw);max-height:85vh;overflow:auto;';
+    const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+    const button=(text,fn)=>{const b=el('button',text);b.type='button';b.onclick=fn;return b;};
+    const status=el('p','Select Personas to move in bulk. Only QoL folders change.');status.setAttribute('role','status');
+    const search=el('input');search.type='search';search.placeholder='Search Personas';search.setAttribute('aria-label','Search Personas');
+    const dest=el('select');dest.setAttribute('aria-label','Destination folder');const target=el('select');target.setAttribute('aria-label','Manage folder');
+    const name=el('input');name.placeholder='New folder name';name.maxLength=80;name.setAttribute('aria-label','Folder name');
+    const list=el('div');list.style.cssText='max-height:38vh;overflow:auto;display:grid;gap:6px';
+    const selected=new Set(), expected=new Map();let busy=false, shown=[];
+    function current(){return organizerEnabled()&&isListRoute()&&location.href===route&&dialog.isConnected;}
+    function rebuild(){
+      const folders=parseFolders(DS.state.settings||{}), d=dest.value,t=target.value;
+      fillSelect(dest,[["","Unsorted"],...folders.map(f=>[f,f])],d);
+      const counts=new Map();for(const v of Object.values(org.meta)){const f=cleanText(v?.folder);if(f)counts.set(f,(counts.get(f)||0)+1);}
+      fillSelect(target,[["","Choose folder"],...folders.map(f=>[f,`${f} (${counts.get(f)||0})`])],t);
+      const q=cleanText(search.value).toLowerCase();shown=[...new Map(entriesOnPage().map(v=>[v.id,v])).values()].filter(v=>`${v.name} ${org.meta[v.id]?.alias||''} ${org.meta[v.id]?.folder||''} ${org.meta[v.id]?.note||''}`.toLowerCase().includes(q));
+      const frag=document.createDocumentFragment();for(const v of shown){const label=el('label');label.style.cssText='display:flex;gap:8px;align-items:center';const check=el('input');check.type='checkbox';check.checked=selected.has(v.id);check.onchange=()=>{if(check.checked){selected.add(v.id);expected.set(v.id,cleanText(org.meta[v.id]?.folder));}else{selected.delete(v.id);expected.delete(v.id);}status.textContent=`${selected.size} selected`;};label.append(check,el('span',`${v.name}${org.meta[v.id]?.alias?' · '+org.meta[v.id].alias:''} — ${org.meta[v.id]?.folder||'Unsorted'}`));frag.append(label);}list.replaceChildren(frag);
+    }
+    async function change(transform,onSaved){if(busy||!current())return;busy=true;try{const ok=await commitOrg(fresh=>{if(!current())throw Error('Page changed');return transform(fresh);});if(ok){onSaved?.();status.textContent='Saved';rebuild();schedulePersonaReconcile(160);}else status.textContent='Could not save; review current folders and retry.';}finally{busy=false;}}
+    const validName=()=>{const v=cleanText(name.value);if(!v||v.length>80||/[,\r\n]/.test(name.value)){status.textContent='Enter a folder name without commas or line breaks.';return null;}return v;};
+    const exists=(fresh,v)=>[...configuredFolders(DS.state.settings||{}),...fresh.folders,...Object.values(fresh.meta).map(x=>cleanText(x?.folder))].some(x=>x.toLowerCase()===v.toLowerCase());
+    const selectedFolder=()=>{const f=target.value;if(!f){status.textContent='Choose a folder first.';return null;}if(configuredFolders(DS.state.settings||{}).includes(f)){status.textContent='This folder comes from Settings. Edit its name there; you can still move its Personas here.';return null;}return f;};
+    function folderMembers(f,meta){return Object.keys(meta).filter(id=>cleanText(meta[id]?.folder)===f).sort();}
+    function changeFolder(remove){const f=selectedFolder(),v=remove?'':validName();if(!f||(!remove&&!v))return;const before=folderMembers(f,org.meta);if(remove&&!window.confirm(`Remove folder ${f}? ${before.length} Personas become Unsorted. No Personas are deleted.`))return;
+      void change(fresh=>{if(JSON.stringify(folderMembers(f,fresh.meta))!==JSON.stringify(before)||!exists(fresh,f))throw Error('Folder membership changed; review again');if(!remove&&exists(fresh,v))throw Error('Folder already exists');const meta={...fresh.meta};for(const id of before)meta[id]={...meta[id],folder:v};return {...fresh,meta,folders:[...fresh.folders.filter(x=>x!==f),...(remove?[]:[v])]};});}
+    const create=button('Create folder',()=>{const v=validName();if(v)void change(fresh=>{if(exists(fresh,v))throw Error('Folder already exists');return {...fresh,folders:[...fresh.folders,v]};});});
+    const move=button('Move selected',()=>{const ids=[...selected],folder=dest.value;if(!ids.length){status.textContent='Select Personas first.';return;}void change(fresh=>{if(folder&&!exists(fresh,folder))throw Error('Destination missing');const live=new Set(entriesOnPage().map(v=>v.id));if(ids.some(id=>!live.has(id)||cleanText(fresh.meta[id]?.folder)!==expected.get(id)))throw Error('Selected Personas changed; clear and select again');const meta={...fresh.meta};for(const id of ids)meta[id]={...meta[id],folder};return {...fresh,meta};},()=>{selected.clear();expected.clear();});});
+    search.oninput=rebuild;
+    const controls=(...nodes)=>{const row=el('div');row.className='ds-persona-library-actions';row.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center';row.append(...nodes);return row;};
+    dialog.append(el('h3','Persona folders'),status,controls(name,create),controls(target,button('Rename folder',()=>changeFolder(false)),button('Remove folder',()=>changeFolder(true))),el('hr'),controls(search,button('Select shown',()=>{for(const v of shown){if(!selected.has(v.id)){selected.add(v.id);expected.set(v.id,cleanText(org.meta[v.id]?.folder));}}rebuild();status.textContent=`${selected.size} selected`;}),button('Clear selection',()=>{selected.clear();expected.clear();rebuild();status.textContent='Selection cleared';})),list,controls(dest,move,button('Close',()=>dialog.close())));
+    document.body.appendChild(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});rebuild();try{dialog.showModal();}catch{dialog.setAttribute('open','');}
+  }
   function ensureToolbar(folders) {
     const host = findToolbarHost();
     if (!host) return null;
@@ -1139,7 +1206,8 @@ ${description}`);
       library.type = "button";
       library.addEventListener("click", showLocalPersonaLibrary);
 
-      toolbar.append(showLabel, sortLabel, localSearch, usageButton(), library);
+      const manage=document.createElement("button");manage.type="button";manage.textContent="Manage folders";manage.addEventListener("click",showFolderManager);
+      toolbar.append(showLabel, sortLabel, localSearch, usageButton(), manage, library);
       host.appendChild(toolbar);
     }
 
@@ -1162,7 +1230,7 @@ ${description}`);
     const validSorts = SORT_OPTIONS.map(([value])=>value);
     if (sort) sort.value = validSorts.includes(DS.state.personaOrgSort) ? DS.state.personaOrgSort : (org.customOrder ? "custom" : "native");
 
-    const usageControl=toolbar.querySelector(".ds-persona-usage-refresh");if(usageControl){usageControl.title=usageNotice;usageControl.textContent=usageScope?"Refresh observed usage":"Read saved usage";}
+    const usageControl=toolbar.querySelector(".ds-persona-usage-refresh");if(usageControl){usageControl.title=usageNotice+' An explicit refresh may verify your account once; no history download.';usageControl.textContent=usageScope?"Refresh observed usage":"Read saved usage";}
     const localSearch = toolbar.querySelector("#ds-persona-org-local-search");
     if (localSearch && localSearch.value !== (DS.state.personaOrgLocalSearch || "")) localSearch.value = DS.state.personaOrgLocalSearch || "";
     const library = toolbar.querySelector("#ds-persona-local-library-open");
@@ -1259,7 +1327,7 @@ ${description}`);
     if (next === null) return;
     const cleaned = cleanText(next);
     if (cleaned && !folders.includes(cleaned)) {
-      window.alert("That folder is not configured yet. Add it under Settings → Chat UI → Persona helpers first.");
+      window.alert("That folder is not configured yet. Add it under Settings → Personas & Memory or Manage folders first.");
       return;
     }
     await patchPersona(id,()=>({folder:cleaned}));
@@ -1394,10 +1462,10 @@ ${description}`);
     if(menuWanted!==menuListenerBound){document[menuWanted?'addEventListener':'removeEventListener']('click',onPersonaMenuClick,true);menuListenerBound=menuWanted;}
     if(wanted!==orgListening){
       if(wanted)chrome.storage.onChanged.addListener(onOrgChanged);
-      else {chrome.storage.onChanged.removeListener(onOrgChanged);orgRevision++;loaded=false;org={meta:{},order:[],customOrder:false};}
+      else {chrome.storage.onChanged.removeListener(onOrgChanged);orgRevision++;loaded=false;org={meta:{},order:[],customOrder:false,folders:[]};clearUsage();}
       orgListening=wanted;
     }
-    if(!menuWanted){clearTimeout(personaReconcileTimer);personaReconcileTimer=0;activePersonaMenuId='';activeFolderSelect=null;folderSelectGuardUntil=0;}
+    if(!menuWanted){document.getElementById("ds-persona-folder-manager")?.remove();clearTimeout(personaReconcileTimer);personaReconcileTimer=0;activePersonaMenuId='';activeFolderSelect=null;folderSelectGuardUntil=0;}
   }
   DS.syncPersonaOrganizerResources=syncOrganizerResources;
   DS.getPersonaOrganizerRuntimeStatus=()=>({storageListener:orgListening,menuListener:menuListenerBound,loaded});
@@ -1502,7 +1570,7 @@ ${description}`);
       sort.value = sortOptions.some(([value]) => value === wanted) ? wanted : "native";
     }
 
-    const usageControl=toolbar.querySelector(".ds-persona-usage-refresh");if(usageControl){usageControl.title=usageNotice;usageControl.textContent=usageScope?"Refresh observed usage":"Read saved usage";}
+    const usageControl=toolbar.querySelector(".ds-persona-usage-refresh");if(usageControl){usageControl.title=usageNotice+' An explicit refresh may verify your account once; no history download.';usageControl.textContent=usageScope?"Refresh observed usage":"Read saved usage";}
     return { toolbar, folders };
   }
 
@@ -1566,12 +1634,14 @@ ${description}`);
     const note = cleanText(data.note || "");
     const favorite = !!data.favorite;
     const alias=cleanText(data.alias||"");
-    if (!folder && !note && !favorite && !alias) {
+    const showUsage=!!usageScope&&USAGE_MODES.has(DS.state.personaPickerSort);
+    const observed=showUsage?usage.get(String(id).toLowerCase()):null;
+    if (!folder && !note && !favorite && !alias && !showUsage) {
       existing?.remove();
       return;
     }
 
-    const signature = `${folder}\n${note}\n${favorite}\n${alias}`;
+    const signature = `${folder}\n${note}\n${favorite}\n${alias}\n${showUsage?usageLabel(observed):""}`;
     if (existing?.dataset.dsPersonaPickerMetaSignature === signature) return;
     existing?.remove();
 
@@ -1581,6 +1651,7 @@ ${description}`);
     meta.className = "ds-persona-picker-meta";
     meta.dataset.dsPersonaPickerMetaSignature = signature;
     if(alias){const label=document.createElement("span");label.className="ds-persona-picker-note";label.textContent="QoL name: "+alias;label.title=alias;meta.appendChild(label);}
+    if(showUsage){const detail=document.createElement("span");detail.className="ds-persona-picker-note";detail.textContent=usageLabel(observed);detail.title=usageNotice;meta.appendChild(detail);}
     if (favorite) {
       const star = document.createElement("span");
       star.className = "ds-persona-picker-folder";
@@ -1617,7 +1688,7 @@ ${description}`);
     await ensureLoaded();
     if (!DS.state?.settings?.enabled || !DS.state?.settings?.enablePersonaOrganizer) { cleanupPickerOrganization(); return; }
     if(location.href!==route||DS.findNativePersonaPicker?.()!==picker)return;
-    if(usageScope&&["usage-desc","usage-asc","used-recent"].includes(DS.state.personaPickerSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){usage.clear();usageScope="";}
+    if(usageScope&&USAGE_MODES.has(DS.state.personaPickerSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){clearUsage();}
     if(location.href!==route||DS.findNativePersonaPicker?.()!==picker)return;
     const rawItems = pickerLabels();
     if (!rawItems.length) return;
@@ -1656,6 +1727,7 @@ ${description}`);
     clearTimeout(personaReconcileTimer);
     personaReconcileTimer = 0;
     document.getElementById("ds-persona-organizer-toolbar")?.remove();
+    document.getElementById("ds-persona-folder-manager")?.remove();
     document.getElementById("ds-persona-local-library-modal")?.remove();
     document.querySelectorAll(".ds-persona-org-actions, .ds-persona-local-note, .ds-persona-menu-group, #ds-persona-duplicate-notice").forEach(el => el.remove());
     document.querySelectorAll(".ds-persona-org-hidden, .ds-persona-drop-target, .ds-persona-dragging").forEach(el => {
@@ -1738,7 +1810,7 @@ ${description}`);
     await ensureOrder(entries);
     if (!organizerEnabled() || location.href!==route) return;
 
-    if(usageScope&&["usage-desc","usage-asc","used-recent"].includes(DS.state.personaOrgSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){usage.clear();usageScope="";}
+    if(usageScope&&USAGE_MODES.has(DS.state.personaOrgSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){clearUsage();}
     if(!organizerEnabled()||location.href!==route)return;
     entries.forEach(entry => ensureCardControls(entry, folders));
     ensureToolbar(folders);

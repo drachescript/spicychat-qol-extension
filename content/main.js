@@ -19,7 +19,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const DS = window.DragonScriptQoL;
     // The static bot-backup module registers its read-only capture listener
     // independently. Avoid loading full history/list stores or building lanes.
-    if (DS?.state?.qolBackgroundWorker === "bot-backup") {
+    if (DS?.state?.qolBackgroundWorker === "bot-backup" || DS?.isQuickDislikeJobDocument?.()) {
       mainBootstrapStarted = true;
       DS.markRuntimeStartup?.("worker");
       return;
@@ -496,6 +496,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const ended = performance.now();
         const elapsed = ended - started;
         recordPerformanceWindow(name, started, ended);
+        DS.recordRoutePerformanceStep?.(name, started, elapsed);
         const stats = DS.state.performanceStats || (DS.state.performanceStats = {});
         const entry = stats[name] || (stats[name] = { calls: 0, totalMs: 0, maxMs: 0 });
         entry.calls++;

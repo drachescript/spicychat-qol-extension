@@ -18,7 +18,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Native SpicyChat uses a separate JS world and keeps its own timers/observers.
   // Pausing leaves already-added HTML/CSS untouched; resume uses a page reload.
   const QOL_TAB_PAUSE_KEY = "ds-qol-tab-paused-v1";
+  // Recognition only: the rating listener still validates the job and document IDs.
+  DS.isQuickDislikeJobDocument = function () {
+    try {
+      const p = new URLSearchParams(location.search || ""), m = /^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+      return p.get("dsQuickDislike") === "1" && !!m && p.get("dsQuickBotId")?.toLowerCase() === m[1].toLowerCase() && !!p.get("dsQuickJobId");
+    } catch { return false; }
+  };
   DS.isQolWorkerTab = function () {
+    if (DS.isQuickDislikeJobDocument()) return true;
     try {
       if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) && new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return true;
       if (/dsQol(?:BotStatusWorker|RecommendationWorker|LorebookBackupWorker|ListingRefillWorker|QuickDislikeWorker|QuickLessLikeWorker)=1/i.test(location.search)) return true;
@@ -1182,6 +1190,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // The APK has its own native storage service, not the desktop IDB worker.
   DS.isNativeAndroidStorage = () => !!(lifecycle?.managed || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView || chrome.runtime?.id === "spicychat-qol-android" || (DS.getPlatformEnvironment?.()?.webview && /Android/i.test(navigator.userAgent || "")));
+  // Host-advertised operation contract, independent of device label. This is
+  // readiness information, not authority to perform a native write. The
+  // actual request must still return verified success. Legacy desktop uses
+  // the established handlers; older native hosts fail closed for new ops.
+  const sharedOperations = Object.freeze({
+    favoritesScanJournal: "favorite-bots", favoritesRecoverySearch: "favorites-recovery",
+    historicalModelLookup: "generation-metadata", durableModelEvidence: "generation-metadata",
+    savedMemoryCount: "native-memory-probe", savedMemoryQuality: "native-memory-probe",
+    personaAvatarFetch: "personas", renderedPersonaEditor: "personas",
+    nativeCollectionRead: "favorites-recovery", nativeCollectionWrite: "favorites-recovery"
+  });
+  DS.sharedRuntimeCapability = function (operation) {
+    if (!Object.hasOwn(sharedOperations, operation)) return false;
+    const host = globalThis.DSQNativeCapabilities;
+    if (DS.isNativeAndroidStorage()) {
+      // A versioned host declaration is required for new adapter paths.
+      return host?.schemaVersion === 1 && host.operations?.[operation] === true;
+    }
+    // Normal browser builds use the existing feature-owned message handlers.
+    const installed = DS.featureBuildProfile?.isInstalled;
+    if (typeof installed !== "function") return true;
+    if (operation === "historicalModelLookup") return installed.call(DS.featureBuildProfile, "generation-metadata") !== false || installed.call(DS.featureBuildProfile, "chat-export") !== false;
+    if (operation === "personaAvatarFetch" || operation === "renderedPersonaEditor") return installed.call(DS.featureBuildProfile, "personas") !== false || installed.call(DS.featureBuildProfile, "persona-full-backup") !== false || installed.call(DS.featureBuildProfile, "persona-organizer") !== false;
+    return installed.call(DS.featureBuildProfile, sharedOperations[operation]) !== false;
+  };
   DS.largeStorageBackend = () => DS.isNativeAndroidStorage() ? "android-native" : "indexeddb";
   const recordReadJobs = new Map();
   const recordBackoff = new Map();
@@ -2475,7 +2508,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       if(key===DS.CHAT_ORGANIZER_KEY&&(!result[key].meta||typeof result[key].meta!=="object"||Array.isArray(result[key].meta)))throw Error("Invalid folder projection; previous state retained");
       changes[key]={newValue:result[key]};
     }
-    if(Object.keys(changes).length) DS.applyStorageChanges(changes);
+    if(Object.keys(changes).length) DS.applyStorageChanges(changes, { authoritativeSettings: true });
     recordBackoff.clear();
     return {settingsChanged:!!changes.settings,sharedKeysChanged:keys.size>0};
   };
@@ -2510,7 +2543,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     if(before.every((id,i)=>id===after[i]))return true;
     const set=new Set(before);return set.size===before.length&&new Set(after).size===after.length&&after.every(id=>set.has(id));
   };
-  DS.applyStorageChanges = function applyStorageChanges(changes = {}) {
+  DS.applyStorageChanges = function applyStorageChanges(changes = {}, { authoritativeSettings = false } = {}) {
     let refreshLookups = false;
     let cardFilterStateChanged = false;
     if (changes[ADAPTIVE_PROTECTED_KEY]) {
@@ -2535,7 +2568,9 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       const normalizedSettings = { ...rawSettings };
       // Granular records are authoritative over the legacy settings blob,
       // including when both are delivered in the same storage-change event.
-      for (const name of DS.state.settingsIndex || []) {
+      // A verified full foreground read already includes the current granular values.
+      // Do not overlay stale cached values on that authoritative snapshot.
+      if (!authoritativeSettings) for (const name of DS.state.settingsIndex || []) {
         if (Object.hasOwn(DS.state.persistedSettings || {}, name)) normalizedSettings[name] = DS.state.persistedSettings[name];
       }
       for (const [name, change] of granularSettings) {

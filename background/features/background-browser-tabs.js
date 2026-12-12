@@ -758,6 +758,7 @@ async function runPersonaRenderedSnapshotWorker(message, sender) {
             if (!await sourceCurrent() || !matches(finalTab) || finalTab.active || finalTab.cookieStoreId !== sender.tab.cookieStoreId || !!finalTab.incognito !== !!sender.tab.incognito) return {ok:false,status:"source-changed"};
             // Keep observed editor state even when it disagrees with the list.
             // Mark unresolved/unstable evidence incomplete, rather than guessing.
+            persona.editorObservation = {schemaVersion:1, kind:"rendered-editor", personaId:id, hydrated:formStable, stableForMs:now-formSince};
             for (const kind of ["lorebook", "rulebook"]) {
               const state = states[kind];
               persona[`${kind}Attachment`] = {...state.value,

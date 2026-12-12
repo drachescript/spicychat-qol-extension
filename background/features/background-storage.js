@@ -752,7 +752,7 @@ async function dsqChatExportCheckpoint(message, sender) {
     }));
   }
   const db = await dsqOpenChatExportDatabase();
-  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short';
+  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short' || action==='replace-branch';
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['jobs','pages'], write ? 'readwrite' : 'readonly');
     const jobs = tx.objectStore('jobs'), pages = tx.objectStore('pages');
@@ -779,6 +779,31 @@ async function dsqChatExportCheckpoint(message, sender) {
           if (!old || old.jobId !== message.jobId || old.revision !== message.revision) throw Error('Checkpoint changed; reopen export before clearing');
           pages.delete(IDBKeyRange.bound([scope.key,0],[scope.key,Number.MAX_SAFE_INTEGER]));
           jobs.delete(scope.key); result = {}; return;
+        }
+        if(action==='replace-branch'){
+          const next=message.job,batch=message.replacePages;
+          // Validate the entire staged branch before publishing any replacement.
+          // All deletes and writes share one transaction; abort preserves the old job.
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||!next||typeof next.jobId!=='string'||!next.jobId||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||!Array.isArray(batch)||!batch.length||batch.length>25||next.pages!==batch.length||!['api-chain-start','api-exhausted'].includes(next.reason)||next.cursor||next.lastExpectedPrev||next.complete!==true||next.chainBreaks||next.missingRawIds||next.duplicateRawRows||next.headChanged||next.countChanged||next.incrementalSnapshot||next.pageSegments||next.mountedEvidence?.status==='conflict'||next.mountedEvidence?.missing||next.mountedEvidence?.orderMatches===false)throw Error('Invalid or stale branch replacement');
+          if(new TextEncoder().encode(JSON.stringify(batch)).length>8*1024*1024+1024)throw Error('Branch replacement exceeds size limit');
+          const ids=new Set();let raw=0,active=0,standard=0,prevId='',expected='',lastHasLink=false,reported=0;
+          for(const page of batch){
+            if(!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.messages)||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==prevId||page.cursorAfter!==page.rawIds.at(-1))throw Error('Invalid branch page');
+            const count=Number(page.lastReportedCount||0);if(count&&reported&&count!==reported)throw Error('Branch count changed');if(count)reported=count;
+            const pageIds=new Set(page.rawIds),links=new Map(page.linkEvidence),activeIds=new Set();
+            if(links.size!==page.linkEvidence.length||[...links.keys()].some(id=>!pageIds.has(id)))throw Error('Invalid branch link evidence');
+            for(const id of page.rawIds){
+              if(typeof id!=='string'||!id||ids.has(id)||(raw&&expected!==id))throw Error('Invalid branch message chain');
+              ids.add(id);raw++;prevId=id;lastHasLink=links.has(id);expected=String(links.get(id)||'');
+            }
+            for(const row of page.messages){if(!pageIds.has(row.id)||activeIds.has(row.id))throw Error('Invalid branch message identity');activeIds.add(row.id);active++;if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
+          }
+          if(expected||next.rawUniqueCount!==raw||next.rawRowsSeen!==raw||next.linksChecked!==raw-1||next.allActiveCount!==active||next.standardCount!==standard||JSON.stringify(next.headIds)!==JSON.stringify([...ids].slice(0,20))||(next.reason==='api-chain-start'&&!lastHasLink))throw Error('Invalid branch totals or root');
+          const publish=()=>{pages.delete(IDBKeyRange.bound([scope.key,0],[scope.key,Number.MAX_SAFE_INTEGER]));batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[scope.key,i+1]));jobs.put({...next,checkpointAt:Date.now()},scope.key);result={revision:next.revision};};
+          if(next.reason==='api-chain-start'){publish();return;}
+          if(!['api-exhausted','api-chain-start'].includes(old.reason))throw Error('Saved root unavailable');
+          const oldestPage=old.pageSegments?.[0]?.last||old.pages;
+          const read=pages.get([scope.key,oldestPage]);read.onsuccess=()=>{if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==prevId){abort(Error('Replacement root differs from saved capture'));return;}publish();};return;
         }
         if(action==='replace-short'){
           // Keep the old snapshot until the replacement page and job can be
