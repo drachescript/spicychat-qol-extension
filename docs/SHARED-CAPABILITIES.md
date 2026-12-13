@@ -1,6 +1,6 @@
-# Shared runtime capabilities (v0.3.23)
+# Shared runtime capabilities
 
-This reference covers the existing QoL desktop handlers and the optional native-host equivalents. It is not a claim that every Android adapter is implemented. Capabilities describe operations, not devices or subscriptions. The underlying native service remains the authority for native membership and permissions.
+The desktop handlers define the runtime contract. Android can provide equivalent adapters for individual operations. Capabilities describe operations, not devices or subscriptions. The underlying native service remains the authority for native membership and permissions.
 
 ## Capability declaration
 
@@ -66,17 +66,17 @@ Your Stats uses an explicit private JSON download/import (`dsq-model-evidence-ba
   "accountKey": "<64 lowercase hex characters>",
   "accountScope": "<64 lowercase hex characters>",
   "createdAt": "<ISO timestamp>",
-  "recordCount": 1,
+  "recordCount": 0,
   "rowsSha256": "<SHA-256 of UTF-8 JSON.stringify(rows)>",
   "rows": []
 }
 ```
 
-The example uses an empty illustrative rows array; in a real file `recordCount` must equal its length. Derive the verified account key with SHA-256 of `dsq-your-stats-native-account-v1:` plus native ID (UUID lowercased); canonical generation scope uses `dsq-quota-account-v1:` plus the verified native ID as in the existing generation/account implementation. Rows include `accountScope`, `conversationId`, `id`, `createdAt` (epoch ms); optional `requestedModel`, `serverModel`, `actualModel`, `responseEngine`, `toolkitModel`, `previousId`, `modelResponseObserved`, `conflictingModel`, whitelisted numeric generation settings and timing/token fields. `observations` preserves distinct alternatives, model values, settings provenance (`native-request`, `native-response`, `retained-legacy`, `unknown`) and origin (`local-native`, `toolkit-hint`, `retained-legacy`, `imported-portable`, `imported-legacy`). Imported observations retain `sourceOrigin`; `evidenceSourceScopes` records source provenance, not authorization to read another account. A mixed top-level settings provenance is `mixed`. Preserve individual observations on merge. A conflict must not be resolved by guessing or choosing the current model.
+`recordCount` must equal the length of `rows`. Derive the verified account key with SHA-256 of `dsq-your-stats-native-account-v1:` plus native ID (UUID lowercased); canonical generation scope uses `dsq-quota-account-v1:` plus the verified native ID as in the existing generation/account implementation. Rows include `accountScope`, `conversationId`, `id`, `createdAt` (epoch ms); optional `requestedModel`, `serverModel`, `actualModel`, `responseEngine`, `toolkitModel`, `previousId`, `modelResponseObserved`, `conflictingModel`, whitelisted numeric generation settings and timing/token fields. `observations` preserves distinct alternatives, model values, settings provenance (`native-request`, `native-response`, `retained-legacy`, `unknown`) and origin (`local-native`, `toolkit-hint`, `retained-legacy`, `imported-portable`, `imported-legacy`). Imported observations retain `sourceOrigin`; `evidenceSourceScopes` records source provenance, not authorization to read another account. A mixed top-level settings provenance is `mixed`. Preserve individual observations on merge. A conflict must not be resolved by guessing or choosing the current model.
 
-Validate whole input account, canonical scope, count, checksum, exact identities and bounds before writing. Merge by conversation, message UUID and creation timestamp. No destructive replacement. Durable import batches may stop partially; report committed progress. The checksum detects accidental corruption, not authorship or signature. Legacy v1 requires a matching account and an explicit canonical scope on every row; unscoped legacy data is rejected and retained in its original file. Current format bounds: 200,000 rows, 128 MiB, 64 distinct observations per version; exceeding a bound stops safely. No chat text, raw tokens, Memory fingerprints or scan journals are included. No automatic upload or ordinary settings sync. Other private recovery stores remain separate; this release does not yet provide a general private-evidence archive.
+Validate whole input account, canonical scope, count, checksum, exact identities and bounds before writing. Merge by conversation, message UUID and creation timestamp. No destructive replacement. Durable import batches may stop partially; report committed progress. The checksum detects accidental corruption, not authorship or signature. Legacy v1 requires a matching account and an explicit canonical scope on every row; unscoped legacy data is rejected and retained in its original file. Current format bounds: 200,000 rows, 128 MiB, 64 distinct observations per version; exceeding a bound stops safely. No chat text, raw tokens, Memory fingerprints or scan journals are included. No automatic upload or ordinary settings sync. Other private recovery stores remain separate; there is no general private-evidence archive in this contract.
 
-Android and SCT can adopt the same format for explicit same-account import/export. Do not re-label imported observations as locally observed native events or use them as new quota generations.
+Android and SCT can use the same format for explicit same-account import/export. Do not re-label imported observations as locally observed native events or use them as new quota generations.
 
 ## Saved Memories
 
@@ -90,7 +90,7 @@ A complete response has `schemaVersion:1`, `ok:true`, `count`, `observedCount`, 
 
 `DS_FETCH_PERSONA_IMAGE_DATA_URL` retains its existing restricted image URL, sender and payload checks. Do not expand allowed origins or include arbitrary private URLs or bearer tokens in backups. Android supplies an equivalent restricted fetch adapter only when advertised.
 
-## Regression cases for compatibility maintenance
+## Compatibility tests
 
 - Exact Dislike helper job vs ordinary conversation, invalid job identity, paused tab; fresh document navigation and existing native rating verification retained.
 - Native capabilities missing, unknown schema, individually enabled operations, omitted desktop feature.
@@ -98,24 +98,3 @@ A complete response has `schemaVersion:1`, `ok:true`, `count`, `observedCount`, 
 - Collection queue with interrupted pass, mismatched account/target, duplicate/out-of-plan IDs, overlapping outcomes, incomplete success receipt and changed collection membership. Use mock native responses only.
 - Complete count without quality, baseline read/write error, partial page, missing account; no raw text or bearer tokens in stored output.
 - Hydrated editor vs static HTML/loading form, mismatched ID, unresolved attachments, restricted image origin; test native hosts separately.
-
-Source fingerprints below identify the specific desktop sources for this contract. They are informational, not a reason to perform blind source-string substitutions. Recheck semantics on each published release.
-
-| Source | Before this batch (SHA-256) | Updated (SHA-256) |
-| --- | --- | --- |
-| `content/core.js` | `5a23d22f159fcf9b21bf1b510d773333bf5398c98f5728900c288ca786c625a3` | `6ff04b20418b85ea639fc0b807037bbcdec9c02a486011fb9b07f887fcfcae83` |
-| `content/main.js` | `5a3570476388e54e96cb099dcefafe41e07bdbdea70e69e7d9e62961fddcea22` | `8a835f8616a06664a8211dd38d306e675b72d808c4bb2a1656599caad76d82de` |
-| `content/main-startup.js` | `cce562f0cc474f59f2b4ab29c2d67feab6cae49dbe2c9684c0bc92a03bdb02cd` | `7d959201077d3e75668f54db402dd6d4cf791a81050e9972aa28f2161a519215` |
-| `content/favorite-bots.js` | `f73204c74197cc93f9fbcc8932ea1dbff8bdcfff1b49fbec4d53d54d523a956e` | `7065744186085815b8ca63ae98038f06e37de262895e09af8d2b9a79ec77707f` |
-| `content/favorites-recovery.js` | `6ba245a6c078106cdd3569235da028c3d04fad2d4ff7bb8fc75cf079aefa9de5` | `b86a0f5ecc93a9ee3d09373bee657606e444b3b22751e0ff1522c7d8646c2d69` |
-| `content/card-token-main.js` | `3cc267b1c3857cc2e7e1ed947b42198dd0de243ee4f63acad0d97358346cdb1e` | `035677b71be2df14c71b193158147b61027e8028cbcbebc932543702227fcc6a` |
-| `content/generation-metadata-loader.js` | `0f96213eb25e9266579b12cf343041f0bf26a9713a5daec6b39fd0e3e5a60e54` | `19c00b1f8adbed31678bf700796a6afb7bd36f85f876b99a9fa71bc481a1601f` |
-| `content/generation-metadata-bridge.js` | `78c76fa27ae79a0de37f0eeaf5e402d0566b20321afa7246ffc20c359f69708e` | `9b7295ffc548334efc216f548932b43322fadaf96538b567baf3ecc76603c9e9` |
-| `background/events/runtime-messages.js` | `25b89e24daea335a400b115cd82108f66e9fc769da67b349d12b80d787860709` | `a82f91041fe3e668d8bb7821851fa2b719c4072a46281127db81df62b0d85b3d` |
-| `shared/your-stats-storage.js` | `099ddc6fd41f29c230c3450d529cb8e71bb5e2daab16fa1f52ab447870d9dea6` | `2051ed8bc442522f78ffddbd96b949653f954df883fed23fbd1fc7df61c7d0a3` |
-| `your-stats.js` | `ce90ce8dcc60fa11525e026d079683bb91c91378c1f8291c007a748e9f05410e` | `fd98129310a3d8653f1517370b53c65d6087b2b4d9abf438313a27eb0386db60` |
-| `content/native-memory-probe.js` | `a75683583103f9abf4c0deb2463eae510fbf61c02ddab344cf3bf67aa4d20df2` | `eed3731523545a88a11cf1e1298ddfd6fad4fe9f266d1af26bff2b9e64b2d1bc` |
-| `background/features/background-native-memory-probe.js` | `1a64e4488ad59c1a152246f353dfc4f1bc2758f38e7dda002af0f84af3446fd4` | `5c80fa94503952099fa59443a3d82803170ed2f539b39ffffff469ed52002695` |
-| `content/persona-reader.js` | `32846e934a4c94917daffb46e24f1c1b7dc0f3dc499177988443facfb78e3f9b` | `bfd2fd4bcf9d4afa87d9e7ba7defacad4da327671ac50aa4bcc9a8efd0d2f554` |
-| `content/persona-full-backup.js` | `2d87a68041eeefd56bf7668b7d83c98df8b99b09e60f0c2af375546759dafaac` | `a9f095cd86cf65066da9d7498d9637feaa76129aa4b06565f33210a994414676` |
-| `background/features/background-browser-tabs.js` | `8a6fe5fc4cd4819f5946897a3b24704ca711328e97d740fe316131637e306e6e` | `a30c53756305b53001585ea8317e9dd177c71c4864659099a72aeb049fa078b4` |

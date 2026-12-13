@@ -20,3 +20,7 @@ The Persona reader is a helper, not a selectable feature. Keep its web-accessibl
 `content/on-demand-modules.js` manages optional imports. `content/main-feature-demand.js` determines which modules are needed. `shared/feature-registry.js` describes available features; `build/features/` contains package ownership. Do not rename stored settings when moving their UI. Loaded JavaScript cannot be unloaded, but feature listeners, observers and timers can be detached when no longer needed.
 
 The local diagnostics field `pageDiagnostics.featureRuntime` (`dsq-feature-runtime-v1`) describes observed optional imports and feature runtime state. A loaded module is not the same as an enabled feature. A build profile may include `sourceRevision`, `catalogueVersion`, `recipeSchemaVersion`, `explicitFeatures` and `requiredFeatures`; the existing `features` field is the installed dependency closure. Missing metadata is unknown. No private content or settings values belong in this report.
+
+## Related docs
+
+[Shared capability contracts](SHARED-CAPABILITIES.md), [Android runtime](ANDROID-COMPATIBILITY.md) and [Lite packaging](LITE-ISOLATION.md) cover host adapters and package ownership. Group-specific automatic Lorebook recall and image generation remain guarded until native participant selection and completion can be verified.

@@ -1714,12 +1714,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         assertMergeContext(record, "entries");
         await verifyPrivateImportTarget(info.id);
         assertMergeContext(record, "entries");
+        let approvedBackup=null;
         if (policy !== "skip") {
           if (!(await ensureLiveLorebookReader())) throw new Error("Live Lorebook backup reader is unavailable. Nothing changed.");
           status.textContent = "Checking current entries before allowing changes to matching names…";
           const original = await DS.getCurrentOwnLorebookBackupData(info.id);
           if (!original?.completeness?.entries || original.completeness.entryCountVerified !== true ||
               !Array.isArray(original.entries)) throw new Error("A complete current Lorebook backup could not be verified. Nothing changed.");
+          approvedBackup=original;
           const backup = await downloadJson({format:"spicychat-qol-lorebook-before-merge",version:2,
             exportedAt:new Date().toISOString(),source:"verified-before-json-merge",entryOrderSource:original.entryOrderSource??null,lorebook:original.lorebook,
             entries:original.entries,completeness:original.completeness},
@@ -1732,7 +1734,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
         }
         assertMergeContext(record, "entries");
-        const ok=await runLorebookImport(record.payload,info,{confirmed:true,duplicatePolicy:policy});
+        const ok=await runLorebookImport(record.payload,info,{confirmed:true,duplicatePolicy:policy,approvedBackup});
         if (ok) clearMerge();
         else {status.textContent="Some entries failed. This merge remains queued; retry only after checking the destination.";proceed.disabled=false;}
       }catch(error){status.textContent=error?.message||String(error);proceed.disabled=false;}
@@ -2149,7 +2151,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   // Unlike window.confirm, this confirmation makes the duplicate policy visible.
-  // Skip is deliberately the default, including when retrying an interrupted import.
+  // New entry imports default to Replace. Resumed jobs retain their saved policy.
   function chooseLorebookEntryImportPolicy(payload) {
     return new Promise(resolve => {
       const old = document.getElementById("ds-qol-lorebook-import-confirm");
@@ -2188,15 +2190,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         option.textContent = text;
         choice.append(option);
       }
+      choice.value = "replace";
       const hint = document.createElement("p");
       hint.style.cssText = "margin:9px 0 14px;color:#c8cedb";
       const updateHint = () => {
         hint.textContent = choice.value === "skip"
           ? "Existing entries stay unchanged. Use this when continuing after a paused import. If a save was uncertain, check that entry first."
-          : choice.value === "add" ? "Every source row is submitted separately. SpicyChat may reject duplicate names. Already completed rows are tracked by their saved IDs." : "This changes existing entries. QoL will first verify the destination and download a complete safety backup, then ask you to confirm again.";
+          : choice.value === "add" ? "Every source row is submitted separately. SpicyChat may reject duplicate names. Already completed rows are tracked by their saved IDs." : "Matching entries will be changed. By continuing, you approve these changes after QoL verifies the destination and starts downloading a complete safety backup. Check your downloads afterward; some browsers cannot confirm that the file was saved.";
+        proceed.textContent = ['merge', 'replace'].includes(choice.value) ? "Back up & import entries" : "Import entries";
       };
       choice.addEventListener("change", updateHint);
-      updateHint();
       const note = document.createElement("p");
       note.style.cssText = "margin:0 0 14px;color:#aeb8c7";
       note.textContent = "Only entries are imported here. Merge/Replace edits existing entries in place by unique name; new entries receive native IDs and creation times. File order and displayed order do not guarantee activation precedence. Original timestamps and priorities are not restored by the native form. For a new Lorebook with details and cover, use Create private copy (.json).";
@@ -2207,7 +2210,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       cancel.textContent = "Cancel";
       const proceed = document.createElement("button");
       proceed.type = "button";
-      proceed.textContent = "Import entries";
+      updateHint();
       for (const button of [cancel, proceed]) {
         button.style.cssText = "padding:8px 12px;border:1px solid #737c8c;border-radius:7px;background:#32394a;color:#fff;font:600 12px system-ui;cursor:pointer";
       }
@@ -2245,7 +2248,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function verifyBeforeImportingOverExisting(info) {
     // This is the same pre-write safety standard as Merge full JSON.
+    const assertDestination = () => {
+      if (!sameEditor(info) || settings().enabled === false || settings().lorebookBackupToolsEnabled === false || window.__DSQ_TAB_GATE__?.paused) {
+        throw new Error("Lorebook editor changed or import was disabled. Nothing imported.");
+      }
+    };
+    assertDestination();
     await verifyPrivateImportTarget(info.id);
+    assertDestination();
     if (!(await ensureLiveLorebookReader())) {
       throw new Error("Current Lorebook backup reader unavailable. Nothing imported.");
     }
@@ -2254,17 +2264,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!original?.completeness?.entries || original.completeness.entryCountVerified !== true || !Array.isArray(original.entries)) {
       throw new Error("Cannot verify a full current backup. Existing entries have not been changed.");
     }
+    assertDestination();
     const response = await downloadJson({
       format: "spicychat-qol-lorebook-before-import", version: 2,
       exportedAt: new Date().toISOString(), source: "verified-before-json-entry-import", entryOrderSource: original.entryOrderSource ?? null,
       lorebook: original.lorebook, entries: original.entries, completeness: original.completeness
     }, `${safeFilename(original.lorebook?.name || "lorebook")}-before-json-import.json`);
     if (!response?.ok) throw new Error("Could not download the safety backup. Nothing imported.");
-    if (!confirm("A verified safety backup download was started. Check the JSON file saved successfully before changing existing entries. Continue?")) {
-      setStatus("Import cancelled; existing entries were not changed.");
-      return false;
-    }
-    return true;
+    assertDestination();
+    // The initial policy dialog already authorizes the changes. Do not ask
+    // twice; a browser download-start receipt is not proof of a saved file.
+    setStatus("Verified safety backup download started. Preparing import…");
+    return original;
   }
 
   // Entries imports always run FIRST. Only after the imported entries have
@@ -2407,10 +2418,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let box=document.getElementById('ds-lorebook-import-job');
     if(!box){box=document.createElement('section');box.id='ds-lorebook-import-job';box.style.cssText='margin:6px 0;padding:8px;border:1px solid #718096;border-radius:7px;display:flex;flex-wrap:wrap;gap:6px;align-items:center';panel.insertAdjacentElement('afterend',box);}
     if(!j){box.remove();return;}
-    const rows=j.results||[], created=rows.filter(r=>r.action==='created').length, skipped=rows.filter(r=>r.action==='skipped').length;
+    const rows=j.results||[], created=rows.filter(r=>r.action==='created').length, skipped=rows.filter(r=>r.action==='skipped').length,matched=rows.filter(r=>r.action==='already-matched').length;
     const stamp=t=>t?new Date(t).toLocaleTimeString():'—';
     let summary=box.querySelector('[data-role="import-summary"]');if(!summary){summary=document.createElement('span');summary.dataset.role='import-summary';summary.style.cssText='flex:1 1 100%;white-space:pre-wrap';box.append(summary);}
-    const text=`Import ${j.jobId} · ${note||j.phase}\n${j.nextIndex}/${j.total} processed · ${created} created · ${skipped} skipped (matching name, selected policy) · ${j.total-j.nextIndex} remaining\nLast successful request: ${stamp(j.lastSuccess)} · Checkpoint: ${stamp(j.checkpointAt)} · Retries: ${j.retries||0} · Resumes: ${j.resumes||0}${j.verifiedCount!=null?' · Verified total: '+j.verifiedCount:''}${j.interruption?'\nLast interruption: '+j.interruption:''}${j.pending?'\nEntry '+(j.pending.index+1)+' has an unresolved save. It will not be submitted again without verification.':''}`;
+    const text=`Import ${j.jobId} · ${note||j.phase}\n${j.nextIndex}/${j.total} processed · ${created} created · ${skipped} skipped (matching name, selected policy) · ${matched} already matched · ${j.total-j.nextIndex} remaining\nLast successful request: ${stamp(j.lastSuccess)} · Checkpoint: ${stamp(j.checkpointAt)} · Retries: ${j.retries||0} · Resumes: ${j.resumes||0}${j.verifiedCount!=null?' · Verified total: '+j.verifiedCount:''}${j.interruption?'\nLast interruption: '+j.interruption:''}${j.pending?'\nEntry '+(j.pending.index+1)+' has an unresolved save. It will not be submitted again without verification.':''}`;
     if(summary.textContent!==text)summary.textContent=text;
     const button=(role,label,handler,show)=>{let b=box.querySelector(`[data-role="${role}"]`);if(!b){b=document.createElement('button');b.type='button';b.dataset.role=role;box.append(b);}b.onclick=handler;b.textContent=label;b.hidden=!show;b.disabled=false;};
     const active=importRunning&&currentImportJob?.jobId===j.jobId;
@@ -2454,11 +2465,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         mergeConflicts:failureEvidenceUnknown&&!mergeConflicts?null:mergeConflicts,
         nativeFailures:failureEvidenceUnknown&&!nativeFailures?null:nativeFailures,
         durationMs:Math.max(0,Date.now()-summaryStarted),outcome:summaryOwnJob&&job?.phase==='completed'?'completed':stopRequested|| (lastFailure?'interrupted':summaryOwnJob?'paused':'not-started'),
-        countScope:'checkpoint-total', failureCountsPartial:failureEvidenceUnknown
+        countScope:'checkpoint-total', reconciledExisting:results?results.filter(r=>r.action==='already-matched').length:null, failureCountsPartial:failureEvidenceUnknown
       });
   }
 
-  async function runLorebookImport(payload, info, { confirmed = false, duplicatePolicy = "skip", resumeJobId = '' } = {}) {
+  async function runLorebookImport(payload, info, { confirmed = false, duplicatePolicy = "skip", resumeJobId = '', approvedBackup = null } = {}) {
     if(importRunning)return false;
     if(info?.page!=='entries'||!sameEditor(info))throw Error('Wait for the current Lorebook Entries editor to finish loading before importing.');
     if(DS.state?.lorebookNativeCaptureActive||manualFullSaveRunning||DS.activeLorebookEntryImport||DS.isLorebookLiveCaptureActive?.(info.id))throw Error('Finish the other Lorebook operation first.');
@@ -2469,6 +2480,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let rejectStall;const stall=new Promise((_,reject)=>{rejectStall=reject;});stall.catch(()=>{});
     const guarded=p=>Promise.race([p,stall]);
     let hiddenSince=document.hidden?Date.now():0;
+    let fieldFailure='none', fieldRecoveryOutcome='none', reconciledExisting=0, approvedUpdates=new Map(), safetyOriginal=approvedBackup,lastRecoveryTrace='';
+    const knownFieldFailures=new Set(['form-unavailable','name-readback','body-readback','chip-readback','chip-input-not-empty','chip-input-unavailable','manual-interaction','ambiguous-entry','list-not-ready','editor-changed','entry-identity','editor-already-open','visibility-changed','submit-unavailable','baseline-mismatch','post-save-list-not-ready']);
+    const failureCode=e=>knownFieldFailures.has(e?.dsqFieldFailure)?e.dsqFieldFailure:'unclassified';
     let job=null, accountId='', phase='preparing', stopRequested='', lastProgress=Date.now(), busyEntry=false, watchdog, heartbeat, receiptCleanup=null, receiptPromise=null, receiptArm=null, receiptDeadline=0, formRecoveries=0, lastFailure='', lastRender=0, stopped=false, ownJob=false, suspendedAt=0, previousPhase='', phaseIndex=-1, lastWatchdogAt=Date.now();
     const trace=DS.diagOperationStart?.('lorebook-import','persistent-native-import',{resumed:!!resumeJobId});
     const routeMatches=()=>routeInfo()?.id===info.id&&routeInfo()?.page==='entries'&&settings().enabled!==false&&settings().lorebookBackupToolsEnabled!==false&&!window.__DSQ_TAB_GATE__?.paused;
@@ -2482,7 +2496,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Sample routine entry phases, always emit recovery/stop transitions.
       if(changed&&(index<2||index%25===0||/recover|suspend|interrupt|complet/.test(p)))tracePhase(p);
       if(!document.hidden)render(note||p);};
-    const uiOnlyPhase=()=>/^(opening-native-editor|preparing-next-entry|running)$/.test(phase)&&!job?.pending;
+    const uiOnlyPhase=()=>/^(opening-native-editor|preparing-next-entry|running|preparing-form|recovering-form|validating-form)$/.test(phase)&&!job?.pending;
     const visibility=()=>{if(stopped||!ownJob)return;const at=Date.now();
       if(document.hidden){hiddenSince=at;return;}
       // A frozen tab may not have run the watchdog even once while hidden.
@@ -2500,11 +2514,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       else {
         if(!payload?.entries?.length)return true;
         if(!confirmed){const selected=await chooseLorebookEntryImportPolicy(payload);if(!selected)return false;duplicatePolicy=selected;}
-        if(!confirmed&&['merge','replace'].includes(duplicatePolicy)&&!await verifyBeforeImportingOverExisting(info))return false;
         if(payload.entries.length>5000){validationFailures++;throw Error('This import exceeds 5,000 entries. Nothing imported.');}
         // No silent truncation: retain the exact approved source ordering and data.
         if(payload.entries.some(e=>e.name.length>50||e.content.length>2000||e.keywords.some(k=>k.length>80))){validationFailures++;throw Error('An entry exceeds SpicyChat’s name, content or keyword limits. Correct the JSON before importing.');}
         if(['merge','replace'].includes(duplicatePolicy)&&new Set(payload.entries.map(e=>e.name.toLowerCase())).size!==payload.entries.length){mergeConflicts++;throw Error('Merge/Replace requires unique source names. Select Add every entry or Skip existing instead.');}
+        if(!routeMatches()||!sameEditor(info))throw Error('Lorebook editor changed. Nothing imported.');
+        if(!confirmed&&['merge','replace'].includes(duplicatePolicy)){safetyOriginal=await verifyBeforeImportingOverExisting(info);if(!safetyOriginal)return false;}
+        if(!routeMatches()||!sameEditor(info))throw Error('Lorebook editor changed. Nothing imported.');
         await msg('start',{payload,policy:duplicatePolicy});ownJob=true;summaryOwnJob=true;
       }
       DS.state.lorebookImportActive=true;DS.refreshLorebookSaveReview?.();
@@ -2529,14 +2545,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           return;
         }
         lastFailure=!routeOk?'Lorebook editor or extension changed':`No import progress for ${document.hidden&&idle>=300000?'5 minutes in background':'90 seconds'} (phase: ${phase})`;
-        tracePhase('watchdog-interrupted',{previousPhase:phase,idleMs:idle,timerGapMs:timerGap});controller.abort();DS.cancelLorebookEntryImport?.();render(lastFailure+'; stopping safely…',true);rejectStall(Error(lastFailure));
+        tracePhase('watchdog-interrupted',{previousPhase:phase,idleMs:idle,timerGapMs:timerGap,interruptionCategory:routeOk?'watchdog-stall':'route-changed'});controller.abort();DS.cancelLorebookEntryImport?.();render(lastFailure+'; stopping safely…',true);rejectStall(Error(lastFailure));
       },5000);
       // Read the API snapshot once at a fresh/resumed boundary if pagination is
       // available. A partial read never establishes an ID baseline.
       await ensureLiveLorebookReader();
       let baseline=null;
       try{baseline=await guarded(DS.getCurrentOwnLorebookBackupDataApiOnly?.(info.id,{persistCapture:true,progress:()=>progress('checking-existing')}));}catch{if(controller.signal.aborted)throw Error(lastFailure||'Import paused');}
-      const completeIds=baseline?.completeness?.entryCountVerified===true&&baseline?.entries?.length===baseline?.lorebook?.entryCount&&baseline.entries.every(x=>UUID_RE.test(x.id))&&new Set(baseline.entries.map(x=>x.id)).size===baseline.entries.length;
+      const completeIds=baseline?.completeness?.entries===true&&String(baseline?.lorebook?.id||'').toLowerCase()===info.id.toLowerCase()&&baseline?.completeness?.entryCountVerified===true&&Array.isArray(baseline.entries)&&baseline.entries.length===baseline?.lorebook?.entryCount&&baseline.entries.every(x=>UUID_RE.test(x.id))&&new Set(baseline.entries.map(x=>x.id)).size===baseline.entries.length;
+      if(resumeJobId&&['replace','merge'].includes(job.policy)&&!completeIds)throw Error('A complete live entry identity snapshot is required to resume this replacement or merge. Saved progress retained.');
       if(job.pending){
         progress('checking-uncertain-save');const p=job.pending, receipt=p.receipt;
         if(receipt?.status>=200&&receipt.status<300&&UUID_RE.test(receipt.entryId)){
@@ -2575,19 +2592,63 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
         }
       }
+      if(['replace','merge'].includes(job.policy)&&job.nextIndex<job.total){
+        if(!completeIds)throw Error('A complete live entry identity snapshot is required before replacing or merging. Saved progress retained.');
+        if([...document.querySelectorAll("textarea[name='content']")].some(n=>n.isConnected&&n.offsetParent!==null))throw Error('Review and close the open native entry before resuming. No writes sent.');
+        const rowsByName=new Map(), rowsById=new Map();
+        for(const row of baseline.entries){const key=String(row.name||'').trim().toLowerCase(),id=row.id.toLowerCase(),digest=await importDigest(row);const v={id,digest};if(!rowsByName.has(key))rowsByName.set(key,[]);rowsByName.get(key).push(v);rowsById.set(id,v);}
+        const check=()=>{if(!routeMatches()||controller.signal.aborted||stopRequested)throw Error('Import interrupted during reconciliation.');};
+        check();
+        if(safetyOriginal){
+          const originalRows=new Map();
+          for(const row of safetyOriginal.entries){const key=String(row.name||'').trim().toLowerCase();const d=await importDigest(row);const list=originalRows.get(key)||[];list.push(d);originalRows.set(key,list);}
+          if(safetyOriginal.entries.length!==baseline.entries.length||originalRows.size!==rowsByName.size||[...originalRows].some(([key,ds])=>JSON.stringify(ds.sort())!==JSON.stringify((rowsByName.get(key)||[]).map(v=>v.digest).sort())))throw Error('Destination changed after the safety backup. No entry writes sent; review and restart the import.');
+          check();
+        }
+        // Confirmed records are never resent. A later edit is not overwritten.
+        if(resumeJobId)for(const r of job.results){if(r.id&&(!rowsById.has(r.id)||rowsById.get(r.id).digest!==r.digest))throw Error('A previously confirmed entry changed or is missing. Review saved entries; no further writes sent.');}
+        const original=new Map((job.updateBaseline||[]).map(v=>[v.index,v]));
+        const proposed=[];let remainingConflict='';
+        for(let i=job.nextIndex;i<job.total;i++){
+          const entry=payload.entries[i], matches=rowsByName.get(entry.name.trim().toLowerCase())||[];
+          if(matches.length>1){remainingConflict='Multiple destination entries share an imported name. No further writes sent.';break;}
+          const live=matches[0]||{id:null,digest:null}, old=original.get(i);
+          const exact=!!live.id&&live.digest===await importDigest(entry);check();
+          if(old&&(old.id!==live.id||old.digest!==live.digest)&&!(job.policy==='replace'&&exact&&old.id===live.id)){remainingConflict='A remaining destination entry changed since the approved backup. Review it; no further writes sent.';break;}
+          // Legacy jobs lacked per-entry pre-write digests. Do not silently
+          // approve overwriting a possibly manually edited remaining entry.
+          if(resumeJobId&&!old&&live.id&&Array.isArray(job.baselineIds)&&!job.baselineIds.includes(live.id)){remainingConflict='A destination entry identity changed since the import began. Review it; no further writes sent.';break;}
+          proposed.push({index:i,...live,exact});
+        }
+        if(resumeJobId&&job.policy==='replace'&&Array.isArray(job.baselineIds)){
+          while(proposed[0]?.index===job.nextIndex&&proposed[0].exact){const v=proposed.shift();check();await msg('reconcile-existing',{index:v.index,entryId:v.id,digest:v.digest});reconciledExisting++;tracePhase('existing-entry-reconciled',{index:v.index,recoveryOutcome:'verified-live-match'});}
+        }
+        if(remainingConflict)throw Object.assign(Error(remainingConflict),{dsqFieldFailure:'baseline-mismatch'});
+        if(!job.updateBaseline&&proposed.length){
+          // An old job has no trustworthy before-state; explicit approval is
+          // required for remaining existing nonmatching entries. The current
+          // live snapshot is retained for subsequent comparisons.
+          if(resumeJobId&&proposed.some(v=>v.id&&(!v.exact||!Array.isArray(job.baselineIds)))&&!confirm('The interrupted import predates per-entry checkpoints. Review the remaining entries against your safety backup before continuing. Continue with the remaining entries using the original Merge/Replace policy? Already confirmed and exactly matching entries will not be resent. Cancel to keep all current edits.'))throw Error('Remaining entries require review. Saved progress retained.');
+          check();await msg('update-baseline',{rows:proposed.map(({index,id,digest})=>({index,id,digest}))});
+        }
+        for(const v of proposed)approvedUpdates.set(v.index,v);
+      }
       if(job.nextIndex===0||!job.pending){const n=Number(auth.book.num_entries??auth.book.numEntries);if(completeIds)await msg('baseline',{count:baseline.entries.length,ids:baseline.entries.map(x=>x.id)});else if(Number.isSafeInteger(n)&&n>=0&&n<=5000)await msg('baseline',{count:n});}
       if(typeof DS.importLorebookEntryBatch!=='function')await DS.optionalModuleLoader?.ensure?.('wiki-lorebook-importer');
       if(typeof DS.importLorebookEntryBatch!=='function')throw Error('Native entry importer unavailable. Saved job can be resumed later.');
-      const initialCursor=job.nextIndex;
+      const initialCursor=job.nextIndex, initialNativeCount=completeIds?baseline.entries.length:null, initialCreatedCount=job.results.filter(v=>v.action==='created').length;
       if(job.nextIndex<job.total){
         const result=await guarded(DS.importLorebookEntryBatch(payload.entries,{
           duplicatePolicy,startIndex:initialCursor,signal:controller.signal,
           verifiedExisting: completeIds && ['add','skip'].includes(duplicatePolicy) ? {count:baseline.entries.length,names:baseline.entries.map(e=>e.name)} : null,
           onProgress(p){if(p.loadingExisting)progress('checking-existing',`Checking existing entries ${p.current}/${p.totalExisting}…`);else if(!p.stopped)progress('running');},
-          onError(e){lastFailure=String(e?.message||e);if(e?.dsqMergeConflict===true)mergeConflicts++;else if(e?.dsqValidationFailure===true)validationFailures++;else if(e?.dsqNativeFailure!==true)failureEvidenceUnknown=true;tracePhase('native-step-interrupted',{previousPhase:phase});},
+          onError(e,_item,index){lastFailure=String(e?.message||e);fieldFailure=failureCode(e);if(fieldRecoveryOutcome==='retrying')fieldRecoveryOutcome='exhausted';if(e?.dsqMergeConflict===true)mergeConflicts++;else if(e?.dsqValidationFailure===true)validationFailures++;else if(e?.dsqNativeFailure!==true)failureEvidenceUnknown=true;tracePhase('native-step-interrupted',{index,previousPhase:phase,fieldFailure,recoveryOutcome:fieldRecoveryOutcome,interruptionCategory:fieldFailure==='post-save-list-not-ready'?'post-save-list-not-ready':fieldFailure==='unclassified'?'native-step-failed':'field-verification-failed'});},
           durable:{
-            phase(p,index){progress(p,'',index);},
+            phase(p,index){if(p==='opening-native-editor'){fieldFailure='none';fieldRecoveryOutcome='none';lastRecoveryTrace='';}progress(p,'',index);},
             async baseline(count){await msg('baseline',{count});progress('running');},
+            expectedTotal(){return ['replace','merge'].includes(job.policy)&&initialNativeCount!==null?initialNativeCount+job.results.filter(v=>v.action==='created').length-initialCreatedCount:null;},
+            async verifyOriginal(index,entry){const v=approvedUpdates.get(index);if(!v?.id||await importDigest(entry)!==v.digest)throw Object.assign(Error('Native entry differs from the approved live snapshot; no write submitted.'),{dsqFieldFailure:'baseline-mismatch'});},
+            async reconcileExact(index){const v=approvedUpdates.get(index);if(!resumeJobId||job.policy!=='replace'||!v?.exact||!v.id)return false;if(!routeMatches()||controller.signal.aborted||stopRequested)throw Error('Import interrupted during reconciliation.');await msg('reconcile-existing',{index,entryId:v.id,digest:v.digest});reconciledExisting++;tracePhase('existing-entry-reconciled',{index:v.index,recoveryOutcome:'verified-live-match'});return true;},
             async beforeSubmit(index,kind,entry){
               if(stopped||stopRequested||controller.signal.aborted||!routeMatches())throw Error('Import paused before submitting another entry.');
               busyEntry=true;progress('saving-checkpoint');const attemptId=crypto.randomUUID(),digest=await importDigest(entry);
@@ -2602,9 +2663,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               });
               progress('submitting');
             },
-            armSubmit(){if(stopped||controller.signal.aborted||!routeMatches()||!receiptArm||Date.now()>=receiptDeadline||!job?.pending)throw Error('Import checkpoint is no longer active. No native write sent.');document.documentElement.setAttribute('data-ds-lorebook-import-attempt',receiptArm);receiptArm=null;},
+            armSubmit(){if(stopped||stopRequested||controller.signal.aborted||!routeMatches()||!receiptArm||Date.now()>=receiptDeadline||!job?.pending)throw Error('Import checkpoint is no longer active. No native write sent.');document.documentElement.setAttribute('data-ds-lorebook-import-attempt',receiptArm);receiptArm=null;},
             saveClicked(){const p=job?.pending;if(p)try{DS.emitSctInspectorEvent?.({phase:'attempt',action:'save',creationType:'lorebook-entry',outcome:'native-ui-observed',pendingWrite:true,correlation:{operationId:p.attemptId,nativeCreationId:info.id}});}catch{}},
-            formRecovered(){formRecoveries++;progress('recovering-form','Native create form replaced; fields verified again.');},
+            formRecovered(outcome='remounted-exact'){formRecoveries++;fieldRecoveryOutcome=outcome;if(lastRecoveryTrace!==outcome){lastRecoveryTrace=outcome;tracePhase('form-recovery',{recoveryOutcome:outcome});}progress('recovering-form','Native form recovered; fields verified again.');},
+            fieldRecovery(outcome,category){fieldRecoveryOutcome=outcome;const key=outcome+':'+category;if(lastRecoveryTrace!==key){lastRecoveryTrace=key;tracePhase('form-recovery',{recoveryOutcome:outcome,fieldFailure:knownFieldFailures.has(category)?category:'unclassified'});}},
             async notSent(){const p=job?.pending;receiptArm=null;receiptCleanup?.();receiptPromise=null;busyEntry=false;if(p)await msg('not-sent',{attemptId:p.attemptId});},
             async commit(index,action){
               if(stopped)throw Error('Import owner stopped.');
@@ -2622,7 +2684,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // the receipt, then pause; on Resume the committed server ID is reused.
         if(receiptPromise)await receiptPromise;
         if(job.nextIndex!==job.total||result.failed||result.paused||result.cancelled||stopRequested||controller.signal.aborted){
-          if(ownJob){await msg('stop',{phase:stopRequested||'interrupted',reason:stopRequested?'User requested '+stopRequested:lastFailure||'Native import did not finish'});ownJob=false;}
+          if(ownJob){await msg('stop',{phase:stopRequested||'interrupted',reason:stopRequested?'User requested '+stopRequested:lastFailure||result.stopReason||'Native import did not finish',category:stopRequested?'user-stop':fieldFailure==='post-save-list-not-ready'?'post-save-list-not-ready':fieldFailure==='none'||fieldFailure==='unclassified'?'native-step-failed':'field-verification-failed'});ownJob=false;}
           render(lastFailure||job.interruption||'Import paused',true);return false;
         }
       }
@@ -2656,18 +2718,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return true;
     }catch(e){
       lastFailure=String(e?.message||e);
+      if(knownFieldFailures.has(e?.dsqFieldFailure))fieldFailure=e.dsqFieldFailure;
       if(e?.dsqValidationFailure===true)validationFailures++;else if(e?.dsqMergeConflict===true)mergeConflicts++;
       else if(!validationFailures&&!mergeConflicts&&!nativeFailures&&!stopRequested)failureEvidenceUnknown=true;
-      tracePhase('interrupted',{previousPhase:phase});
+      tracePhase('interrupted',{previousPhase:phase,fieldFailure:knownFieldFailures.has(e?.dsqFieldFailure)?e.dsqFieldFailure:fieldFailure,interruptionCategory:controller.signal.aborted?'cancelled-or-watchdog':fieldFailure==='baseline-mismatch'?'field-verification-failed':'import-stopped'});
       if(receiptPromise&&!controller.signal.aborted)await receiptPromise;
-      if(ownJob)try{await msg('stop',{phase:stopRequested||'interrupted',reason:lastFailure||'Import interrupted; resume from saved checkpoint'});ownJob=false;}catch{}
+      if(ownJob)try{await msg('stop',{phase:stopRequested||'interrupted',reason:lastFailure||'Import interrupted; resume from saved checkpoint',category:stopRequested?'user-stop':controller.signal.aborted?'cancelled-or-watchdog':fieldFailure==='baseline-mismatch'?'field-verification-failed':'import-stopped'});ownJob=false;}catch{}
       setStatus('Import stopped: '+String(e?.message||e)+'. Saved progress is retained.');render(String(e?.message||e),true);return false;
     }finally{
       stopped=true;document.removeEventListener('visibilitychange',visibility);clearInterval(watchdog);clearInterval(heartbeat);receiptCleanup?.();controller.abort();document.documentElement.removeAttribute('data-ds-lorebook-import-attempt');
       DS.state.lorebookImportActive=false;importRunning=false;importStopRequest=null;DS.refreshLorebookSaveReview?.();
       if(job)importJobView(info,job,job.phase==='completed'?(job.verificationMode==='ids'?'Completed — server IDs and contents verified':'Completed — native contents and count verified'):lastFailure||job.interruption||job.phase);
       emitPersistentImportSummary(job,{summaryOwnJob,summaryStarted,validationFailures,mergeConflicts,nativeFailures,failureEvidenceUnknown,lastFailure,stopRequested});
-      DS.diagOperationEnd?.(trace,{outcome:job?.phase||'not-started',counts:{scanned:job?.nextIndex||0},meta:{resumes:job?.resumes||0,retries:job?.retries||0,remaining:job?job.total-job.nextIndex:0,pending:!!job?.pending,formRecoveries}});
+      DS.diagOperationEnd?.(trace,{outcome:job?.phase||'not-started',counts:{scanned:job?.nextIndex||0},meta:{resumes:job?.resumes||0,retries:job?.retries||0,remaining:job?job.total-job.nextIndex:0,pending:!!job?.pending,formRecoveries,fieldFailure,recoveryOutcome:fieldRecoveryOutcome,reconciledExisting}});
       // Do not resume background backup snapshots until import processing has
       // stopped. Existing backup history is never cleared or replaced here.
       if(settings().lorebookBackupsEnabled&&routeMatches()&&!DS.activeLorebookEntryImport&&!captureOpenEntry())scheduleSave(3000);

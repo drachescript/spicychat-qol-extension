@@ -30,6 +30,14 @@ In Recovered (QoL), open **Backup & advanced tools** after scanning. **Native co
 
 The listing scan batches changed metadata into a checkpoint every six pages or roughly 15 seconds, whichever comes first, and flushes on stop or completion. Unchanged records are skipped. A browser crash can lose the pending batch; scan again to recover it. The current Favorite History format is unchanged for backups and sync. `dsFavoritesNativeMembershipV1` stores separate account-scoped API and listing observations. Generic local-data cleanup retains Favorites and Later metadata outside the current ID lists.
 
+### Desktop coverage database
+
+Desktop Favorites recovery uses `DSQ_FAVORITES_COVERAGE` with `read`, `chunks`, `stage`, `commit` and `abort`. The extension-origin database is `dragon-spicychat-qol-favorites-coverage-v1`; the active pointer is published only after the ordered metadata chunks are verified. A generation UUID is a local snapshot identifier, not an account ID. A stale writer cannot publish against a different generation. The previous committed generation and the old local-storage snapshot are retained. Abandoned staging chunks may be reclaimed on a later explicit save after 24 hours. No migration of native Favorites or collection memberships occurs.
+
+Existing legacy coverage is read when the new desktop database has no active snapshot. The next successful recovery save moves that snapshot into IndexedDB. Android retains the existing V2 local-storage implementation; no new native capability is claimed. Favorite history, sync projections, native collection queues, and ID backups retain their existing storage formats.
+
+Limits: 300,000 distinct coverage IDs, 80 IDs per chunk, eight chunks per request, at most eight pending generations, and 4 MiB per metadata chunk. Failed reads or writes do not replace a verified snapshot with empty data. Reload stale Favorites tabs after an extension update before using the store.
+
 ## Listing Refill
 
 Refill uses the current listing filters and loads additional matching cards. Hidden native card slots collapse so the remaining cards move up. Extra cards join the native grid where the two containers share a compatible layout; they remain separate if the layout cannot safely be joined. Dimmed cards remain in the grid. Refill does not run in native selection mode or on the QoL Later/Recovered views. The existing mobile restriction remains.
@@ -45,4 +53,12 @@ Refill uses the current listing filters and loads additional matching cards. Hid
 | `content/list-fill.js` | Refill, candidate checks and grid integration |
 | `content/styles/remaining-styles.css` | Native card slot and refill layout |
 
-Local storage uses the existing Later and Bot Organizer records, `dsFavoritesCoverageV1`, `dsFavoritesIdBackupV1` and `dsFavoritesNativeCollectionJobV1`. The queue checks the account before writing. Native collection observations are saved separately from the old ID backups. Unknown pagination encodings, request errors and inconsistent collection counts stop the scan rather than inventing missing IDs.
+The legacy storage path uses the existing Later and Bot Organizer records, `dsFavoritesCoverageV1`, `dsFavoritesIdBackupV1` and `dsFavoritesNativeCollectionJobV1`. The queue checks the account before writing. Native collection observations are saved separately from the old ID backups. Unknown pagination encodings, request errors and inconsistent collection counts stop the scan rather than inventing missing IDs.
+
+## Related contracts
+
+See [Shared capabilities](SHARED-CAPABILITIES.md#favorites) for the journal, metadata lookup and collection transaction schemas.
+
+## Testing
+
+Check migration from a legacy coverage snapshot, failed commits, stale writers, extension restarts and large libraries. Compare the recovered IDs and make sure a metadata scan does not change native membership.

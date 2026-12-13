@@ -2569,6 +2569,8 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
   DS.applyStorageChanges = function applyStorageChanges(changes = {}, { authoritativeSettings = false } = {}) {
     let refreshLookups = false;
     let cardFilterStateChanged = false;
+    const previousEffectiveSettings=DS.state.settings||{};
+    const sameSettings=(a,b)=>{const keys=new Set([...Object.keys(a||{}),...Object.keys(b||{})]);return [...keys].every(k=>a[k]===b[k]||JSON.stringify(a[k])===JSON.stringify(b[k]));};
     if (changes[ADAPTIVE_PROTECTED_KEY]) {
       observeAdaptiveProtectedIds(changes[ADAPTIVE_PROTECTED_KEY].newValue);
       DS.syncAdaptiveTabLifecycle?.("protection-changed");
@@ -2620,7 +2622,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.state.persistedSettings.oocTemplates = DS.state.settings.oocTemplates;
       rebuildBlockedStateFromCache();
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      cardFilterStateChanged = !sameSettings(previousEffectiveSettings,DS.state.settings)||Object.hasOwn(changes.settings,'oldValue')&&!sameSettings(changes.settings.oldValue||{},changes.settings.newValue||{});
     } else if (granularSettings.length) {
       const persisted = { ...(DS.state.persistedSettings || DS.DEFAULT_SETTINGS) };
       for (const [name, change] of granularSettings) {
@@ -2645,7 +2647,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
         const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
         perf.cosmeticSettingLookupRebuildSkips = Number(perf.cosmeticSettingLookupRebuildSkips || 0) + 1;
       }
-      cardFilterStateChanged = true;
+      cardFilterStateChanged = !cosmeticOnly&&(!sameSettings(previousEffectiveSettings,DS.state.settings)||granularSettings.some(([,change])=>Object.hasOwn(change,'oldValue')&&JSON.stringify(change.oldValue)!==JSON.stringify(change.newValue)));
     }
 
     const oocChange = changes[DS.settingStorageKey("oocTemplates")];
@@ -2664,8 +2666,10 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.OPENED_KEY]) {
-      DS.state.openedChats = new Set(Array.isArray(changes[DS.OPENED_KEY].newValue) ? changes[DS.OPENED_KEY].newValue : []);
-      cardFilterStateChanged = true;
+      const prior=DS.state.openedChats;
+      const next=new Set(Array.isArray(changes[DS.OPENED_KEY].newValue) ? changes[DS.OPENED_KEY].newValue : []);
+      DS.state.openedChats=next;
+      if(!DS.sameFavoriteIdMembership(changes[DS.OPENED_KEY].oldValue??(prior instanceof Set?[...prior]:null),[...next]))cardFilterStateChanged=true;
     }
 
     if (changes[DS.OPENED_META_KEY]) {
@@ -2674,6 +2678,8 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.BLOCKED_BOTS_KEY]) {
+      const before=changes[DS.BLOCKED_BOTS_KEY].oldValue??DS.state.rawBlockedBots;
+      const prior=DS.state.blockedBots;
       const next = changes[DS.BLOCKED_BOTS_KEY].newValue || {};
       DS.state.rawBlockedBots = {
         ids: Array.isArray(next.ids) ? [...next.ids] : [],
@@ -2682,17 +2688,18 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       };
       rebuildBlockedStateFromCache();
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      if(!DS.sameFavoriteIdMembership(before?.ids,DS.state.rawBlockedBots.ids)||!DS.sameFavoriteIdMembership(before?.names,DS.state.rawBlockedBots.names)||!DS.sameFavoriteIdMembership(prior?.ids,DS.state.blockedBots.ids)||!DS.sameFavoriteIdMembership(prior?.names,DS.state.blockedBots.names))cardFilterStateChanged=true;
     }
 
     if (changes[DS.NOT_INTERESTED_KEY]) {
+      const before=changes[DS.NOT_INTERESTED_KEY].oldValue?.ids??DS.state.notInterestedBots?.ids;
       const next = changes[DS.NOT_INTERESTED_KEY].newValue || {};
       DS.state.notInterestedBots = {
         ids: DS.uniqueClean(Array.isArray(next.ids) ? next.ids : []),
         meta: next.meta && typeof next.meta === "object" ? next.meta : {}
       };
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      if(!DS.sameFavoriteIdMembership(before,DS.state.notInterestedBots.ids))cardFilterStateChanged=true;
     }
 
     if (changes[DS.FAVORITE_CREATORS_KEY]) {
@@ -2717,20 +2724,21 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     if (changes[DS.FAVORITE_BOTS_KEY]) {
       const change=changes[DS.FAVORITE_BOTS_KEY],next=change.newValue||{};
       const ids=DS.uniqueClean(Array.isArray(next.ids)?next.ids:[]);
-      const membershipChanged=!DS.sameFavoriteIdMembership(change.oldValue?.ids,ids);
+      const membershipChanged=!DS.sameFavoriteIdMembership(change.oldValue?.ids??DS.state.favoriteBots?.ids,ids);
       DS.state.favoriteBots={ids,meta:next.meta&&typeof next.meta==='object'?next.meta:{}};
       if(membershipChanged){DS.state.favoriteBotIdSet=new Set(ids);cardFilterStateChanged=true;}
       else if(!DS.sameFavoriteIdMembership([...DS.state.favoriteBotIdSet||[]],ids))DS.state.favoriteBotIdSet=new Set(ids);
     }
 
     if (changes[DS.LATER_BOTS_KEY]) {
+      const before=changes[DS.LATER_BOTS_KEY].oldValue?.ids??DS.state.laterBots?.ids;
       const next = changes[DS.LATER_BOTS_KEY].newValue || {};
       DS.state.laterBots = {
         ids: DS.uniqueClean(Array.isArray(next.ids) ? next.ids : []),
         meta: next.meta && typeof next.meta === "object" ? next.meta : {}
       };
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      if(!DS.sameFavoriteIdMembership(before,DS.state.laterBots.ids))cardFilterStateChanged=true;
     }
 
     if (changes[DS.BOT_ORGANIZER_KEY]) {
@@ -2756,7 +2764,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.state.recentlySeenBots = {
         entries: Array.isArray(next.entries) ? next.entries : []
       };
-      cardFilterStateChanged = true;
+      // Recently seen timestamps do not participate in hide decisions.
     }
 
     if (changes[DS.CHARACTER_QOL_PROFILES_KEY]) {

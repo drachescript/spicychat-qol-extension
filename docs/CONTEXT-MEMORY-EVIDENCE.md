@@ -26,3 +26,5 @@ Typing while the AI responds only affects recognized chat draft fields. It does 
 - `content/native-memory-probe.js` and `background/features/background-native-memory-probe.js`: saved Memory reads and indicator.
 - `content/composer-control.js`: draft controls and queue coordination.
 - `settings/feature-panels/generation-metadata.js` and `settings/feature-panels/native-memory-probe.js`: settings.
+
+See [Shared capabilities](SHARED-CAPABILITIES.md#saved-memories) for the Memory probe response and [Research Export](RESEARCH-EXPORT-FORMAT.md#generation-metadata) for exported generation metadata.

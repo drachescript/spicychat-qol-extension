@@ -105,9 +105,25 @@ async function dsqLorebookImportMessage(m,s) {
         if(Array.isArray(m.ids)&&m.ids.length===m.count&&m.ids.every(x=>DSQ_LI_UUID.test(x))&&new Set(m.ids).size===m.count&&!j.pending){j.baselineIds=m.ids;}
         j.phase='running';save();return;
       }
+      if(action==='update-baseline'){
+        if(j.pending||!['replace','merge'].includes(j.policy)||j.updateBaseline||!Array.isArray(m.rows)||m.rows.length!==j.total-j.nextIndex)throw Error('Invalid replacement baseline');
+        if(m.rows.some((v,i)=>!v||v.index!==j.nextIndex+i||!(v.id===null&&v.digest===null||DSQ_LI_UUID.test(v.id)&&/^[a-f0-9]{64}$/.test(v.digest))))throw Error('Invalid replacement entry evidence');
+        const ids=m.rows.filter(v=>v.id).map(v=>v.id.toLowerCase());if(new Set(ids).size!==ids.length)throw Error('Duplicate replacement destination identities');
+        j.updateBaseline=m.rows.map(v=>({index:v.index,id:v.id?.toLowerCase()||null,digest:v.digest}));save();return;
+      }
+      // An exact live match is evidence of existing state, not a native write
+      // receipt. Only the explicit Resume path can advance this cursor.
+      if(action==='reconcile-existing'){
+        if(j.pending||j.resumes<1||j.policy!=='replace'||m.index!==j.nextIndex||m.index>=j.total||!DSQ_LI_UUID.test(m.entryId)||m.entryId!==m.entryId.toLowerCase()||!/^[a-f0-9]{64}$/.test(m.digest)||!j.baselineIds?.includes(m.entryId)||j.results.some(v=>v.id===m.entryId))throw Error('Invalid existing-entry reconciliation');
+        const base=j.updateBaseline?.find(v=>v.index===m.index);
+        if(base&&base.id!==m.entryId)throw Error('Replacement destination identity changed');
+        j.results.push({index:m.index,action:'already-matched',id:m.entryId,digest:m.digest,at:now,provenance:'verified-live-match'});j.nextIndex++;j.phase='running';save();return;
+      }
       if(action==='begin'){
         if(j.pending||m.index!==j.nextIndex||m.index>=j.total||!DSQ_LI_UUID.test(m.attemptId))throw Error('A previous write is unresolved or the import cursor changed.');
-        j.pending={index:m.index,attemptId:m.attemptId,at:now,kind:m.kind==='update'?'update':'create',result:m.result,digest:m.digest};j.phase='waiting-for-save';save();return;
+        const target=j.updateBaseline?.find(v=>v.index===m.index);
+        if(target&&((m.kind==='update')!==!!target.id))throw Error('Replacement destination changed');
+        j.pending={index:m.index,attemptId:m.attemptId,at:now,kind:m.kind==='update'?'update':'create',result:m.result,digest:m.digest,...(target?.id?{targetId:target.id}:{})};j.phase='waiting-for-save';save();return;
       }
       if(action==='not-sent'){
         if(!j.pending||j.pending.attemptId!==m.attemptId||j.pending.receipt)throw Error('Cannot clear an attempted write');
@@ -126,6 +142,7 @@ async function dsqLorebookImportMessage(m,s) {
         if(m.index!==j.nextIndex||m.index>=j.total||!['created','skipped','merged','replaced'].includes(m.result))throw Error('Invalid import checkpoint');
         if(m.result==='skipped'){if(j.pending||j.policy!=='skip')throw Error('Unexpected skip');}
         else if(!j.pending||j.pending.attemptId!==m.attemptId||!DSQ_LI_UUID.test(m.entryId)||((m.result==='created')!==(j.pending.kind==='create'))||(m.result==='created'&&(j.results.some(x=>x.id===m.entryId)||j.baselineIds?.includes(m.entryId))))throw Error('Missing or conflicting server entry identity');
+        if(m.result!=='skipped'&&j.pending.targetId&&j.pending.targetId!==m.entryId)throw Error('Server receipt does not match the approved destination entry');
         if(m.result!=='skipped'&&(m.result!==j.pending.result||(!m.reconciled&&!(j.pending.receipt?.status>=200&&j.pending.receipt.status<300&&j.pending.receipt.entryId===m.entryId))||(m.reconciled&&(!Array.isArray(j.baselineIds)||j.pending.kind!=='create'))))throw Error('Server receipt or verified reconciliation required');
         j.results.push({index:m.index,action:m.result,id:m.entryId||null,digest:j.pending?.digest||null,at:now,...(m.result==='skipped'&&m.verifiedExisting===true&&DSQ_LI_UUID.test(m.verifiedExistingId)?{verifiedExisting:true,verifiedExistingId:m.verifiedExistingId.toLowerCase()}: {})});j.nextIndex++;if(m.result!=='skipped')j.lastSuccess=j.pending?.receipt?.at||now;j.pending=null;j.phase='running';save();return;
       }
@@ -134,7 +151,7 @@ async function dsqLorebookImportMessage(m,s) {
         j.verifiedCount=m.verifiedCount;j.verificationMode=m.verificationMode==='ids'?'ids':'native';j.phase='completed';j.owner=null;save();return;
       }
       if(action==='stop'){
-        j.phase=m.phase==='cancelled'&&!j.pending?'cancelled':m.phase==='paused'?'paused':'interrupted';j.interruption=String(m.reason||'Import stopped').slice(0,240);j.owner=null;save();return;
+        j.phase=m.phase==='cancelled'&&!j.pending?'cancelled':m.phase==='paused'?'paused':'interrupted';j.interruption=String(m.reason||'Import stopped').slice(0,240);j.interruptionCategory=['user-stop','native-step-failed','field-verification-failed','post-save-list-not-ready','cancelled-or-watchdog','import-stopped'].includes(m.category)?m.category:'import-stopped';j.owner=null;save();return;
       }
       throw Error('Unknown import operation');
     }catch(e){abort(e);}};

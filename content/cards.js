@@ -1974,6 +1974,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   let cardHidingInFlight = null;
   let cardHidingQueued = null;
+  let cardHidingRetryReason = "none";
   DS.releaseIdleListingCaches = function releaseIdleListingCaches() {
     if (!document.hidden || cardHidingInFlight || cardHidingQueued || DS.state.autoFillRunning ||
         DS.state.favoriteNativeScanActive || DS.state.listingRefillHelperRequestActive || DS.state.manualImportRunning) return null;
@@ -2005,12 +2006,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       do {
         cardHidingQueued = null;
         await applyCardHidingPass(next);
+        // Coalesce already requested passes after a genuine filter change.
+        // Keep input/paint yields and the immediate blocked-remount fast path.
+        if(cardHidingQueued&&cardHidingRetryReason==='filter-revision-changed'){
+          const start=performance.now();let revision=cardFilterKey();
+          for(let i=0;i<3;i++){
+            await new Promise(resolve=>setTimeout(resolve,100));
+            if(!DS.canStartForegroundWork()||!DS.state.settings.enabled||performance.now()-start>=350)break;
+            const current=cardFilterKey();if(current===revision)break;revision=current;
+          }
+        }
         next = cardHidingQueued;
       } while (next);
     }).finally(() => { cardHidingInFlight = null; cardHidingQueued = null; });
     return cardHidingInFlight;
   };
   async function applyCardHidingPass(options = {}) {
+    cardHidingRetryReason="none";
     if (!DS.canStartForegroundWork() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     const ownership = DS.foregroundWorkToken();
     const stable = !options.force && DS.state.cardHidingHasFullPass === true &&
@@ -2049,7 +2061,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pendingLanguagePass = hasPendingLanguageUnhideVerification();
     const filterKey = cardFilterKey();
     const routeKey = location.href;
-    const passStale=()=>!DS.foregroundWorkCurrent(ownership) || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.() || routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.() || DS.isBotProfilePage?.();
+    let cancelReason='none';
+    const passStale=()=>{
+      cancelReason=!DS.foregroundWorkCurrent(ownership)?'foreground-changed':!DS.state.settings.enabled?'disabled':DS.isLaterFavoritesTabActive?.()||routeKey!==location.href||DS.isSingleChatPage?.()||DS.isBotProfilePage?.()?'route-changed':filterKey!==cardFilterKey()?'filter-revision-changed':'none';
+      return cancelReason!=='none';
+    };
     const dirty = DS.state.listingDirtyCards instanceof Set
       ? DS.state.listingDirtyCards
       : (DS.state.listingDirtyCards = new Set());
@@ -2309,12 +2325,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.diagError?.('card-filtering', 'hide-cards', error, { phase: 'filter-and-hide', parentOperationId: traceToken?.id || '' });
       throw error;
     } finally {
+      if(traceOutcome==='cancelled')cardHidingRetryReason=cancelReason;
       if (traceToken) DS.diagOperationEnd?.(traceToken, {
         outcome: traceOutcome,
         counts: { scanned: cards.length, changed: traceHidden, skipped: traceSkipped,
           reused: canUseDirty ? cards.length : 0, errors: traceOutcome === 'failed' ? 1 : 0 },
         meta: { activeMs: Math.max(0, performance.now() - traceStartedAt - traceYieldMs),
-          yieldMs: traceYieldMs, timingKind: 'wall-minus-explicit-yield-not-cpu', fullPass: !canUseDirty, phase: 'filter-and-hide' }
+          yieldMs: traceYieldMs, timingKind: 'wall-minus-explicit-yield-not-cpu', fullPass: !canUseDirty, phase: 'filter-and-hide', cancelReason: traceOutcome==='cancelled'?cancelReason:'none' }
       });
     }
   };

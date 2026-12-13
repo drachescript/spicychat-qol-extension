@@ -2,6 +2,13 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.25
+- Fixed Lorebook replacement imports stopping when native editor fields reload between entries.
+- Improved interrupted Lorebook imports so entries already saved with matching contents are not submitted again.
+- Reduced repeated card filtering after unchanged storage updates and rapid filter changes.
+- Added clearer Lorebook import recovery and card-filter cancellation diagnostics.
+- Made Replace matching entries the default for Lorebook JSON entry imports and removed the extra confirmation after starting the safety backup.
+
 ## 0.3.24
 - Fixed Android chat exports trying to use unavailable desktop checkpoint storage and opening the keyboard unnecessarily.
 - Improved chat export copying on mobile and kept the preview read-only.
