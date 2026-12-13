@@ -441,9 +441,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
              entry.keywords.some(k=>typeof k!=='string'||k.length>80))
             throw Error('Backup contains an invalid entry. Nothing was imported.');
           if(entry.participantId!=null&&!participantUUID.test(entry.participantId))throw Error('Backup contains an invalid participant scope. Nothing imported.');
-          return {name:entry.name.trim(),content:entry.content.trim(),participantId:entry.participantId?.toLowerCase()||null,keywords:[...new Set(entry.keywords.map(x=>x.trim()).filter(Boolean))],
+          // Preserve reviewed-source restrictions. Turning a linked draft
+          // into an ordinary manual import would make stale canon eligible
+          // for recall as soon as the user enables the imported entry.
+          const linked=entry.source==='context-keeper'||Array.isArray(entry.sourceDetailIds)&&entry.sourceDetailIds.length>0;
+          let provenance={source:'import'};
+          if(linked){
+            const ids=entry.sourceDetailIds;
+            const snapshots=entry.sourceSnapshots;
+            if(!Array.isArray(ids)||!ids.length||ids.length>200||new Set(ids).size!==ids.length||
+              !snapshots||typeof snapshots!=='object'||Array.isArray(snapshots)||
+              ids.some(key=>typeof key!=='string'||!key||key.length>160||!Object.hasOwn(snapshots,key)||typeof snapshots[key]!=='string'||snapshots[key].length>12000))
+              throw Error('Backup contains incomplete Context Keeper source evidence. Nothing imported. Keep the original backup for review.');
+            provenance={source:'context-keeper',sourceDetailIds:[...ids],sourceSnapshots:Object.fromEntries(ids.map(key=>[key,snapshots[key]]))};
+          }
+          const restored={name:entry.name.trim(),content:entry.content.trim(),participantId:entry.participantId?.toLowerCase()||null,keywords:[...new Set(entry.keywords.map(x=>x.trim()).filter(Boolean))],
             schema:1,chatId:id,entryId:crypto.randomUUID(),disabled:true,pinned:entry.pinned===true,
-            source:'import',createdAt:Date.now(),updatedAt:Date.now(),...(entry.organization&&typeof entry.organization==='object'?{organization:{folder:clamp(entry.organization.folder,48),tags:[...new Set((Array.isArray(entry.organization.tags)?entry.organization.tags:[]).filter(v=>typeof v==='string').map(v=>clamp(v,32)).filter(Boolean))].slice(0,12),notes:clamp(entry.organization.notes,500)}}:{})};
+            ...provenance,createdAt:Date.now(),updatedAt:Date.now(),...(entry.organization&&typeof entry.organization==='object'?{organization:{folder:clamp(entry.organization.folder,48),tags:[...new Set((Array.isArray(entry.organization.tags)?entry.organization.tags:[]).filter(v=>typeof v==='string').map(v=>clamp(v,32)).filter(Boolean))].slice(0,12),notes:clamp(entry.organization.notes,500)}}:{})};
+          if(JSON.stringify(restored).length>12000)throw Error('A restored local Lorebook entry exceeds its storage limit. Nothing imported.');
+          return restored;
         });
         if(chatId()!==id)throw Error('Conversation changed while reading the backup.');
         const all=await storageGet(),before=Array.isArray(all[id])?all[id]:[];

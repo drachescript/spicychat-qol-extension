@@ -1484,30 +1484,61 @@ function setupOptionsPresentationProfiles() {
   const pageButtons=new Map([...nav.querySelectorAll('.tab-button:not([data-dsq-legacy-tab])')].map(b=>[b.dataset.tab,b]));
   const pageNames=new Map([...pageButtons].map(([id,b])=>[id,b.firstChild?.textContent?.trim()||b.textContent.trim()]));
   const originalGroups=new Map([...nav.querySelectorAll('.tab-group')].map(g=>[g.dataset.tabGroup,g]));
-  const defaultProfile=()=>({name:'Default',groups:clone(defaults),hidden:[],names:{},pins:[],sections:{},density:'normal',font:'normal',radius:'normal',hints:true,landing:'',dashboard:[]});
+  const defaultProfile=()=>({name:'Default',groups:clone(defaults),hidden:[],names:{},pins:[],sections:{},density:'normal',font:'normal',radius:'normal',hints:true,landing:'',dashboard:[],hiddenSections:[],advancedSections:[],sectionMode:'all',customPages:[]});
   const cleanText=(v,max=80)=>String(v||'').trim().slice(0,max);
+  function layoutCopyName(root,n){const suffix=n===1?' copy':` copy ${n}`;return root.slice(0,80-suffix.length)+suffix;}
+  function uniqueLayoutName(name,used){
+    const root=cleanText(name)||'Layout';
+    if(!used.has(root))return root;
+    for(let n=1;n<=21;n++){const candidate=layoutCopyName(root,n);if(!used.has(candidate))return candidate;}
+    throw Error('No free layout name. Delete or rename an existing layout.');
+  }
+  function sameImportedLayout(existing,incoming){
+    if(existing.name!==incoming.name&&!Array.from({length:21},(_,i)=>layoutCopyName(incoming.name,i+1)).includes(existing.name))return false;
+    return JSON.stringify({...existing,name:incoming.name})===JSON.stringify(incoming);
+  }
   function normalize(raw){
     const p=defaultProfile(); if(!raw||typeof raw!=='object')return p;
     p.name=cleanText(raw.name)||p.name;
     const seen=new Set(), groupIds=new Set();
     if (!Array.isArray(raw.groups)) for (const g of p.groups) for (const id of g.pages) seen.add(id);
-    if(Array.isArray(raw.groups))p.groups=raw.groups.slice(0,30).filter(g=>g&&typeof g==='object'&&/^[a-z0-9_-]{1,64}$/i.test(String(g.id))&&!groupIds.has(g.id)&&groupIds.add(g.id)).map(g=>({id:g.id,name:cleanText(g.name)||g.id,pages:(Array.isArray(g.pages)?g.pages:[]).filter(x=>typeof x==='string'&&/^[a-z0-9_-]{1,64}$/i.test(x)&&!seen.has(x)&&seen.add(x)).slice(0,80)}));
+    if(Array.isArray(raw.groups))p.groups=raw.groups.slice(0,30).filter(g=>g&&typeof g==='object'&&typeof g.id==='string'&&/^[a-z0-9_-]{1,64}$/i.test(g.id)&&!['__proto__','constructor','prototype'].includes(g.id)&&!groupIds.has(g.id)&&groupIds.add(g.id)).map(g=>({id:g.id,name:cleanText(g.name)||g.id,pages:(Array.isArray(g.pages)?g.pages:[]).filter(x=>typeof x==='string'&&/^[a-z0-9_-]{1,64}$/i.test(x)&&!seen.has(x)&&seen.add(x)).slice(0,80)}));
     // Append newly introduced or previously missing pages to their default groups.
     for(const g of defaults){let dst=p.groups.find(x=>x.id===g.id);if(!dst){dst={id:g.id,name:g.name,pages:[]};p.groups.push(dst);}for(const id of g.pages)if(!seen.has(id)){dst.pages.push(id);seen.add(id);}}
-    const valid=x=>typeof x==='string'&&/^[a-z0-9_-]{1,64}$/i.test(x);
+    const valid=x=>typeof x==='string'&&/^[a-z0-9_-]{1,64}$/i.test(x)&&!['__proto__','constructor','prototype'].includes(x);
     p.hidden=[...new Set((Array.isArray(raw.hidden)?raw.hidden:[]).filter(x=>valid(x)&&!['general','options-layout','features','help'].includes(x)))].slice(0,80);
     p.pins=[...new Set((Array.isArray(raw.pins)?raw.pins:[]).filter(valid))].slice(0,80);
     p.names=Object.fromEntries(Object.entries(raw.names||{}).filter(([k])=>valid(k)).slice(0,80).map(([k,v])=>[k,cleanText(v)]));
     p.sections=Object.fromEntries(Object.entries(raw.sections||{}).filter(([k,v])=>valid(k)&&Array.isArray(v)).slice(0,80).map(([k,v])=>[k,[...new Set(v.filter(x=>typeof x==='string'&&x.length<=220))].slice(0,150)]));
+    const sectionKeys=v=>[...new Set((Array.isArray(v)?v:[]).filter(x=>typeof x==='string'&&x.length<=220&&/^(id:|tab:)/.test(x)))].slice(0,300);
+    p.hiddenSections=sectionKeys(raw.hiddenSections);p.advancedSections=sectionKeys(raw.advancedSections);p.sectionMode=raw.sectionMode==='basic'?'basic':'all';
     p.dashboard=[...new Set((Array.isArray(raw.dashboard)?raw.dashboard:[]).filter(x=>typeof x==='string'&&x.length<=220))].slice(0,40);
-    p.density=['normal','compact','relaxed'].includes(raw.density)?raw.density:'normal';p.font=['small','normal','large'].includes(raw.font)?raw.font:'normal';p.radius=['square','normal','round'].includes(raw.radius)?raw.radius:'normal';p.hints=raw.hints!==false;p.landing=valid(raw.landing)?raw.landing:'';return p;
+    const customIds=new Set();
+    p.customPages=(Array.isArray(raw.customPages)?raw.customPages:[]).slice(0,12).filter(page=>page&&typeof page.id==='string'&&/^layout-shortcuts-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(page.id)&&!customIds.has(page.id)&&customIds.add(page.id)).map(page=>({id:page.id,name:cleanText(page.name)||'My shortcuts',sections:sectionKeys(page.sections).slice(0,40)}));
+    p.density=['normal','compact','relaxed'].includes(raw.density)?raw.density:'normal';p.font=['small','normal','large'].includes(raw.font)?raw.font:'normal';p.radius=['square','normal','round'].includes(raw.radius)?raw.radius:'normal';p.hints=raw.hints!==false;p.landing=valid(raw.landing)&&(pageButtons.has(raw.landing)||p.customPages.some(page=>page.id===raw.landing))?raw.landing:'';return p;
   }
-  let store={active:'Default',profiles:[defaultProfile()]};
-  try { const parsed=JSON.parse(localStorage.getItem(key)||'null');if(Array.isArray(parsed?.profiles)&&parsed.profiles.length){store.profiles=parsed.profiles.slice(0,20).map(normalize);store.active=String(parsed.active||'Default');} }catch{}
+  let store={active:'Default',profiles:[defaultProfile()]},loadedRaw=null,storageReadable=false;
+  try { loadedRaw=localStorage.getItem(key); const parsed=JSON.parse(loadedRaw||'null');storageReadable=loadedRaw===null||validBackup(parsed);if(Array.isArray(parsed?.profiles)&&parsed.profiles.length){store.profiles=parsed.profiles.slice(0,20).map(normalize);store.active=String(parsed.active||'Default');} }catch{}
   let active=store.profiles.find(p=>p.name===store.active)||store.profiles[0];
   let draft=null, importing=false, undo=[], redo=[], temporarilyRevealed=new Set();
-  const sectionDefaults=new Map();
-  const persist=()=>{try{localStorage.setItem(key,JSON.stringify({schema:1,active:active.name,profiles:store.profiles}));return true;}catch{return false;}};
+  const sectionDefaults=new Map(), revealedSections=new Set();
+  const protectedPages=new Set(['general','options-layout','features','help','data','backup','changelog']);
+  const mayHideSection=info=>!!info&&!protectedPages.has(info.tabName);
+  function sectionHidden(info,profile=active){return mayHideSection(info)&&!revealedSections.has(info.key)&&(profile.hiddenSections.includes(info.key)||(profile.sectionMode==='basic'&&profile.advancedSections.includes(info.key)));}
+  function applySectionVisibility(){
+    for(const page of document.querySelectorAll('.tab-page')){
+      const cards=[...page.querySelectorAll(':scope > section.card.ds-settings-card-collapsible')];let hidden=0;
+      for(const card of cards){const hide=sectionHidden(settingsCardInfo(card));card.classList.toggle('dsq-layout-section-hidden',hide);if(hide)hidden++;}
+      let notice=page.querySelector(':scope > .dsq-layout-section-notice');
+      if(!hidden){notice?.remove();continue;}
+      if(!notice){notice=document.createElement('div');notice.className='dsq-layout-section-notice';const label=document.createElement('span');const show=document.createElement('button');show.type='button';show.textContent='Show hidden sections';show.onclick=()=>{for(const c of page.querySelectorAll(':scope > section.card.ds-settings-card-collapsible')){const info=settingsCardInfo(c);if(info)revealedSections.add(info.key);}applySectionVisibility();};notice.append(label,show);page.prepend(notice);}
+      notice.firstChild.textContent=`${hidden} section${hidden===1?'':'s'} hidden by your layout.`;
+    }
+  }
+  window.dsqRevealOptionsSection=card=>{const info=settingsCardInfo(card);if(info){revealedSections.add(info.key);applySectionVisibility();}};
+  function resetLayoutReveals(){temporarilyRevealed.clear();revealedSections.clear();}
+
+  const persist=()=>{try{if(!storageReadable||localStorage.getItem(key)!==loadedRaw)return false;const next=JSON.stringify({schema:1,active:active.name,profiles:store.profiles});localStorage.setItem(key,next);if(localStorage.getItem(key)!==next)return false;loadedRaw=next;return true;}catch{return false;}};
   function applySections(){
     for(const [tab] of pageNames){
       const page=document.querySelector(`.tab-page[data-page="${CSS.escape(tab)}"]`);if(!page)continue;
@@ -1520,7 +1551,7 @@ function setupOptionsPresentationProfiles() {
       markers.forEach((m,i)=>m.replaceWith(order[i]));
     }
   }
-  window.dsqApplyCustomSectionOrder=applySections;
+  window.dsqApplyCustomSectionOrder=()=>{applySections();applySectionVisibility();};
   function renderDashboard(){
     const parent=document.querySelector('.tab-page[data-page="general"]');if(!parent)return;
     let box=$('dsqPersonalOptions');if(!box){box=document.createElement('section');box.id='dsqPersonalOptions';box.className='card';const h=document.createElement('h2');h.textContent='My Options / Loadouts';box.append(h);const target=document.createElement('div');target.id='dsqPersonalOptionsLinks';box.append(target);parent.append(box);}
@@ -1529,13 +1560,42 @@ function setupOptionsPresentationProfiles() {
     const manage=document.createElement('button');manage.type='button';manage.textContent='Manage layouts & shortcuts';manage.onclick=()=>setActiveTab('options-layout');links.append(manage);
     for(const k of active.dashboard){const b=document.createElement('button');b.type='button';const c=settingsCardByKey(k);b.textContent=c?settingsCardInfo(c).heading:(k.startsWith('id:')?k.slice(3):k.split(':').pop());b.onclick=()=>{const card=settingsCardByKey(k);if(card)navigateToSettingsCard(card);else if(k.startsWith('id:'))revealSettingsTarget(k.slice(3));};links.append(b);}
   }
+  function openSectionShortcut(key){
+    const card=settingsCardByKey(key);if(card){navigateToSettingsCard(card);return;}
+    if(key.startsWith('id:')&&revealSettingsTarget(key.slice(3)))return;
+    const source=key.startsWith('tab:')?key.split(':')[1]:'';
+    if(!source||!pageButtons.has(source))return;
+    setActiveTab(source);Promise.resolve(window.dsqHydrateFeaturePanelsForTab?.(source)).then(()=>{const loaded=settingsCardByKey(key);if(loaded&&activeOptionsTab()===source)navigateToSettingsCard(loaded);}).catch(()=>{});
+  }
+  const shortcutLabel=k=>{const card=settingsCardByKey(k);return card?settingsCardInfo(card).heading:k.startsWith('id:')?k.slice(3):k.split(':').pop();};
+  function renderCustomPages(){
+    const current=document.querySelector('.tab-page.active')?.dataset.page;
+    nav.querySelector('[data-dsq-shortcut-group]')?.remove();
+    document.querySelectorAll('[data-dsq-custom-shortcut-page]').forEach(el=>el.remove());
+    if(!active.customPages.length){if(current?.startsWith('layout-shortcuts-'))setActiveTab('general');return;}
+    const parent=document.querySelector('.tab-page[data-page="general"]')?.parentElement;if(!parent)return;
+    const group=document.createElement('div');group.className='tab-group';group.dataset.dsqShortcutGroup='1';
+    const title=document.createElement('span');title.className='tab-group-label';title.textContent='My pages';const buttons=document.createElement('div');buttons.className='tab-group-buttons';group.append(title,buttons);
+    for(const p of active.customPages){
+      const button=document.createElement('button');button.type='button';button.className='tab-button';button.dataset.tab=p.id;button.textContent=p.name;
+      button.onclick=()=>{if(activeOptionsTab()!==p.id)setActiveTab(p.id);nav.classList.remove('is-mobile-open');$('mobileSectionsToggle')?.setAttribute('aria-expanded','false');};buttons.append(button);
+      const page=document.createElement('div');page.className='tab-page';page.dataset.page=p.id;page.dataset.dsqCustomShortcutPage='1';
+      const panel=document.createElement('section');panel.className='card';const h=document.createElement('h2');h.textContent=p.name;const note=document.createElement('p');note.className='hint';note.textContent='Shortcuts to your selected settings sections. The real controls stay on their original pages.';const links=document.createElement('div');links.className='button-row';
+      for(const key of p.sections)links.append(btn(shortcutLabel(key),()=>openSectionShortcut(key)));
+      if(!p.sections.length){const empty=document.createElement('p');empty.textContent='No sections yet. Edit your layout to add shortcuts.';panel.append(empty);}
+      panel.append(h,note,links,btn('Edit layouts',()=>setActiveTab('options-layout')));page.append(panel);parent.append(page);
+      if(current===p.id){page.classList.add('active');button.classList.add('active');button.setAttribute('aria-current','page');}
+    }
+    nav.append(group);
+    if(current?.startsWith('layout-shortcuts-')&&!active.customPages.some(p=>p.id===current))setActiveTab('general');
+  }
   function apply(){
     for(const g of [...nav.querySelectorAll('.tab-group')]) if(g.dataset.dsqCustomGroup==='1') {for(const b of [...g.querySelectorAll('.tab-button')])nav.append(b);g.remove();}
     for(const group of active.groups){let g=originalGroups.get(group.id);if(!g){g=document.createElement('div');g.className='tab-group';g.dataset.tabGroup=group.id;g.dataset.dsqCustomGroup='1';const title=document.createElement('span');title.className='tab-group-label';const bs=document.createElement('div');bs.className='tab-group-buttons';g.append(title,bs);}g.querySelector('.tab-group-label').textContent=group.name;const wrap=g.querySelector('.tab-group-buttons');
       const ids=[...group.pages].sort((a,b)=>Number(active.pins.includes(b))-Number(active.pins.includes(a)));
       for(const id of ids){const b=pageButtons.get(id);if(!b)continue;wrap.append(b);if(b.firstChild?.nodeType===3)b.firstChild.textContent=active.names[id]||pageNames.get(id);b.classList.toggle('dsq-layout-hidden',active.hidden.includes(id)&&!temporarilyRevealed.has(id));}nav.append(g);}
     document.body.dataset.dsqOptionsDensity=active.density;document.body.dataset.dsqOptionsFont=active.font;document.body.dataset.dsqOptionsRadius=active.radius;document.body.classList.toggle('dsq-options-hide-hints',!active.hints);
-    window.dsqOptionsLandingPage=active.landing;applySections();renderDashboard();
+    window.dsqOptionsLandingPage=active.landing;applySections();applySectionVisibility();renderDashboard();renderCustomPages();
   }
   window.dsqRevealOptionsPage=id=>{temporarilyRevealed.add(id);pageButtons.get(id)?.classList.remove('dsq-layout-hidden');};
   function btn(text,fn){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=fn;return b;}
@@ -1546,11 +1606,36 @@ function setupOptionsPresentationProfiles() {
   function render(){
     host.replaceChildren();const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');
     if(!draft){
-      host.append(labelled('Active layout',select(store.profiles.map(p=>[p.name,p.name]),active.name,v=>{active=store.profiles.find(p=>p.name===v)||active;persist();apply();render();})),btn('Edit layout',()=>{draft=clone(active);importing=false;undo=[];redo=[];render();}),btn('New layout',()=>{if(store.profiles.length>=20)return;const name=cleanText(prompt('Layout name','New layout'));if(!name||store.profiles.some(p=>p.name===name))return;active=normalize({...defaultProfile(),name});store.profiles.push(active);persist();apply();render();}),btn('Duplicate layout',()=>{if(store.profiles.length>=20)return;const name=cleanText(prompt('Name for copy',active.name+' copy'));if(!name||store.profiles.some(p=>p.name===name))return;active=normalize({...clone(active),name});store.profiles.push(active);persist();apply();render();}),btn('Delete layout',()=>{if(store.profiles.length<2||!confirm(`Delete layout ${active.name}? Functional settings are unaffected.`))return;store.profiles=store.profiles.filter(p=>p!==active);active=store.profiles[0];persist();apply();render();}),btn('Export layout',()=>{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify({format:'dsq-options-layout',version:1,profile:active},null,2)],{type:'application/json'}));a.href=url;a.download='qol-options-layout.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}),btn('Import layout',()=>file.click()));
-      const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.hidden=true;file.onchange=async()=>{try{const f=file.files[0];if(!f||f.size>250000)throw Error('Invalid layout file');const data=JSON.parse(await f.text());if(data.format!=='dsq-options-layout'||data.version!==1||!data.profile||store.profiles.length>=20)throw Error('Unsupported format or profile limit');let p=normalize(data.profile);while(store.profiles.some(x=>x.name===p.name))p.name=p.name.slice(0,65)+' copy';draft=p;importing=true;undo=[];redo=[];render();}catch(e){status.textContent=e.message;}};host.append(file,status);return;
+      host.append(labelled('Active layout',select(store.profiles.map(p=>[p.name,p.name]),active.name,v=>{const old=active;active=store.profiles.find(p=>p.name===v)||active;if(!persist()){active=old;status.textContent='Layout storage failed or changed in another Options tab. Reopen Options before retrying.';return;}resetLayoutReveals();apply();render();})),btn(active.sectionMode==='basic'?'Show all sections':'Use Basic view',()=>{const old=active.sectionMode;active.sectionMode=old==='basic'?'all':'basic';if(!persist()){active.sectionMode=old;status.textContent='Layout storage failed or changed in another Options tab. Reopen Options before retrying.';return;}resetLayoutReveals();apply();render();}),btn('Edit layout',()=>{draft=clone(active);importing=false;undo=[];redo=[];render();}),btn('New layout',()=>{if(store.profiles.length>=20)return;const name=cleanText(prompt('Layout name','New layout'));if(!name||store.profiles.some(p=>p.name===name))return;const old=active;active=normalize({...defaultProfile(),name});store.profiles.push(active);if(!persist()){store.profiles.pop();active=old;status.textContent='Layout storage failed or changed in another Options tab. Reopen Options before retrying.';return;}resetLayoutReveals();apply();render();}),btn('Duplicate layout',()=>{if(store.profiles.length>=20)return;const name=cleanText(prompt('Name for copy',active.name+' copy'));if(!name||store.profiles.some(p=>p.name===name))return;const old=active;active=normalize({...clone(active),name});store.profiles.push(active);if(!persist()){store.profiles.pop();active=old;status.textContent='Layout storage failed or changed in another Options tab. Reopen Options before retrying.';return;}resetLayoutReveals();apply();render();}),btn('Delete layout',()=>{if(store.profiles.length<2||!confirm(`Delete layout ${active.name}? Functional settings are unaffected.`))return;const old=store.profiles,previous=active;store.profiles=old.filter(p=>p!==active);active=store.profiles[0];if(!persist()){store.profiles=old;active=previous;status.textContent='Layout storage failed or changed in another Options tab. Reopen Options before retrying.';return;}resetLayoutReveals();apply();render();}),btn('Export layout',()=>{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify({format:'dsq-options-layout',version:1,profile:active},null,2)],{type:'application/json'}));a.href=url;a.download='qol-options-layout.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}),btn('Import layout',()=>file.click()),btn('Back up all layouts',()=>{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify({format:'dsq-options-layouts',version:1,active:active.name,profiles:store.profiles},null,2)],{type:'application/json'}));a.href=url;a.download='qol-options-layouts.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}));
+      const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.hidden=true;
+      file.onchange=async()=>{
+        try{
+          const f=file.files[0];if(!f||f.size>5*1024*1024)throw Error('Invalid layout file (maximum 5 MiB).');
+          const data=JSON.parse(await f.text());
+          const used=new Set(store.profiles.map(x=>x.name));
+          if(data?.format==='dsq-options-layout'&&data.version===1&&data.profile&&typeof data.profile==='object'&&!Array.isArray(data.profile)){
+            if(store.profiles.length>=20)throw Error('Layout limit reached.');
+            const p=normalize(data.profile);p.name=uniqueLayoutName(p.name,used);draft=p;importing=true;undo=[];redo=[];render();return;
+          }
+          if(data?.format!=='dsq-options-layouts'||data.version!==1||!Array.isArray(data.profiles)||!data.profiles.length||data.profiles.length>20||data.profiles.some(p=>!p||typeof p!=='object'||Array.isArray(p)||typeof p.name!=='string'))throw Error('Unsupported layout backup.');
+          const additions=[];
+          for(const raw of data.profiles){
+            const p=normalize(raw);
+            if(store.profiles.some(existing=>sameImportedLayout(existing,p))||additions.some(existing=>sameImportedLayout(existing,p)))continue;
+            p.name=uniqueLayoutName(p.name,used);used.add(p.name);additions.push(p);
+          }
+          if(!additions.length){status.textContent='All layouts in this backup are already present.';return;}
+          if(store.profiles.length+additions.length>20)throw Error('Not enough space for all layouts. Existing layouts are unchanged.');
+          if(!confirm(`Import ${additions.length} layouts? Existing layouts and the active layout will be retained. Functional settings are unaffected.`))return;
+          const old=store.profiles;store.profiles=[...old,...additions];
+          if(!persist()){store.profiles=old;throw Error('Layout storage failed or changed in another Options tab. Reopen Options before retrying.');}
+          render();const note=host.querySelector('[role="status"]');if(note)note.textContent=`Imported ${additions.length} layouts. Active layout unchanged.`;
+        }catch(e){status.textContent=String(e?.message||e);}
+        finally{file.value='';}
+      };host.append(file,status);return;
     }
-    const row=document.createElement('div');row.className='button-row';row.append(btn('Apply',()=>{const p=normalize(draft),old=store.profiles.indexOf(active),previous=active; if(store.profiles.some((x,i)=>x.name===p.name&&(importing||i!==old))){status.textContent='Layout name already exists.';return;}if(importing){if(store.profiles.length>=20)return;store.profiles.push(p);}else store.profiles[old]=p;active=p;if(!persist()){if(importing)store.profiles.pop();else store.profiles[old]=previous;active=previous;status.textContent='Layout storage failed.';return;}draft=null;importing=false;temporarilyRevealed.clear();apply();render();}),btn('Cancel',()=>{draft=null;importing=false;render();}),btn('Undo',()=>{if(!undo.length)return;redo.push(clone(draft));draft=undo.pop();render();}),btn('Redo',()=>{if(!redo.length)return;undo.push(clone(draft));draft=redo.pop();render();}),btn('Restore defaults',()=>mutate(()=>{draft={...defaultProfile(),name:draft.name};})),btn('Add group',()=>{const name=cleanText(prompt('Group name'));if(name)mutate(()=>draft.groups.push({id:'custom-'+Date.now().toString(36),name,pages:[]}));}));host.append(row,status);
-    host.append(labelled('Layout name',input(draft.name,v=>mutate(()=>draft.name=v))),labelled('Density',select([['normal','Normal'],['compact','Compact'],['relaxed','Relaxed']],draft.density,v=>mutate(()=>draft.density=v))),labelled('Text size',select([['small','Small'],['normal','Normal'],['large','Large']],draft.font,v=>mutate(()=>draft.font=v))),labelled('Card corners',select([['square','Square'],['normal','Normal'],['round','Round']],draft.radius,v=>mutate(()=>draft.radius=v))),labelled('Descriptions',select([['yes','Show'],['no','Hide ordinary hints']],draft.hints?'yes':'no',v=>mutate(()=>draft.hints=v==='yes'))),labelled('Landing page',select([['','Remember last page'],...[...pageNames]],draft.landing,v=>mutate(()=>draft.landing=v))),labelled('Presentation preset',select([['','Choose preset'],['compact','Compact'],['beginner','Beginner'],['creator','Creator'],['roleplay','Roleplay'],['performance','Performance'],['mobile','Mobile']], '',v=>{if(v)mutate(()=>{draft.density=['compact','mobile','performance'].includes(v)?'compact':'normal';draft.landing=({creator:'bot-tools',roleplay:'writing',performance:'performance',mobile:'general',beginner:'general'})[v]||'';});})));
+    const row=document.createElement('div');row.className='button-row';row.append(btn('Apply',()=>{const p=normalize(draft),old=store.profiles.indexOf(active),previous=active; if(store.profiles.some((x,i)=>x.name===p.name&&(importing||i!==old))){status.textContent='Layout name already exists.';return;}if(importing){if(store.profiles.length>=20)return;store.profiles.push(p);}else store.profiles[old]=p;active=p;if(!persist()){if(importing)store.profiles.pop();else store.profiles[old]=previous;active=previous;status.textContent='Layout storage failed or changed in another Options tab. Reopen Options before retrying.';return;}draft=null;importing=false;resetLayoutReveals();apply();render();}),btn('Cancel',()=>{draft=null;importing=false;render();}),btn('Undo',()=>{if(!undo.length)return;redo.push(clone(draft));draft=undo.pop();render();}),btn('Redo',()=>{if(!redo.length)return;undo.push(clone(draft));draft=redo.pop();render();}),btn('Restore defaults',()=>mutate(()=>{draft={...defaultProfile(),name:draft.name};})),btn('Add group',()=>{const name=cleanText(prompt('Group name'));if(name)mutate(()=>draft.groups.push({id:'custom-'+Date.now().toString(36),name,pages:[]}));}));host.append(row,status);
+    host.append(labelled('Layout name',input(draft.name,v=>mutate(()=>draft.name=v))),labelled('Density',select([['normal','Normal'],['compact','Compact'],['relaxed','Relaxed']],draft.density,v=>mutate(()=>draft.density=v))),labelled('Text size',select([['small','Small'],['normal','Normal'],['large','Large']],draft.font,v=>mutate(()=>draft.font=v))),labelled('Card corners',select([['square','Square'],['normal','Normal'],['round','Round']],draft.radius,v=>mutate(()=>draft.radius=v))),labelled('Section view',select([['all','All sections'],['basic','Basic (hide sections marked advanced)']],draft.sectionMode,v=>mutate(()=>draft.sectionMode=v))),labelled('Descriptions',select([['yes','Show'],['no','Hide ordinary hints']],draft.hints?'yes':'no',v=>mutate(()=>draft.hints=v==='yes'))),labelled('Landing page',select([['','Remember last page'],...[...pageNames],...draft.customPages.map(p=>[p.id,p.name])],draft.landing,v=>mutate(()=>draft.landing=v))),labelled('Presentation preset',select([['','Choose preset'],['compact','Compact'],['beginner','Beginner'],['creator','Creator'],['roleplay','Roleplay'],['performance','Performance'],['mobile','Mobile']], '',v=>{if(v)mutate(()=>{draft.density=['compact','mobile','performance'].includes(v)?'compact':'normal';draft.landing=({creator:'bot-tools',roleplay:'writing',performance:'performance',mobile:'general',beginner:'general'})[v]||'';});})));
     const move=(arr,i,delta)=>{const j=i+delta;if(j>=0&&j<arr.length)[arr[i],arr[j]]=[arr[j],arr[i]];};
     for(const [gi,g] of draft.groups.entries()){
       const block=document.createElement('details');block.open=true;const summary=document.createElement('summary');summary.textContent=g.name;block.append(summary,labelled('Group name',input(g.name,v=>mutate(()=>g.name=v))),btn('Group up',()=>mutate(()=>move(draft.groups,gi,-1))),btn('Group down',()=>mutate(()=>move(draft.groups,gi,1))));
@@ -1561,8 +1646,36 @@ function setupOptionsPresentationProfiles() {
         if(!['general','options-layout','features','help'].includes(id))p.append(btn(draft.hidden.includes(id)?'Show':'Hide',()=>mutate(()=>draft.hidden=draft.hidden.includes(id)?draft.hidden.filter(x=>x!==id):[...draft.hidden,id])));block.append(p);
       }host.append(block);
     }
-    const sec=document.createElement('details');const h=document.createElement('summary');h.textContent='Section order & My Options shortcuts (loaded sections)';sec.append(h);
-    for(const [id,name] of pageNames){const page=document.querySelector(`.tab-page[data-page="${CSS.escape(id)}"]`);const cards=[...(page?.querySelectorAll(':scope > section.card.ds-settings-card-collapsible')||[])].map(settingsCardInfo).filter(Boolean);if(!cards.length)continue;const group=document.createElement('details');const title=document.createElement('summary');title.textContent=name;group.append(title);let order=[...(draft.sections[id]||[])];for(const c of cards)if(!order.includes(c.key))order.push(c.key);for(const [i,k] of order.entries()){const card=cards.find(c=>c.key===k);if(!card)continue;const r=document.createElement('div');r.className='dsq-layout-row';const label=document.createElement('span');label.textContent=card.heading;r.append(label,btn('↑',()=>mutate(()=>{move(order,i,-1);draft.sections[id]=order;})),btn('↓',()=>mutate(()=>{move(order,i,1);draft.sections[id]=order;})),btn(draft.dashboard.includes(k)?'Remove shortcut':'Add shortcut',()=>mutate(()=>draft.dashboard=draft.dashboard.includes(k)?draft.dashboard.filter(x=>x!==k):[...draft.dashboard,k])));group.append(r);}sec.append(group);}host.append(sec);
+    const custom=document.createElement('details');custom.open=draft.customPages.length>0;const customTitle=document.createElement('summary');customTitle.textContent='My pages (section shortcuts)';custom.append(customTitle);
+    const customHint=document.createElement('p');customHint.className='hint';customHint.textContent='Build your own pages from sections across Options. Shortcuts open the original controls, so lazy loading and feature-specific settings stay intact.';custom.append(customHint);
+    if(draft.customPages.length<12)custom.append(btn('Add page',()=>{const name=cleanText(prompt('Page name'));if(name)mutate(()=>draft.customPages.push({id:'layout-shortcuts-'+crypto.randomUUID(),name,sections:[]}));}));
+    for(const [i,p] of draft.customPages.entries()){
+      const page=document.createElement('details');page.open=true;const label=document.createElement('summary');label.textContent=p.name;page.append(label,labelled('Page name',input(p.name,v=>mutate(()=>p.name=v))),btn('Page up',()=>mutate(()=>move(draft.customPages,i,-1))),btn('Page down',()=>mutate(()=>move(draft.customPages,i,1))),btn('Remove page',()=>mutate(()=>draft.customPages.splice(i,1))));
+      for(const [j,k] of p.sections.entries()){const row=document.createElement('div');row.className='dsq-layout-row';const title=document.createElement('span');title.textContent=shortcutLabel(k);row.append(title,btn('↑',()=>mutate(()=>move(p.sections,j,-1))),btn('↓',()=>mutate(()=>move(p.sections,j,1))),btn('Remove',()=>mutate(()=>p.sections.splice(j,1))));page.append(row);}custom.append(page);
+    }
+    host.append(custom);
+    const sec=document.createElement('details');const h=document.createElement('summary');h.textContent='Section order, visibility & shortcuts (loaded sections)';sec.append(h);
+    const sectionHint=document.createElement('p');sectionHint.className='hint';sectionHint.textContent='Hide sections without disabling features. Basic hides sections you mark Advanced. Search and shortcuts can temporarily reveal them. Core and backup pages stay accessible.';sec.append(sectionHint);
+    const loadPage=select([['','Choose a page'],...[...pageNames]],'',()=>{});sec.append(labelled('Load more sections for editing',loadPage),btn('Load sections',async()=>{if(!loadPage.value)return;try{const ok=await window.dsqHydrateFeaturePanelsForTab?.(loadPage.value);if(ok===false)throw Error('Some sections could not be loaded.');if(draft)render();}catch(e){status.textContent=String(e?.message||e);}}));
+    for(const [id,name] of pageNames){const page=document.querySelector(`.tab-page[data-page="${CSS.escape(id)}"]`);const cards=[...(page?.querySelectorAll(':scope > section.card.ds-settings-card-collapsible')||[])].map(settingsCardInfo).filter(Boolean);if(!cards.length)continue;const group=document.createElement('details');const title=document.createElement('summary');title.textContent=name;group.append(title);let order=[...(draft.sections[id]||[])];for(const c of cards)if(!order.includes(c.key))order.push(c.key);for(const [i,k] of order.entries()){const card=cards.find(c=>c.key===k);if(!card)continue;const r=document.createElement('div');r.className='dsq-layout-row';const label=document.createElement('span');label.textContent=card.heading;r.append(label,btn('↑',()=>mutate(()=>{move(order,i,-1);draft.sections[id]=order;})),btn('↓',()=>mutate(()=>{move(order,i,1);draft.sections[id]=order;})),btn(draft.dashboard.includes(k)?'Remove shortcut':'Add shortcut',()=>mutate(()=>draft.dashboard=draft.dashboard.includes(k)?draft.dashboard.filter(x=>x!==k):[...draft.dashboard,k])));if(draft.customPages.length){const choices=draft.customPages.filter(p=>!p.sections.includes(k)&&p.sections.length<40);if(choices.length)r.append(labelled('Add to page',select([['','Choose page'],...choices.map(p=>[p.id,p.name])],'',v=>{if(v)mutate(()=>draft.customPages.find(p=>p.id===v).sections.push(k));})));}if(mayHideSection(card)){r.append(btn(draft.hiddenSections.includes(k)?'Show':'Hide',()=>mutate(()=>draft.hiddenSections=draft.hiddenSections.includes(k)?draft.hiddenSections.filter(x=>x!==k):[...draft.hiddenSections,k])),btn(draft.advancedSections.includes(k)?'Mark Basic':'Mark Advanced',()=>mutate(()=>draft.advancedSections=draft.advancedSections.includes(k)?draft.advancedSections.filter(x=>x!==k):[...draft.advancedSections,k])));}group.append(r);}sec.append(group);}host.append(sec);
   }
+  // Layouts stay local; portable backups use a separate explicit category.
+  function backupState(){
+    const raw=localStorage.getItem(key);if(raw===null)return {schema:1,active:'Default',profiles:[defaultProfile()]};
+    const value=JSON.parse(raw);if(!validBackup(value))throw Error('Saved Options layouts are invalid. Export the original layout file before restoring.');
+    const profiles=value.profiles.map(normalize),activeName=normalize(value.profiles.find(p=>p.name===value.active)).name;const normalized={schema:1,active:activeName,profiles};if(!validBackup(normalized))throw Error('Saved Options layouts have conflicting names. Rename them before restoring.');return normalized;
+  }
+  function validBackup(value){return !!value&&value.schema===1&&typeof value.active==='string'&&Array.isArray(value.profiles)&&value.profiles.length>=1&&value.profiles.length<=20&&value.profiles.every(p=>p&&typeof p==='object'&&!Array.isArray(p)&&typeof p.name==='string'&&p.name.trim().length>=1&&p.name.length<=80)&&new Set(value.profiles.map(p=>p.name)).size===value.profiles.length&&value.profiles.some(p=>p.name===value.active)&&JSON.stringify(value).length<=5*1024*1024;}
+  function prepareBackupRestore(value,mode){
+    if(!validBackup(value))throw Error('Invalid Options layout backup.');
+    const expected=localStorage.getItem(key),old=backupState(),incoming=value.profiles.map(normalize);
+    if(new Set(incoming.map(p=>p.name)).size!==incoming.length)throw Error('Duplicate layout names after normalization.');
+    let next;
+    if(mode==='replace'){next={schema:1,active:normalize(value.profiles.find(p=>p.name===value.active)).name,profiles:incoming};}
+    else{const profiles=[...old.profiles],used=new Set(profiles.map(p=>p.name));for(const p of incoming){if(profiles.some(existing=>sameImportedLayout(existing,p)))continue;p.name=uniqueLayoutName(p.name,used);used.add(p.name);profiles.push(p);}if(profiles.length>20)throw Error('Not enough space for all layouts. Existing layouts are unchanged.');next={schema:1,active:old.active,profiles};}
+    if(!validBackup(next))throw Error('Layout backup exceeds the supported bounds.');
+    return ()=>{if(localStorage.getItem(key)!==expected)throw Error('Options layouts changed during import. Reopen Backup and try again.');const serialized=JSON.stringify(next);localStorage.setItem(key,serialized);if(localStorage.getItem(key)!==serialized)throw Error('Layout restore could not be verified.');loadedRaw=serialized;storageReadable=true;store={active:next.active,profiles:next.profiles};active=store.profiles.find(p=>p.name===store.active);draft=null;importing=false;undo=[];redo=[];resetLayoutReveals();apply();render();};
+  }
+  window.dsqOptionsLayoutBackup={read:backupState,valid:validBackup,prepareRestore:prepareBackupRestore};
   apply();render();
 }

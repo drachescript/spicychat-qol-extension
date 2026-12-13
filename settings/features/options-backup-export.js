@@ -143,6 +143,10 @@ function buildExportPayload(scopes, result) {
     payload.settings = settingsSubsetForScopes(settings, selectedSettingScopes);
     payload._qolBackup.settingsScopes = [...selectedSettingScopes];
   }
+  if (has("optionsLayouts")) {
+    if(result.optionsLayoutReadError)throw Error(result.optionsLayoutReadError);
+    if(result.optionsLayoutProfiles)payload.optionsLayoutProfiles=result.optionsLayoutProfiles;
+  }
   if (has("accountSyncRules") && result[QOL_SYNC_DEVICE_PREFS_KEY]) {
     payload.accountSyncRules = portableAccountSyncRules(result[QOL_SYNC_DEVICE_PREFS_KEY]);
   }

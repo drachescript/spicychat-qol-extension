@@ -586,60 +586,89 @@ if (!(() => { try {
       const raw=await r.text();if(raw.length>16*1024*1024)throw Error('response too large');
       const value=JSON.parse(raw);check();return value;
     };
+    // The native Favorites listing and collection membership are independent
+    // observations. An unavailable collection endpoint must not hide a valid
+    // listing, and a pagination failure must not invalidate verified collections.
+    // A session, rate-limit, cancellation, or server failure stops all work.
+    const message=e=>String(e?.message||e).slice(0,120);
+    const fatal=e=>{try{check();}catch{return true;}return /^HTTP (401|403|429|5\d\d)\b/.test(String(e?.message||e));};
+    let accountKey='', collectionStatus='not read', listStatus='not read';
+    const result=()=>({schemaVersion:1,ok:status==='success'&&membershipComplete&&listComplete,status,accountKey,
+      ids:[...new Set([...ids,...collectionIds])],listIds:ids,collections,listComplete,membershipComplete,
+      collectionStatus,listStatus,observedAt:Date.now()});
     try {
-      const rows=await read('/users/favorite-collections');
-      if(!Array.isArray(rows)||rows.length>10000)throw Error('invalid collection list');
-      collections=rows.map(c=>({id:String(c?.id||'').toLowerCase(),name:String(c?.name||'').slice(0,200),itemCount:Number(c?.itemCount)}));
-      if(collections.some(c=>!favoriteIdPattern.test(c.id)||!Number.isSafeInteger(c.itemCount)||c.itemCount<0)||new Set(collections.map(c=>c.id)).size!==collections.length)throw Error('invalid collection list');
-      const members=new Map(), known=new Set(collections.map(c=>c.id)), ambiguous=new Set();
-      let memberRows;
-      try{memberRows=await read('/users/favorite-collections/characters');}catch(e){if(!/^HTTP (404|405)$/.test(String(e.message)))throw e;memberRows=[];}
-      if(Array.isArray(memberRows))for(const row of memberRows){const id=String(row?.collectionId||'').toLowerCase();if(!known.has(id))continue;if(members.has(id)||ambiguous.has(id)){members.delete(id);ambiguous.add(id);continue;}try{members.set(id,strictFavoriteIds(row.characterIds));}catch{ambiguous.add(id);}}
-      let fallbackReads=0;
-      for(const c of collections){
-        check();let group=members.get(c.id);
-        if(!group||group.length!==c.itemCount){
-          if(fallbackReads>=30){c.membershipStatus='not-verified';continue;}
-          fallbackReads++;
-          try{group=strictFavoriteIds((await read('/users/favorite-collections/'+c.id+'/characters'))?.characterIds);}catch(e){if(/^HTTP (401|403|429|5\d\d)$/.test(String(e.message))||ctl.signal.aborted||favoritesReadStop)throw e;group=null;}
+      accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
+      check();
+      try {
+        const rows=await read('/users/favorite-collections');
+        if(!Array.isArray(rows)||rows.length>10000)throw Error('invalid collection list');
+        const validated=rows.map(c=>({id:String(c?.id||'').toLowerCase(),name:String(c?.name||'').slice(0,200),
+          itemCount:typeof c?.itemCount==='number'||typeof c?.itemCount==='string'&&/^\d+$/.test(c.itemCount)?Number(c.itemCount):NaN}));
+        if(validated.some(c=>!favoriteIdPattern.test(c.id)||!Number.isSafeInteger(c.itemCount)||c.itemCount<0)||new Set(validated.map(c=>c.id)).size!==validated.length)throw Error('invalid collection list');
+        collections=validated;
+        const members=new Map(), known=new Set(collections.map(c=>c.id)), ambiguous=new Set();
+        let memberRows=[];
+        if(collections.length){
+          try{memberRows=await read('/users/favorite-collections/characters');}
+          catch(e){if(fatal(e)||!/^HTTP (404|405)$/.test(String(e?.message||e)))throw e;memberRows=[];}
+        }
+        if(Array.isArray(memberRows))for(const row of memberRows){const id=String(row?.collectionId||'').toLowerCase();if(!known.has(id))continue;if(members.has(id)||ambiguous.has(id)){members.delete(id);ambiguous.add(id);continue;}try{members.set(id,strictFavoriteIds(row.characterIds));}catch{ambiguous.add(id);}}
+        let fallbackReads=0;
+        for(const c of collections){
+          check();let group=members.get(c.id);
+          if(!group||group.length!==c.itemCount){
+            // Retain the existing request budget. No automatic retries or new
+            // background traffic. Do not label unread memberships as empty.
+            if(fallbackReads>=30){c.membershipStatus='not-verified';continue;}
+            fallbackReads++;
+            try{group=strictFavoriteIds((await read('/users/favorite-collections/'+c.id+'/characters'))?.characterIds);}catch(e){if(fatal(e))throw e;group=null;}
+            await new Promise(resolve=>setTimeout(resolve,150));
+          }
+          if(!group||group.length!==c.itemCount){c.membershipStatus='count-mismatch';continue;}
+          c.ids=group;c.membershipStatus='verified';collectionIds.push(...group);
+        }
+        membershipComplete=collections.every(c=>c.membershipStatus==='verified');
+        collectionStatus=membershipComplete?'success':`${collections.filter(c=>c.membershipStatus==='verified').length}/${collections.length} verified`;
+      }catch(e){collectionStatus=message(e);if(fatal(e))throw e;}
+      check();
+      try{
+        const seen=new Set(), cursors=new Set();let cursor=null;
+        for(let page=0;page<300;page++){
+          const params=new URLSearchParams({limit:'500'});
+          if(cursor!==null){
+            const serialized=typeof cursor==='string'?cursor:(favoritesCursorEvidence?.identity===identity&&favoritesCursorMode==='json'?JSON.stringify(cursor):null);
+            if(!serialized)throw Error('native lastKey encoding not observed; reload Favorites and retry');
+            if(cursors.has(serialized))throw Error('repeated native cursor');cursors.add(serialized);params.set('lastKey',serialized);
+          }
+          const data=await read('/users/favorites/characters?'+params);
+          const pageIds=strictFavoriteIds(data?.data);
+          if(pageIds.length>500||pageIds.some(id=>seen.has(id)))throw Error('repeated or invalid native page');
+          for(const id of pageIds){seen.add(id);ids.push(id);}
+          cursor=data.lastKey??null;
+          if(cursor===null||cursor===''){listComplete=true;break;}
+          if(!pageIds.length)throw Error('empty page with cursor');
           await new Promise(resolve=>setTimeout(resolve,150));
         }
-        if(!group||group.length!==c.itemCount){c.membershipStatus='count-mismatch';continue;}
-        c.ids=group;c.membershipStatus='verified';collectionIds.push(...group);
-      }
-      membershipComplete=collections.every(c=>c.membershipStatus==='verified');
-      const seen=new Set(), cursors=new Set();let cursor=null;
-      for(let page=0;page<300;page++){
-        const params=new URLSearchParams({limit:'500'});
-        if(cursor!==null){
-          const serialized=typeof cursor==='string'?cursor:(favoritesCursorEvidence?.identity===identity&&favoritesCursorMode==='json'?JSON.stringify(cursor):null);
-          if(!serialized)throw Error('native lastKey encoding not observed; reload Favorites and retry');
-          if(cursors.has(serialized))throw Error('repeated native cursor');cursors.add(serialized);params.set('lastKey',serialized);
-        }
-        const data=await read('/users/favorites/characters?'+params);
-        const pageIds=strictFavoriteIds(data?.data);
-        if(pageIds.length>500||pageIds.some(id=>seen.has(id)))throw Error('repeated or invalid native page');
-        for(const id of pageIds){seen.add(id);ids.push(id);}
-        cursor=data.lastKey??null;
-        if(cursor===null||cursor===''){listComplete=true;break;}
-        if(!pageIds.length)throw Error('empty page with cursor');
-        await new Promise(resolve=>setTimeout(resolve,150));
-      }
-      if(!listComplete)throw Error('native page limit reached');
+        if(!listComplete)throw Error('native page limit reached');
+        listStatus='success';
+      }catch(e){listStatus=message(e);if(fatal(e))throw e;}
       check();
-    } catch(e){status=String(e?.message||e).slice(0,160);}
-    finally{clearTimeout(timer);favoritesReadBusy=false;favoritesReadStop=false;}
-    if(token!==capturedToken||!collectionReadRoute()){send({ok:false,status:'session-changed'});return;}
-    const accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
-    if(token!==capturedToken||!collectionReadRoute()){send({ok:false,status:'session-changed'});return;}
-    send({schemaVersion:1,ok:status==='success'&&membershipComplete&&listComplete, status, accountKey, ids:[...new Set([...ids,...collectionIds])], listIds:ids, collections, listComplete,membershipComplete,observedAt:Date.now()});
+      status=membershipComplete&&listComplete?'success':`Collections: ${collectionStatus}; Favorites: ${listStatus}`.slice(0,160);
+      send(result());
+    }catch(e){
+      status=message(e);
+      // Never dispatch account evidence after an account/route change. The
+      // caller can retain its previous snapshot and explicitly retry later.
+      if(!accountKey||!active||token!==capturedToken||!collectionReadRoute()||document.hidden){send({ok:false,status:'session-changed'});}
+      else{send({...result(),ok:false});}
+    }finally{clearTimeout(timer);favoritesReadBusy=false;favoritesReadStop=false;}
   }
   // The user must confirm each bounded native migration pass. The native
   // favorite check is repeated before writes; saved/history IDs are not enough.
   async function runNativeCollectionBatch(requestId, plan) {
     const transactionId=plan?.transactionId;
     const send=result=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...(transactionId?{transactionVersion:1,transactionId}:{}),...result})}));
-    if((transactionId!==undefined||plan?.transactionVersion!==undefined)&&(plan?.transactionVersion!==1||!favoriteIdPattern.test(transactionId||''))){send({ok:false,status:'invalid collection transaction'});return;}
+    if(plan?.transactionVersion!==1||!favoriteIdPattern.test(transactionId||'')){send({ok:false,status:'invalid collection transaction'});return;}
     if(!active||!collectionReadRoute()||favoritesReadBusy||favoritesWriteBusy||!isJwt(capturedToken)){send({ok:false,status:'native collection writer unavailable'});return;}
     const token=capturedToken, identity=quotaBearerIdentity(token);
     const name=typeof plan?.name==='string'?plan.name.trim():'';

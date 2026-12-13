@@ -187,6 +187,8 @@ function navigateToSettingsCard(card) {
   const info = settingsCardInfo(card);
   if (!card || !info) return;
   setActiveTab(info.tabName);
+  window.dsqRevealOptionsSection?.(card);
+  if (settingsShowEnabledOnly) { settingsShowEnabledOnly=false; try { sessionStorage.setItem(SETTINGS_ENABLED_ONLY_KEY,"0"); } catch {} applySettingsEnabledOnlyFilter(); }
   setSettingsCardCollapsed(card, false);
   recordRecentSettingsCard(card);
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -422,7 +424,7 @@ function setAllSettingsSectionsCollapsed(collapsed) {
 
 function expandSettingsCardForTarget(target) {
   const card = target?.closest?.("section.card.ds-settings-card-collapsible");
-  if (card) setSettingsCardCollapsed(card, false);
+  if (card) { window.dsqRevealOptionsSection?.(card); setSettingsCardCollapsed(card, false); }
   for (let node = target; node; node = node.parentElement) {
     if (node.classList?.contains("ds-settings-group-collapsible")) setSettingsGroupCollapsed(node, false);
     if (node.tagName === "DETAILS") node.open = true;

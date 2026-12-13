@@ -155,6 +155,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return /(authorization|cookie|token|secret|password|webhook|request.?body|response.?body|headers?|^(?:text|value|title|input|output|payload)$|chat.?text|message.?text|prompt|ooc|persona.?description|lorebook.?content|keywords?|definition|personality|scenario|example.?dialog|greeting|description|content|raw|html|^(?:bot|chat|job|run|account|persona|user|workerSession|helperSession)Id$)/i.test(String(key || ""));
   }
 
+  // Only these explicitly measured Chat Export fields can bypass the raw-key
+  // rule, and only for actual integer counts. A signed count difference is
+  // valid. Strings, arrays, arbitrary numbers under raw keys and secrets still
+  // follow the unchanged redaction rules.
+  function safeRawDiagnosticNumber(key, value) {
+    if (!Number.isSafeInteger(value)) return false;
+    if (key === "rawCountDifference") return true;
+    return value >= 0 && ["rawUniqueCount", "rawRowsChecked", "rawRowsSeen", "duplicateRawRows", "missingRawIds"].includes(key);
+  }
+
   function summarizeSensitive(value) {
     if (value == null) return value;
     if (typeof value === "string") return { redacted: true, chars: value.length };
@@ -179,13 +189,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function metricMs(value) {
-    return Number.isFinite(Number(value)) && Number(value) >= 0
-      ? Math.round(Number(value) * 100) / 100 : null;
+    return typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.round(value * 100) / 100 : null;
   }
 
   function safeTraceValue(value, depth = 0, keyHint = "") {
     // Keys and bearer credentials must not retain even a stable fingerprint.
     if (diagnosticSecretKey(keyHint)) return { redacted: true };
+    if (safeRawDiagnosticNumber(keyHint, value)) return value;
     if (sensitiveKey(keyHint)) return summarizeSensitive(value);
     if (value == null) return value;
     if (typeof value === "boolean") return value;
@@ -217,6 +228,53 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try { window.postMessage(message, location.origin); } catch {}
   }
 
+  // Explicit projection: the generic v2 trace sanitizer stops at depth 4
+  // and at 60 properties, so it cannot carry the existing route step map or
+  // all scheduler counters. This path accepts only the internal metrics schema.
+  function projectRoutePerformanceScope(scope) {
+    if (!scope || scope.schema !== 1 || !Array.isArray(scope.visits)) return null;
+    const doc = String(scope.document || '');
+    if (!/^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|dsq-[a-z0-9]+-[a-z0-9]+|\d{1,18}(?:\.\d{1,12})?)$/i.test(doc)) return null;
+    const numeric = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+    const routes = new Set(['home','chat','chats','creator','chatbot','discover','favorites','recommendations','personas','lorebooks','rulebooks','my-chatbots','my-lorebooks','my-rulebooks','create','account','other']);
+    return {schema:1,document:doc,documentAgeMs:numeric(scope.documentAgeMs),reset:numeric(scope.reset),
+      visits:scope.visits.slice(-12).map(v=>{
+        const steps=Object.create(null);
+        let stepsOmitted=0, kept=0;
+        for(const [name,step] of Object.entries(v?.steps || {})) {
+          // Feature names are internal static labels, never route/DOM text.
+          if (!/^[A-Za-z][A-Za-z0-9 _()./+-]{0,99}$/.test(name) || /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(name) || ['constructor','prototype','__proto__'].includes(name) || kept>=256) {stepsOmitted++;continue;}
+          steps[name]={calls:numeric(step?.calls),totalWallMs:numeric(step?.totalWallMs),maxWallMs:numeric(step?.maxWallMs)};kept++;
+        }
+        return {visit:numeric(v?.visit),route:routes.has(v?.route)?v.route:'other',elapsedMs:numeric(v?.elapsedMs),
+          count:numeric(v?.count),totalMs:numeric(v?.totalMs),maxMs:numeric(v?.maxMs),overlap:numeric(v?.overlap),syncOverlap:numeric(v?.syncOverlap),
+          inputCount:numeric(v?.inputCount),worstInputMs:numeric(v?.worstInputMs),steps,...(stepsOmitted?{stepsOmitted}:{})};
+      })};
+  }
+  function adaptiveLifecycleLabels(phase, eligibility) {
+    const names=['inactive','foreground','background','idle','deep'];
+    const reasons=new Set(['settings-not-ready','master-disabled','adaptive-disabled','hidden-pause-disabled','platform-not-supported','tab-paused','protected-or-active-work','eligible-hidden','eligible-visible']);
+    const reason=reasons.has(eligibility)?eligibility:'unknown';
+    const phaseName=Number.isInteger(phase) && phase>=0 && phase<names.length ? names[phase] : 'unknown';
+    const state=reason==='tab-paused'?'suspended':reason==='protected-or-active-work'?'protected':reason==='platform-not-supported'?'exempt':
+      ['master-disabled','adaptive-disabled','hidden-pause-disabled'].includes(reason)?'disabled':reason==='settings-not-ready'?'not-ready':
+      ['eligible-hidden','eligible-visible'].includes(reason)?phaseName:'unknown';
+    return {adaptiveLifecyclePhaseName:phaseName,adaptiveLifecycleState:state,adaptiveLifecycleEligibility:reason};
+  }
+  function projectV2Metrics(payload) {
+    const {routePerformanceScope,adaptiveLifecycleEligibility,...ordinary}=payload;
+    const safe=safeTraceValue(ordinary)||{};
+    // These counters originate from selectedRuntimeCounters' explicit allowlists.
+    // Keep every finite numeric field rather than raising the global sanitizer cap.
+    const scheduler=Object.fromEntries(Object.entries(payload?.counters?.scheduler||{}).slice(0,256).filter(([k,v])=>
+      /^[A-Za-z][A-Za-z0-9]{0,100}$/.test(k)&&!diagnosticSecretKey(k)&&!sensitiveKey(k)&&typeof v==='number'&&Number.isFinite(v)));
+    const phase=scheduler.adaptiveLifecyclePhase;
+    Object.assign(scheduler,adaptiveLifecycleLabels(phase,adaptiveLifecycleEligibility));
+    safe.counters={...safe.counters,scheduler};
+    safe.routePerformanceScope=projectRoutePerformanceScope(routePerformanceScope);
+    return safe;
+  }
+
   function v2Envelope(type, payload = {}) {
     const worker = workerContext();
     return {
@@ -236,7 +294,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       payload: type === "trace-batch" && Array.isArray(payload.events)
         ? { ...(safeTraceValue({ ...payload, events: [] }) || {}),
             events: payload.events.slice(0, 250) }
-        : (safeTraceValue(payload) || {})
+        : type === "metrics" ? projectV2Metrics(payload) : (safeTraceValue(payload) || {})
     };
   }
 
@@ -262,6 +320,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       row.activeMsMax = Math.max(row.activeMsMax || 0, event.activeProcessingMs);
     }
     if (Number.isFinite(event.queueWaitMs)) row.queueWaitMsTotal = (row.queueWaitMsTotal || 0) + event.queueWaitMs;
+    for (const key of ['initialSyncCallMs','explicitYieldMs','unattributedWallMs','unclassifiedWallMs']) {
+      if (!Number.isFinite(event[key])) continue;
+      row[key+'Total']=(row[key+'Total']||0)+event[key];
+      row[key+'Max']=Math.max(row[key+'Max']||0,event[key]);
+      row[key+'Samples']=(row[key+'Samples']||0)+1;
+    }
     v2State.aggregate.set(key, row);
     v2State.coalesced += 1;
   }
@@ -289,7 +353,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return !!events.length;
   }
 
-  function queueTrace(type, payload = {}, { level = "normal", critical = false } = {}) {
+  function queueTrace(type, payload = {}, { level = "normal", critical = false, retain = false } = {}) {
     if (!v2Active(level)) return false;
     const event = {
       ts: Date.now(),
@@ -299,7 +363,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ...safeTraceValue(payload || {})
     };
     const outlierThreshold = ["storage", "performance", "worker"].includes(event.type) ? 200 : 50;
-    const preserve = critical || event.type === "error" || event.type === "performance-mode-change" ||
+    const dislikeTerminal = event.type === "worker" && event.feature === "quick-dislike" && /^quickDislike(?:Completed|Skipped|Unconfirmed|Failed|RecoveryCompleted|RecoveryFailed)$/.test(String(event.action||""));
+    const preserve = critical || retain || dislikeTerminal || event.type === "error" || event.type === "performance-mode-change" ||
       Number(event.durationMs || 0) >= outlierThreshold || event.outcome === "failed" || event.outcome === "cancelled";
     // Repetitive success counters are summarized in Normal, not transmitted as
     // hundreds of individual events per listing pass. Deep keeps substeps.
@@ -724,6 +789,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function safeValue(value, depth = 0, keyHint = "") {
     if (diagnosticSecretKey(keyHint)) return { redacted: true };
+    if (safeRawDiagnosticNumber(keyHint, value)) return value;
     if (sensitiveKey(keyHint)) return summarizeSensitive(value);
     if (value == null) return value;
     if (typeof value === "boolean") return value;
@@ -858,7 +924,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function selectedRuntimeCounters() {
     const perf = {...(DS.state?.runtimePerformance || {}),...(window.__DSQ_MODEL_STORAGE_METRICS__ || {})};
-    const pick = (names, measuredOnly = false) => Object.fromEntries(names.filter(name => !measuredOnly || Object.hasOwn(perf, name)).map(name => [name, Number(perf[name] || 0)]));
+    const measuredOverlap = new Set(["longTasksWithQolMeasuredSyncOverlap", "longTasksWithQolWallOnlyOverlap"]);
+    const pick = (names, measuredOnly = false) => Object.fromEntries(names.filter(name =>
+      measuredOverlap.has(name) || name==="adaptiveLifecyclePhase"&&v2State.peerSupportsV2 ? Object.hasOwn(perf,name) && Number.isSafeInteger(perf[name]) && perf[name]>=0
+        : !measuredOnly || Object.hasOwn(perf, name)).map(name => [name, Number(perf[name] || 0)]));
+    const livePhase=DS.getAdaptiveLifecyclePhase?.();
+    if(Number.isInteger(livePhase)&&livePhase>=0&&livePhase<=4)perf.adaptiveLifecyclePhase=livePhase;
     return {
       observer: pick([
         "observerBatches", "mutations", "qolOnlyMutations", "observerQolOnlyBatches",
@@ -936,6 +1007,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       },
       routeType: page.routeType,
       runtimePlan: page.runtimePlan,
+      ...(v2State.peerSupportsV2 ? { routePerformanceScope: DS.getRoutePerformanceScope?.() || null,
+        adaptiveLifecycleEligibility: DS.getAdaptiveLifecycleEligibility?.() || null } : {}),
       environment: {
         visibilityState: String(document.visibilityState || "unknown"),
         focused: typeof document.hasFocus === "function" ? !!document.hasFocus() : null,
@@ -1215,6 +1288,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     token.parentOperationId = Object.prototype.hasOwnProperty.call(meta || {}, "parentOperationId")
       ? String(meta?.parentOperationId || "") : "";
     token.heapBefore = Number(performance?.memory?.usedJSHeapSize || 0);
+    // Job correlation supplied only by the verified helper; no bot ID.
+    token.helperJobCorrelation = token.feature==="quick-dislike" && /^(?:qd-[a-z0-9]{6,16}|native-\d{10,16})-[a-z0-9]{1,12}$/i.test(meta?.helperJobCorrelation || "") ? meta.helperJobCorrelation : "";
     token.eagerStart = [
       'research-export:run-resumable-archive',
       'favorites:scan-native-favorites-pages',
@@ -1228,6 +1303,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       id: token.id, parentOperationId: token.parentOperationId,
       feature: token.feature, operation: token.operation, ...context,
       attribution: "confirmed-qol", heapBefore: token.heapBefore || 0,
+      ...(token.helperJobCorrelation?{helperJobCorrelation:token.helperJobCorrelation}:{}),
       meta: safeTraceValue(meta || {})
     });
     return token;
@@ -1248,9 +1324,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const activeProcessingMs = metricMs(extras.activeMs ?? extras.activeProcessingMs);
       const initialSyncCallMs = metricMs(extras.initialSyncCallMs);
       const queueWaitMs = metricMs(extras.queueDelayMs ?? extras.queueWaitMs);
+      const explicitYieldMs = metricMs(extras.yieldMs ?? extras.explicitYieldMs);
+      const activeMeasurement = traceLabel(extras.timingKind || extras.activeMeasurement || (activeProcessingMs == null ? "not-isolated" : "reported-active"), "not-isolated");
       // Wall minus measured active is NOT necessarily pure wait: it can contain
       // uninstrumented async continuations and browser work.
       const unattributedWallMs = activeProcessingMs == null ? null : metricMs(Math.max(0, durationMs - activeProcessingMs));
+      // Initial invocation may be a subset of active processing: never sum them.
+      // Only subtract explicit yields from an active estimate when the producer
+      // explicitly declares the wall-minus-explicit-yield convention.
+      const unclassifiedWallMs = activeMeasurement === "wall-minus-explicit-yield-not-cpu" && activeProcessingMs != null && explicitYieldMs != null
+        ? metricMs(Math.max(0,durationMs-activeProcessingMs-explicitYieldMs))
+        : activeProcessingMs == null && initialSyncCallMs != null && explicitYieldMs == null
+          ? metricMs(Math.max(0,durationMs-initialSyncCallMs)) : null;
       const ended = {
         id: token.id,
         parentOperationId: String(token.parentOperationId || ""),
@@ -1260,6 +1345,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         trigger: token.trigger, reason: token.reason, phase: token.phase,
         outcome: traceLabel(result?.outcome || "completed", "completed"),
         activeProcessingMs, initialSyncCallMs, queueWaitMs, unattributedWallMs,
+        explicitYieldMs, activeMeasurement, unclassifiedWallMs,
+        ...(token.helperJobCorrelation?{helperJobCorrelation:token.helperJobCorrelation}:{}),
         counts: safeTraceValue(result?.counts || {}) || {},
         meta: safeTraceValue(result?.meta || {}) || {},
         durationMs: Math.round(durationMs * 10) / 10,
@@ -1268,18 +1355,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         heapDelta: token.heapBefore && heapAfter ? heapAfter - token.heapBefore : 0,
         result: safeResult
       };
+      const helperTerminal=token.feature==="quick-dislike" && token.operation==="helper";
+      const exportMarker=token.feature==="chat-export" && ["saved-chain-audit","api-history-append","api-history-resume","api-history-progress","api-history-export","api-export-file"].includes(token.operation);
       const important = durationMs >= v2State.normalOperationThresholdMs ||
         !["completed", "ok", "unchanged", "skipped"].includes(ended.outcome) ||
         (queueWaitMs != null && queueWaitMs >= 100);
-      if (v2State.traceLevel === "deep" || important || token.eagerStart) {
+      if (v2State.traceLevel === "deep" || important || helperTerminal || exportMarker || token.eagerStart) {
         if (v2State.traceLevel !== "deep" && !token.eagerStart) queueTrace("operation-start", {
           id: token.id, parentOperationId: token.parentOperationId,
           ts: token.wallStartedAt, monoMs: token.startedAt,
           feature: token.feature, operation: token.operation,
           trigger: token.trigger, reason: token.reason, phase: token.phase,
-          attribution: "confirmed-qol", meta: { summary: "slow-or-state-transition" }
-        }, { critical: important });
-        queueTrace("operation-end", ended, { critical: durationMs >= 200 || ended.outcome === "failed" });
+          attribution: "confirmed-qol", ...(token.helperJobCorrelation?{helperJobCorrelation:token.helperJobCorrelation}:{}), meta: { summary: "slow-or-state-transition" }
+        }, { critical: important, retain: helperTerminal || exportMarker });
+        queueTrace("operation-end", ended, { critical: durationMs >= 200 || ended.outcome === "failed", retain: helperTerminal || exportMarker });
       } else {
         aggregateTrace({ ...ended, type: "operation-summary", event: token.operation, ts: Date.now() });
       }

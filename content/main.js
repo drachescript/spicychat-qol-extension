@@ -682,6 +682,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
   let adaptiveHiddenAt = null, adaptiveTimer = null, adaptivePhase = 0;
+  DS.getAdaptiveLifecyclePhase = () => adaptivePhase;
   let adaptiveResumeAt = null, adaptiveCacheAttempted = false;
   function adaptiveMetric(key, amount = 1) {
     const perf = runtimeCounters();
@@ -1237,6 +1238,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // The native wrapper may request a readiness check while startup is still
   // waiting for storage. One shared promise prevents accidental duplicate init.
   let mainStartPromise = null;
+  let startupForegroundRetryUsed = false;
   DS.startMainRuntime = function startMainRuntime() {
     if (mainStartPromise) return mainStartPromise;
     mainStartPromise = (async () => {
@@ -1334,14 +1336,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.markRuntimeStartup?.("ready");
     } catch (error) {
       // Report only an error class, never chat or account content.
-      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error"), failedPhase });
+      const message = String(error?.message || "");
+      const failureKind = /projection[- ]busy/i.test(message) ? "storage-busy" : /storage.*timed out/i.test(message) ? "storage-timeout" : /Incomplete settings projection/i.test(message) ? "settings-projection-incomplete" : /storage.*unavailable/i.test(message) ? "storage-unavailable" : /foreground-tab-required/i.test(message) ? "foreground-required" : "other";
+      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error"), failedPhase, failureKind });
       DS.runtimeLog?.("error", "startup", "QoL content runtime failed to start", {
         errorType: String(error?.name || "Error")
       });
       throw error;
     }
     })();
-    if (DS.androidLifecycle?.managed) mainStartPromise.catch(error=>{if(DS.androidLifecycle.isRestriction(error))mainStartPromise=null;});
+    if (DS.androidLifecycle?.managed) mainStartPromise.catch(error=>{
+      if (DS.androidLifecycle.isRestriction(error)) mainStartPromise=null;
+      else if (error?.dsqStartupReadFailed && !startupForegroundRetryUsed && !DS.state.persistedSettingsReady) {
+        // Existing foreground lifecycle callback may retry once. No forced
+        // reload, bundle reinjection or retry after partially initialized work.
+        startupForegroundRetryUsed=true;
+        mainStartPromise=null;
+      }
+    });
     return mainStartPromise;
   };
   DS.installMainDiagnostics?.({ runtimeProfile, loadedChatMessageCount, desktopAppPerformanceGuardActive });

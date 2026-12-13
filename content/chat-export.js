@@ -656,7 +656,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ...(!isUser && isGroup ? {authorId:groupSpeaker?.authorId,speakerSource:groupSpeaker?.source || 'unverified'} : {}),
         text,
         role: isUser ? "user" : "bot",
-        avatar: bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img')?.src || findSpeakerAvatar(root,textContainer),
+        avatar: !isUser&&isGroup ? groupSpeaker?.avatar||'' : bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img')?.src || findSpeakerAvatar(root,textContainer),
         images, imageMetadata
       });
     }
@@ -709,7 +709,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ...(!isUser && isGroup ? {authorId:groupSpeaker?.authorId,speakerSource:groupSpeaker?.source || 'unverified'} : {}),
         text,
         role: isUser ? "user" : "bot",
-        avatar: findSpeakerAvatar(root, textContainer),
+        avatar: !isUser&&isGroup ? groupSpeaker?.avatar||'' : findSpeakerAvatar(root, textContainer),
         images, imageMetadata
       });
     }
@@ -831,11 +831,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return link && /\/group\/[0-9a-f-]{36}\/?$/i.test(link.pathname) ? link : null;
   }
   function mountedGroupSpeaker(root) {
-    const header = root?.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
+    const bot=root?.querySelector('[data-testid="ChatBubble-Column"][data-chat-bubble-side="bot"]');
+    const header = bot?.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
     const link = header?.querySelector('a[href*="/chatbot/"], a[href*="/group/"]');
     const match = link?.origin === location.origin && link.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i);
     const name = cleanInline(link?.querySelector('p.chatHeaderName')?.textContent || header?.querySelector('p.chatHeaderName')?.textContent || '');
-    return name ? {name,authorId:match ? match[1] : undefined,avatar:header?.querySelector('img')?.src || link?.querySelector('img')?.src || '',source:'mounted-message'} : null;
+    if(!name || (link && !match))return null; // Group/profile links are not individual author evidence.
+    return {name,authorId:match ? match[1].toLowerCase() : undefined,avatar:header?.querySelector('img')?.src || link?.querySelector('img')?.src || '',source:'mounted-message'};
   }
   const groupSpeakerCache = new WeakMap();
   function groupSpeakerEvidence(visibleBot) {
@@ -843,7 +845,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const byId = new Map();
     for (const root of getMessageRoots()) {
       const speaker = mountedGroupSpeaker(root);
-      if (speaker) byId.set(String(root.id).replace(/^message-/, ''),speaker);
+      const id=String(root.id).replace(/^message-/, '').toLowerCase();
+      if(!speaker||!EXPORT_UUID.test(id))continue;
+      if(byId.has(id)){const prior=byId.get(id);if(!prior||prior.name!==speaker.name||prior.authorId!==speaker.authorId)byId.set(id,null);}
+      else byId.set(id,speaker);
     }
     groupSpeakerCache.set(visibleBot,byId);
     return byId;
@@ -852,18 +857,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Repair only the export copy using exact mounted IDs; never rewrite a saved checkpoint.
   function groupExportRow(message, evidence) {
     if (!evidence || !['bot','assistant','character'].includes(String(message.role || '').toLowerCase()) || message.speakerSource === 'mounted-message') return message;
-    const observed = evidence.get(message.id);
+    const observed = evidence.get(String(message.id||'').toLowerCase());
     return {...message,speaker:observed?.name || 'Unknown group speaker',avatar:observed?.avatar || '',authorId:observed?.authorId,speakerSource:observed?.source || 'unverified'};
   }
   function visibleGroupMembers() {
-    const members = new Map();
+    const members = [],seenIds=new Set();
     for (const button of document.querySelectorAll('[data-testid="GroupChatCharacterSelector-MemberButton"]')) {
-      const image = button.querySelector('img');
-      const name = cleanInline(image?.alt || button.textContent);
-      if (name) members.set(name,{name,avatar:image?.src || ''});
+      const image = button.querySelector('img'),link=button.querySelector('a[href*="/chatbot/"]');
+      const match=link?.origin===location.origin&&link.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i);
+      const id=match?match[1].toLowerCase():undefined,name=cleanInline(image?.alt || button.textContent);
+      if(!name||(id&&seenIds.has(id)))continue;
+      if(id)seenIds.add(id);members.push({name,avatar:image?.src||'',...(id?{id}:{} )});
     }
     // Name-only selector entries are observations, not verified member IDs.
-    return [...members.values()];
+    return members;
   }
   function collectBotInfo() {
     const firstMessage = getMessageRoots()[0] || null;
@@ -1047,7 +1054,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||after?.importedScope!==current.importedScope||!exportSameChat(ids)){context.budget=0;return;}
     const expected=new Set(refs.map(r=>r.id+':'+r.createdAt));for(const r of reply.rows){if(r?.conversationId!==ids.conversationId||!expected.has(r.id+':'+r.createdAt))continue;
       const prior=metadata[r.id];const exact=prior&&prior.conversationId===r.conversationId&&exportMessageTimestamp(prior.createdAt)===r.createdAt&&(prior.accountScope===identity.scope||prior.accountScope&&prior.accountScope===identity.importedScope)?prior:{};
-      const merged={...exact,...r,role:'bot',source:r.evidenceOrigins?.some(x=>x==='imported-portable'||x==='imported-legacy')?'retained-model-evidence-with-imports':'retained-local-model-evidence',accountScope:identity.scope,modelResponseObserved:exact.modelResponseObserved===true||r.modelResponseObserved===true,settings:{...(r.settings||{}),...(exact.settings||{})}};
+      const merged={...exact,...r,role:'bot',source:r.evidenceOrigins?.some(x=>x==='imported-portable'||x==='imported-legacy'||x==='imported-research')?'retained-model-evidence-with-imports':'retained-local-model-evidence',accountScope:identity.scope,modelResponseObserved:exact.modelResponseObserved===true||r.modelResponseObserved===true,settings:{...(r.settings||{}),...(exact.settings||{})}};
       for(const field of exportModelFields)if(exact[field])merged[field]=exact[field];
       if(exact.conflictingModel||r.conflictingModel||exportModelFields.some(k=>exact[k]&&r[k]&&exact[k]!==r[k]))merged.conflictingModel=true;
       metadata[r.id]=merged;
@@ -1946,7 +1953,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const images = collectExportImageLinks(row, typeof rawContent === 'string' ? rawContent : '');
       const imageMetadata = nativeImageMetadata(row);
       const id = String(row?.id || "").trim();
-      const observed = !isUser && groupEvidence ? groupEvidence.get(id) : null;
+      const observed = !isUser && groupEvidence ? groupEvidence.get(id.toLowerCase()) : null;
       return {
         id,
         speaker: isUser ? personaName : groupEvidence ? observed?.name || 'Unknown group speaker' : botName,
@@ -1980,11 +1987,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function fetchApiHistoryPageWithRetry(characterId, conversationId, options, metrics, lock) {
     let lastError = null;
+    const route = location.href, ownership = DS.foregroundWorkToken?.();
     for (let attempt = 0; attempt < 4; attempt++) {
       if (lock?.cancelled) throw new Error("cancelled");
+      if (location.href !== route || (lock?.url && lock.url !== route) || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; history request stopped.");
       const started = performance.now();
       try {
         const response = await DS.fetchChatHistoryPage(characterId, conversationId, options);
+        if (location.href !== route || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; history request stopped.");
         metrics.requestMs += performance.now() - started;
         metrics.networkMs += Number(response?.elapsedMs || 0);
         metrics.authRefreshes += Number(response?.authRefreshes || 0);
@@ -2028,6 +2038,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       hasConversationId: !!ids.conversationId
     });
     const started = performance.now();
+    const ownership = DS.foregroundWorkToken?.();
+    const originalUrl = location.href;
+    const guard = () => {
+      if (location.href !== originalUrl || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; in-memory capture stopped.");
+    };
     const metrics = { requestMs: 0, networkMs: 0, retries: 0, authRefreshes: 0 };
     let chosenLimit = 0;
     let expectedCount = 0;
@@ -2042,6 +2057,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const botName = visibleBot.name || "Bot";
     const rawIds = new Set();
     let rawRowsSeen = 0, duplicateRawRows = 0, missingRawIds = 0, countChanged = false;
+    const boundedMobile = DS.isNativeAndroidStorage?.() === true;
+    let capturedTextChars = 0;
     let linksChecked=0, chainBreaks=0, lastExpectedPrev="", previousRaw=null;
     const absorb = data => {
       if(!Array.isArray(data?.messages))throw Error("History API returned an invalid messages collection.");
@@ -2058,6 +2075,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           else if(apiRowStartsConversation(previousRaw))chainBreaks++;
         }
         rawIds.add(id); previousRaw=row;
+        if (boundedMobile) {
+          const text = row?.content ?? row?.text ?? row?.message;
+          if (typeof text === "string") capturedTextChars += text.length;
+        }
         lastExpectedPrev=String(row.prev_id??row.prevId??'').trim();
       }
       const parsed = apiHistoryMessages(data, settings, botName, visibleBot);
@@ -2081,6 +2102,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             metrics,
             lock
           );
+          guard();
           chosenLimit = candidate;
           const data = first?.data || {};
           expectedCount = Math.max(0, Number(data?.num_messages || 0));
@@ -2112,6 +2134,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const seenCursors = new Set();
       while (lastId && !reachedStart) {
+        // Older Android hosts lack a durable checkpoint adapter. Do not let
+        // an unbounded in-memory crawl end in an OS low-memory process kill.
+        if (boundedMobile && (rawIds.size >= 20000 || capturedTextChars >= 16 * 1024 * 1024)) {
+          reason = "android-in-memory-limit"; break;
+        }
         if (lock?.cancelled) {
           reason = "cancelled";
           break;
@@ -2122,6 +2149,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         seenCursors.add(lastId);
 
+        guard();
         const response = await fetchApiHistoryPageWithRetry(
           ids.characterId,
           ids.conversationId,
@@ -2129,6 +2157,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           metrics,
           lock
         );
+        guard();
         const data = response?.data || {};
         if (!expectedCount) expectedCount = Math.max(0, Number(data?.num_messages || 0));
         if (!persona && data?.userPersona) persona = data.userPersona;
@@ -2168,6 +2197,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await DS.sleep?.(0);
       }
 
+      guard();
       const messages = orderNewestFirst.map(id => byId.get(id)).filter(Boolean).reverse();
       if (reason === "api-complete") reason = "api-cursor-missing";
       const rawCountDifference = expectedCount > 0 ? expectedCount - rawIds.size : null;
@@ -2511,7 +2541,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const ids=chatRouteIds();
     // Unpersisted chat routes and native wrappers keep their original exporter.
     // No checkpoint can safely be keyed by the bot ID alone.
-    if (!EXPORT_UUID.test(ids.characterId) || !EXPORT_UUID.test(ids.conversationId) || !navigator.locks?.request || !globalThis.chrome?.runtime?.id || window.flutter_inappwebview?.callHandler || typeof window._dsRequestExport === 'function') {
+    if (!EXPORT_UUID.test(ids.characterId) || !EXPORT_UUID.test(ids.conversationId) || !navigator.locks?.request || !globalThis.chrome?.runtime?.id || DS.isNativeAndroidStorage?.() || DS.androidLifecycle?.managed || window.flutter_inappwebview?.callHandler || typeof window._dsRequestExport === 'function') {
       return loadAllMessagesViaApiLegacy({settings,lock,onProgress});
     }
     const runLock=lock || {active:true};
@@ -3202,24 +3232,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function copyTextValue(text) {
     const value = String(text || "");
+    const fallback = () => {
+      const helper = document.createElement("textarea");
+      helper.value = value;
+      helper.readOnly = true;
+      helper.inputMode = "none";
+      helper.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+      document.body.appendChild(helper);
+      try {
+        helper.focus({preventScroll:true});
+        helper.select();
+        helper.setSelectionRange(0,value.length);
+        return document.execCommand("copy") === true;
+      } catch { return false; }
+      finally { helper.remove(); }
+    };
+    // WebView clipboard permission can fail asynchronously. Try the existing
+    // synchronous copy API while an actual button click is still active.
+    if (DS.isNativeAndroidStorage?.() && navigator.userActivation?.isActive !== false && fallback()) return true;
     try {
       await navigator.clipboard.writeText(value);
       return true;
     } catch {}
-
-    const helper = document.createElement("textarea");
-    helper.value = value;
-    helper.setAttribute("readonly", "");
-    helper.style.position = "fixed";
-    helper.style.left = "-10000px";
-    helper.style.top = "0";
-    document.documentElement.appendChild(helper);
-    helper.focus();
-    helper.select();
-    let copied = false;
-    try { copied = !!document.execCommand("copy"); } catch {}
-    helper.remove();
-    return copied;
+    return fallback();
   }
 
   async function downloadText(text, mime, filename) {
@@ -3516,7 +3551,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  function showExportModal(data) {
+  function showExportModal(data, { copyReady = false } = {}) {
     document.getElementById("ds-chat-export-modal")?.remove();
     const settings = DS.state?.settings || {};
     const modal = document.createElement("div");
@@ -3550,7 +3585,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ["markdown", "Markdown"],
       ["html", "HTML archive"],
       ["json", "JSON backup"],
-      ...(typeof CompressionStream === "function" && !window.flutter_inappwebview?.callHandler && typeof window._dsRequestExport !== "function" ? [["json.gz", "Compressed JSON (.json.gz)"]] : []),
+      ...(typeof CompressionStream === "function" && !DS.isNativeAndroidStorage?.() && !window.flutter_inappwebview?.callHandler && typeof window._dsRequestExport !== "function" ? [["json.gz", "Compressed JSON (.json.gz)"]] : []),
     ]);
     const layoutControl = makeExportSelect("ds-export-layout", "HTML layout", [
       ["bubbles", "Match current chat appearance"],
@@ -3588,6 +3623,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const textarea = document.createElement("textarea");
     textarea.id = "ds-chat-export-text";
     textarea.spellcheck = false;
+    textarea.readOnly = true;
+    textarea.inputMode = "none";
+    textarea.setAttribute("aria-label", "Read-only export preview");
 
     const actions = document.createElement("div");
     actions.className = "ds-export-actions";
@@ -3639,7 +3677,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const imageLinks = imageLinksControl.input;
     const censored = censoredControl.input;
 
-    format.value = settings.chatExportDefaultFormat || "text";
+    const defaultFormat = copyReady ? "text" : settings.chatExportDefaultFormat || "text";
+    format.value = [...format.options].some(option=>option.value===defaultFormat) ? defaultFormat : "text";
     layout.value = settings.chatExportHtmlLayout || "bubbles";
     botInfo.checked = !!settings.chatExportIncludeBotInfo;
     rulebook.checked = !!settings.chatExportIncludeRulebook;
@@ -3702,7 +3741,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const explanation = difference < 0 ? ` ${-difference} more unique API rows than reported; this is not evidence of missing messages.` : difference > 0 ? ` ${difference} fewer API rows than reported; native counter may differ from active history; inspect chain evidence.` : "";
         count.textContent = `${messageLabel} available${raw}${omitted} · ${status.completeness || status.reason || "API capture"}: completeness unverified.${explanation}${status.headChanged || status.countChanged ? " Saved snapshot differs from current history; use Start fresh API capture if needed." : ""}${status.checkpoint ? " Local checkpoint retained." : ""}`;
       } else if (status?.source === "api-error") {
-        count.textContent = `${messageLabel} mounted messages available · API fetch interrupted: ${status.error || "unknown error"}. Retry full chat fetch to resume saved progress, or use Load full chat through page under Advanced / Compatibility. The current export may be incomplete.`;
+        count.textContent = `${messageLabel} mounted messages available · API fetch interrupted: ${status.error || "unknown error"}. ${DS.isNativeAndroidStorage?.() ? "Retry full chat fetch (no durable checkpoint on this device)" : "Retry full chat fetch to resume saved progress when available"}, or use Load full chat through page under Advanced / Compatibility. The current export may be incomplete.`;
       } else if (status?.source === "dom") {
         const nativeStats = status?.mountedMessages
           ? ` · ${status.mountedMessages} mounted${Number.isFinite(Number(status.nativeRequests)) ? ` · ${Number(status.nativeRequests)} request${Number(status.nativeRequests) === 1 ? "" : "s"}` : ""}${Number.isFinite(Number(status.nativeSuccesses)) ? ` · ${Number(status.nativeSuccesses)} success${Number(status.nativeSuccesses) === 1 ? "" : "es"}` : ""}${status.authRaces ? ` · ${status.authRaces} auth race${status.authRaces === 1 ? "" : "s"}` : ""}${status.authRefreshes ? ` · ${status.authRefreshes} auth refresh${status.authRefreshes === 1 ? "" : "es"}` : ""}${status.resumes ? ` · resumed ${status.resumes}×` : ""}`
@@ -3733,9 +3772,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       layout.disabled = format.value !== "html";
       printButton.disabled = format.value !== "html";
       downloadButton.textContent = `${status?.complete===false ? "Save partial" : "Download"} ${exportExt().toUpperCase()}`;
+      if (DS.isNativeAndroidStorage?.() && !status?.checkpoint) countNote.textContent = "Android captures are held in memory; they cannot resume after closing or reloading. SpicyChat’s native count may differ from the active conversation chain.";
       if (status?.checkpoint) countNote.textContent = "Saved message pages stay local and are not cloud-synced. Export can refresh short captures or append verified new messages automatically. Start fresh explicitly re-fetches the whole history after confirmation.";
       if (status?.checkpoint) count.textContent += " " + exportSessionSummary(status);
       if(memories.checked){const m=memoryExportValue(workingData,opts());count.textContent+=m.status==='retrieved'||m.status==='empty-confirmed'?` · Memories: ${m.items.length} retrieved (separate snapshot).`:m.status==='not-fetched'?' · Memories will be read on export.':` · Memories: ${m.status}${m.reason?' ('+m.reason+')':''}.`;}
+      if (status?.reason === "android-in-memory-limit") count.textContent += " Android in-memory safety limit reached. This is a partial capture; use desktop for the full history.";
       if (largePreviewSkipped) count.textContent += " Large-chat preview disabled; export is built once on action.";
     };
 
@@ -3969,6 +4010,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       finally{memoryActionBusy=false;controlsToLock.forEach((c,i)=>c.disabled=disabled[i]);}
     }
     copyButton.addEventListener("click", async () => {
+      if (activeLoadLock?.active || memoryActionBusy) return;
+      const immediateOptions = opts();
+      if (!immediateOptions.includeMemories && !largePreviewSkipped) {
+        if (location.href !== data.chatUrl || !modal.isConnected) return;
+        if (workingData.captureStatus?.complete === false && !confirm('This capture is incomplete or unverified. Copy the partial export?')) return;
+        const copied = await copyTextValue(textarea.value);
+        DS.setQuickStatus?.(copied ? "Export copied." : "Could not copy the export. Download the file instead.");
+        return;
+      }
       if (largePreviewSkipped) count.textContent = `Building ${workingData.messages.length}-message export for Copy…`;
       await DS.sleep?.(0);
       const options=opts();const output=await prepareOutput(options);if(!output)return;
@@ -3980,7 +4030,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     downloadButton.addEventListener("click", async () => {
       if(activeLoadLock?.active||memoryActionBusy)return;
       const options=opts();const output=await prepareOutput(options);if(!output)return;
-      if(options.format==="json.gz"|| (largePreviewSkipped&&!window.flutter_inappwebview?.callHandler&&typeof window._dsRequestExport!=="function")){
+      if(options.format==="json.gz"|| (largePreviewSkipped&&!DS.isNativeAndroidStorage?.()&&!window.flutter_inappwebview?.callHandler&&typeof window._dsRequestExport!=="function")){
         downloadButton.disabled=true;try{await downloadStreamedChat(output,options,{onProgress:text=>count.textContent=text});}finally{downloadButton.disabled=false;}return;
       }
       if (largePreviewSkipped) count.textContent = `Building ${workingData.messages.length}-message export for download…`;
@@ -4012,7 +4062,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       refresh();
     });
     refresh();
-    textarea.focus();
+    // Opening a read-only export must not summon the mobile keyboard or
+    // steal focus from the native composer.
+    if (DS.isNativeAndroidStorage?.() || DS.getPlatformEnvironment?.()?.android || DS.getPlatformEnvironment?.()?.ios) {
+      const active = document.activeElement;
+      if (active?.matches?.('textarea,input,[contenteditable="true"]')) active.blur();
+    }
   }
 
   DS.copyCurrentChat = async function copyCurrentChat() {
@@ -4073,6 +4128,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(!exportSameChat(originalRoute)||lock.cancelled)return false;
       const value=makePlainText(output,copyOptions);
       const ok = await copyTextValue(value);
+      if (!ok && DS.isNativeAndroidStorage?.() && exportSameChat(originalRoute)) {
+        // The initial click's activation may expire during history retrieval.
+        // Give the user a real second Copy button, not another network fetch.
+        showExportModal(output, {copyReady:true});
+        DS.setQuickStatus?.("Chat ready. Tap Copy in the export window, or download the file.");
+        return false;
+      }
       DS.setQuickStatus?.(
         ok
           ? `Copied ${data.messages.length} active messages${result.complete ? "." : " (full history may be incomplete)."}`

@@ -218,7 +218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const scopeDocument = String(document.documentElement.dataset.dsQolPageSession || `${performance.timeOrigin}`);
       const scopeRoutes = [];
       let scopeHref = location.href;
-      const family = () => { const path = location.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/)/i, ""); const segment=path.split("/")[1]||"home"; return ["home","chat","chats","creator","chatbot","discover","favorites","personas","lorebooks","rulebooks","my-chatbots","my-lorebooks","my-rulebooks","create","account"].includes(segment)?segment:"other"; };
+      const family = () => { const path = location.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/)/i, ""); const nativeSegment=path.split("/")[1]||"home"; const segment=nativeSegment==="favorite-bots"?"favorites":nativeSegment==="recommended-bots"?"recommendations":nativeSegment; return ["home","chat","chats","creator","chatbot","discover","favorites","recommendations","personas","lorebooks","rulebooks","my-chatbots","my-lorebooks","my-rulebooks","create","account"].includes(segment)?segment:"other"; };
       let scopeSequence = 0, scopeReset = 0;
       const createScope = () => ({visit: ++scopeSequence, route: family(), started: performance.now(), ended: null, count: 0, totalMs: 0, maxMs: 0, overlap: 0, syncOverlap: 0, inputCount: 0, worstInputMs: 0, steps: {}});
       let activeScope = createScope(); scopeRoutes.push(activeScope);
@@ -271,8 +271,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           counters.lastLongTaskOverlap = overlaps.join(", ") || "none";
           // Measured synchronous intervals include selected named phases
           // outside runtime steps. Neither type establishes full task causation.
-          if (syncOverlaps.length) counters.longTasksWithQolMeasuredSyncOverlap = Number(counters.longTasksWithQolMeasuredSyncOverlap || 0) + 1;
-          else if (overlaps.length) counters.longTasksWithQolWallOnlyOverlap = Number(counters.longTasksWithQolWallOnlyOverlap || 0) + 1;
+          counters.longTasksWithQolMeasuredSyncOverlap = Number(counters.longTasksWithQolMeasuredSyncOverlap || 0) + (syncOverlaps.length ? 1 : 0);
+          counters.longTasksWithQolWallOnlyOverlap = Number(counters.longTasksWithQolWallOnlyOverlap || 0) + (!syncOverlaps.length && overlaps.length ? 1 : 0);
           // Overlap is correlation only: third-party and native rendering may run
           // in the same browser task. Avoid attributing the full task to QoL.
           if (overlaps.length) {

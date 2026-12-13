@@ -66,6 +66,7 @@ async function readBackupSourceData() {
   if (unresolved.length) {
     throw new Error(`Large saved data is still loading (${unresolved.join(", ")}). Reopen Backup and try again so the export cannot silently omit recovery data.`);
   }
+  if(window.dsqOptionsLayoutBackup){try{data.optionsLayoutProfiles=window.dsqOptionsLayoutBackup.read();}catch(error){data.optionsLayoutReadError=String(error?.message||error);}}
   return data;
 }
 
@@ -126,5 +127,5 @@ async function exportSettings() {
     showSettingsToast("Select at least one data set to export.");
     return;
   }
-  $("settingsJson").value = JSON.stringify(buildExportPayload(scopes, result), null, 2);
+  try { $("settingsJson").value = JSON.stringify(buildExportPayload(scopes, result), null, 2); } catch(error) { showSettingsToast(`Backup export failed: ${error?.message || "local data unavailable"}`); }
 }

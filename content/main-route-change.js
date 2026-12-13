@@ -28,6 +28,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelMyCreationsAutoLoad?.();
     clearSlowThrottle();
     DS.invalidatePageStateCache?.();
+    DS.scheduleAutomaticPersonaAssignment?.();
     DS.syncLocalLorebookRecall?.();
     DS.syncReplyInstructionRuntime?.();
     DS.syncPersonaOrganizerResources?.();

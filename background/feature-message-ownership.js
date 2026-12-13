@@ -2,6 +2,7 @@
 // The canonical background message router retains protocol/response behavior.
 // Feature recipes may reject messages for services not installed in Custom.
 const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
+  "DSQ_FAVORITES_COVERAGE": "favorites-recovery",
   "DSQ_PERSONA_LAST": "personas",
   "DSQ_PERSONA_USAGE": "persona-organizer",
   "DSQ_OPENED_LIFECYCLE_SUMMARY": "opened-chats",

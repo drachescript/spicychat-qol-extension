@@ -96,6 +96,14 @@ async function removeActiveQuickDislikeJob(jobId) {
   return true;
 }
 
+// Existing quick-dislike job IDs may contain a bot UUID prefix. Emit only
+// the per-job timestamp/random suffix of known formats, never that prefix.
+function quickDislikeDiagnosticCorrelation(jobId) {
+  const id=String(jobId||'');
+  const q=/^qd-[0-9a-f-]{12}-([a-z0-9]{6,16})-([a-z0-9]{1,12})$/i.exec(id);
+  const n=/^native-(\d{10,16})-([a-z0-9]{1,12})$/i.exec(id);
+  return q?'qd-'+q[1]+'-'+q[2]:n?'native-'+n[1]+'-'+n[2]:'';
+}
 async function recordHelperLifecycle(event, detail = {}) {
   const name = String(event || "unknown").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "unknown";
   const stored = await storageGet([HELPER_LIFECYCLE_DIAG_KEY]);
@@ -107,9 +115,17 @@ async function recordHelperLifecycle(event, detail = {}) {
   diag.counts[name] = Number(diag.counts[name] || 0) + 1;
   diag.lastEvent = name;
   diag.lastAt = Date.now();
-  diag.lastDetail = Object.fromEntries(Object.entries(detail || {}).slice(0, 12).map(([key, value]) => [String(key).slice(0, 60), typeof value === "number" || typeof value === "boolean" ? value : String(value ?? "").slice(0, 180)]));
+  const isDislike=/dislike/i.test(name);
+  const safeDetail={...detail};
+  if(isDislike){
+    const correlation=quickDislikeDiagnosticCorrelation(detail?.jobId);
+    delete safeDetail.botId;delete safeDetail.botName;delete safeDetail.jobId;delete safeDetail.runId;
+    if(correlation)safeDetail.helperJobCorrelation=correlation;
+  }
+  diag.lastDetail = Object.fromEntries(Object.entries(safeDetail).slice(0, isDislike ? 16 : 12).map(([key, value]) => [String(key).slice(0, 60), typeof value === "number" || typeof value === "boolean" ? value : String(value ?? "").slice(0, 180)]));
   await storageSet({ [HELPER_LIFECYCLE_DIAG_KEY]: diag });
   const workerFeature = /bot-status/i.test(name) ? "bot-status" : /less-like|recommendation/i.test(name) ? "less-like" : /dislike/i.test(name) ? "quick-dislike" : /listing/i.test(name) ? "listing-refill" : /persona/i.test(name) ? "persona-refresh" : "helper";
+  // Content protocol retains terminal markers without changing emission cadence.
   qolBackgroundTrace("worker", workerFeature, { action: name, ...diag.lastDetail }, { critical: /lost|timeout|restart|error|closed-unexpected/i.test(name) });
   return diag;
 }

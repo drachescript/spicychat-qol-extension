@@ -72,12 +72,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.state?.settings || {};
   }
 
-  function editorForm() {
+  function editorForm({allowAmbiguous=false}={}) {
     if (!editorInfo()) return null;
     const candidates = [...document.querySelectorAll("form")].filter(form => {
       if (form.closest(`#${PANEL_ID},#${IMPORT_DIALOG_ID},#ds-qol-panel,[data-ds-owned='1']`)) return false;
       const resolved = resolveTextFields(form);
-      return resolved.fields.has("name") && (resolved.fields.has("greeting") || resolved.fields.has("personality"));
+      const observed=key=>resolved.fields.has(key)||(allowAmbiguous&&resolved.ambiguous.has(key));
+      return observed("name") && (observed("greeting") || observed("personality"));
     });
     return candidates.length === 1 ? candidates[0] : null;
   }
@@ -103,10 +104,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Never classify a control using its value, wrapper text, help text, or
     // partial word matches. A title's help can mention the scenario, and vice versa.
     const nativeTestId = /^(?:CharacterForm(?:Advanced)?)-(.+)Input$/i.exec(control.getAttribute("data-testid") || "");
-    const explicit = [control.name, control.closest("[data-field-name]")?.getAttribute("data-field-name"), nativeTestId?.[1]].filter(Boolean);
+    const wrapperName = control.closest("[data-field-name]")?.getAttribute("data-field-name");
+    const explicit = [control.name, wrapperName, nativeTestId?.[1]].filter(Boolean);
     const strong = [...new Set(explicit.map(keyForIdentifier).filter(Boolean))];
-    // Unrecognized explicit native field names must not become guessed text fields.
-    if (explicit.some(value => !keyForIdentifier(value))) return { key: "", conflicts: strong };
+    // A generic enclosing field group may have its own name. Only an exact
+    // native control test ID can disambiguate that unknown wrapper; actual
+    // control-name conflicts and conflicting recognized aliases still fail.
+    const nativeKey = keyForIdentifier(nativeTestId?.[1]);
+    const direct = [control.name, nativeTestId?.[1]].filter(Boolean);
+    if (direct.some(value => !keyForIdentifier(value)) || (wrapperName && !keyForIdentifier(wrapperName) && !nativeKey)) return { key: "", conflicts: strong };
     if (strong.length > 1) return { key: "", conflicts: strong };
     let key = strong[0];
     if (!key) {
@@ -1305,21 +1311,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return { ok: false, retryable: true, error: "Bot export helper is still navigating to the requested editor." };
     }
     const startedAt = Date.now();
+    let conflicting = [];
     while (Date.now() - startedAt < 26000) {
       const now = editorInfo();
       if (now?.id?.toLowerCase() !== wanted) {
         return { ok: false, retryable: true, error: "Editor navigated during capture." };
       }
-      const form = editorForm();
+      const form = editorForm({allowAmbiguous:true});
       if (form) {
         const resolved = resolveTextFields(form);
-        if (resolved.ambiguous.size) return { ok: false, error: "Creator fields have conflicting identifiers; backup stopped." };
+        if (resolved.ambiguous.size) {
+          // React may temporarily retain duplicate controls while mounting.
+          // Wait for the existing hydration deadline; never choose a value
+          // from genuinely conflicting controls, even if their text agrees.
+          conflicting = [...resolved.ambiguous].sort();
+          await new Promise(resolve => setTimeout(resolve, 200));
+          continue;
+        }
+        conflicting = [];
         const nameControl = resolved.fields.get("name");
         const greetingControl = resolved.fields.get("greeting");
         const personaControl = resolved.fields.get("personality");
         // Only capture after actual creator-controlled fields hydrate, not the
         // blank app shell or pre-hydration placeholder inputs.
-        if (nameControl && greetingControl && personaControl && clean(nameControl.value, 300)) {
+        if (nameControl && resolved.fields.has("title") && greetingControl && personaControl && clean(nameControl.value, 300)) {
           activeForm = form;
           const profile = captureProfile();
           const stable = editorInfo();
@@ -1343,7 +1358,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       await new Promise(resolve => setTimeout(resolve, 200));
     }
-    return { ok: false, error: "Bot editor did not hydrate its name, greeting and personality fields." };
+    return { ok: false, error: conflicting.length ? `Creator fields have conflicting identifiers (${conflicting.join(", ")}); this bot was skipped.` : "Bot editor did not hydrate its name, title, greeting and personality fields." };
   }
 
   try {

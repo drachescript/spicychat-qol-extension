@@ -998,6 +998,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       personaAssignmentConsumed = false;
       personaAssignmentMetadataRetries=0; personaAssignmentRetryAt=0;
       personaAssignmentEpoch++;
+      personaSettleAttempted=false; personaSettleUntil=0;
     }
     return route;
   }
@@ -1033,6 +1034,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let personaAssignmentScheduled = false;
   let personaAssignmentMetadataRetries = 0;
   let personaAssignmentRetryAt = 0;
+  let personaSettleAttempted = false;
+  let personaSettleUntil = 0;
+  function schedulePersonaSettle(routeKey) {
+    if (personaSettleAttempted || !DS.getPageState?.()?.isSingleChatPage) return;
+    personaSettleAttempted=true;
+    personaSettleUntil=Date.now()+1800;
+    const epoch=personaAssignmentEpoch;
+    for (const delay of [250,750,1600]) setTimeout(()=>{
+      if (personaAssignmentEpoch===epoch && location.pathname===routeKey && !personaAssignmentConsumed) DS.scheduleAutomaticPersonaAssignment();
+    },delay);
+  }
   const autoPersonaAllowed = () => DS.canStartForegroundWork?.() !== false && !DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.() && !DS.state?.qolBackgroundWorker && !DS.state?.quickDislikeWorker && !DS.state?.recommendationWorker && !DS.state?.listingRefillWorker && !DS.state?.bulkChatHistoryLoadActive && !(document.wasDiscarded && document.hidden);
   function readNativeRuleFields(botId) {
     let fields=null;
@@ -1053,17 +1065,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   window.addEventListener('ds-qol-native-persona-rule-ready-v1',()=>DS.scheduleAutomaticPersonaAssignment());
   document.addEventListener('visibilitychange',()=>DS.scheduleAutomaticPersonaAssignment());
   function cancelDeferredPersonaRetry(event) {
-    if(event.isTrusted && personaAssignmentRetryAt && location.pathname===personaAssignmentRoute && !automaticPersonaBusy){personaAssignmentConsumed=true;personaAssignmentRetryAt=0;}
+    if(event.isTrusted && (personaAssignmentRetryAt || Date.now()<personaSettleUntil) && location.pathname===personaAssignmentRoute && !automaticPersonaBusy){
+      personaAssignmentConsumed=true;personaAssignmentRetryAt=0;personaSettleUntil=0;
+    }
   }
   // A user interaction while waiting for the bounded read retry wins too.
   for(const name of ['pointerdown','keydown']) document.addEventListener(name,cancelDeferredPersonaRetry,true);
   DS.applyAutomaticPersonaAssignment = async function applyAutomaticPersonaAssignment() {
     const routeKey = syncPersonaAssignmentRoute();
     const s = DS.state?.settings || {};
-    if (!s.enabled || !s.enableAutoPersonaAssignment || !autoPersonaAllowed() || automaticPersonaBusy || manualPersonaSwitchBusy || Date.now()<personaAssignmentRetryAt) return;
+    if (!DS.state?.persistedSettingsReady || !s.enabled || !s.enableAutoPersonaAssignment || !autoPersonaAllowed() || automaticPersonaBusy || manualPersonaSwitchBusy || Date.now()<personaAssignmentRetryAt) return;
     const botId = freshPickerScope();
     const initialPicker = automaticPicker();
-    if (!botId || personaAssignmentConsumed || (!initialPicker && !freshGreetingScope(botId))) return;
+    if (!botId || personaAssignmentConsumed) return;
+    if (!initialPicker && !freshGreetingScope(botId)) {
+      // On a fresh route the native greeting and menu may mount after the
+      // first mutation callback. A single bounded settle window supplements
+      // the existing observer. Never act on a saved conversation route.
+      schedulePersonaSettle(routeKey);
+      return;
+    }
     const engine=globalThis.DSQPersonaRules;
     if (!engine || !engine.isValid(s.autoPersonaRules)) return;
     const rules = parseAutoPersonaRules(s.autoPersonaRules);
@@ -1071,7 +1092,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Never open another menu behind an unrelated native dialog or while a
     // user has a nonempty composer draft. A picker already open is allowed.
     const composer = document.querySelector('[data-testid="ChatV2MessageBox-Textarea-Input"], [data-testid="ChatComposer"] textarea, [data-testid="ChatComposer"] [contenteditable="true"]');
-    if (!initialPicker && (!isVisible(document.querySelector('[data-testid="ChatTopMenu-MoreButton"][aria-label="chat-dropdown"]')) || document.querySelector('[role="dialog"]') || String(composer?.value ?? composer?.textContent ?? '').trim())) return;
+    if (!initialPicker && (document.querySelector('[role="dialog"]') || String(composer?.value ?? composer?.textContent ?? '').trim())) return;
+    if (!initialPicker && !isVisible(document.querySelector('[data-testid="ChatTopMenu-MoreButton"][aria-label="chat-dropdown"]'))) {schedulePersonaSettle(routeKey);return;}
     automaticPersonaBusy = true;
     personaAssignmentConsumed = true;
     const epoch = personaAssignmentEpoch;
@@ -1103,7 +1125,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         else if (valid() && !initialPicker && !['unavailable','restricted','id-mismatch','identity-unverified','rate-limited'].includes(result?.status) && personaAssignmentMetadataRetries<1){
           // One bounded retry before touching any native menu; never retry a write.
           personaAssignmentMetadataRetries++;personaAssignmentConsumed=false;personaAssignmentRetryAt=Date.now()+1500;
-          setTimeout(()=>{if(location.pathname===routeKey)DS.scheduleAutomaticPersonaAssignment();},1600);
+          setTimeout(()=>{if(location.pathname===routeKey&&personaAssignmentEpoch===epoch)DS.scheduleAutomaticPersonaAssignment();},1600);
         }
       }
       (DS.state.runtimePerformance||(DS.state.runtimePerformance={})).lastAutoPersonaMetadataSource=metadataSource;
@@ -1149,7 +1171,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const wantedId=personaAssignmentUUID.test(rule.persona);
         const saved=(DS.state.savedPersonas||[]).filter(p=>ruleNorm(p.id)===ruleNorm(rule.persona));
         const targetName=wantedId?(saved.length===1?saved[0].name:''):rule.persona;
-        if (targetName && active && ruleNorm(active.name)===ruleNorm(targetName)) {outcome='already-active';return;}
+        // A name-only native pill cannot prove which same-name Persona is active.
+        const sameName=(DS.state.savedPersonas||[]).filter(p=>ruleNorm(p.name)===ruleNorm(targetName));
+        if (targetName && active && ruleNorm(active.name)===ruleNorm(targetName) && !wantedId && sameName.length===1) {outcome='already-active';return;}
         if (historyFallback && saved.length===1 && rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(saved[0].id),ruleNorm(saved[0].name)].includes(ruleNorm(r.persona)))) return;
         stage='menu';
         const menu=document.querySelector('[data-testid="ChatTopMenu-MoreButton"][aria-label="chat-dropdown"]');
@@ -1201,7 +1225,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(location.pathname!==routeKey&&!(page.isSingleChatPage&&ruleNorm(page.chatId)===botId&&page.conversationId))return {aborted:true};
         if(automaticPicker())return null;
         const active=DS.readNativeActivePersona?.();
-        return active&&ruleNorm(active.name)===ruleNorm(target.persona.name)?active:null;
+        const sameName=choices.filter(item=>ruleNorm(item.persona.name)===ruleNorm(target.persona.name));
+        return active&&sameName.length===1&&ruleNorm(active.name)===ruleNorm(target.persona.name)?active:null;
       },7000,150);
       outcome=completed&&!completed.aborted?'verified':'submitted-unverified';
     } catch {outcome='error';} finally {
@@ -1215,7 +1240,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
       perf.lastAutoPersonaStage=stage;perf.lastAutoPersonaOutcome=manual?'manual-cancelled':outcome;
       perf.lastAutoPersonaVisibility=document.hidden?'hidden':'visible';
-      if(!personaAssignmentConsumed && DS.androidLifecycle?.managed && autoPersonaAllowed()) DS.scheduleAutomaticPersonaAssignment();
+      if (!manual && !personaAssignmentConsumed && (DS.androidLifecycle?.managed || personaAssignmentEpoch!==epoch) && autoPersonaAllowed()) DS.scheduleAutomaticPersonaAssignment();
     }
   };
   DS.applyPersonaPickerLightweight = async function applyPersonaPickerLightweight() {

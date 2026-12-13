@@ -487,6 +487,8 @@ body[data-ds-lab-accent="blue"] #optionsTabsNav .tab-button:hover:not(.active) {
 [data-preview-mode="pills"] .ds-preview-nav i { border-radius:20px; }
 /* Options presentation metadata never changes native feature settings. */
 .tab-button.dsq-layout-hidden,.tab-button[data-dsq-legacy-tab="1"]{display:none!important}
+.tab-page > section.card.dsq-layout-section-hidden{display:none!important}
+.dsq-layout-section-notice{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;margin-bottom:8px;font-size:.9em}
 .dsq-keybind-row,.dsq-layout-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0;padding:5px 0;border-bottom:1px solid #8882}
 .dsq-keybind-row>span,.dsq-layout-row>span{flex:1;min-width:130px}
 #dsqLayoutEditor details{margin:10px 0;padding:8px;border:1px solid #8883;border-radius:8px}

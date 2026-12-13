@@ -2,6 +2,26 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.24
+- Fixed Android chat exports trying to use unavailable desktop checkpoint storage and opening the keyboard unnecessarily.
+- Improved chat export copying on mobile and kept the preview read-only.
+- Added bounded retries for temporary Android storage read failures during startup.
+- Improved automatic Persona assignment when native chat controls load late.
+- Improved bot backup handling of temporarily conflicting editor fields.
+- Clarified Pause and Resume in Voice controls.
+- Fixed Favorites scans losing verified results when one of the native lists failed.
+- Improved collection migration checks and recovery of partial Favorites scans.
+- Fixed local Lorebook imports and chat transfers losing source or participant restrictions.
+- Added better route and performance diagnostics for Inspector, including clearer Bulk Dislike results.
+- Fixed duplicate layout imports and added a backup for all Options layouts.
+- Added section visibility, a customizable Basic view and Options layouts in general backups.
+- Improved automatic Persona assignment checks when Persona names overlap or a chat changes during a retry.
+- Improved collection suggestion previews and prevented outdated rules from creating a migration queue.
+- Moved newly saved desktop Favorites recovery snapshots into IndexedDB, keeping existing local backups.
+- Added custom Options pages for shortcuts to sections across Settings.
+- Fixed ambiguous group chat speaker names and avatars being attributed to the wrong participant in exports.
+- Fixed model evidence from newer Research Exports not being recognized on import, and kept its original source information.
+
 ## 0.3.23
 - Fixed an issue with chat backgrounds not saving or restoring correctly on Android.
 ### Options & performance

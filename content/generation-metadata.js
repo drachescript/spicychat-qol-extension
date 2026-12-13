@@ -71,7 +71,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     result.conflictingModel = !!(result.conflictingModel || exact.conflictingModel || row.conflictingModel);
     result.evidenceOrigins = row.evidenceOrigins;
-    result.importedEvidence = row.evidenceOrigins?.some(x=>x==='imported-portable'||x==='imported-legacy')===true;
+    result.importedEvidence = row.evidenceOrigins?.some(x=>x==='imported-portable'||x==='imported-legacy'||x==='imported-research')===true;
     // Historical labels do not establish a newly captured live generation.
     // In particular, do not feed imported prompt counts into the context meter.
     return result;

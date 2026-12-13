@@ -140,28 +140,56 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     finally{ctx.busy=false;ctx.scan.disabled=false;ctx.stop.disabled=true;}
   }
   async function addOptionalSources(ctx) {
+    const stillCurrent=()=>active===ctx&&enabled()&&!document.hidden&&current()?.chat===ctx.route.chat&&current()?.bot===ctx.route.bot;
+    if(!stillCurrent())return;
     saveInputs(ctx);
-    const keys=['contextKeeperData','dsQolChatLorebookDraftsV1'];
-    const stored=await localGet(keys);
-    if(active!==ctx)return;
-    const existing=new Set(ctx.data.fields.memories.split('\n').map(fingerprint));
-    const additions=[];
-    if(ctx.includeKeeper.checked){
-      const entry=stored.contextKeeperData?.[ctx.route.chat];
-      const details=Array.isArray(entry?.details)?entry.details:[];
-      for(const f of details){if(f?.enabled===false||f?.needsReview||f?.supersededBy)continue;const value=clean(f?.text,750);if(value&&!existing.has(fingerprint(value))){additions.push(`Context Keeper · ${clean(f.category,30)}: ${value}`);existing.add(fingerprint(value));}}
-      ctx.data.contextSources.push('Context Keeper approved details');
+    const scope=DS.getCurrentChatScope?.()?.key;
+    if(scope!=='conversation:'+ctx.route.chat){updateStatus(ctx,'Conversation scope unavailable. No saved entries added.');return;}
+    const includeKeeper=ctx.includeKeeper.checked, includeLore=ctx.includeLore.checked;
+    if(!includeKeeper&&!includeLore){updateStatus(ctx,'Select a saved source first.');return;}
+    let stored;
+    try{stored=await localGet(['contextKeeperData','dsQolChatLorebookDraftsV1']);}
+    catch(error){updateStatus(ctx,'Saved sources unavailable: '+String(error?.message||error));return;}
+    if(!stillCurrent()||DS.getCurrentChatScope?.()?.key!==scope)return;
+    // Canonical conversation scope, with exact legacy UUID fallback only
+    // when the canonical Context Keeper record does not exist.
+    const entry=stored.contextKeeperData?.[scope]??stored.contextKeeperData?.[ctx.route.chat];
+    const details=Array.isArray(entry?.details)?entry.details:[];
+    const facts=new Map(details.filter(f=>f?.id).map(f=>[f.id,f]));
+    const approved=f=>f&&f.enabled!==false&&!f.needsReview&&!f.supersededBy;
+    const sourceText=value=>String(value||'').replace(/^(?:Context Keeper|Local Lorebook)\s*·\s*[^:\n]{0,80}:\s*/i,'');
+    const exactKey=value=>clean(value,12001).normalize('NFKC').toLowerCase();
+    const existing=new Set(ctx.inputs.memories.value.split('\n').flatMap(line=>[exactKey(line),exactKey(sourceText(line))]).filter(Boolean));
+    const additions=[],sources=new Set();let omitted=0,privateSkipped=0,staleSkipped=0;
+    let used=ctx.inputs.memories.value.length;
+    const add=(label,value,source)=>{
+      const key=exactKey(value);if(!key||existing.has(key))return;
+      const line=`${label}: ${value}`, cost=line.length+(used?1:0);
+      // Never cut an entry at the remaining character budget.
+      if(used+cost>12000){omitted++;return;}
+      used+=cost;existing.add(key);existing.add(exactKey(line));additions.push(line);sources.add(source);
+    };
+    if(includeKeeper){
+      for(const f of details){if(!approved(f))continue;const value=clean(f.text,12001);if(value)add(`Context Keeper · ${clean(f.category,30)}`,value,'Context Keeper approved details');}
     }
-    if(ctx.includeLore.checked){
-      const scope=DS.getCurrentChatScope?.()?.key||ctx.route.chat;
+    if(includeLore){
       const entries=stored.dsQolChatLorebookDraftsV1?.[scope]||[];
-      for(const e of Array.isArray(entries)?entries:[]){if(e?.disabled)continue;const value=clean(e?.content,1000);if(value&&!existing.has(fingerprint(value))){additions.push(`Local Lorebook · ${clean(e?.name,55)}: ${value}`);existing.add(fingerprint(value));}}
-      ctx.data.contextSources.push('Local Lorebook enabled drafts');
+      for(const e of Array.isArray(entries)?entries:[]){
+        if(!e||e.disabled)continue;
+        // Participant-specific drafts remain manual, including transfers
+        // from group chats. Never flatten private participant knowledge.
+        if(e.participantId){privateSkipped++;continue;}
+        if(e.source==='context-keeper'||Array.isArray(e.sourceDetailIds)&&e.sourceDetailIds.length){
+          const ids=Array.isArray(e.sourceDetailIds)?e.sourceDetailIds:[];
+          if(!ids.length||!ids.every(id=>{const f=facts.get(id);return approved(f)&&typeof e.sourceSnapshots?.[id]==='string'&&String(f.text||'').trim()===e.sourceSnapshots[id];})){staleSkipped++;continue;}
+        }
+        const value=clean(e.content,12001);if(value)add(`Local Lorebook · ${clean(e.name,55)}`,value,'Local Lorebook enabled drafts');
+      }
     }
-    const free=Math.max(0,12000-ctx.inputs.memories.value.length);
-    ctx.inputs.memories.value+=(ctx.inputs.memories.value?'\n':'')+additions.join('\n').slice(0,free);
-    ctx.data.contextSources=[...new Set(ctx.data.contextSources)];
-    preview(ctx);updateStatus(ctx,`${additions.length} nonduplicate, enabled saved entries added for review. Existing source data unchanged.`);
+    if(additions.length){ctx.inputs.memories.value+=(ctx.inputs.memories.value?'\n':'')+additions.join('\n');}
+    ctx.data.contextSources=[...new Set([...ctx.data.contextSources,...sources])];
+    preview(ctx);
+    updateStatus(ctx,`${additions.length} nonduplicate saved entries added for review. ${privateSkipped?privateSkipped+' participant drafts skipped; ':''}${staleSkipped?staleSkipped+' outdated linked drafts skipped; ':''}${omitted?omitted+' entries exceed the remaining space; ':''}Existing source data unchanged.`);
   }
   function downloadPayload(ctx, name, payload) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });

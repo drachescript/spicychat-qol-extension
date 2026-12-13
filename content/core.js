@@ -468,6 +468,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       updatedAt: Date.now(),
       errorType: /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(String(detail.errorType || "")) ? String(detail.errorType) : "",
       failedPhase: ["loading-state","state-loaded","foreground-checks","page-observer","critical-pass","update-toast"].includes(detail.failedPhase) ? detail.failedPhase : "",
+      failureKind: ["storage-busy", "storage-unavailable", "storage-timeout", "settings-projection-incomplete", "foreground-required", "other"].includes(detail.failureKind) ? detail.failureKind : "",
       missingModules: Array.isArray(detail.missingModules)
         ? detail.missingModules.slice(0, 6).map(name => String(name || "").slice(0, 100)) : []
     };
@@ -1255,7 +1256,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         settled = true;
         if (deadline !== null) nativeQolTimers.clearTimeout(deadline);
         if (!DS.foregroundWorkCurrent(token) || lifecycle?.isRestriction(result)) return fail(foregroundError());
-        if ((strict || lifecycle?.managed) && (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false)) return fail("Native storage unavailable");
+        if (strict || lifecycle?.managed) {
+          const kind = String(result?.error?.code || result?.error?.message || result?.error || result?.code || "");
+          if (/projection[- ]busy/i.test(kind)) return fail("projection-busy");
+          if (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false) return fail("Native storage unavailable");
+        }
         resolve(result || {});
       };
       const failed = error => { if (!settled) { settled = true; if (deadline !== null) nativeQolTimers.clearTimeout(deadline); fail(error); } };
@@ -2140,9 +2145,27 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     const match=String(location.pathname||"").match(/^\/(?:[a-z]{2}(?:-[a-z0-9]{2,8})?\/)?chat\/[^/]+\/([^/]+)\/?$/i);
     return !!(match&&DS.state?.adaptiveProtectedIds?.has(match[1].toLowerCase()));
   };
+  // Retry only the initial read, never a migration or a native write. Busy
+  // projection admission is normal on Android under memory pressure.
+  async function readStartupState(keys, ownership) {
+    const android = DS.isNativeAndroidStorage?.() === true && !DS.state.persistedSettingsReady;
+    const retryable = error => /projection[- ]busy/i.test(String(error?.message || "")) || /^(?:Native storage unavailable|Native storage read timed out|Incomplete settings projection|Android large storage read unavailable; legacy full-store fallback suppressed)$/i.test(String(error?.message || ""));
+    for (let attempt = 0; ; attempt++) {
+      requireCurrent(ownership);
+      try { return await DS.storageGet(keys, {strict:true}); }
+      catch (error) {
+        if (!android || !retryable(error)) throw error;
+        if (attempt >= 3) { error.dsqStartupReadFailed = true; throw error; }
+        requireCurrent(ownership);
+        const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+        perf.androidStartupStorageRetries = Number(perf.androidStartupStorageRetries || 0) + 1;
+        await new Promise(resolve => nativeQolTimers.timeout(resolve, [350, 900, 1800][attempt]));
+      }
+    }
+  }
   DS.loadState = async function loadState() {
     const ownership = DS.foregroundWorkToken();
-    const result = await DS.storageGet([
+    const result = await readStartupState([
       "settings",
       DS.OPENED_KEY,
       DS.OPENED_META_KEY,
@@ -2167,7 +2190,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       "performanceDefaultsMigrationV0230",
       "lorebookPublicOptInMigrationV031",
       ...(lifecycle?.managed ? [] : [ADAPTIVE_PROTECTED_KEY])
-    ], {strict:true});
+    ], ownership);
 
     requireCurrent(ownership);
     observeAdaptiveProtectedIds(result[ADAPTIVE_PROTECTED_KEY]);

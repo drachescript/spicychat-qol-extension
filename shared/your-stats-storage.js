@@ -43,7 +43,7 @@
       }byBot.set(uuid(bot),byId);
     }return {byBot,matchedCandidates,skipped};
   }
-  const evidenceOrigins=new Set(['local-native','toolkit-hint','retained-legacy','imported-portable','imported-legacy']);
+  const evidenceOrigins=new Set(['local-native','toolkit-hint','retained-legacy','imported-portable','imported-legacy','imported-research']);
   const settingsSources=new Set(['native-request','native-response','retained-legacy','unknown']);
   const modelHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
   function cleanEvidenceObservation(raw){
@@ -77,11 +77,19 @@
     for(const k of evidenceNumbers)if(typeof v[k]==='number'&&Number.isFinite(v[k])&&v[k]>0&&v[k]<=100000000)out[k]=v[k];
     const settings={};for(const k of evidenceSettings)if(typeof v.settings?.[k]==='number'&&Number.isFinite(v.settings[k])&&Math.abs(v.settings[k])<=1000000)settings[k]=v.settings[k];if(Object.keys(settings).length)out.settings=settings;
     if(v.conflictingModel===true)out.conflictingModel=true;
-    if(modelFieldsPresent(out)||out.settings||Array.isArray(v.observations)){
+    if(modelFieldsPresent(out)||out.settings||out.modelResponseObserved||Array.isArray(v.observations)){
       const observations=Array.isArray(v.observations)&&v.observations.length?mergeEvidenceObservations(v.observations):mergeEvidenceObservations([{...out,origin:v.evidenceOrigin,settingsProvenance:v.settingsProvenance}]);
       addObservationDetails(out,observations,Array.isArray(v.evidenceSourceScopes)?v.evidenceSourceScopes:[]);
     }
+    if(v.observationCoverageIncomplete===true)out.observationCoverageIncomplete=true;
     return out.modelResponseObserved||modelFieldsPresent(out)||evidenceNumbers.some(k=>out[k])||out.settings?out:null;
+  }
+  function importResearchModelEvidence(raw,conversationId){
+    const v=cleanMessageEvidence(raw,conversationId);if(!v)return null;
+    const observations=mergeEvidenceObservations((v.observations||[]).map(o=>({...o,origin:'imported-research',sourceOrigin:o.sourceOrigin||o.origin})));
+    // Retain the original response-observed evidence as history, not a new
+    // native event. All imported observations receive an explicit origin.
+    addObservationDetails(v,observations,v.evidenceSourceScopes||[]);return v;
   }
   const evidenceKey=v=>v.id+':'+v.createdAt;
   function mergeMessageEvidence(prior,incoming,conversationId){
@@ -91,6 +99,7 @@
       const out={...old};for(const field of [...evidenceModels,"toolkitModel",...evidenceNumbers]){if(out[field]===undefined&&v[field]!==undefined)out[field]=v[field];else if((evidenceModels.includes(field)||field==="toolkitModel")&&v[field]!==undefined&&out[field]!==v[field])out.conflictingModel=true;}
       if(!out.previousId&&v.previousId)out.previousId=v.previousId;else if(out.previousId&&v.previousId&&out.previousId!==v.previousId)out.conflictingModel=true;out.modelResponseObserved ||= v.modelResponseObserved;if(v.conflictingModel)out.conflictingModel=true;
       if(v.settings)out.settings={...v.settings,...(old.settings||{})};
+      if(v.observationCoverageIncomplete===true)out.observationCoverageIncomplete=true;
       addObservationDetails(out,mergeEvidenceObservations(old.observations,v.observations),[...(old.evidenceSourceScopes||[]),...(v.evidenceSourceScopes||[])]);map.set(k,out);
     }
     requireValue(map.size<=20000,'Matched message metadata limit exceeded; existing evidence retained');
@@ -134,7 +143,7 @@
         const mid=uuid(m?.id);requireValue(mid&&uuid(m?.conversation_id)===id,'Invalid message identity');
         if(seen.has(mid)){duplicates++;continue;}seen.add(mid);
         const t=stamp(m.createdAt),role=m.role==='user'?'user':m.role==='bot'?'ai':'other';
-        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===uuid(m.prev_id))matched.push(candidate.record);}const hint=toolkitEvidence?.get(mid);if(hint&&!hint.ambiguous&&(!hint.bucket||hint.bucket===id))matched.push({id:mid,conversationId:id,createdAt:t,toolkitModel:hint.toolkitModel,conflictingModel:hint.conflictingModel===true});}
+        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===uuid(m.prev_id))matched.push(candidate.record);}const hint=toolkitEvidence?.get(mid);if(hint&&!hint.ambiguous&&(!hint.bucket||hint.bucket===id))matched.push({id:mid,conversationId:id,createdAt:t,toolkitModel:hint.toolkitModel,conflictingModel:hint.conflictingModel===true,evidenceOrigin:'toolkit-hint'});}
 
         const row=empty();row.records=1;row[role]=1;
         if(role==='ai')row[m.is_alternative===true?'alternatives':m.is_alternative===false?'explicitNonAlternatives':'unknownAlternative']=1;
@@ -337,6 +346,6 @@
     }
     return combineModelEvidence(out);
   }
-  const api=Object.freeze({createPortableModelBackup,readPortableModelBackup,createPersonaUsageSummary,modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
+  const api=Object.freeze({createPortableModelBackup,readPortableModelBackup,importResearchModelEvidence,createPersonaUsageSummary,modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

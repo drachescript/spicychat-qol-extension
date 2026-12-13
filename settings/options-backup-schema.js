@@ -145,7 +145,7 @@ const BACKUP_STORAGE_KEYS = [
 ];
 const BACKUP_SCOPE_IDS = [
   ...SETTINGS_BACKUP_SCOPE_IDS,
-  "settings", "accountSyncRules",
+  "settings", "accountSyncRules", "optionsLayouts",
   "opened", "blocked", "notInterested", "favoriteCreators", "followedCreators", "creatorBotWatch", "favoriteBots", "laterBots",
   "memoryVault", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "chatbotLorebookLinks",
   "savedTextSnippets", "contextKeeperData", "storyDayTrackerData", "chatSceneNotes", "rpStateTrackerData", "chatNudges", "personas", "personaOrganization",
@@ -155,6 +155,7 @@ const BACKUP_SCOPE_IDS = [
 const LIGHTWEIGHT_BACKUP_SCOPE_IDS = BACKUP_SCOPE_IDS.filter(scope => scope !== "localMedia");
 
 const BACKUP_DATA_SCOPE_DEFS = {
+  optionsLayouts: { count: result => Array.isArray(result.optionsLayoutProfiles?.profiles) ? result.optionsLayoutProfiles.profiles.length : 0 },
   accountSyncRules: { count: result => result[QOL_SYNC_DEVICE_PREFS_KEY] && typeof result[QOL_SYNC_DEVICE_PREFS_KEY] === "object" ? 1 : 0 },
   opened: { count: result => Array.isArray(result[OPENED_KEY]) ? result[OPENED_KEY].length : 0 },
   blocked: { count: result => uniqueClean([...(result[BLOCKED_BOTS_KEY]?.ids || []), ...(result[BLOCKED_BOTS_KEY]?.names || [])]).length },

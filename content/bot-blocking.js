@@ -222,18 +222,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const { botId, jobId } = identity;
     const hasTarget = () => !!dislikeWorkerIdentity(message) && dislikeTargetMounted(botId);
     let submissionPossible = false;
-    const token = DS.diagOperationStart?.("quick-dislike", "helper", { botId, jobId });
+    const q=/^qd-[0-9a-f-]{12}-([a-z0-9]{6,16})-([a-z0-9]{1,12})$/i.exec(jobId);
+    const n=/^native-(\d{10,16})-([a-z0-9]{1,12})$/i.exec(jobId);
+    const helperJobCorrelation=q?'qd-'+q[1]+'-'+q[2]:n?'native-'+n[1]+'-'+n[2]:'';
+    const token = DS.diagOperationStart?.("quick-dislike", "helper", { helperJobCorrelation });
     const stages = { controlsMs: 0, submitMs: 0, verifyMs: 0 };
     const controlsStartedAt = Date.now();
     const finish = result => {
       result = { ...result, ...identity, nativeStages: { ...stages } };
+      const confirmed=result?.ok===true && result?.nativeUiConfirmed===true;
+      const skipped=result?.skipped===true || result?.ok===true&&!confirmed;
+      const uncertain=!confirmed&&!skipped&&(result?.requestSent===true||result?.verificationOnly===true||result?.status==="native-rating-unconfirmed");
       DS.diagOperationEnd?.(token, {
-        scanned: 1,
-        changed: result?.status === "disliked" ? 1 : 0,
-        skipped: result?.skipped === true || (result?.ok && result?.status !== "disliked") ? 1 : 0,
-        status: result?.status || "unknown",
-        botId,
-        jobId
+        outcome:confirmed?"completed":skipped?"skipped":uncertain?"unconfirmed":"failed",
+        counts:{scanned:1,changed:result?.status==="disliked"&&confirmed?1:0,skipped:skipped?1:0,errors:!confirmed&&!skipped?1:0},
+        meta:{status:result?.status||"unknown",helperJobCorrelation,requestSent:result?.requestSent===true,nativeUiConfirmed:confirmed,verificationOnly:result?.verificationOnly===true,
+          controlsMs:stages.controlsMs,submitMs:stages.submitMs,verifyMs:stages.verifyMs}
       });
       return result;
     };

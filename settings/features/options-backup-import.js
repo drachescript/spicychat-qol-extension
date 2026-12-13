@@ -256,7 +256,7 @@ function importCategoryEntries(parsed) {
     !source.oocTemplates && !source.generationProfiles && !source.smartFilterPresets && !source.smartFilterPinnedPresets &&
     !source.botEditorDraftHistory && !source.chatBookmarks && !source.recentlySeenBots && !source.creatorBotWatch &&
     !source.chatbotLorebookLinks && !source.soundscapes && !source.tabCleanupSessions && !source.tabCleanupTopics &&
-    !source.tabCleanupEnrichment && !source.localChangeHistory && !source.localMedia && !source.accountSyncRules && !source._qolBackup
+    !source.tabCleanupEnrichment && !source.localChangeHistory && !source.localMedia && !source.accountSyncRules && !source.optionsLayoutProfiles && !source._qolBackup
   ));
   const add = (scope, label, count) => entries.push({ scope, label, count: Number(count) || 0 });
   if (settingsLike) {
@@ -274,6 +274,7 @@ function importCategoryEntries(parsed) {
       add("settings", "Settings (legacy/all)", Object.keys(settingsSource).filter(k => k !== "_qolBackup").length);
     }
   }
+  if (window.dsqOptionsLayoutBackup?.valid(source.optionsLayoutProfiles)) add("optionsLayouts", "Options layout profiles (local presentation)", source.optionsLayoutProfiles.profiles.length);
   if (source.accountSyncRules && typeof source.accountSyncRules === "object" && !Array.isArray(source.accountSyncRules)) add("accountSyncRules", "Account & Sync choices (no credentials)", 1);
   if (Array.isArray(source.openedChats)) add("opened", "Bot Status Center opened history", source.openedChats.length);
   if (source.blockedBots && typeof source.blockedBots === "object") add("blocked", "Blocked bots", uniqueClean([...(source.blockedBots.ids || []), ...(source.blockedBots.names || [])]).length);
@@ -334,8 +335,9 @@ function validateBackupObject(parsed) {
   const migration = migrateBackupPayload(parsed);
   const source = migration.payload;
   const entries = importCategoryEntries(source);
-  const known = new Set(["_qolBackup", "settings", "memoryVault", "openedChats", "openedChatMeta", "blockedBots", "quickDislikeHistory", "quickDislikeBulkState", "quickLessLikeHistory", "quickLessLikeBulkState", "notInterestedBots", "favoriteCreators", "followedCreators", "creatorBotWatch", "favoriteBots", "laterBots", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "chatbotLorebookLinks", "savedTextSnippets", "contextKeeperData", "chatSceneNotes", "storyDayTrackerData", "rpStateTrackerData", "chatNudges", "personas", "personaOrganization", "oocTemplates", "generationProfiles", "smartFilterPresets", "smartFilterPinnedPresets", "botEditorDraftHistory", "chatBookmarks", "recentlySeenBots", "soundscapes", "tabCleanupSessions", "tabCleanupTopics", "tabCleanupEnrichment", "localChangeHistory", "localMedia", "accountSyncRules"]);
+  const known = new Set(["_qolBackup", "settings", "memoryVault", "openedChats", "openedChatMeta", "blockedBots", "quickDislikeHistory", "quickDislikeBulkState", "quickLessLikeHistory", "quickLessLikeBulkState", "notInterestedBots", "favoriteCreators", "followedCreators", "creatorBotWatch", "favoriteBots", "laterBots", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "chatbotLorebookLinks", "savedTextSnippets", "contextKeeperData", "chatSceneNotes", "storyDayTrackerData", "rpStateTrackerData", "chatNudges", "personas", "personaOrganization", "oocTemplates", "generationProfiles", "smartFilterPresets", "smartFilterPinnedPresets", "botEditorDraftHistory", "chatBookmarks", "recentlySeenBots", "soundscapes", "tabCleanupSessions", "tabCleanupTopics", "tabCleanupEnrichment", "localChangeHistory", "localMedia", "accountSyncRules", "optionsLayoutProfiles"]);
   const warnings = Object.keys(source).filter(key => !known.has(key)).map(key => `Unknown top-level field: ${key}`);
+  if (source.optionsLayoutProfiles!==undefined&&!window.dsqOptionsLayoutBackup?.valid(source.optionsLayoutProfiles)) warnings.push("Options layout profiles are invalid or unsupported and will not be imported.");
   const meta = source._qolBackup && typeof source._qolBackup === "object" ? source._qolBackup : null;
   if (!meta) warnings.push("Legacy backup: no QoL backup metadata found (still importable after preview). ");
   if (migration.migrations.length) warnings.push(`Legacy layout migration: ${migration.migrations.join("; ")}.`);
@@ -388,6 +390,7 @@ function refreshImportPreviewImpact() {
     ? "Replace mode: only the selected categories will be replaced; categories not selected remain untouched."
     : "Merge mode: selected categories are combined with current local data and supported duplicates are removed.";
   const details = importPreviewDetails(pendingImportPayload, validation);
+  if(selected.has("optionsLayouts")) details.push("Layouts restore locally. Merge keeps the active layout; Replace restores the selected layout set. In a mixed restore, browser settings and layouts are verified separately; a failed layout write keeps the safety copy.");
   if (validation.futureSchema) details.unshift("Newer backup schema: partial/version-tolerant restore mode");
   const unknownCount = validation.warnings.filter(text => text.startsWith("Unknown top-level field:")).length;
   if (unknownCount) details.unshift(`${unknownCount} unknown/newer top-level field${unknownCount === 1 ? "" : "s"} will be skipped`);
@@ -529,7 +532,11 @@ async function importSettings() {
     ]);
     if (!currentRead.ok) throw new Error(currentRead.error || "Current QoL data could not be read safely");
     const current = currentRead.data;
-
+    let restoreLayouts=null;
+    if(hasImportScope("optionsLayouts")&&window.dsqOptionsLayoutBackup?.valid(parsed.optionsLayoutProfiles)){
+      current.optionsLayoutProfiles=window.dsqOptionsLayoutBackup.read();
+      restoreLayouts=window.dsqOptionsLayoutBackup.prepareRestore(parsed.optionsLayoutProfiles,mode);
+    }
     const payload = {};
     const parsedLooksLikeSettings =
       parsed.settings ||
@@ -568,7 +575,7 @@ async function importSettings() {
         !parsed.tabCleanupTopics &&
         !parsed.tabCleanupEnrichment &&
         !parsed.localChangeHistory &&
-        !parsed.localMedia);
+        !parsed.localMedia && !parsed.optionsLayoutProfiles);
 
     const selectedSettingsScopes = selectedSettingsScopesForImport(importScopes);
     if (parsedLooksLikeSettings && selectedSettingsScopes.size) {
@@ -977,7 +984,7 @@ async function importSettings() {
       }
     }
 
-    if (!Object.keys(payload).length) throw new Error("Nothing importable found");
+    if (!Object.keys(payload).length && !restoreLayouts) throw new Error("Nothing importable found");
 
     if (payload[OPENED_KEY] || payload[OPENED_META_KEY] || payload[BLOCKED_BOTS_KEY]) {
       const effectiveBlocked = normalizeBotStore(payload[BLOCKED_BOTS_KEY] || current[BLOCKED_BOTS_KEY]);
@@ -1004,12 +1011,13 @@ async function importSettings() {
 
     pendingImportSafetyDownload = buildExportPayload(recoveryScopes, current);
     await createRecoverySnapshot(`before ${mode} import`, current, recoveryScopes);
-    const importStored = await storageSetVerified(payload);
+    const importStored = !Object.keys(payload).length || await storageSetVerified(payload);
     if (!importStored) {
       const error = new Error("The imported data could not be verified; your safety copy was kept");
       error.code = "IMPORT_WRITE_FAILED";
       throw error;
     }
+    if(restoreLayouts){try{restoreLayouts();}catch(error){const e=new Error(`Options layouts could not be restored: ${String(error?.message||error)}. Other selected categories may already have been imported.`);e.code="IMPORT_WRITE_FAILED";throw e;}}
     pendingImportPayload = null;
     pendingImportSafetyDownload = null;
     hideImportRecoveryActions();

@@ -555,7 +555,8 @@ async function runQuickDislikeBot(message) {
   // Avoid a second recommendation API request; only the native UI path can
   // complete a Dislike. Inconclusive results are never remembered as success.
   const verifyOnly = remembered?.status === "dislike-event-pending" && remembered.requestSent === true;
-  let result = await submitQuickDislikeUsingNativeUi({...message,verifyOnly}, botId);
+  const diagnosticJobId=String(message?.quickDislikeJobId || `native-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`);
+  let result = await submitQuickDislikeUsingNativeUi({...message,quickDislikeJobId:diagnosticJobId,verifyOnly}, botId);
   // Only positive native UI evidence resolves an uncertain earlier vote.
   if (verifyOnly && result?.status !== "bulk-canceled" && !(result?.ok && result.nativeUiConfirmed === true)) {
     result = {...result,ok:false,status:"native-rating-unconfirmed",requestSent:false,
@@ -596,7 +597,7 @@ async function runQuickDislikeBot(message) {
       reason: "Native UI did not confirm that the dislike was saved." };
   }
   await recordHelperLifecycle(result?.skipped === true && result?.requestSent === false ? "quickDislikeSkipped" : result?.ok ? "quickDislikeCompleted" : result?.pendingRecorded ? "quickDislikeUnconfirmed" : "quickDislikeFailed", {
-    botId, status: result?.status || "unknown", executor: "native-chat-rating-worker",
+    botId, jobId:diagnosticJobId, status: result?.status || "unknown", executor: "native-chat-rating-worker",
     elapsedMs: Date.now() - totalStartedAt,
     navigationMode: result?.stageMs?.navigationMode || "",
     readyMs: result?.stageMs?.readyMs || 0,

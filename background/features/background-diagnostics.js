@@ -26,6 +26,8 @@ function qolDiagnosticSafe(value, depth = 0, keyHint = "") {
   if (/(typesense|search.?key|api.?key|client.?key|private.?key|authorization|cookie|token|secret|password|webhook)/i.test(String(keyHint || ""))) {
     return { redacted: true };
   }
+  if (Number.isSafeInteger(value) && (keyHint === "rawCountDifference" ||
+      value >= 0 && ["rawUniqueCount", "rawRowsChecked", "rawRowsSeen", "duplicateRawRows", "missingRawIds"].includes(keyHint))) return value;
   if (qolDiagnosticSensitiveKey(keyHint)) {
     if (typeof value === "string") return { redacted: true, chars: value.length };
     if (Array.isArray(value)) return { changed: true, count: value.length };

@@ -387,6 +387,93 @@ async function dsqStartupPriority(sender) {
   const delayMs=dsqStartupPriorityDelay(await dsqStartupTabSnapshot,sender.tab.id);
   return delayMs===null?{ok:false}:{ok:true,delayMs};
 }
+// Full Favorites coverage snapshots: desktop extension-origin IndexedDB.
+// The old local-storage snapshot remains a recovery copy. Stage bounded chunks,
+// verify the ordered membership, then publish a single transactional pointer.
+let dsqCoverageDbPromise;
+function dsqCoverageDb(){
+  if(!dsqCoverageDbPromise)dsqCoverageDbPromise=new Promise((resolve,reject)=>{
+    const r=indexedDB.open('dragon-spicychat-qol-favorites-coverage-v1',1);
+    r.onupgradeneeded=()=>{r.result.createObjectStore('state');r.result.createObjectStore('chunks',{keyPath:['generation','part']});};
+    r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>{db.close();dsqCoverageDbPromise=null;};resolve(db);};
+    r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Favorites coverage database blocked'));
+  }).catch(e=>{dsqCoverageDbPromise=null;throw e;});
+  return dsqCoverageDbPromise;
+}
+const DSQ_COVERAGE_LIMIT=300000,DSQ_COVERAGE_CHUNK=80;
+function dsqCoverageIds(index){
+  if(!index||index.version!==2||!Array.isArray(index.ids)||!Array.isArray(index.localRecoveredIds)||index.ids.length+index.localRecoveredIds.length>DSQ_COVERAGE_LIMIT*2)throw Error('Invalid Favorites coverage index');
+  if([...index.ids,...index.localRecoveredIds].some(id=>typeof id!=='string'||!DS_REPORT_UUID.test(id)||id!==id.toLowerCase()))throw Error('Invalid Favorites coverage ID');
+  if(new Set(index.ids).size!==index.ids.length||new Set(index.localRecoveredIds).size!==index.localRecoveredIds.length)throw Error('Duplicate Favorites coverage ID');
+  const ids=[...new Set([...index.ids,...index.localRecoveredIds])];
+  if(ids.length>DSQ_COVERAGE_LIMIT||!Number.isFinite(index.checkedAt)||index.checkedAt<=0||index.metaChunks!==Math.ceil(ids.length/DSQ_COVERAGE_CHUNK))throw Error('Invalid Favorites coverage size');
+  if(index.accountKey&&!/^[a-f0-9]{64}$/.test(index.accountKey))throw Error('Invalid Favorites account scope');
+  return ids;
+}
+function dsqCoverageChunk(row){
+  if(!row||!Number.isSafeInteger(row.part)||row.part<0||row.part>=Math.ceil(DSQ_COVERAGE_LIMIT/DSQ_COVERAGE_CHUNK)||!Array.isArray(row.ids)||!row.ids.length||row.ids.length>DSQ_COVERAGE_CHUNK||!row.meta||typeof row.meta!=='object'||Array.isArray(row.meta))throw Error('Invalid Favorites metadata chunk');
+  if(new Set(row.ids).size!==row.ids.length||row.ids.some(id=>typeof id!=='string'||!DS_REPORT_UUID.test(id)||id!==id.toLowerCase()||!Object.hasOwn(row.meta,id)||!row.meta[id]||typeof row.meta[id]!=='object'||Array.isArray(row.meta[id]))||Object.keys(row.meta).length!==row.ids.length||JSON.stringify(row).length>4*1024*1024)throw Error('Invalid Favorites metadata rows');
+  return {part:row.part,ids:row.ids,meta:row.meta};
+}
+function dsqFavoritesCoverageMessage(message,sender,respond){
+  (async()=>{
+    const url=new URL(sender.url||sender.tab?.url||'');
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?favorite-bots\/?$/i.test(url.pathname)||/dsQol|ds-research-export|dsQuick/i.test(url.search)||!dsqBackgroundHasFeature('favorites-recovery'))throw Error('Favorites coverage unavailable on this route');
+    const settings=await dsReportStorageCall('get',['settings','dsSettingV1:enabled']);if((settings['dsSettingV1:enabled']??settings.settings?.enabled)===false&&message.action!=='abort')throw Error('QoL disabled');
+    const db=await dsqCoverageDb(),op=message.action,generation=message.generation,expected=message.expected??null;
+    const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    if(op!=='read'&&!DS_REPORT_UUID.test(generation||''))throw Error('Invalid Favorites snapshot generation');
+    if(expected!==null&&!DS_REPORT_UUID.test(expected))throw Error('Invalid Favorites base generation');
+    const write=['stage','commit','abort'].includes(op);
+    const tx=db.transaction(['state','chunks'],write?'readwrite':'readonly'),state=tx.objectStore('state'),chunks=tx.objectStore('chunks');
+    const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Favorites snapshot transaction failed'));});done.catch(()=>{});
+    const range=id=>IDBKeyRange.bound([id],[id,Number.MAX_SAFE_INTEGER]);
+    try{
+      const active=await req(state.get('active'))||null;
+      if(op==='read'){await done;return {ok:true,snapshot:active};}
+      if(op==='chunks'){
+        if(active?.generation!==generation||!Number.isSafeInteger(message.start)||message.start<0||!Number.isSafeInteger(message.count)||message.count<1||message.count>8||message.start+message.count>active.index.metaChunks)throw Error('Favorites snapshot changed or invalid read');
+        const rows=await req(chunks.getAll(IDBKeyRange.bound([generation,message.start],[generation,message.start+message.count-1])));
+        if(rows.length!==message.count)throw Error('Favorites snapshot metadata is incomplete');
+        await done;return {ok:true,rows:rows.map(({generation:_,...row})=>row)};
+      }
+      if(op==='abort'){
+        if(active?.generation!==generation&&active?.previous!==generation){chunks.delete(range(generation));const stages=(await req(state.get('stages'))||[]).filter(s=>s.generation!==generation);state.put(stages,'stages');}
+        await done;return {ok:true};
+      }
+      if((active?.generation??null)!==expected||generation===active?.generation||generation===active?.previous)throw Error('Favorites snapshot changed in another tab');
+      if(op==='stage'){
+        if(!Array.isArray(message.rows)||!message.rows.length||message.rows.length>8)throw Error('Invalid Favorites staging batch');
+        const rows=message.rows.map(dsqCoverageChunk);if(new Set(rows.map(r=>r.part)).size!==rows.length)throw Error('Duplicate chunk');
+        const now=Date.now(),stages=[];
+        for(const s of await req(state.get('stages'))||[]){
+          if(s.generation===generation||s.generation===active?.generation||s.generation===active?.previous)continue;
+          // Reclaim only abandoned staging data, never a committed snapshot.
+          if(now-s.at>86400000)chunks.delete(range(s.generation));else stages.push(s);
+        }
+        if(stages.length>=8)throw Error('Too many incomplete Favorites saves; retry after pending saves finish.');
+        stages.push({generation,at:now});state.put(stages,'stages');
+        for(const row of rows)chunks.put({...row,generation});
+        await done;return {ok:true,count:rows.length};
+      }
+      if(op==='commit'){
+        const index=message.index,ids=dsqCoverageIds(index);
+        if(active&&Number(active.index.checkedAt)>index.checkedAt)throw Error('Newer Favorites snapshot exists');
+        if(await req(chunks.count(range(generation)))!==index.metaChunks)throw Error('Incomplete Favorites staging');
+        // Verify using a cursor instead of materializing all metadata twice.
+        let pos=0,part=0;
+        await new Promise((resolve,reject)=>{const r=chunks.openCursor(range(generation));r.onerror=()=>reject(r.error);r.onsuccess=()=>{const c=r.result;if(!c){resolve();return;}const row=c.value;if(row.part!==part++||row.ids.length!==Math.min(DSQ_COVERAGE_CHUNK,ids.length-pos)||row.ids.some((id,i)=>id!==ids[pos+i])){reject(Error('Favorites staged membership does not match index'));return;}pos+=row.ids.length;c.continue();};});
+        if(pos!==ids.length)throw Error('Incomplete Favorites staged membership');
+        // Retain one previous committed generation. Never clear the legacy copy.
+        if(active?.previous)chunks.delete(range(active.previous));
+        state.put((await req(state.get('stages'))||[]).filter(s=>s.generation!==generation),'stages');
+        state.put({generation,previous:active?.generation||null,index},'active');
+        await done;return {ok:true,generation};
+      }
+      throw Error('Unknown Favorites coverage operation');
+    }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+  })().then(respond,e=>respond({ok:false,error:String(e?.message||'Favorites coverage unavailable').slice(0,200)}));return true;
+}
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if(message?.type==="DSQ_STARTUP_PRIORITY") {
@@ -395,6 +482,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "DSQ_NATIVE_MEMORY_FOLDERS") return dsqMemoryFolders(message,sender,sendResponse);
   if (message?.type === "DSQ_BETA_CAPABILITY_OBSERVATION") return dsqBetaCapabilityMessage(message,sender,sendResponse);
   if (message?.type === "DSQ_MESSAGE_METADATA_LOOKUP") return dsqExactModelLookup(message,sender,sendResponse);
+  if (message?.type === "DSQ_FAVORITES_COVERAGE") return dsqFavoritesCoverageMessage(message,sender,sendResponse);
   if (message?.type === "DSQ_FAVORITES_SCAN_JOURNAL") return dsqFavoriteJournalMessage(message,sender,sendResponse);
   if (message?.type === "DSQ_MESSAGE_METADATA_PATCH") return dsqMessageMetadataPatch(message,sender,sendResponse);
   if (message?.type === "DSQ_COMMUNITY_FEEDBACK") return DSQCommunityFeedback.message(message,sender,sendResponse);

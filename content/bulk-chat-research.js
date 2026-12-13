@@ -2367,6 +2367,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     await append(await zippedEntry('local-observations/coverage.json',coverage));return coverage;
   }
 
+  const researchModelLabel=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(v)?v:null;
+  const researchEvidenceOrigins=new Set(['local-native','toolkit-hint','retained-legacy','imported-portable','imported-legacy','imported-research']);
+  function researchEvidenceObservations(row){
+    const values=Array.isArray(row?.observations)&&row.observations.length?row.observations:[{...row,origin:'retained-legacy'}];
+    const result=[];
+    for(const v of values.slice(0,64)){
+      if(!v||typeof v!=='object')continue;
+      const o={origin:researchEvidenceOrigins.has(v.origin)?v.origin:'retained-legacy'};
+      if(researchEvidenceOrigins.has(v.sourceOrigin))o.sourceOrigin=v.sourceOrigin;
+      for(const k of ['requestedModel','actualModel','responseEngine','serverModel']){const label=researchModelLabel(v[k]);if(label)o[k]=label;}
+      const hint=typeof v.toolkitModel==='string'?v.toolkitModel.split(/\s*→\s*/):[];if(hint.length&&hint.length<=2&&hint.every(researchModelLabel))o.toolkitModel=hint.join(' → ');
+      if(v.modelResponseObserved===true)o.modelResponseObserved=true;if(v.conflictingModel===true)o.conflictingModel=true;
+      const settings={};for(const k of ['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'])if(typeof v.settings?.[k]==='number'&&Number.isFinite(v.settings[k])&&Math.abs(v.settings[k])<=1000000)settings[k]=v.settings[k];
+      if(Object.keys(settings).length){o.settings=settings;o.settingsProvenance=['native-request','native-response','retained-legacy','unknown'].includes(v.settingsProvenance)?v.settingsProvenance:'unknown';}
+      if(Object.keys(o).some(k=>!['origin','sourceOrigin'].includes(k)))result.push(o);
+    }
+    return result;
+  }
   function researchMessageEvidence(conversationId,messages,cache){
     const rows=[],idRe=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
     const model=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(v)?v:null;
@@ -2383,6 +2401,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for(const k of ['elapsedMs','estimatedTokens','promptTokens','contextLimit'])if(Number.isFinite(q[k])&&q[k]>0&&q[k]<=100000000)row[k]=q[k];
       const settings={};for(const k of ['maxTokens','temperature','topP','topK','repetitionPenalty','presencePenalty','frequencyPenalty'])if(typeof q.settings?.[k]==='number'&&Number.isFinite(q.settings[k])&&Math.abs(q.settings[k])<=1000000)settings[k]=q.settings[k];
       if(Object.keys(settings).length)row.settings=settings;
+      const observations=researchEvidenceObservations(q);if(observations.length)row.observations=observations;
+      if(q.observationCoverageIncomplete===true)row.observationCoverageIncomplete=true;
       if(row.toolkitModel||row.requestedModel||row.actualModel||row.responseEngine||row.serverModel||row.modelResponseObserved||row.conflictingModel||Object.keys(settings).length||['elapsedMs','promptTokens','contextLimit','estimatedTokens'].some(k=>Object.hasOwn(row,k)))rows.push(row);
     }
     return rows;
@@ -2608,6 +2628,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           merged.conflictingModel=merged.conflictingModel===true||prior.conflictingModel===true||row.conflictingModel===true;
           merged.conflictingPreviousId=prior.conflictingPreviousId===true||!!(prior.previousId&&row.previousId&&prior.previousId!==row.previousId);
           merged.modelResponseObserved=prior.modelResponseObserved===true||row.modelResponseObserved===true;
+          const observations=[...new Map([...researchEvidenceObservations(prior),...researchEvidenceObservations(row)].map(v=>[JSON.stringify(v),v])).values()];
+          merged.observations=observations.slice(0,64);
+          merged.observationCoverageIncomplete=prior.observationCoverageIncomplete===true||row.observationCoverageIncomplete===true||(Array.isArray(row.observations)&&row.observations.length>64)||observations.length>64;
           messageEvidenceCache[key]=merged;
         };
         try{do{ensureNotCancelled();const result=await readLocalResearchPage(observationAccount,resumeScope,'models',until,cursor);if(result.next&&JSON.stringify(result.next)===JSON.stringify(cursor))throw Error('model-evidence-cursor-stalled');
