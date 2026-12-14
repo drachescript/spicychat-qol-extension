@@ -4,11 +4,8 @@ Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHAN
 
 ## 0.3.26
 - Split Persona Manager features into separate settings and added a choice of native name, display name or title in chat.
-- Fixed Persona profile links in chats, title wrapping and local details save verification; moved details below the native Name field.
-- Kept the new Persona settings groups visible when Persona helpers is open.
 - Fixed missing Persona Manager controls on the new Persona cards.
 - Added separate Persona display names, titles and notes on cards and editor pages, and a chat profile shortcut.
-- Kept normal Chat width and stacked-composer adjustments out of Story Mode.
 - Reduced repeated generation-evidence recovery notices and added save-failure diagnostics.
 - Reduced duplicate bookmark preparation and unnecessary bookmark UI updates.
 - Clarified message-lane diagnostics so queued roots are not mistaken for processed messages.
