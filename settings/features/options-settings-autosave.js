@@ -387,6 +387,17 @@ function readSettingsFromPage() {
     enablePersonaOrganizer: checked("enablePersonaOrganizer"),
     personaFolders: value("personaFolders", ""),
     personaShowLocalMetaInPicker: checked("personaShowLocalMetaInPicker"),
+    personaOrgDisplayNames: checked("personaOrgDisplayNames", true),
+    personaOrgTitles: checked("personaOrgTitles", true),
+    personaOrgNotes: checked("personaOrgNotes", true),
+    personaOrgSorting: checked("personaOrgSorting", true),
+    personaOrgSearch: checked("personaOrgSearch", true),
+    personaOrgFavorites: checked("personaOrgFavorites", true),
+    personaOrgFolders: checked("personaOrgFolders", true),
+    personaOrgLibrary: checked("personaOrgLibrary", true),
+    personaOrgDuplicate: checked("personaOrgDuplicate", true),
+    personaOrgProfileLinks: checked("personaOrgProfileLinks", true),
+    personaOrgChatNameMode: ["alias","title"].includes(value("personaOrgChatNameMode")) ? value("personaOrgChatNameMode") : "native",
     showPersonaQuickSwitch: checked("showPersonaQuickSwitch"),
     autoAcceptPersonaChange: checked("autoAcceptPersonaChange"),
     personaQuickSwitchLimit: Math.max(1, Math.min(12, Number(value("personaQuickSwitchLimit", "6")) || 6)),
@@ -917,6 +928,17 @@ function readSingleSettingFromPage(settingKey) {
     case "enablePersonaOrganizer": return (checked("enablePersonaOrganizer"));
     case "personaFolders": return (value("personaFolders", ""));
     case "personaShowLocalMetaInPicker": return (checked("personaShowLocalMetaInPicker"));
+    case "personaOrgDisplayNames": return checked("personaOrgDisplayNames", true);
+    case "personaOrgTitles": return checked("personaOrgTitles", true);
+    case "personaOrgNotes": return checked("personaOrgNotes", true);
+    case "personaOrgSorting": return checked("personaOrgSorting", true);
+    case "personaOrgSearch": return checked("personaOrgSearch", true);
+    case "personaOrgFavorites": return checked("personaOrgFavorites", true);
+    case "personaOrgFolders": return checked("personaOrgFolders", true);
+    case "personaOrgLibrary": return checked("personaOrgLibrary", true);
+    case "personaOrgDuplicate": return checked("personaOrgDuplicate", true);
+    case "personaOrgProfileLinks": return checked("personaOrgProfileLinks", true);
+    case "personaOrgChatNameMode": return ["alias","title"].includes(value("personaOrgChatNameMode")) ? value("personaOrgChatNameMode") : "native";
     case "showPersonaQuickSwitch": return (checked("showPersonaQuickSwitch"));
     case "autoAcceptPersonaChange": return (checked("autoAcceptPersonaChange"));
     case "personaQuickSwitchLimit": return (Math.max(1, Math.min(12, Number(value("personaQuickSwitchLimit", "6")) || 6)));

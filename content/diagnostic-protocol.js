@@ -956,7 +956,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "historyBatches", "historyBatchDeferrals", "messageCountIncrementalUpdates", "messageCountIncrementalRoots",
         "loadedMessageRootCacheHits", "loadedMessageRootCacheMisses", "messageLaneDirtyRoots",
         "messageLaneChunkedPasses", "messageLaneChunkedRoots", "messageLaneDeferredRoots",
-        "bookmarkStarChecks", "bookmarkStarsCreated", "bookmarkStarsReused",
+        "bookmarkStarChecks", "bookmarkStarsCreated", "bookmarkStarsReused", "bookmarkPassCoalesces",
         "bookmarkStarsRepaired", "bookmarkStarOrphansRemoved", "bookmarkStarsWaitingForNativeToolbar",
         "bookmarkStarProcessingMs", "bookmarkStarSlowestMs", "nativeMessageRemountsDetected",
         "messageRootBatchCacheHits", "essentialControlBacklogsTrimmed",
@@ -980,6 +980,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "generationMetadataWriteAttempts", "generationMetadataWriteSamples", "generationMetadataWriteDurationMs",
         "generationMetadataLastWriteMs", "generationMetadataMaxWriteMs",
         "generationMetadataCollectorReady", "generationMetadataDisplayUnchangedSkipped", "generationMetadataLiveCaptured", "generationMetadataLiveUnscoped", "generationMetadataLiveAttempts", "generationMetadataDisplayAttempts", "generationMetadataSubmitted", "generationMetadataRetained", "generationMetadataRetries", "generationMetadataTerminalFailures", "generationMetadataPendingDropped",
+        "generationMetadataTransportFailures", "generationMetadataRejectedReplies", "generationMetadataRetentionUnconfirmed", "generationMetadataCacheOnlyReplies", "generationMetadataLedgerAckMissing", "generationMetadataLedgerAckRejected", "generationMetadataRecoveryQueued", "generationMetadataRecoveryCommitted", "generationMetadataRecoveryQueueFailures", "generationMetadataRecoveryNoticesSuppressed",
         "generationMetadataRoundTripMs", "generationMetadataQueueWaitMs", "generationMetadataCacheReadMs", "generationMetadataLedgerMs", "generationMetadataMergeMs", "generationMetadataCacheWriteMs", "generationMetadataCacheWrites", "generationMetadataLedgerCandidates", "generationMetadataLedgerAdded", "generationMetadataLedgerUpdated",
         "nativePersonaHistoryWrites", "nativePersonaHistoryLimit", "nativePersonaHistoryStorageUnavailable",
         "generationObserverHistoryRows", "generationObserverHistoryNormalizeMs", "generationObserverFetchClones", "generationObserverCloneSyncMs", "generationObserverFetchReadWallMs", "generationObserverProcessingMs", "generationObserverParseFailures", "generationObserverXhrReads", "generationObserverXhrReadMs"

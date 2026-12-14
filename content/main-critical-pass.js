@@ -197,6 +197,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Normal profile handles these roots immediately; release queued refs.
         if (DS.state.messageDirtyQueue) DS.state.messageDirtyQueue.length = 0;
         DS.state.messageLaneRoots = laneRoots;
+        DS.applyPersonaMessageLinks?.(laneRoots);
         const counters = runtimeCounters();
         counters.messageLaneDirtyRoots = Number(counters.messageLaneDirtyRoots || 0) + laneRoots.length;
         counters.lastMessageLaneDirtyRoots = laneRoots.length;

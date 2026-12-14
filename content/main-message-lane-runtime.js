@@ -119,6 +119,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const laneRouteActive = () => DS.foregroundWorkCurrent(ownership) && routeIdentity() === laneRoute;
     const staleLane = new Error("Obsolete message lane");
     let laneOutcome = "completed";
+    let laneSelectedRoots = null;
+    let laneRemainingRoots = null;
+    let laneVisitedRoots = null;
     const guardedStep = async (runner, ...args) => {
       if (!laneRouteActive()) throw staleLane;
       await runner(...args);
@@ -171,10 +174,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const chunkLimit = profile === "maximum" ? 6 : profile === "aggressive" ? 8 : 10;
       const laneBatch = takeIncrementalMessageLaneRoots(chunkLimit);
       const laneRoots = laneBatch.roots;
+      laneSelectedRoots = laneRoots.length;
+      laneRemainingRoots = laneBatch.remaining;
       // Native editing will schedule its own completion pass. Do not keep
       // spinning idle callbacks while every pending root is still being edited.
       DS.state.messageLaneWaitingForEdit = !!laneBatch.editingOnly;
       DS.state.messageLaneRoots = laneRoots;
+      DS.applyPersonaMessageLinks?.(laneRoots);
       counters.messageLaneDirtyRoots = Number(counters.messageLaneDirtyRoots || 0) + laneRoots.length;
       counters.lastMessageLaneDirtyRoots = laneRoots.length;
       if (!laneRoots.length) {
@@ -208,6 +214,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       await guardedStep(runStep, "auto images", () => DS.applyAutoImage?.());
       if (!laneRouteActive()) throw staleLane;
       DS.markMessageEnhancerVisited?.(laneRoots);
+      laneVisitedRoots = laneRoots.filter(root => root?.isConnected).length;
 
       const now = Date.now();
       const quietFor = now - Number(DS.state.lastChatMutationAt || 0);
@@ -247,6 +254,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         outcome: laneOutcome,
         counts: { scanned: laneDirtyStart, changed: Math.max(0, Number(counters.messageLaneChunkedRoots || 0) - laneProcessedStart) },
         meta: { phase: 'incremental-message-enhancement',
+          dirtyRootBacklog: laneDirtyStart, selectedRoots: laneSelectedRoots,
+          remainingRoots: laneRemainingRoots, completedPassRoots: laneVisitedRoots,
           wallMs: laneStartedAt ? Math.round((performance.now() - laneStartedAt) * 10) / 10 : 0 }
       });
       DS.diagScheduler?.("finished", { lane: "message", source: String(DS.state?.diagMessageLaneSource || ""), durationMs: laneStartedAt ? Math.round((performance.now() - laneStartedAt) * 10) / 10 : 0 });

@@ -703,7 +703,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function adaptiveExplicitWork() {
     const s = DS.state || {};
-    return !!(DS.adaptiveConversationProtectionObserved?.() || s.activeMessageEditRoots?.size || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) || dedicatedBackgroundWorkerKind() || DS.isQolWorkerTab?.() || s.quickDislikeWorker || s.recommendationWorker || s.listingRefillWorker ||
+    return !!(DS.adaptiveConversationProtectionObserved?.() || DS.chatAutomationWorkObserved?.() || s.activeMessageEditRoots?.size || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) || dedicatedBackgroundWorkerKind() || DS.isQolWorkerTab?.() || s.quickDislikeWorker || s.recommendationWorker || s.listingRefillWorker ||
       s.bulkChatHistoryLoadActive || s.chatExportLock?.active || s.lorebookImportActive || s.lorebookNativeCaptureActive ||
       s.autoFillRunning || s.favoriteNativeScanActive || s.listingRefillHelperRequestActive || s.manualImportRunning || s.myCreationsAutoLoadRunning);
   }

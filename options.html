@@ -1233,22 +1233,39 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
       <div id="ds-feature-panel-story-day-tracker" data-dsq-feature-panel="story-day-tracker"></div>
       <div id="ds-feature-panel-rp-state-tracker" data-dsq-feature-panel="rp-state-tracker"></div><div id="ds-feature-panel-chat-nudges" data-dsq-feature-panel="chat-nudges"></div><section class="card">
 <h2>Persona helpers</h2>
+<div class="sub-card" role="group" aria-labelledby="persona-settings-backups-heading"><strong id="persona-settings-backups-heading">Persona backups and descriptions</strong>
 <label class="row"><input id="savePersonasFromPages" type="checkbox"/><span>Save personas when the extension sees the persona list</span></label>
 <label class="row"><input id="personaFullBackupEnabled" type="checkbox"/><span>Show full Persona backup on My Personas</span></label>
 <p class="hint">Manually back up Personas, including accessible avatars. Incomplete backups are reported rather than treated as complete.</p>
 <label class="row"><input id="keepLocalPersonaCopies" type="checkbox"/><span>Keep local persona copies even after they disappear from My Personas</span></label>
 <label class="row"><input id="expandPersonaDescriptions" type="checkbox"/><span>Show expand buttons for persona descriptions on My Personas</span></label>
-<div id="ds-feature-panel-personas" data-dsq-feature-panel="personas"></div>
+</div>
+<div class="sub-card" role="group" aria-labelledby="persona-settings-organization-heading"><strong id="persona-settings-organization-heading">Persona organization</strong>
 <label class="row"><input id="enablePersonaOrganizer" type="checkbox"/><span>Enable Persona Manager</span></label>
-<label>Persona folders, one per line<textarea id="personaFolders" placeholder="Main
+<label class="row"><input id="personaOrgDisplayNames" type="checkbox"/><span>Custom display names</span></label>
+<label class="row"><input id="personaOrgTitles" type="checkbox"/><span>Custom Persona titles</span></label>
+<label class="row"><input id="personaOrgNotes" type="checkbox"/><span>Private Persona notes</span></label>
+<label class="row"><input id="personaOrgSorting" type="checkbox"/><span>Sorting and manual ordering</span></label>
+<label class="row"><input id="personaOrgSearch" type="checkbox"/><span>Extra Persona search</span></label>
+<label class="row"><input id="personaOrgFavorites" type="checkbox"/><span>Persona favorites</span></label>
+<label class="row"><input id="personaOrgFolders" type="checkbox"/><span>Persona folders</span></label>
+<label class="row"><input id="personaOrgLibrary" type="checkbox"/><span>Local Persona Library and Save Local Copy</span></label>
+<label class="row"><input id="personaOrgDuplicate" type="checkbox"/><span>Duplicate Persona</span></label>
+<label class="row"><input id="personaOrgProfileLinks" type="checkbox"/><span>Clickable Persona names in chat</span></label>
+<label class="row">Persona name shown in chat<select id="personaOrgChatNameMode"><option value="native">Native Persona name</option><option value="alias">QoL display name</option><option value="title">QoL title</option></select></label>
+<p class="hint">Uses the selected field when enabled and filled in; otherwise uses the native name. This changes the displayed name only, not the name sent to SpicyChat or the AI.</p>
+<label class="row">Persona folders, one per line<textarea id="personaFolders" placeholder="Main
 Roleplay
 Testing" spellcheck="false"></textarea></label>
-<label class="row"><input id="personaShowLocalMetaInPicker" type="checkbox"/><span>Show QoL folder/note labels in the in-chat persona picker</span></label>
-<p class="hint">Organize Personas with folders, favorites, notes and custom order. Local Library can preview and restore saved copies when you have a free slot; it cannot bypass the persona limit.</p>
+<label class="row"><input id="personaShowLocalMetaInPicker" type="checkbox"/><span>Show QoL display names, titles, notes and folders in the in-chat persona picker</span></label>
+<p class="hint">Edit Display name, Title and Notes separately using QoL details on each Persona card or its editor page. Choose which fields and controls to show. Turning a feature off keeps its saved data. The title is a separate row; native Highlights remain available. Native names and highlights stay unchanged. Transfer these fields through Data, Backup &amp; Recovery → Persona organization. Automatic account sync does not yet include these private records. Local Library can restore saved copies when a free slot exists.</p>
+</div><div class="sub-card" role="group" aria-labelledby="persona-settings-switching-heading"><strong id="persona-settings-switching-heading">Persona switching</strong>
+<div id="ds-feature-panel-personas" data-dsq-feature-panel="personas"></div>
 <label class="row"><input id="showPersonaQuickSwitch" type="checkbox"/><span>Show persona quick-switch in the mini panel</span></label>
 <label class="row"><input id="autoAcceptPersonaChange" type="checkbox"/><span>Automatically press Yes on the Change Persona warning</span></label>
 <label>Max persona quick buttons<input id="personaQuickSwitchLimit" max="12" min="1" step="1" type="number"/></label>
 <p class="hint">Saved personas: <span id="personaCount">0 stored</span>. The quick-switch uses saved personas from /personas or the Change Persona picker.</p>
+</div>
 </section></div>
 
 <div class="tab-page" data-page="advanced"><p class="page-intro">Compatibility fallbacks, performance controls, per-character overrides, and other settings intended for troubleshooting or specialized setups.</p><section class="card" id="chatExportCompatibilityCard">

@@ -26,6 +26,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let store = {};
   let loaded = false;
   let loading = null;
+  let bookmarkPass = null;
+  let bookmarkPassEpoch = 0;
   // Serialize this tab's bookmark saves. Re-read the shared storage before
   // writing so editing a different chat cannot overwrite a newer chat's marks.
   let saveQueue = Promise.resolve();
@@ -106,7 +108,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     saveQueue = pending.catch(() => false);
     return pending;
   }
-  async function promoteDraftBookmarks() {
+  function promoteDraftBookmarks() {
     const scope = DS.getCurrentChatScope?.();
     const draft = String(scope?.draftKey || "");
     const target = String(scope?.conversationId || "");
@@ -122,7 +124,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const before = JSON.parse(JSON.stringify(store));
     store[target] = { ...current, entries: [...(current.entries || []), ...added] };
     // Retain the original draft record as a recovery copy; never delete data.
-    await save("Kept new-chat bookmarks after chat creation", before, target);
+    return save("Kept new-chat bookmarks after chat creation", before, target);
   }
   function messageRoot(node) { return node?.closest?.(MESSAGE_SELECTOR) || null; }
   function role(root) { return root?.querySelector?.("a[href*='/chatbot/'], a[aria-label='chatbot-profile']") ? "bot" : "user"; }
@@ -219,6 +221,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function loadedBookmarkRoots() {
     const ids = new Set((currentChatStore(false)?.entries || []).map(entry => String(entry?.messageId || "")).filter(Boolean));
+    if (!ids.size) return [];
     return [...document.querySelectorAll(MESSAGE_SELECTOR)].filter(root => ids.has(root.id));
   }
 
@@ -252,8 +255,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function updateNavControls() {
     document.querySelectorAll(".ds-chat-nav-back").forEach(btn => { btn.disabled = nav.index <= 0; });
     document.querySelectorAll(".ds-chat-nav-forward").forEach(btn => { btn.disabled = nav.index < 0 || nav.index >= nav.entries.length - 1; });
-    const roots = loadedBookmarkRoots();
-    document.querySelectorAll(".ds-chat-bookmark-prev, .ds-chat-bookmark-next").forEach(btn => { btn.disabled = roots.length < 1; });
+    const buttons = document.querySelectorAll(".ds-chat-bookmark-prev, .ds-chat-bookmark-next");
+    if (!buttons.length) return;
+    const unavailable = loadedBookmarkRoots().length < 1;
+    buttons.forEach(btn => { if (btn.disabled !== unavailable) btn.disabled = unavailable; });
   }
   function ensureNavControls() {
     const searchTools = document.getElementById("ds-qol-current-chat-search-tools");
@@ -354,9 +359,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const button = root.querySelector(`.${BUTTON_CLASS}`);
       if (!button) { delete root.dataset.dsBookmarkReady; return; }
       const active = isBookmarked(root);
-      button.textContent = active ? "★" : "☆";
-      button.title = active ? "Remove message bookmark" : "Bookmark message";
-      button.setAttribute("aria-label", button.title);
+      const text = active ? "★" : "☆";
+      const title = active ? "Remove message bookmark" : "Bookmark message";
+      if (button.textContent !== text) button.textContent = text;
+      if (button.title !== title) button.title = title;
+      if (button.getAttribute("aria-label") !== title) button.setAttribute("aria-label", title);
     });
   }
 
@@ -628,22 +635,53 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     closeManager();
   }
 
-  DS.applyChatBookmarks = async function applyChatBookmarks() {
+  function bookmarkPassCurrent(pass) {
+    return enabled() && chatId() === pass.chat && location.pathname === pass.path &&
+      Number(DS.state.routeWorkEpoch || 0) === pass.routeEpoch && bookmarkPassEpoch === pass.epoch &&
+      DS.canStartForegroundWork?.() !== false && !DS.isQolPausedForTab?.();
+  }
+  function renderBookmarkPass(pass) {
+    if (!bookmarkPassCurrent(pass)) return;
+    resetNavIfNeeded(); ensureManagerButton(); ensureNavControls(); applyButtons(); updateManagerButton();
+    DS.applyChatHistoryNavigator?.();
+  }
+  DS.applyChatBookmarks = function applyChatBookmarks() {
     if (!enabled()) {
-      if (DS.state.chatBookmarksWasActive) removeAll();
-      DS.state.chatBookmarksWasActive = false;
+      if (DS.state.chatBookmarksWasActive) DS.removeChatBookmarks();
       return;
     }
     DS.state.chatBookmarksWasActive = true;
-    try { await ensureLoaded(); } catch {
-      DS.setQuickStatus?.("Couldn't read saved bookmarks. Existing bookmarks weren't changed.");
-      return;
+    const pass = { chat: chatId(), path: location.pathname, routeEpoch: Number(DS.state.routeWorkEpoch || 0), epoch: bookmarkPassEpoch };
+    // Both runtime lanes may arrive during the same storage read or draft
+    // promotion. Share that preparation, not a second write or DOM pass.
+    if (bookmarkPass && bookmarkPassCurrent(bookmarkPass)) {
+      tally("bookmarkPassCoalesces");
+      return bookmarkPass.promise;
     }
-    await promoteDraftBookmarks();
-    resetNavIfNeeded(); ensureManagerButton(); ensureNavControls(); applyButtons(); updateManagerButton();
-    DS.applyChatHistoryNavigator?.();
+    if (!bookmarkPassCurrent(pass)) return;
+    const finish = () => {
+      if (!bookmarkPassCurrent(pass)) return;
+      const promotion = promoteDraftBookmarks();
+      if (promotion) return promotion.then(() => renderBookmarkPass(pass));
+      renderBookmarkPass(pass);
+    };
+    // The usual loaded path is synchronous. Keep the real storage wait and
+    // draft promotion separate from routine toolbar reconciliation.
+    const work = loaded ? finish() : ensureLoaded().then(finish, () => {
+      if (bookmarkPassCurrent(pass)) DS.setQuickStatus?.("Couldn't read saved bookmarks. Existing bookmarks weren't changed.");
+    });
+    if (!work) return;
+    pass.promise = Promise.resolve(work).finally(() => {
+      if (bookmarkPass === pass) bookmarkPass = null;
+    });
+    bookmarkPass = pass;
+    return pass.promise;
   };
   DS.removeChatBookmarks = function removeChatBookmarks() {
+    // An already-started storage write is not replayed or rolled back here.
+    // Invalidate only its pending presentation, including on disable/re-enable.
+    bookmarkPassEpoch++;
+    bookmarkPass = null;
     if (!DS.state.chatBookmarksWasActive) return;
     removeAll();
     DS.state.chatBookmarksWasActive = false;

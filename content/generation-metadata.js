@@ -88,7 +88,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!at) continue;
       const base = records[id];
       if(settings.saiToolkitCompatibility!==false && settings.toolkitStatsState!=="disabled"){
-        const block=root.querySelector(".generation-stats");
+        const block=matchingToolkitStats(root);
         const label=observedToolkitLabel(root,block,toolkitDisplayRows(block));
         if(label&&toolkitWanted.size<64&&!(state.auth===auth&&state.toolkitAttempted.has(id+":"+at+":"+label)))toolkitWanted.set(id,{id,createdAt:at,toolkitModel:label});
       }
@@ -139,7 +139,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       for(const hint of toolkitWanted.values()){
         const key=hint.id+":"+hint.createdAt+":"+hint.toolkitModel;
         if(state.observed.get(hint.id)!==hint.createdAt||state.toolkitAttempted.has(key))continue;
-        const root=document.getElementById('message-'+hint.id),block=root?.querySelector('.generation-stats');
+        const root=document.getElementById('message-'+hint.id),block=matchingToolkitStats(root);
         if(!root?.isConnected||observedToolkitLabel(root,block,toolkitDisplayRows(block))!==hint.toolkitModel)continue;
         if(state.rows.get(hint.id)?.toolkitModel){state.toolkitAttempted.add(key);continue;}
         hints.push({...hint,conversationId:state.conversationId,role:'bot',accountScope:identity.scope});
@@ -751,7 +751,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (ai && settings.showGenerationSettings === true) {
-      const value = settingsText(record?.settings);
+      const value = settingsText(settings.toolkitRemainingSettings ?? record?.settings);
       if (value) lines.push(value);
     }
 
@@ -759,10 +759,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function toolkitDisplayRows(block){return block?Array.from(block.childNodes||[]).map(node=>node.nodeName==='BR'?'\n':node.textContent||'').join('').split(/\n+/).map(clean).filter(Boolean):[];}
+  function matchingToolkitStats(root) {
+    const id = String(root?.id || '').replace(/^message-/, '').toLowerCase();
+    if (!MODEL_UUID.test(id)) return null;
+    const blocks = [...root.querySelectorAll('.generation-stats')].filter(block =>
+      block.isConnected && String(block.dataset?.versionId || '').toLowerCase() === id &&
+      !block.closest('[hidden],.hidden,[aria-hidden="true"],[inert]') && block.style.display !== 'none' && block.style.visibility !== 'hidden');
+    return blocks.length === 1 ? blocks[0] : null;
+  }
   function observedToolkitLabel(root,block,rows){
     const id=String(root?.id||'').replace(/^message-/,'').toLowerCase();
     const state=historicalState();
     if(!block||!isAiMessage(root)||!MODEL_UUID.test(id)||!state.observed.has(id)||!historicalAuth()||String(block.dataset?.versionId||'').toLowerCase()!==id||rows.length<2)return '';
+    return toolkitModelDisplayLabel(rows);
+  }
+  function toolkitModelDisplayLabel(rows) {
+    if (rows.length < 2) return '';
     // Toolkit renders its model on line one only when line two contains the
     // generation settings. Timestamp-only and ID-only blocks are not models.
     if(!/^(?:Tokens:\s*\d+\s*\|\s*Temp:\s*[\d.]+\s*\|\s*Top P:\s*[\d.]+\s*\|\s*Top K:\s*\d+|\d+\s*\|\s*[\d.]+\s*\|\s*[\d.]+\s*\|\s*\d+)$/i.test(rows[1]))return '';
@@ -778,14 +790,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const existing = root.querySelector(":scope .ds-generation-metadata");
     let messageSettings = settings;
     const compatibility = settings.saiToolkitCompatibility !== false;
-    const toolkit = compatibility ? root.querySelector(".generation-stats") : null;
+    const toolkit = compatibility ? matchingToolkitStats(root) : null;
     const statsState = settings.toolkitStatsState ?? (compatibility ? DS.getSaiToolkitFeatureStatus?.("generationStats") : "unknown");
     const timeState = settings.toolkitTimeState ?? (compatibility ? DS.getSaiToolkitFeatureStatus?.("timestamps") : "unknown");
-    if (compatibility && (toolkit || timeState === "enabled")) {
+    if (compatibility && toolkit) {
       messageSettings = {...settings};
       // Toolkit's block may contain *only* a timestamp or ID. Never treat
       // the existence of that block as evidence for all other metadata.
-      const text = String(toolkit?.textContent || "");
       // Toolkit joins display rows with <br>. Keep line boundaries so a
       // decimal temperature cannot be mistaken for a time of day.
       const rows = toolkitDisplayRows(toolkit);
@@ -798,24 +809,34 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       messageSettings.showMessageTimestamps = settings.showMessageTimestamps === true || combined;
       messageSettings.showGenerationModel = modelDisplayRequested(settings);
       messageSettings.showGenerationElapsed = settings.showGenerationElapsed === true || combined;
-      const timestampVisible = /(?:\b\d{1,2}:\d{2}\b|\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b)/.test(text);
-      if (timeState === "enabled" || (timeState !== "disabled" && timestampVisible)) messageSettings.showMessageTimestamps = false;
+      const timestampRows = toolkitModelDisplayLabel(rows) ? rows.slice(2) : rows;
+      const timestampVisible = timestampRows.some(line => !/^ID:/i.test(line) && /\b\d{1,2}:\d{2}\b/.test(line));
+      if (timeState !== "disabled" && timestampVisible) messageSettings.showMessageTimestamps = false;
       if (statsState !== "disabled" && toolkit) {
         const matching = (a,b) => !!clean(b) && clean(a).toLowerCase() === clean(b).toLowerCase();
-        const pairs = rows.map(line=>line.split(/\s*→\s*/));
+        const displayLabel = toolkitModelDisplayLabel(rows);
+        const pairs = displayLabel ? [displayLabel.split(/\s*→\s*/)] : [];
         const requested = pairs.some(parts=>matching(parts[0],record?.requestedModel));
-        const actual = pairs.some(parts=>parts.length===2 && matching(parts[1],record?.actualModel));
-        const server = pairs.some(parts=>parts.length===2 && matching(parts[1],record?.serverModel));
+        const actual = false; // Toolkit display labels cannot establish explicit actual-model evidence.
+        const server = false; // Do not collapse the native server-model hint into the Toolkit label.
         const engine = pairs.some(parts=>parts.length===2 && matching(parts[1],record?.responseEngine));
-        const toolkitLabel = !!label&&matching(label,record?.toolkitModel)||rows.some(line=>matching(line,record?.toolkitModel));
+        const toolkitLabel = !!displayLabel && matching(displayLabel,record?.toolkitModel);
         messageSettings.toolkitModelEvidence = {requested,actual,engine,server,toolkit:toolkitLabel};
         // Toolkit verbose and compact generation-slider lines, not timestamp/ID.
-        if (/Tokens:\s*\d+.*Temp:/i.test(text) || /\d+\s*\|\s*[\d.]+\s*\|\s*[\d.]+\s*\|\s*\d+/.test(text)) messageSettings.showGenerationSettings = false;
+        const sliderLine = rows.find(line => /^(?:Tokens:\s*)?\d+\s*\|/.test(line));
+        const sliderValues = sliderLine?.match(/^(?:Tokens:\s*)?(\d+)\s*\|\s*(?:Temp:\s*)?([\d.]+)\s*\|\s*(?:Top P:\s*)?([\d.]+)\s*\|\s*(?:Top K:\s*)?(\d+)$/i)?.slice(1).map(Number);
+        const native = record?.settings;
+        if (native && sliderValues?.every(Number.isFinite)) {
+          const fields = ["maxTokens","temperature","topP","topK"];
+          const remaining = {...native};
+          fields.forEach((key,i) => { if (native[key] != null && Number(native[key]) === sliderValues[i]) delete remaining[key]; });
+          messageSettings.toolkitRemainingSettings = remaining;
+        }
       }
     }
     const lines = displayLines(record, root, messageSettings);
 
-    const expanded = isAiMessage(root) && !!record && settings.showGenerationMetadata === true && !toolkit;
+    const expanded = isAiMessage(root) && !!record && settings.showGenerationMetadata === true;
     if (!lines.length && !expanded) {
       existing?.remove();
       root.dataset.dsGenerationMetadataReady = "1";
@@ -851,7 +872,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // header. Use a DIRECT child as the reference node (or append safely).
     // For older layouts, preserve the previous append-only behavior.
     const isBubbleColumn = host.matches?.('[data-chat-bubble-side]');
-    const reference = isBubbleColumn ? [...host.children].find(child => child !== element && !child.classList?.contains('ds-generation-metadata') && child !== host.firstElementChild) : null;
+    const reference = isBubbleColumn ? [...host.children].filter(child => child !== element && !child.matches('.ds-generation-metadata,.generation-stats'))[1] || null : null;
     if (element.parentElement !== host || (reference && element.nextElementSibling !== reference)) {
       if (isBubbleColumn && reference) host.insertBefore(element, reference);
       else host.appendChild(element);

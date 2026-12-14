@@ -2051,16 +2051,16 @@ nav:not([style*="width: 54px"]) #ds-qol-sidebar-btn .ds-qol-sidebar-button-text 
 
 /* 0.2.40 — optional avatar background legibility. Only tint native message
  * bubbles with an existing background; never fade the text or the composer. */
-html.ds-chat-bubble-alpha [id^="message-"] :is(.bg-gray-3,.bg-gray-4,.bg-gray-5) {
+html.ds-chat-bubble-alpha[data-ds-background-alpha-sides~="ai"] [id^="message-"] :is(.bg-gray-3,.bg-gray-4,.bg-gray-5):not([data-chat-bubble-side="user"], [data-chat-bubble-side="user"] *) {
   background-color: rgb(29 31 36 / var(--ds-chat-background-bubble-opacity, .95)) !important;
 }
 
 /* Native "My messages" bubbles use bg-blumine rather than bg-gray. Keep the
  * user's own background color (including a configured bubble theme), and tint
  * that background only. Never fade message text, pictures or action buttons. */
-html.ds-chat-bubble-alpha [id^="message-"]
+html.ds-chat-bubble-alpha[data-ds-background-alpha-sides~="user"] [id^="message-"]
   [data-testid="ChatBubble-Column"][data-chat-bubble-side="user"],
-html.ds-chat-bubble-alpha[data-ds-chat-bubbles="1"] [id^="message-"]
+html.ds-chat-bubble-alpha[data-ds-background-alpha-sides~="user"][data-ds-chat-bubbles="1"] [id^="message-"]
   [data-testid="ChatBubble-Column"][data-chat-bubble-side="user"] {
   background-color: color-mix(in srgb,
     var(--ds-chat-background-user-native-color, #253f52)

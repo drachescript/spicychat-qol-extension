@@ -98,3 +98,9 @@ A complete response has `schemaVersion:1`, `ok:true`, `count`, `observedCount`, 
 - Collection queue with interrupted pass, mismatched account/target, duplicate/out-of-plan IDs, overlapping outcomes, incomplete success receipt and changed collection membership. Use mock native responses only.
 - Complete count without quality, baseline read/write error, partial page, missing account; no raw text or bearer tokens in stored output.
 - Hydrated editor vs static HTML/loading form, mismatched ID, unresolved attachments, restricted image origin; test native hosts separately.
+
+## S.AI Toolkit capabilities
+
+`content/compatibility.js` reads `data-sai-toolkit-capabilities` and the existing `sai-toolkit-capabilities-changed` event. Schema 1 accepts `version` or `toolkitVersion` and allowlisted feature states. Missing states are unknown; only enabled states defer an overlapping feature. `botMessageColors` and `userMessageColors` control each bubble background separately. `buttonHoverColors` describes button hover overrides, not message backgrounds. If a legacy publisher supplies none of the individual color fields, use `customMessageColors` for both sides. A published false or unknown individual state does not inherit the broad flag. Native Chat Appearance preferences still apply.
+
+Metadata capture remains independent. Only a unique Toolkit statistics block with the matching native message version and no hidden marker is used for display de-duplication or a historical label. A Toolkit label is not an explicit actual model. Settings not shown by Toolkit (including repetition penalty and different observed values) remain available. Imported observations are never new native generations.

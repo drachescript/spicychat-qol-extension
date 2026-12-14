@@ -1016,6 +1016,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const BOX = '[data-testid="ChatV2MessageBox"]';
   const ERROR = '[data-testid="ChatBubbleRequestErrorAlert"], [data-testid="ChatSendErrorBanner"]';
   const MAX = 10, TIMEOUT = 120000, INTERVAL = 250, SETTLE = 750;
+  let dispatching = false;
   let run = null, panel = null, timer = 0, count = 3, status = '', scope = '', listeners = null;
   function route() {
     const p = DS.getPageState?.();
@@ -1119,6 +1120,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (Date.now() > run.deadline) return finish('Timed out waiting for native reply');
     mount();
     if (!run) return;
+    if (DS.nativeGenerationActivityObserved?.()) {
+      if (run.inFlight) run.sawBusy=true;
+      run.candidate=null;
+      return schedule();
+    }
     const now = snapshot();
     if (!now.ready) { if (run.inFlight) run.sawBusy = true; run.candidate = null; return schedule(); }
     if (run.inFlight) {
@@ -1132,7 +1138,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       run.candidate = { id:now.id, text:now.text, button:now.button, at:t };
       return schedule();
     }
-    if (t - run.candidate.at < SETTLE) return schedule();
+    if (t - run.candidate.at < (DS.saiToolkitReplySettleMs?.(SETTLE) ?? SETTLE)) return schedule();
     if (run.inFlight) {
       run.confirmed++; run.inFlight=false;
       if (run.sent >= run.total) return finish('Complete', true);
@@ -1142,9 +1148,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!check.ready || check.button !== now.button || check.id !== now.id || check.text !== now.text) { run.candidate=null; return schedule(); }
     const finalReason = blockingReason();
     if (finalReason) return finish(finalReason);
+    if (DS.nativeGenerationActivityObserved?.()) { run.candidate=null; return schedule(); }
     run.before = { id:check.id, text:check.text }; run.inFlight=true; run.sawBusy=false; run.candidate=null;
     run.sent++; run.deadline=Date.now()+TIMEOUT; paint();
-    try { check.button.click(); } catch { return finish('Native Continue click failed'); }
+    try { dispatching=true; check.button.click(); } catch { return finish('Native Continue click failed'); } finally { dispatching=false; }
     schedule();
   }
   function start() {
@@ -1159,8 +1166,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     document.addEventListener('keydown', e => {if(e.isTrusted && e.key==='Escape')finish('Cancelled');else if(e.isTrusted && e.key==='Enter' && e.target?.matches?.(COMPOSER))finish('Manual action');}, {capture:true,signal});
     document.addEventListener('input', e => {if(e.isTrusted && !panel?.contains(e.target))finish('Manual input');}, {capture:true,signal});
     document.addEventListener('click', e => {
-      if (!e.isTrusted || panel?.contains(e.target)) return;
-      if (e.target?.closest?.('button, [role="button"], a[href], [role="menuitem"]')) finish('Manual action');
+      if (dispatching || panel?.contains(e.target)) return;
+      const native = e.target?.closest?.('button[data-testid="ReplyActionRow-RegenerateButton"],button[aria-label="RefreshCcw-button"],'+BUTTON+',button[aria-label="send-message"],button[data-testid="ChatV2MessageBox-ImageGenerationButton"],.sai-recover-btn');
+      if (native) return finish(e.isTrusted ? 'Manual action' : 'External native action');
+      if (e.isTrusted && e.target?.closest?.('button, [role="button"], a[href], [role="menuitem"]')) finish('Manual action');
     }, {capture:true,signal});
     paint(); tick();
   }
@@ -1192,6 +1201,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     paint();
   }
   DS.isContinueQueueRunning=()=>!!run;
+  DS.hasActiveContinueWork=()=>!!run && (run.pausedAt===null || Date.now()-run.pausedAt<=300000);
   DS.applyContinueQueue=mount;
   DS.removeContinueQueue=()=>{finish('Stopped');panel?.remove();panel=null;scope='';status='';};
   DS.androidLifecycle?.subscribe?.(()=>{if(run && DS.canStartForegroundWork?.()===false)finish('Tab inactive');});

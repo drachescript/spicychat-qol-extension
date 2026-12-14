@@ -138,6 +138,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (root.classList.contains("ds-chat-custom-background") || root.classList.contains("ds-chat-bubble-alpha")) {
       root.classList.remove("ds-chat-custom-background", "ds-chat-bubble-alpha");
     }
+    root.removeAttribute("data-ds-background-alpha-sides");
     for (const property of ["--ds-chat-background-bubble-opacity", "--ds-chat-background-user-native-color", "--ds-chat-background-opacity-percent"]) {
       if (root.style.getPropertyValue(property)) root.style.removeProperty(property);
     }
@@ -179,7 +180,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const signature = JSON.stringify([
       settings.chatBackgroundBlur, settings.chatBackgroundDim,
       settings.chatBackgroundFit, settings.chatBackgroundPosition,
-      settings.chatBackgroundBubbleOpacity, DS.shouldDeferToSaiToolkit?.("customMessageColors"), settings.chatBackgroundAnimateAvatar,
+      settings.chatBackgroundBubbleOpacity, DS.shouldDeferToSaiToolkit?.("botMessageColors"), DS.shouldDeferToSaiToolkit?.("userMessageColors"), settings.chatBackgroundAnimateAvatar,
       mediaStore.viewModes?.[key], mediaStore.avatarSizes?.[key],
       mediaStore.avatarSideCopies?.[key], avatarImageChecks.get(item?.url) || ''
     ]);
@@ -234,15 +235,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     layer.style.filter = blur ? `blur(${blur}px)` : "none";
     layer.style.transform = blur ? `scale(${1 + Math.min(0.08, blur / 250)})` : "none";
     document.documentElement.classList.add("ds-chat-custom-background");
-    const bubbleOpacity = DS.shouldDeferToSaiToolkit?.("customMessageColors") ? 1 : Math.max(.25, Math.min(1, (Number(settings.chatBackgroundBubbleOpacity ?? 100)) / 100));
-    if (bubbleOpacity < 1) captureUserBubbleColor();
-    document.documentElement.classList.toggle("ds-chat-bubble-alpha", bubbleOpacity < 1);
-    document.documentElement.style.setProperty("--ds-chat-background-bubble-opacity", String(bubbleOpacity));
-    document.documentElement.style.setProperty("--ds-chat-background-opacity-percent", `${Math.round(bubbleOpacity * 100)}%`);
+    applyBubbleOpacity(settings);
     lastLayerElement = layer;
     lastLayerItem = item;
     lastLayerKey = key;
     lastLayerSignature = signature;
+  }
+
+  function applyBubbleOpacity(settings) {
+    const root = document.documentElement;
+    const opacity = Math.max(.25, Math.min(1, Number(settings.chatBackgroundBubbleOpacity ?? 100) / 100));
+    const sides = opacity < 1 ? ["ai", "user"].filter(side => !DS.shouldDeferToSaiToolkit?.(side === "ai" ? "botMessageColors" : "userMessageColors")) : [];
+    const signature = sides.join(" ");
+    // Sample only when the displayed ownership/opacity changes or no sample is available.
+    if (sides.includes("user") && (root.getAttribute("data-ds-background-alpha-sides") !== signature ||
+        root.style.getPropertyValue("--ds-chat-background-opacity-percent") !== `${Math.round(opacity * 100)}%` ||
+        !root.style.getPropertyValue("--ds-chat-background-user-native-color"))) captureUserBubbleColor();
+    if (root.getAttribute("data-ds-background-alpha-sides") !== signature) root.setAttribute("data-ds-background-alpha-sides", signature);
+    root.classList.toggle("ds-chat-bubble-alpha", !!sides.length);
+    const percent = `${Math.round(opacity * 100)}%`;
+    if (root.style.getPropertyValue("--ds-chat-background-bubble-opacity") !== String(opacity)) root.style.setProperty("--ds-chat-background-bubble-opacity", String(opacity));
+    if (root.style.getPropertyValue("--ds-chat-background-opacity-percent") !== percent) root.style.setProperty("--ds-chat-background-opacity-percent", percent);
   }
 
   // Capture the actual user-bubble color (including native appearance and
@@ -716,7 +729,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // overlapping background layer while Toolkit owns the background.
     let status = "disabled";
     if (enabled && DS.isSingleChatPage?.()) {
-      if (DS.shouldDeferToSaiToolkit?.("backgroundImage")) { removeLayer(); status = "toolkit-owns-background"; }
+      if (DS.shouldDeferToSaiToolkit?.("backgroundImage")) {
+        if (document.getElementById("ds-chat-background-layer") || document.documentElement.classList.contains("ds-chat-custom-background")) removeLayer();
+        // Toolkit owns the image, not the unrelated bubble opacity settings.
+        applyBubbleOpacity(DS.state?.settings || {});
+        status = "toolkit-owns-background";
+      }
       else {
         const key = chatKey();
         const item = currentItem();

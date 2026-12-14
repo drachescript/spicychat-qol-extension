@@ -216,7 +216,7 @@ async function load() {
         const result = await new Promise((resolve,reject)=>chrome.tabs.sendMessage(tab.id,{type:"DS_GET_SAI_COMPATIBILITY"},r=>chrome.runtime.lastError?reject(new Error("Reload the source SpicyChat tab, then try again.")):resolve(r)));
         const x = result?.snapshot;
         if (!x) throw new Error("Current capability status unavailable.");
-        const labels = {generationStats:"Duplicate model / generation settings (when visible)",timestamps:"Timestamps",messageIds:"Message IDs (Toolkit-only display)",generationProfiles:"Generation profiles",hideForYou:"Hide For You",failedMessageRecovery:"Manual message recovery",sidebarLayout:"Sidebar Layout",customMessageColors:"Bubble backgrounds",backgroundImage:"Chat background",roundedProfileImages:"Rounded profile images",squareMessageEdges:"Bubble edges"};
+        const labels = {generationStats:"Duplicate model / generation settings (when visible)",timestamps:"Timestamps",messageIds:"Message IDs (Toolkit-only display)",generationProfiles:"Generation profiles",hideForYou:"Hide For You",failedMessageRecovery:"Manual message recovery",sidebarLayout:"Sidebar Layout",customMessageColors:"Legacy color summary",botMessageColors:"Bot bubble background",userMessageColors:"User bubble background",buttonHoverColors:"Button hover colors",backgroundImage:"Chat background",roundedProfileImages:"Rounded profile images",squareMessageEdges:"Bubble edges"};
         const active = Object.entries(x.states||{}).filter(([,v])=>v==="enabled").map(([k])=>labels[k]||k);
         const unknown = Object.entries(x.states||{}).filter(([,v])=>v==="unknown").map(([k])=>labels[k]||k);
         const deferred = (x.deferred||[]).map(k=>labels[k]||k);
@@ -632,6 +632,17 @@ async function load() {
   setChecked("enablePersonaOrganizer", !!settings.enablePersonaOrganizer);
   setValue("personaFolders", settings.personaFolders || "");
   setChecked("personaShowLocalMetaInPicker", settings.personaShowLocalMetaInPicker !== false);
+  setChecked("personaOrgDisplayNames", settings.personaOrgDisplayNames !== false);
+  setChecked("personaOrgTitles", settings.personaOrgTitles !== false);
+  setChecked("personaOrgNotes", settings.personaOrgNotes !== false);
+  setChecked("personaOrgSorting", settings.personaOrgSorting !== false);
+  setChecked("personaOrgSearch", settings.personaOrgSearch !== false);
+  setChecked("personaOrgFavorites", settings.personaOrgFavorites !== false);
+  setChecked("personaOrgFolders", settings.personaOrgFolders !== false);
+  setChecked("personaOrgLibrary", settings.personaOrgLibrary !== false);
+  setChecked("personaOrgDuplicate", settings.personaOrgDuplicate !== false);
+  setChecked("personaOrgProfileLinks", settings.personaOrgProfileLinks !== false);
+  setValue("personaOrgChatNameMode", ["native","alias","title"].includes(settings.personaOrgChatNameMode) ? settings.personaOrgChatNameMode : "native");
   setChecked("showPersonaQuickSwitch", !!settings.showPersonaQuickSwitch);
   setChecked("autoAcceptPersonaChange", settings.autoAcceptPersonaChange);
   setValue("personaQuickSwitchLimit", String(settings.personaQuickSwitchLimit || 6));

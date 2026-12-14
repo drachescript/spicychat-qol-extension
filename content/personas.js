@@ -607,7 +607,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (directText.length > 20) return directText;
 
     const descriptions = DS.qsa("span, p, div", card)
-      .filter(el => !el.closest?.(".ds-persona-local-note, .ds-persona-picker-meta"))
+      .filter(el => !el.closest?.(".ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-metadata-edit, .ds-persona-metadata-panel") && !el.querySelector?.(".ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-metadata-edit, .ds-persona-metadata-panel"))
       .map(el => cleanText(el.textContent))
       .filter(text => text.length > 70)
       .sort((a, b) => b.length - a.length);
@@ -632,6 +632,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     );
 
     const nameCandidates = DS.qsa("span, p, h2, h3", label)
+      .filter(el => !el.closest?.(".ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-local-note"))
       .map(el => cleanPersonaName(el.textContent))
       .filter(personaNameLooksGood)
       .filter(text => !text.includes("\n"));
@@ -671,6 +672,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const img = card.querySelector("img[alt]");
       const nameFromImg = cleanPersonaName(img?.getAttribute("alt") || "");
       const nameFromText = DS.qsa("span, p, h2, h3", card)
+        .filter(el => !el.closest?.(".ds-persona-title, .ds-persona-alias, .ds-persona-local-note, .ds-persona-picker-meta"))
         .map(el => cleanPersonaName(el.textContent))
         .find(personaNameLooksGood);
 
@@ -1268,14 +1270,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // signature lets the expensive work run only when the picker changes.
     if (!settings.enabled || !settings.enablePersonaOrganizer) DS.removePersonaPickerOrganization?.();
     const inputs = picker.querySelectorAll("label input[type='radio'][value]");
-    const signature = `${!!settings.enabled}:${!!settings.enablePersonaOrganizer}:${!!settings.expandPersonaDescriptions}:${!!settings.personaShowLocalMetaInPicker}:${settings.personaFolders || ""}|` + Array.from(inputs, input => {
+    const signature = `${!!settings.enabled}:${!!settings.enablePersonaOrganizer}:${!!settings.expandPersonaDescriptions}:${!!settings.personaShowLocalMetaInPicker}:${settings.personaFolders || ""}:${DS.personaOrganizerOptionsSignature?.()||""}|` + Array.from(inputs, input => {
       const label = input.closest('label');
       const text = (label?.querySelector('[data-testid="PersonaCard-Name"]')?.textContent || '') + ':' + (label?.querySelector('[data-testid="PersonaCard-Highlights"]')?.textContent || label?.textContent || '');
       return `${input.value}:${input.checked ? 1 : 0}:${input.disabled ? 1 : 0}:${text}`;
     }).join('|');
     const unchanged = lastPersonaPickerOptions === inputs[0] &&
       lastPersonaPickerRoot === picker && lastPersonaPickerSignature === signature;
-    const organizationChanged = settings.enablePersonaOrganizer && !picker.querySelector('.ds-persona-picker-org-toolbar') && !!inputs.length;
+    const organizationChanged = settings.enablePersonaOrganizer && DS.personaPickerToolbarWanted?.()!==false && !picker.querySelector('.ds-persona-picker-org-toolbar') && !!inputs.length;
     lastPersonaPickerOptions = inputs[0] || null;
     lastPersonaPickerSignature = signature;
     if (unchanged && !organizationChanged) {

@@ -475,6 +475,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
   DS.getRuntimeStartup = () => ({ ...(DS.runtimeStartup || {}),
     missingModules: [...(DS.runtimeStartup?.missingModules || [])] });
+  // Positive native activity evidence at an existing action boundary. Absence
+  // is not proof that another extension has no pending delayed action.
+  DS.nativeGenerationActivityObserved = function() {
+    return !!(window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || document.querySelector(
+      '[data-testid="ChatPage"] button[aria-label*="stop generating" i],[data-testid="ChatPage"] button[aria-label*="cancel generation" i],[data-testid="ChatV2MessageBox"] button[aria-label*="stop" i],[data-testid="ChatV2MessageBox"][aria-busy="true"]'));
+  };
+  DS.chatAutomationWorkObserved = function() {
+    const retry=DS.state?.failedMessageAutoRetry;
+    return !!((DS.hasActiveContinueWork?.() ?? DS.isContinueQueueRunning?.()) || DS.isAutoImageJobRunning?.() || retry?.timer || retry?.awaitingConfirmation);
+  };
   // Register this early, before the large main runtime is assembled. If an
   // optional/required script fails later, Settings can still distinguish a
   // partial injection from a completely unreachable Android WebView.
@@ -494,7 +504,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             const composer=document.querySelector('[data-testid="ChatV2MessageBox"]');
             const draft=!!composer&&Array.from(composer.querySelectorAll('textarea,input[type="text"],[contenteditable="true"]')).some(el=>String(el.value??el.textContent??'').trim().length>0);
             const nativeStop=!!document.querySelector('[data-testid="ChatPage"] button[aria-label*="stop generating" i],[data-testid="ChatPage"] button[aria-label*="cancel generation" i],[data-testid="ChatV2MessageBox"] button[aria-label*="stop" i]');
-            const protectedWork=!!(nativeStop||window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.()||state.activeMessageEditRoots?.size||state.bulkChatHistoryLoadActive||state.chatExportLock?.active||state.lorebookImportActive||state.lorebookNativeCaptureActive||state.manualImportRunning||DS.isQolWorkerTab?.()||DS.adaptiveConversationProtectionObserved?.());
+            const protectedWork=!!(nativeStop||DS.nativeGenerationActivityObserved()||DS.chatAutomationWorkObserved()||state.activeMessageEditRoots?.size||state.bulkChatHistoryLoadActive||state.chatExportLock?.active||state.lorebookImportActive||state.lorebookNativeCaptureActive||state.manualImportRunning||DS.isQolWorkerTab?.()||DS.adaptiveConversationProtectionObserved?.());
             sendResponse({ok:true,url:location.href,protectedWork,draft,ready:DS.runtimeStartup?.stage==='ready'});
           }catch{sendResponse({ok:false});}
           return false;

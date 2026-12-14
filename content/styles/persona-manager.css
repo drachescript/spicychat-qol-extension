@@ -286,3 +286,34 @@ html:not(.dark) #ds-persona-limit-indicator select[data-ds-persona-plan-fallback
 /* Local organizer search and explicit observed-usage reader. */
 .ds-persona-picker-search { min-width: 0; max-width: 100%; flex: 1 1 145px; padding: 4px 7px; border: 1px solid currentColor; border-radius: 6px; color: inherit; background: transparent; font: inherit; }
 .ds-persona-usage-refresh { max-width: 100%; padding: 4px 7px; border: 1px solid currentColor; border-radius: 6px; color: inherit; background: transparent; cursor: pointer; font: inherit; }
+
+/* Persona organization labels are local presentation, not native form values. */
+.ds-persona-native-name-hidden { display: none !important; }
+.ds-persona-alias { min-width: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.ds-persona-title { display: block; flex: 0 0 auto; width: 100%; min-width: 0; max-width: 100%; font-size: 13px; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.ds-persona-picker-meta .ds-persona-title { flex: 0 0 100%; }
+.ds-persona-title-preview:not(.ds-persona-description-expanded) { display: none !important; }
+.ds-persona-details { display: block; -webkit-line-clamp: unset; }
+.ds-persona-details[hidden] { display: none; }
+.ds-persona-detail-line { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 4.2em; overflow: hidden; }
+.ds-persona-metadata-edit, .ds-persona-metadata-panel button, .ds-persona-chat-profile { font: inherit; color: inherit; background: transparent; border: 1px solid #7778; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+.ds-persona-metadata-edit { font-size: 12px; width: fit-content; max-width: 100%; }
+.ds-persona-metadata-panel { box-sizing: border-box; color: inherit; border: 1px solid #7778; border-radius: 8px; padding: 12px; margin-block: 12px; width: 100%; }
+#ds-persona-details-dialog { color: light-dark(#202124,#eee); background: light-dark(#fff,#202124); width: min(440px,calc(100% - 24px)); max-height: 90vh; overflow: auto; margin: auto; }
+#ds-persona-details-dialog::backdrop { background: #0008; }
+.ds-persona-metadata-panel label { display: flex; flex-direction: column; gap: 4px; margin-block: 10px; }
+.ds-persona-metadata-panel input,.ds-persona-metadata-panel textarea { color: inherit; background: transparent; border: 1px solid #7778; border-radius: 6px; padding: 8px; width: 100%; box-sizing: border-box; }
+.ds-persona-metadata-panel small { opacity: .75; font-size: 12px; }
+.ds-persona-metadata-panel button { margin: 4px 6px 4px 0; }
+.ds-persona-chat-profile { flex: 0 1 auto; font-size: 12px; white-space: nowrap; text-decoration: underline; }
+
+/* A real adjacent link keeps the native Change Persona button independent. */
+[data-ds-persona-pill-name] { position:absolute!important; width:1px!important; height:1px!important; overflow:hidden!important; clip-path:inset(50%)!important; white-space:nowrap!important; }
+#ds-persona-chat-profile { min-width:0; max-width:55%; overflow:hidden; text-overflow:ellipsis; }
+html[data-ds-persona-chat-links] [data-testid="ChatBubbleHeader-AvatarName"] [data-testid="LinkWrapper"] > :is(p.chatHeaderName,.ds-persona-chat-name-alias) { cursor:pointer; }
+html[data-ds-persona-chat-links] [data-testid="ChatBubbleHeader-AvatarName"] [data-testid="LinkWrapper"] > :is(p.chatHeaderName,.ds-persona-chat-name-alias):hover { text-decoration:underline; }
+#ds-persona-editor-details { margin-block:0; min-width:0; }
+
+/* Keep native identity in the DOM for Persona matching and native actions. */
+.ds-persona-option-hidden, .ds-persona-chat-native-hidden { display:none!important; }
+.ds-persona-chat-name-alias, .ds-persona-chat-visible-name { min-width:0; overflow-wrap:anywhere; }

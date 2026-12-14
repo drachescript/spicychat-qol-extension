@@ -2,6 +2,21 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.26
+- Split Persona Manager features into separate settings and added a choice of native name, display name or title in chat.
+- Fixed Persona profile links in chats, title wrapping and local details save verification; moved details below the native Name field.
+- Kept the new Persona settings groups visible when Persona helpers is open.
+- Fixed missing Persona Manager controls on the new Persona cards.
+- Added separate Persona display names, titles and notes on cards and editor pages, and a chat profile shortcut.
+- Kept normal Chat width and stacked-composer adjustments out of Story Mode.
+- Reduced repeated generation-evidence recovery notices and added save-failure diagnostics.
+- Reduced duplicate bookmark preparation and unnecessary bookmark UI updates.
+- Clarified message-lane diagnostics so queued roots are not mistaken for processed messages.
+- Improved compatibility with individual S.AI Toolkit message colors and chat backgrounds.
+- Fixed chat bubble styling when Toolkit statistics are inserted.
+- Improved generation metadata display when Toolkit is enabled.
+- Reduced conflicts between Continue Queue, Auto IMG, automatic retries and external chat actions.
+
 ## 0.3.25
 - Fixed Lorebook replacement imports stopping when native editor fields reload between entries.
 - Improved interrupted Lorebook imports so entries already saved with matching contents are not submitted again.
