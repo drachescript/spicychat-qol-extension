@@ -519,7 +519,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const ownedMessageHandler = dsqBackgroundFeatureMessageHandlers[String(message?.type || "")];
   if (ownedMessageHandler) return ownedMessageHandler(message, sender, sendResponse);
   if (message?.type === "DS_CHAT_EXPORT_CHECKPOINT") {
-    dsqChatExportCheckpoint(message, sender).then(sendResponse, error => sendResponse({ok:false,error:String(error?.message || error)}));
+    dsqChatExportCheckpoint(message, sender).then(sendResponse, error => sendResponse({ok:false,error:String(error?.message || error),...(error?.code==='checkpoint-route-mismatch'?{code:error.code}:{})}));
     return true;
   }
   if (["DS_SUPPORT_HISTORY_APPEND", "DS_SUPPORT_HISTORY_GET", "DS_SUPPORT_HISTORY_CLEAR"].includes(message?.type)) {
@@ -1118,7 +1118,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if (settings.lowMemoryProtectionEnabled) scheduleLowMemoryProtectionScan(350);
       sendResponse({ ok: true });
-    })();
+    })().catch(error => {
+      dsqBackgroundTaskFailed("activity-message", error);
+      try { sendResponse({ ok: false, error: "Activity update unavailable" }); } catch {}
+    });
     return true;
   }
 

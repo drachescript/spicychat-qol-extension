@@ -246,8 +246,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const ms = Number(entry.duration || 0);
           const rounded = Math.round(ms * 10) / 10;
           const start = Number(entry.startTime || 0);
-          const overlaps = longTaskOverlapNames(start, start + ms);
+          if (!Number.isFinite(ms) || ms <= 0 || !Number.isFinite(start) || start < 0) continue;
           const syncOverlaps = longTaskOverlapNames(start, start + ms, true);
+          // The separately measured synchronous intervals are QoL overlap too.
+          // Use the union for every counter, including older route visits.
+          const overlaps = [...new Set([...longTaskOverlapNames(start, start + ms), ...syncOverlaps])];
           if (listing && Number.isFinite(ms) && ms > 0 && start >= listingRouteSince) {
             listing.count += 1;
             listing.totalMs = Math.round((listing.totalMs + ms) * 10) / 10;
@@ -255,7 +258,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             if (overlaps.length) listing.qolOverlapCount += 1;
             else listing.noQolOverlapCount += 1;
           }
-          if (!Number.isFinite(ms) || ms <= 0) continue;
           const scoped = scopeFor(start);
           if (scoped) { scoped.count++; scoped.totalMs = Math.round((scoped.totalMs + ms)*10)/10; scoped.maxMs = Math.max(scoped.maxMs, rounded); if (overlaps.length) scoped.overlap++; if (syncOverlaps.length) scoped.syncOverlap++; }
           counters.longTaskTotalMs = Math.round((Number(counters.longTaskTotalMs || 0) + ms) * 10) / 10;

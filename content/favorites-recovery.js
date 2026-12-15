@@ -6,6 +6,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   if(!DS)return;
   const NATIVE_QUEUE='dsFavoritesNativeCollectionJobV1', COLLECTION_RULE='dsFavoritesCollectionSuggestionRuleV1';
   let nativeJob=null,nativeWriteRunning=false,collectionFilter='',collectionRule=null;
+  const MANAGER='ds-favorites-collection-manager', MANAGER_BUTTON='ds-favorites-collection-manager-button';
+  const DEFAULT_COLLECTION_SCOPE='uncollected';
+  let ruleReviewScope=null;
+  let managerMode='collections',laterTransferPage=0,managerEditing=false, collectionRecommendations=null, recommendationScope=DEFAULT_COLLECTION_SCOPE, recommendationType='all', recommendationOverlapThreshold=.85, recommendationShowOverlaps=false;
+  const collectionWorkVisible=()=>active||!!document.getElementById(MANAGER)?.open;
+  const NATIVE_COLLECTION_LIMIT=60,NATIVE_COLLECTION_ITEM_LIMIT=2000,MAIN_FAVORITES_LIMIT=2000;
+  const verifiedCollectionCount=c=>c?.nativeCollectionListVerified===true||c?.membershipScope==='native-collection-read'?c.nativeCollectionsTotal??c.nativeCollections?.length??null:null;
+  const remainingCollectionSlots=c=>{const n=verifiedCollectionCount(c);return Number.isSafeInteger(n)&&n>=0?Math.max(0,NATIVE_COLLECTION_LIMIT-n):null;};
+  const remainingCollectionItems=c=>Math.max(0,NATIVE_COLLECTION_ITEM_LIMIT-c.itemCount);
+  // The array belongs to an immutable saved observation, replaced on each scan.
+  // Reuse the index across filtering/pagination rather than scanning 120k memberships again.
+  const membershipIndexes=new WeakMap();
+  function collectionIndex(collections){
+    if(!Array.isArray(collections))return {byId:new Map(),memberships:0,multiple:0};
+    if(membershipIndexes.has(collections))return membershipIndexes.get(collections);
+    const byId=new Map();let memberships=0,multiple=0;
+    for(const c of collections){
+      if(!Array.isArray(c.ids)||c.ids.length!==c.itemCount)continue;
+      for(const id of c.ids){let rows=byId.get(id);if(!rows){rows=[];byId.set(id,rows);}if(rows.length===1)multiple++;rows.push(c);memberships++;}
+    }
+    const result={byId,memberships,multiple};membershipIndexes.set(collections,result);return result;
+  }
   const HISTORY_STATUS='dsFavoritesHistorySyncStatusV1', OBSERVED_ADDED='dsFavoritesObservedAdditionsV1';
   const COVERAGE='dsFavoritesCoverageV1', META_PREFIX='dsFavoritesCoverageMetaV2:', BACKUP='dsFavoritesIdBackupV1', QUEUE='dsFavoritesLaterCleanupV1', SCAN='dsFavoritesScanStateV1', EXCLUSIONS='dsFavoritesCleanupExclusionsV1';
   const UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -94,7 +116,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const make=(tag,txt='',cls='')=>{const el=document.createElement(tag);if(txt)el.textContent=txt;if(cls)el.className=cls;return el;};
   const button=(label,fn)=>{const el=make('button',label,'ds-full-btn');el.type='button';el.addEventListener('click',fn);return el;};
   const get=async key=>(await DS.storageGet?.([key],{strict:true}))?.[key];
-  const save=async(key,val)=>{if(await DS.storageSet?.({[key]:val},{immediate:true})===false)throw Error('Could not save '+key);const check=await get(key);if(!check||JSON.stringify(check)!==JSON.stringify(val))throw Error('Could not verify '+key);};
+  const save=async(key,val)=>{
+    const label=key.startsWith('dsqCollectionOrganizerV1:')?'collection organizer':key.startsWith('dsqCollectionReadV1:')?'collection Read evidence':key;
+    if(await DS.storageSet?.({[key]:val},{immediate:true})===false)throw Error('Could not save '+label);
+    const check=await get(key);
+    // Chrome/Android storage can return object keys in a different order.
+    // Require exact structural equality, including ordered arrays, on every save.
+    if(!sameStoredRecord(check,val))throw Error(check===undefined?'Saved '+label+' was not found on readback':'Could not verify '+label+' (saved values differ)');
+  };
   // Keep coverage metadata in small independently verified chunks. A single large
   // V1 local-storage object can fail its readback even after all searches succeed.
   const META_CHUNK=80;
@@ -321,13 +350,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function auth(action,id='',plan=null){
     return new Promise(resolve=>{
       if(!isPage()){resolve({ok:false,status:'not-on-favorites'});return;}
-      const capability=action==='read-collections'?'nativeCollectionRead':action==='collection-write'?'nativeCollectionWrite':null;
-      if(capability&&DS.sharedRuntimeCapability?.(capability)!==true){resolve({ok:false,status:'unsupported-runtime-capability'});return;}
-      const requestId='dsfav-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)+(['read-collections','collection-write'].includes(action)?'-json':'');
+      const capability=['read-collections','organizer-account','organizer-check'].includes(action)?'nativeCollectionRead':['collection-write','organizer-add-favorites','authorize-favorite-run'].includes(action)?'nativeCollectionWrite':null;
+      if((action==='organizer-add-favorites'&&DS.isNativeAndroidStorage?.())||(capability&&DS.sharedRuntimeCapability?.(capability)!==true)){resolve({ok:false,status:'unsupported-runtime-capability'});return;}
+      const requestId='dsfav-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)+(['read-collections','collection-write','organizer-account','organizer-check','organizer-add-favorites','authorize-favorite-run'].includes(action)?'-json':'');
       let done=false;
       const finish=r=>{if(done)return;done=true;clearTimeout(timer);window.removeEventListener('ds-qol-favorites-account-response-v1',receive);resolve(r);};
       const receive=e=>{try{const detail=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;if(detail?.requestId===requestId)finish(detail);}catch{}};
-      const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),['read-collections','collection-write'].includes(action)?95000:17500);
+      const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),['read-collections','collection-write','organizer-account','organizer-check','organizer-add-favorites','authorize-favorite-run'].includes(action)?95000:17500);
       window.addEventListener('ds-qol-favorites-account-response-v1',receive);
       window.DSCardTokenBridgeLoader?.ensure?.();
       const detail={requestId,action,id,...(plan?{plan}:{})};window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:requestId.endsWith('-json')?JSON.stringify(detail):detail}));
@@ -371,7 +400,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       profileUrl:`https://spicychat.ai/chatbot/${id}`,isNSFW:m.isNSFW===true||m.is_nsfw===true};
   };
   const foundCount=c=>c?.ids?.filter(id=>c.meta?.[id]?.found===true).length||0;
-  function update(msg){status=msg;const n=document.getElementById('ds-full-status');if(n)n.textContent=msg;}
+  function update(msg){status=msg;const n=document.getElementById('ds-full-status');if(n)n.textContent=msg;const m=document.getElementById('ds-collection-manager-status');if(m)m.textContent=msg;}
   function showStopControl(){const n=document.getElementById('ds-favorites-full-recover');if(n)n.textContent='Stop after current request';}
   function matches(){if(!coverage)return [];
     const later=new Set(DS.state?.laterBots?.ids||[]),opened=DS.state?.openedChats;
@@ -379,8 +408,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const organizer=DS.state?.botOrganization?.meta||{};
     const index=new Map(coverage.ids.map((id,i)=>[id,i]));
     const currentIds=new Set(coverage.ids);
-    const nativeMembership=new Map();for(const c of coverage.nativeCollections||[]){if(!Array.isArray(c.ids)||c.ids.length!==c.itemCount)continue;for(const id of c.ids){if(!nativeMembership.has(id))nativeMembership.set(id,[]);nativeMembership.get(id).push(c);}}
+    const nativeMembership=collectionIndex(coverage.nativeCollections).byId;
     const apiIds=Array.isArray(coverage.apiIds)?new Set(coverage.apiIds):null;
+    const listIds=new Set(coverage.nativeListIds||[]);
     // Recovery is not a second copy of the entire native listing. Show only
     // IDs absent from a VERIFIED native scan. Full-account records remain
     // explicitly reachable through the advanced account filter.
@@ -395,15 +425,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const localOpened=DS.state?.openedChatMeta?.[id]||{};
       const confirmedChat=localOpened.hasConfirmedUserMessage===true||Number(localOpened.userMessageCount||0)>0;
       return {...m,found:rec.found===true,recovered:!uncertain&&rec.recovered===true,inLater:later.has(id),opened:!!opened?.has?.(id),blocked:!!blocked?.has?.(id),unavailable:rec.found===false&&(!uncertain||Number(rec.checkedAt)>0),metadataUnknown:uncertain&&!rec.found&&!Number(rec.checkedAt),
-        nativeConfirmed:!!apiIds?.has(id),nativeMemberships:nativeMembership.get(id)||[],historyOnly:!currentIds.has(id),listingEvidenceOnly:!!apiIds&&currentIds.has(id)&&!apiIds.has(id),
+        nativeConfirmed:listIds.has(id),nativeObserved:!!apiIds?.has(id),nativeMemberships:nativeMembership.get(id)||[],historyOnly:!currentIds.has(id),listingEvidenceOnly:!!apiIds&&currentIds.has(id)&&!apiIds.has(id),
         indexedConversation:indexedBots.has(id),confirmedChat,excluded:exclusions.has(id),
         folders:Array.isArray(organizer[id]?.collections)?organizer[id].collections.map(text).filter(Boolean):[]};
     }).filter(m=>{
       const str=`${m.name} ${m.title} ${m.creator} ${m.description} ${m.id} ${m.tags.join(' ')}`.toLowerCase();
       if(search&&!str.includes(search.toLowerCase()))return false;
-      if(collectionFilter==='none'&&m.nativeMemberships.length)return false;
-      if(collectionFilter&&collectionFilter!=='none'&&!m.nativeMemberships.some(c=>c.id===collectionFilter))return false;
-      if(filter==='native-confirmed'&&!m.nativeConfirmed||filter==='local-only'&&(m.nativeConfirmed||!m.historyOnly&&!m.listingEvidenceOnly))return false;
+      if(collectionFilter==='none'&&(!m.nativeConfirmed||m.nativeMemberships.length))return false;
+      if(collectionFilter==='multiple'&&m.nativeMemberships.length<2)return false;
+      if(collectionFilter&&!['none','multiple'].includes(collectionFilter)&&!m.nativeMemberships.some(c=>c.id===collectionFilter))return false;
+      if(filter==='native-confirmed'&&!m.nativeConfirmed||filter==='collection-only'&&(!m.nativeMemberships.length||m.nativeConfirmed)||filter==='local-only'&&(m.nativeObserved||!m.historyOnly&&!m.listingEvidenceOnly))return false;
+      if(filter==='genuine'&&!organizerGenuine(m.id))return false;
+      if(['organizer-main','organizer-read'].includes(filter)){
+        if(!organizerReadView||!organizerState||organizerState.accountKey!==coverage.accountKey||!m.nativeMemberships.some(c=>c.id===organizerReadView.main||(filter==='organizer-read'&&c.id===organizerReadView.read)))return false;
+        if((filter==='organizer-read')!==organizerReads.has(m.id))return false;
+      }
       if(tag&&!m.tags.some(t=>t.toLowerCase().includes(tag.toLowerCase())))return false;
       if(filter==='missing-tags'&&m.tags.length||filter==='recovered'&&!m.recovered||filter==='later'&&!m.inLater||filter==='opened'&&!m.opened||filter==='unopened'&&m.opened||filter==='blocked'&&!m.blocked||filter==='unavailable'&&!m.unavailable||
          filter==='chatted'&&!m.confirmedChat||filter==='indexed'&&!m.indexedConversation||filter==='opened-no-chat'&&(!m.opened||m.confirmedChat)||filter==='excluded'&&!m.excluded||
@@ -516,9 +552,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   async function refreshCoverage(forceAll=false,fromNativeReload=false){
     if (!DS.canStartForegroundWork()) return;
     if(busy||!enabled())return;
-    if(!fromNativeReload && !confirm('Read current account favorite IDs and check missing bots in small read-only searches? No Favorites will change.'))return;
+    if(!fromNativeReload && !confirm('Read current account favorite IDs and check missing bots in small read-only searches? '+(collectionRuleMode(collectionRule)==='fill'?'If your collection rule matches, QoL will prepare a queue and offer a native assignment confirmation after a complete scan.':'No Favorites will change during the scan.')))return;
     nativeRefreshNeeded=false;
-    busy=true;stop=false;render();let partial=null;
+    busy=true;stop=false;render();let partial=null,ruleScan=null,recommendationScan=null;
     try{
       const era=collectionEra();let native=null;
       update(era?'Reading native favorite ID pages and collection membership…':'Reading current account favorites…');
@@ -528,7 +564,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(!Array.isArray(native.collections)||!Array.isArray(native.ids)||uniq(native.ids).length!==native.ids.length||!/^[a-f0-9]{64}$/.test(native.accountKey||'')||(!native.membershipComplete&&!native.listComplete&&!native.ids.length&&!native.collections.some(c=>c?.membershipStatus==='verified')))throw Error('Native collection scan incomplete ('+(native.status||'unknown')+'); previous backup retained.');
         filter='account';
       }
-      const savedMembership=era?[await get('dsFavoritesNativeMembershipV1'),await get('dsFavoritesNativeMembershipPartialV1')].filter(s=>s?.accountKey===native.accountKey).sort((a,b)=>Number(b.listingObservedAt||0)-Number(a.listingObservedAt||0))[0]:null;
+      const membershipRecords=era?[await get('dsFavoritesNativeMembershipV1'),await get('dsFavoritesNativeMembershipPartialV1')].filter(s=>s?.accountKey===native.accountKey):[];
+      const savedMembership=membershipRecords.sort((a,b)=>Number(b.listingObservedAt||0)-Number(a.listingObservedAt||0))[0]||null;
       const listingEvidence=era&&savedMembership?.accountKey===native.accountKey?uniq(savedMembership.verifiedListingIds):[];
       const ids=era?uniq([...native.ids,...listingEvidence]):await account(),accountSet=new Set(ids);
       const apiIds=era?uniq(native.ids):[];
@@ -556,7 +593,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         await putChecked(BACKUP,next,v=>v?.[field]?.checksum===pack.checksum&&unpackIds(v[field]).length===pack.count);
       }else await captureIdBackup(ids,'manual-recovery');
       const scan=await get(SCAN),previous=await readCoverage()||{};
-      const localRecoveredIds=era&&previous.accountKey===native.accountKey?retainedIds(previous).filter(id=>!accountSet.has(id)):[];
+      const localRecoveredIds=era?uniq([...(previous.accountKey===native.accountKey?retainedIds(previous):[]),...membershipRecords.flatMap(s=>[...(s.ids||[]),...(s.retainedIds||[])])]).filter(id=>!accountSet.has(id)):[];
       const liveListing=scan?.listingVerified===true&&Array.isArray(scan.ids)&&scan.ids.length>0;
       const savedListing=previous?.listingVerified===true&&Array.isArray(previous.listingIds)&&previous.listingIds.length>0;
       // No guessed 'recovered' flag when the native list has not been scanned.
@@ -571,7 +608,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const prior=previous.meta?.[id];const remembered=history[id]||{};
         const known=era?(remembered.cardMetaCaptured===true||prior?.found===true):listingSet.has(id)||prior?.found===true;
         meta[id]={...canonical(id,mergeMetadata(id,DS.state?.laterBots?.meta?.[id],prior,remembered)),found:known,
-          recovered:!era&&!listingSet.has(id),source:era?'collection-era-observation':'account',checkedAt:prior?.checkedAt||0};
+          recovered:!era&&!listingSet.has(id),source:era?'collection-era-observation':'account',checkedAt:prior?.checkedAt||0,...(prior?.ruleTitleCheckedAt?{ruleTitleCheckedAt:prior.ruleTitleCheckedAt}:{})};
       }
       // Re-query only the omitted IDs, and never re-query thousands of native
       // listing entries as a fallback for a missing coverage baseline.
@@ -593,7 +630,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       const queryIds=era?(forceAll?ids.filter(id=>!meta[id].found||!meta[id].tags.length):[]):ids.filter(id=>!listingSet.has(id)&&(forceAll||!meta[id].found||!meta[id].checkedAt));
       const maxRequests=Math.ceil(queryIds.length/40);
-      partial={version:1,checkedAt:Date.now(),ids,localRecoveredIds,listingIds:era?[]:listing,listingCount:era?0:listing.length,listingVerified,membershipScope:era?(native.membershipComplete?'native-collection-read':'collection-era-observed'):'legacy-account',nativeListIds:era?native.listIds:undefined,nativeCollections:era?verifiedCollections:undefined,nativeCollectionsTotal:era?native.collections.length:undefined,accountKey:era?native.accountKey:undefined,nativeObservedAt:era?native.observedAt:undefined,apiIds:era?apiIds:undefined,apiListComplete:era?native.listComplete:undefined,verifiedListingIds:era?listingEvidence:undefined,listingEvidenceAt:era?savedMembership?.listingObservedAt||0:undefined,
+      partial={version:1,checkedAt:Date.now(),ids,localRecoveredIds,listingIds:era?[]:listing,listingCount:era?0:listing.length,listingVerified,membershipScope:era?(native.membershipComplete?'native-collection-read':'collection-era-observed'):'legacy-account',nativeListIds:era?native.listIds:undefined,nativeCollections:era?verifiedCollections:undefined,nativeCollectionsTotal:era?(native.collectionListVerified===true||native.membershipComplete?native.collections.length:null):undefined,nativeCollectionListVerified:era?(native.collectionListVerified===true||native.membershipComplete):undefined,accountKey:era?native.accountKey:undefined,nativeObservedAt:era?native.observedAt:undefined,apiIds:era?apiIds:undefined,apiListComplete:era?native.listComplete:undefined,verifiedListingIds:era?listingEvidence:undefined,listingEvidenceAt:era?savedMembership?.listingObservedAt||0:undefined,
         listingCheckedAt:liveListing?scan.lastCompleteAt:previous.listingCheckedAt||previous.checkedAt,
         nativeResultCount:Number((liveListing?scan.listingCount:previous.nativeResultCount)||0),accountCount:ids.length,meta,
         batchesDone:0,batchesTotal:maxRequests,partial:true};
@@ -609,7 +646,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       partial.partial=stop||partial.batchesDone<maxRequests;partial.checkedAt=Date.now();
       coverage=partial;await saveCoverage(partial);
-      if(era&&!partial.partial&&native.membershipComplete){try{await refreshCollectionRule(partial);}catch(e){console.warn('[QoL] Collection suggestions not refreshed',e?.message);}}
+      if(recommendationReady(partial))recommendationScan=partial;
+      if(era&&!partial.partial&&native.membershipComplete){try{await refreshCollectionRule(partial);if(native.listComplete===true&&!fromNativeReload)ruleScan=partial;}catch(e){console.warn('[QoL] Collection suggestions not refreshed',e?.message);}}
       let historyIssue='';
       if(!partial.partial&&!era){
         try{
@@ -622,7 +660,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           console.warn('[SpicyChat QoL] Favorite History sync deferred:',error?.message||error);
         }
       }
-      update(era?`Read ${apiIds.length.toLocaleString()} unique IDs from native API and ${verifiedCollections.length}/${native.collections.length} verified collections; ${ids.length.toLocaleString()} combined with saved account-scoped listing evidence.${native.membershipComplete?'':' Some collection counts could not be verified.'}${native.listComplete?'':' API list incomplete: '+native.status+'.'} API coverage beyond returned IDs is not established. Copy to Later or a private QoL folder. ${forceAll?'Metadata refresh':'ID scan'}${partial.partial?' stopped early':''}. Saved historical ID snapshots remain available.`:`Account ${ids.length} · Native listing ${listing.length||'not scanned'} · Recovered ${ids.filter(id=>!listingSet.has(id)&&meta[id].found).length} · Unavailable/unindexed ${ids.filter(id=>meta[id].found===false).length}${partial.partial?' · Incomplete, run recovery again':''}${historyIssue}.`);
+      update(era?`Read ${apiIds.length.toLocaleString()} unique IDs from native API and ${verifiedCollections.length}/${native.collectionListVerified===true||native.membershipComplete?native.collections.length:'unknown'} verified collections; ${ids.length.toLocaleString()} combined with saved account-scoped listing evidence.${native.membershipComplete?'':' Some collection counts could not be verified.'}${native.listComplete?'':' API list incomplete: '+native.status+'.'} API coverage beyond returned IDs is not established. Copy to Later or a private QoL folder. ${forceAll?'Metadata refresh':'ID scan'}${partial.partial?' stopped early':''}. Saved historical ID snapshots remain available.`:`Account ${ids.length} · Native listing ${listing.length||'not scanned'} · Recovered ${ids.filter(id=>!listingSet.has(id)&&meta[id].found).length} · Unavailable/unindexed ${ids.filter(id=>meta[id].found===false).length}${partial.partial?' · Incomplete, run recovery again':''}${historyIssue}.`);
     }catch(e){
       if(partial?.batchesDone){coverage=partial;try{partial.partial=true;await saveCoverage(partial);}catch{}}
       nativeRefreshNeeded=/native-observation-needed|http HTTP 403/i.test(String(e?.message||''));
@@ -631,14 +669,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         : partial?.batchesDone ? `Recovery search finished ${partial.batchesDone}/${partial.batchesTotal} batches; results kept in this tab but storage needs attention: ${e.message}. Favorites ID backup is separate.` : `Recovery stopped: ${e.message}`);
     }
     finally{busy=false;stop=false;render();}
+    if(recommendationScan&&coverage===recommendationScan&&document.getElementById(MANAGER)?.open){
+      const completed=await calculateCollectionRecommendations(recommendationScan);
+      if(completed!==true)return; // Stopping the post-scan preview must not launch an automatic rule.
+    }
+    if(ruleScan&&coverage===ruleScan&&collectionRuleMode(collectionRule)!=='manual')await reviewCollectionRule({automatic:true,runFirst:true,expectedSnapshot:ruleScan});
   }
-  async function refreshMissingMetadata(){
-    if(busy||!coverage||!active||!enabled()||DS.canStartForegroundWork?.()===false)return;
-    if(!confirm('Refresh missing tags and card details from saved metadata, cached Archive records and small public search batches? Native Favorites and collections will not change.'))return;
+  async function refreshMissingMetadata({includeTitles=false}={}){
+    if(busy||!coverage||!collectionWorkVisible()||!enabled()||DS.canStartForegroundWork?.()===false)return;
+    if(!confirm('Refresh missing tags and card details'+(includeTitles?' (including missing separate titles)':'')+' from saved metadata, cached Archive records and small public search batches? Native Favorites and collections will not change.'))return;
     busy=true;stop=false;render();
     const snapshot=coverage,ids=scopedCoverage()?unifiedIds(snapshot):retainedIds(snapshot),meta={...snapshot.meta};
     let checked=0,changed=0,remaining=0,error='';
-    const needs=id=>{const m=canonical(id,localMetadata(id,meta[id]));return !m.tags.length||m.name===id;};
+    const needs=id=>{const m=canonical(id,localMetadata(id,meta[id]));return !m.tags.length||m.name===id||(includeTitles&&!m.title&&!meta[id]?.ruleTitleCheckedAt);};
     const merge=(id,source)=>{
       const old=meta[id]||{id};const next={...old,...canonical(id,mergeMetadata(id,localMetadata(id,old),source))};
       if(JSON.stringify(old)!==JSON.stringify(next)){meta[id]=next;changed++;}
@@ -648,7 +691,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for(const id of ids)merge(id);
       const cached=ids.filter(needs);
       for(let i=0;i<cached.length;i+=200){
-        if(stop||!active||!enabled())break;
+        if(stop||!collectionWorkVisible()||!enabled())break;
         const group=cached.slice(i,i+200);
         try{await readCachedMetadata(group);for(const id of group)merge(id);}catch{}
         update(`Reading cached metadata · ${Math.min(i+200,cached.length)}/${cached.length}`);
@@ -656,11 +699,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
       const missing=ids.filter(needs);remaining=missing.length;
       for(let i=0;i<missing.length;i+=40){
-        if(stop||!active||!enabled()||document.visibilityState==='hidden')break;
+        if(stop||!collectionWorkVisible()||!enabled()||document.visibilityState==='hidden')break;
         const group=missing.slice(i,i+40),requested=new Set(group);
         const r=await query(group);
         if(!r?.ok)throw Error(r?.error||'Public search failed');
-        for(const bot of r.bots||[]){const id=String(bot?.id||'').toLowerCase();if(requested.has(id))merge(id,{...bot,tagsObservedAt:Date.now()});}
+        for(const bot of r.bots||[]){const id=String(bot?.id||'').toLowerCase();if(requested.has(id)){merge(id,{...bot,tagsObservedAt:Date.now()});if(includeTitles&&typeof bot.title==='string'&&!meta[id]?.ruleTitleCheckedAt){meta[id]={...meta[id],ruleTitleCheckedAt:Date.now()};changed++;}}}
         checked+=group.length;
         update(`Missing metadata · ${checked}/${missing.length} searched`);
         if(i+40<missing.length)await sleep(300);
@@ -669,8 +712,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     finally{
       try{
         if(changed){const next={...snapshot,meta,localRecoveredIds:scopedCoverage()?(()=>{const current=new Set(snapshot.ids);return ids.filter(id=>!current.has(id));})():snapshot.localRecoveredIds,metadataUpdatedAt:Date.now()};await saveCoverage(next);coverage=next;}
-        const noTags=ids.filter(id=>!canonical(id,localMetadata(id,meta[id])).tags.length).length;
-        update(`Metadata ${error?'stopped: '+error:stop||checked<remaining?'paused':'refreshed'} · ${checked}/${remaining} public IDs searched · ${noTags} saved IDs still have no known tags. Membership unchanged.`);
+        const noTags=ids.filter(id=>!canonical(id,localMetadata(id,meta[id])).tags.length).length;const noTitles=includeTitles?ids.filter(id=>{const m=canonical(id,localMetadata(id,meta[id]));return m.name===id||!m.title&&!meta[id]?.ruleTitleCheckedAt;}).length:0;
+        update(`Metadata ${error?'stopped: '+error:stop||checked<remaining?'paused':'refreshed'} · ${checked}/${remaining} public IDs searched · ${noTags} saved IDs still have no known tags${includeTitles?` · ${noTitles} still have incomplete name/title metadata`:''}. Membership unchanged.`);
       }catch(e){update('Metadata save failed: '+String(e?.message||e)+'. Previous saved coverage retained.');}
       busy=false;stop=false;render();
     }
@@ -831,21 +874,81 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }catch(e){update('Import stopped: '+e.message);}},{once:true});input.click();
   }
   function observedUncollected(c){
-    const collected=new Set((c?.nativeCollections||[]).flatMap(row=>uniq(row.ids)));
+    const collected=collectionIndex(c?.nativeCollections).byId;
     return uniq([...(c?.verifiedListingIds||[]),...(c?.nativeListIds||[])]).filter(id=>!collected.has(id));
   }
-  function buildSplitTargets(ids,base,size,collections){
-    if(!Number.isSafeInteger(size)||size<1)throw Error('Enter a positive whole-number planning size.');
+  // Membership absence is only meaningful within a complete saved collection
+  // observation. Do not infer it for IDs outside the observed Favorites list.
+  function assignmentScopeIds(snapshot,rawIds,scope=DEFAULT_COLLECTION_SCOPE){
+    const ids=uniq(rawIds);
+    if(scope==='all')return {ids,assigned:0,unknown:0};
+    if(scope!=='uncollected'||!recommendationReady(snapshot))throw Error('Refresh the native Favorites and collections scan before sorting only uncollected bots.');
+    const observed=new Set(uniq([...(snapshot.apiIds||[]),...(snapshot.nativeListIds||[]),...(snapshot.verifiedListingIds||[])]));
+    const memberships=collectionIndex(snapshot.nativeCollections).byId;
+    let assigned=0,unknown=0;
+    const filtered=ids.filter(id=>{if(memberships.has(id)){assigned++;return false;}if(!observed.has(id)){unknown++;return false;}return true;});
+    return {ids:filtered,assigned,unknown};
+  }
+  function chooseAssignmentScope(snapshot,rawIds){
+    const choice=prompt('Collection assignment scope:\n1. Only bots without a collection (default)\n2. All selected bots, including existing collection members\n\nUses the saved native scan; refresh for current membership.','1');
+    if(choice===null)return null;
+    const scope=choice.trim()==='1'?'uncollected':choice.trim()==='2'?'all':null;
+    if(!scope)throw Error('Choose 1 or 2.');
+    const result=assignmentScopeIds(snapshot,rawIds,scope);
+    if(!result.ids.length)throw Error(`No eligible selected IDs. ${result.assigned} already collected; ${result.unknown} not observed in the saved scan. Refresh or explicitly choose All.`);
+    if(result.assigned||result.unknown){if(!confirm(`Continue with ${result.ids.length} uncollected observed bots? ${result.assigned} already collected and ${result.unknown} unverified IDs will be excluded from this plan.`))return null;}
+    return {...result,scope};
+  }
+  // Also used by QoL's native visible-selection handoff. Native manual
+  // Select/Add controls remain untouched. This does not request new data.
+  DS.chooseFavoriteCollectionAssignmentScope=async rawIds=>{
+    if(!recoveryInitialized)await hydrateRecoveryWhenNeeded();
+    return chooseAssignmentScope(coverage,rawIds);
+  };
+  function buildSplitTargets(ids,base,size,collections,slots,startNumber=1){
+    if(!Number.isSafeInteger(size)||size<1||size>NATIVE_COLLECTION_ITEM_LIMIT)throw Error('Enter a planning size between 1 and 2,000.');
+    if(!Number.isSafeInteger(slots)||slots<0)throw Error('Native collection count is unverified; rescan first.');
     base=String(base||'').trim();if(!base||base.length>80||/[\x00-\x1f\x7f]/.test(base))throw Error('Enter a collection name prefix of 1–80 characters.');
     const clean=uniq(ids);if(!clean.length)throw Error('No observed Favorites to split.');
-    const total=Math.ceil(clean.length/size);if(total>200)throw Error('QoL preview safety limit: at most 200 new collections per plan. Use a larger size or smaller selection. This is not a native collection-count limit.');
+    const total=Math.ceil(clean.length/size);if(total>slots)throw Error(`Plan needs ${total} new collections; only ${slots} of 60 slots were available at the saved scan. Reduce the selection or increase the planning size.`);
     const used=new Set((collections||[]).map(c=>String(c.name||'').trim().toLowerCase()));
-    const targets=[];let number=1;
+    const targets=[];let number=startNumber;
     for(let i=0;i<clean.length;i+=size){
       let name;do{name=`${base} ${String(number++).padStart(2,'0')}`;}while(used.has(name.toLowerCase()));
       used.add(name.toLowerCase());targets.push({name,ids:clean.slice(i,i+size)});
     }
     return targets;
+  }
+  function buildAssignmentTargets(snapshot,rawIds,target,name,overflowPrefix=''){
+    const collections=snapshot.nativeCollections||[],slots=remainingCollectionSlots(snapshot);
+    if(slots===null)throw Error('Native collection count is unverified; rescan first.');
+    if(!target&&collections.some(c=>c.name===name))throw Error('That collection already exists. Select it explicitly.');
+    const members=new Set(target?.ids||[]),ids=uniq(rawIds).filter(id=>!members.has(id));
+    if(!ids.length)throw Error('All selected IDs are already assigned to this collection.');
+    const capacity=target?remainingCollectionItems(target):NATIVE_COLLECTION_ITEM_LIMIT;
+    const first=ids.slice(0,capacity),overflow=ids.slice(capacity),targets=[];
+    if(first.length){if(!target&&slots<1)throw Error('All 60 native collection slots are occupied.');targets.push({name,ids:first,collectionId:target?.id||''});}
+    if(overflow.length){
+      if(!overflowPrefix)throw Error(`${overflow.length.toLocaleString()} IDs exceed the saved target capacity. Enable a reviewed continuation plan or reduce the selection.`);
+      const remaining=slots-(!target&&first.length?1:0);
+      const reserved=[...collections,{name}];
+      targets.push(...buildSplitTargets(overflow,overflowPrefix,NATIVE_COLLECTION_ITEM_LIMIT,reserved,remaining,2));
+    }
+    return targets;
+  }
+  function planCollectionAssignments(snapshot,rawIds,target,name,rulePrefix,scope=DEFAULT_COLLECTION_SCOPE){
+    const members=new Set(target?.ids||[]),count=uniq(rawIds).filter(id=>!members.has(id)).length;
+    const free=target?remainingCollectionItems(target):NATIVE_COLLECTION_ITEM_LIMIT;
+    let prefix=rulePrefix;
+    if(count>free&&prefix===undefined){
+      const answer=prompt(`${count.toLocaleString()} selected IDs need space; the target has ${free} observed free slots. Enter a prefix for optional continuation collections (Cancel to stop):`,name.slice(0,80));
+      if(answer===null)return null;prefix=answer.trim();
+    }
+    const targets=buildAssignmentTargets(snapshot,rawIds,target,name,prefix||'');
+    const [first,...remaining]=targets;
+    const preview=targets.slice(0,12).map(t=>`${t.name}: ${t.ids.length.toLocaleString()} new assignments`).join('\n')+(targets.length>12?`\n… ${targets.length-12} more collections`:'');
+    if(!confirm(`Prepare a reviewed assignment plan?\n${preview}\n\nScope: ${scope==='uncollected'?'Only bots without a collection in the saved scan':'All selected/observed Favorites; existing collection memberships allowed'}. Counts are from the saved scan. Each pass verifies the native account, capacity and Favorite eligibility before writing. No unattended writes or source collection removals.`))return null;
+    return {version:1,createdAt:Date.now(),updatedAt:Date.now(),accountKey:snapshot.accountKey,collectionId:first.collectionId||'',name:first.name,ids:first.ids,confirmed:[],notCurrent:[],...(remaining.length?{split:{size:NATIVE_COLLECTION_ITEM_LIMIT,total:targets.length,remaining,completed:[]}}:{})};
   }
   async function suggestTagCollections(){
     if(busy||!coverage||coverage.partial||coverage.membershipScope!=='native-collection-read')return;
@@ -880,123 +983,508 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       busy=false;
       // Reuse the native queue: exact account and current membership checks,
       // explicit destination choice, split capacity, and confirmation.
-      await prepareNativeCollectionJob(row.ids,row.name);
+      await prepareNativeCollectionJob(row.ids,row.name,DEFAULT_COLLECTION_SCOPE);
     }catch(e){update(e.message);}finally{busy=false;stop=false;render();}
   }
-  function validCollectionRule(rule){return rule?.version===1&&/^[a-f0-9]{64}$/.test(rule.accountKey||'')&&UUID.test(rule.collectionId||'')&&typeof rule.name==='string'&&rule.name.trim()&&typeof rule.tag==='string'&&rule.tag.trim()&&rule.tag.length<=120&&Array.isArray(rule.seen)&&rule.seen.length<=150000&&Array.isArray(rule.pending)&&rule.pending.length<=150000;}
-  // Serialize rule changes with the existing native queue lock. No new
-  // observers or server reads, and the preview never sends native writes.
-  async function configureCollectionRule(){
-    if(busy||coverage?.membershipScope!=='native-collection-read'||coverage.partial)return;
-    const snapshot=coverage;busy=true;
-    try{
-      const prior=await get(COLLECTION_RULE),choices=snapshot.nativeCollections||[];
-      if(!choices.length)throw Error('Create a native collection first.');
-      const pick=prompt('Optional rule: suggest assignments for newly observed Favorites when a later manual scan finds them. Native writes always require review.\n0. Disable rule\n'+choices.map((c,i)=>`${i+1}. ${c.name}`).join('\n'),'0');
-      if(pick===null)return;
-      let next=null;
-      if(pick.trim()!=='0'){
-        const c=choices[Number(pick)-1];if(!c)throw Error('Invalid collection.');
-        const raw=prompt('Match an exact saved tag (case insensitive), or * for every newly observed ID:','*');if(raw===null)return;
-        const tag=raw.trim().toLowerCase();if(!tag||tag.length>120)throw Error('Enter a tag or *.');
-        if(!confirm('Save this local suggestion rule? It prepares review candidates during explicit scans only; it never creates Favorites or runs writes unattended.'))return;
-        next={version:1,accountKey:snapshot.accountKey,collectionId:c.id,name:c.name,tag,seen:uniq(snapshot.apiIds),pending:[],updatedAt:Date.now()};
-        if(!validCollectionRule(next))throw Error('Invalid rule or observation limit reached.');
+  // Recommendations are a read-only view of the most recent verified native
+  // snapshot. No extra network reads, persistent rule, or native write is made.
+  const recommendationLabel=value=>String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  // Explicit themes provide readable aliases; discovered terms are independently
+  // counted from real name/title text, never from the conversation or description.
+  const titleThemes=[
+    ['Mafia',['mafia','mobster','mobsters','crime boss','crime bosses','mafia boss','mafia queen','mafia king']],
+    ['Dragons',['dragon','dragons','wyvern','wyverns','dragon rider','dragon riders','dragoness']],
+    ['Royalty',['princess','princesses','prince','princes','queen','queens','king','kings','royalty','royal family','emperor','empress']],
+    ['Vampires',['vampire','vampires','vampiric']],['Werewolves',['werewolf','werewolves','lycan','lycans']],
+    ['Arranged Marriage',['arranged marriage','arranged marriages','arranged bride','arranged groom']],
+    ['Bodyguards',['bodyguard','bodyguards']],['Childhood Friends',['childhood friend','childhood friends']],
+    ['Elves',['elf','elves','elven']],['Pirates',['pirate','pirates']],['Detectives',['detective','detectives']],
+    ['Witches',['witch','witches']],['Knights',['knight','knights']],['Robots & Androids',['robot','robots','android','androids']],
+    ['Space & Aliens',['alien','aliens','spaceship','space station']],['Coffee Shops',['coffee shop','coffee shops','barista','baristas']],
+    ['Medical',['doctor','doctors','nurse','nurses','hospital']],['Military',['soldier','soldiers','military']],
+    ['Apocalypse',['apocalypse','apocalyptic','post-apocalyptic','zombie','zombies']],['Superheroes',['superhero','superheroes','super hero']],
+    ['Time Travel',['time travel','time traveler','time traveller']],['Ghosts',['ghost','ghosts','haunted']],
+    ['Merfolk',['mermaid','mermaids','merman','mermen','merfolk']],['Demons',['demon','demons','demonic']],
+    ['Angels',['angel','angels']],['CEO',['ceo','chief executive officer']],['College',['college','university']]
+  ];
+  const titleStopWords=new Set(('a an the and or but nor for with without from into onto at to of on in by as is are was were be been being am do does did doing have has had having can could would should will shall may might must not no never yes you your yours yourself i me my mine myself he she him her his hers himself herself it its itself they them their theirs themselves we us our ours ourselves who whom whose which what when where why how this that these those there here then than so if all any each every some one two three first last new old very really just only even still also now again ever always more most less much many few other another such own out off up down over under about after before while until during through back away around get gets got getting make makes made making want wants wanted need needs needed trying try tried see sees saw look looks looking know knows knew think thinks thought say says said tell tells told go goes going went come comes came take takes took let lets help helps meet meets met like likes love loves day night time today tomorrow yesterday suddenly finally secretly user character chatbot bot roleplay pov version part story scenario original ai').split(' '));
+  function recommendationTarget(def,collections){
+    const names=new Set([recommendationLabel(def.name),...(def.names||[]).map(recommendationLabel)]);
+    const targets=collections.filter(c=>names.has(recommendationLabel(c.name)));
+    return {...def,target:targets.length===1?targets[0]:null,ambiguous:targets.length>1};
+  }
+  function recommendationDefinitions(collections){
+    const catalogue=new Map(collectionTagCatalogue.map(label=>[recommendationLabel(label),label]));
+    const aliases={wlw:{names:['wlw','gl','lesbian','girls love','girls’ love'],words:['wlw','gl','lesbian','girls love','girls’ love',"girls' love"]},mlm:{names:['mlm','bl','boys love','boys’ love'],words:['mlm','bl','boys love','boys’ love',"boys' love"]},romantic:{names:['romantic','romance'],words:[]},mythological:{names:['mythological','mythology'],words:[]},'sci-fi':{names:['sci-fi','science fiction'],words:[]}};
+    const generic=new Set(['nsfw','male','female','english','non-english','malepov','femalepov','original character','low quality','scenario']);
+    const defs=new Map();
+    for(const [key,label] of catalogue){
+      const alias=aliases[key],words=alias?.words||[];
+      defs.set(key,recommendationTarget({key,name:key==='romantic'?'Romance':label,names:[key,...(alias?.names||[])],tag:label,words,patterns:words.map(keywordPattern),generic:generic.has(key),type:'tag'},collections));
+    }
+    for(const [name,words] of titleThemes){
+      const key='title:'+recommendationLabel(name);
+      defs.set(key,recommendationTarget({key,name,names:words,tag:'',words,patterns:words.map(keywordPattern),generic:false,type:'title'},collections));
+    }
+    return defs;
+  }
+  function recommendationText(id,m){
+    return [...new Set([m.name,m.title,m.subtitle].map(recommendationLabel).filter(t=>t&&t!==id).map(t=>t.slice(0,1200)))];
+  }
+  function discoveredTitleTerms(fields){
+    const terms=new Set();
+    for(const field of fields){
+      // Phrases must be adjacent words; do not bridge punctuation or fields.
+      for(const match of field.matchAll(/\p{L}[\p{L}\p{M}]{2,39}/gu)){
+        const word=match[0];
+        if(!titleStopWords.has(word)&&!/[\p{L}\p{N}]/u.test(field[match.index-1]||'')&&!/[\p{L}\p{N}]/u.test(field[match.index+word.length]||''))terms.add(word);
       }
-      await withNativeQueueLock(async()=>{if(!enabled()||coverage!==snapshot||JSON.stringify(await get(COLLECTION_RULE))!==JSON.stringify(prior))throw Error('Collection rule or scan changed. Reopen and retry.');if(next)await save(COLLECTION_RULE,next);else await putChecked(COLLECTION_RULE,null,v=>v===null);});
-      collectionRule=next;update(next?'Collection suggestion rule enabled. Next explicit scan checks for newly observed IDs.':'Automatic suggestions disabled. Existing queue unchanged.');
-    }catch(e){update(e.message);}finally{busy=false;render();}
+      const words=field.match(/[\p{L}\p{M}]+|[^\s\p{L}\p{M}]+/gu)||[];
+      for(let i=1;i<words.length;i++){
+        const a=words[i-1],b=words[i];
+        if(a.length>=3&&b.length>=3&&a.length<=40&&b.length<=40&&/^\p{L}[\p{L}\p{M}]*$/u.test(a)&&/^\p{L}[\p{L}\p{M}]*$/u.test(b)&&!titleStopWords.has(a)&&!titleStopWords.has(b))terms.add(a+' '+b);
+      }
+    }
+    return terms;
+  }
+  function recommendationMatches(id,m,defs){
+    const tags=new Set(normalizeTags(m.tags).map(recommendationLabel)),fields=recommendationText(id,m),keys=new Set();let terms;
+    for(const [key,def] of defs){
+      if(def.tag&&tags.has(recommendationLabel(def.tag))||def.patterns?.some(p=>fields.some(t=>p.test(t))))keys.add(key);
+      else if(def.discovered){terms??=discoveredTitleTerms(fields);if(terms.has(def.term))keys.add(key);}
+    }
+    return keys;
+  }
+  function discoveredDefinition(term,collections){
+    return recommendationTarget({key:'discovered:'+term,name:term.replace(/(^| )\p{L}/gu,c=>c.toUpperCase()),names:[term],tag:'',words:[term],patterns:[],generic:false,type:'title',discovered:true,term},collections);
+  }
+  function recordRecommendation(row,members){
+    row.total++;
+    if(row.target&&members.some(c=>c.id===row.target.id))return;
+    row.add++;if(!members.length)row.uncollected++;
+  }
+  // Use positions in the unique UUID array as exact, compact sets. No UUIDs
+  // leave this page, and no large per-term sets are retained for discovery.
+  function recommendationBitSet(size){return new Uint32Array(Math.ceil(size/32));}
+  function markRecommendationBit(bits,index){bits[index>>>5]|=1<<(index&31);}
+  function recommendationPopCount(v){v-=(v>>>1)&0x55555555;v=(v&0x33333333)+((v>>>2)&0x33333333);return (((v+(v>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
+  function recommendationJaccard(a,b,ac,bc){
+    let intersection=0;for(let i=0;i<a.length;i++)intersection+=recommendationPopCount(a[i]&b[i]);
+    return intersection/(ac+bc-intersection||1);
+  }
+  function groupOverlappingRecommendations(rows,overlaps,threshold){
+    const primary=[],alternatives=[];
+    for(const row of rows){
+      // Do not collapse recommendations aimed at existing collections into
+      // new ones or suppress separate existing destinations.
+      if(row.target||row.ambiguous){primary.push(row);continue;}
+      let match=null,score=0;
+      for(const earlier of primary){
+        if(earlier.ambiguous)continue;
+        const overlap=overlaps.get(row.key)?.get(earlier.key)||0;
+        if(overlap>=threshold&&overlap>score){match=earlier;score=overlap;}
+      }
+      if(match)alternatives.push({row,match,score});else primary.push(row);
+    }
+    return {primary,alternatives};
+  }
+  const recommendationReady=s=>!!s&&!s.partial&&s.membershipScope==='native-collection-read'&&Array.isArray(s.apiIds)&&/^[a-f0-9]{64}$/.test(s.accountKey||'')&&verifiedCollectionCount(s)===s.nativeCollections?.length&&s.nativeCollections.every(c=>Array.isArray(c.ids)&&c.ids.length===c.itemCount);
+  async function calculateCollectionRecommendations(snapshot=coverage){
+    if(busy||!recommendationReady(snapshot)||!enabled()||!collectionWorkVisible()||document.hidden||DS.canStartForegroundWork?.()===false)return;
+    busy=true;stop=false;render();
+    const defs=recommendationDefinitions(snapshot.nativeCollections||[]),ids=uniq(snapshot.apiIds),membership=collectionIndex(snapshot.nativeCollections).byId;
+    const rows=new Map([...defs].map(([k,d])=>[k,{...d,total:0,add:0,uncollected:0}]));
+    const bitsets=new Map([...defs.keys()].map(key=>[key,recommendationBitSet(ids.length)]));
+    const discovered=new Map(),reserved=new Set([...defs.values()].flatMap(d=>[d.name,...(d.names||[]),...d.words]).map(recommendationLabel));
+    let unknownTags=0,unknownNames=0,uncollected=0,discoveryLimited=false;
+    try{
+      for(let i=0;i<ids.length;i+=200){
+        if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden){update('Recommendation preview cancelled. Native scan retained.');return;}
+        for(let j=i;j<Math.min(i+200,ids.length);j++){
+          const id=ids[j],m=localMetadata(id,snapshot.meta?.[id]),members=membership.get(id)||[];
+          if(!normalizeTags(m.tags).length)unknownTags++;
+          if(!m.name||recommendationLabel(m.name)===id||!m.title&&!snapshot.meta?.[id]?.ruleTitleCheckedAt)unknownNames++;
+          if(!members.length)uncollected++;
+          for(const key of recommendationMatches(id,m,defs)){
+            recordRecommendation(rows.get(key),members);markRecommendationBit(bitsets.get(key),j);
+          }
+          const creator=recommendationLabel(m.creator||m.creator_username).replace(/^@/,'');
+          for(const term of discoveredTitleTerms(recommendationText(id,m))){
+            if(reserved.has(term))continue;
+            let row=discovered.get(term);
+            if(!row){
+              if(discovered.size>=40000){discoveryLimited=true;continue;}
+              row={...discoveredDefinition(term,snapshot.nativeCollections||[]),total:0,add:0,uncollected:0,creators:new Set()};discovered.set(term,row);
+            }
+            recordRecommendation(row,members);
+            if(creator&&row.creators.size<3)row.creators.add(creator);
+          }
+        }
+        if(i%2000===0)update(`Analysing saved Favorites · ${Math.min(i+200,ids.length).toLocaleString()}/${ids.length.toLocaleString()}`);
+        await sleep(0);
+      }
+      if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden)return;
+      const eligible=[...discovered.values()].filter(r=>r.total>=5&&r.creators.size>=3&&r.add>0);
+      // Bound the number of rows rendered; put existing destinations first.
+      eligible.sort((a,b)=>Number(!!b.target)-Number(!!a.target)||b.add-a.add||a.name.localeCompare(b.name));
+      const discoveredRows=eligible.slice(0,40).map(({creators,...row})=>row);
+      const finalRows=[...rows.values()].filter(r=>r.total>0&&(r.type!=='title'||r.total>=3||r.target)).concat(discoveredRows);
+      // The first pass counts all discoveries, but only the top 40 receive
+      // bitsets. A second local pass avoids unbounded candidate memory.
+      if(discoveredRows.length){
+        const byTerm=new Map(discoveredRows.map(r=>[r.term,r.key]));
+        for(const r of discoveredRows)bitsets.set(r.key,recommendationBitSet(ids.length));
+        for(let i=0;i<ids.length;i+=200){
+          if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden)return;
+          for(let j=i;j<Math.min(i+200,ids.length);j++){
+            const id=ids[j],m=localMetadata(id,snapshot.meta?.[id]);
+            for(const term of discoveredTitleTerms(recommendationText(id,m))){const key=byTerm.get(term);if(key)markRecommendationBit(bitsets.get(key),j);}
+          }
+          await sleep(0);
+        }
+      }
+      // Cache only qualifying pair scores, not bitsets, after analysis.
+      // The minimum offered threshold is .75; smaller ratios cannot qualify.
+      const overlaps=new Map();
+      for(let i=0;i<finalRows.length;i++){
+        if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden)return;
+        const a=finalRows[i];
+        for(let j=0;j<i;j++){
+          const b=finalRows[j];if(Math.min(a.total,b.total)/Math.max(a.total,b.total)<.75)continue;
+          const score=recommendationJaccard(bitsets.get(a.key),bitsets.get(b.key),a.total,b.total);
+          if(score>=.75){if(!overlaps.has(a.key))overlaps.set(a.key,new Map());if(!overlaps.has(b.key))overlaps.set(b.key,new Map());overlaps.get(a.key).set(b.key,score);overlaps.get(b.key).set(a.key,score);}
+        }
+        if(i%4===0)await sleep(0);
+      }
+      if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden)return;
+      collectionRecommendations={snapshot,rows:finalRows,overlaps,checked:ids.length,unknownTags,unknownNames,uncollected,discoveryLimited,discoveredCount:eligible.length};
+      update(`Recommendations ready · ${ids.length.toLocaleString()} observed IDs checked locally. No Favorites changed.`);return true;
+    }catch(e){update('Recommendation preview stopped: '+String(e?.message||e));}
+    finally{busy=false;stop=false;render();}
+  }
+  async function prepareRecommendation(row,snapshot,scope=DEFAULT_COLLECTION_SCOPE){
+    if(busy||nativeJob||coverage!==snapshot||!recommendationReady(snapshot)||!enabled()||!collectionWorkVisible()||document.hidden||DS.canStartForegroundWork?.()===false)return;
+    const cached=collectionRecommendations;
+    if(cached?.snapshot!==snapshot||!cached.rows.includes(row))return;
+    const def=row.discovered?discoveredDefinition(row.term,snapshot.nativeCollections||[]):recommendationDefinitions(snapshot.nativeCollections||[]).get(row.key);
+    if(!def||def.ambiguous)return;
+    busy=true;stop=false;render();
+    try{
+      const members=collectionIndex(snapshot.nativeCollections).byId,defs=new Map([[def.key,def]]),ids=uniq(snapshot.apiIds),selectedIds=[];
+      for(let i=0;i<ids.length;i+=200){
+        if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden){update('Recommendation preparation cancelled.');return;}
+        for(const id of ids.slice(i,i+200)){
+          const assigned=members.get(id)||[];
+          if(scope==='uncollected'&&assigned.length||def.target&&assigned.some(c=>c.id===def.target.id))continue;
+          if(recommendationMatches(id,localMetadata(id,snapshot.meta?.[id]),defs).has(def.key))selectedIds.push(id);
+        }
+        await sleep(0);
+      }
+      if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden)return;
+      if(!selectedIds.length){update('No remaining matches in the saved scan. Refresh recommendations.');return;}
+      const job=planCollectionAssignments(snapshot,selectedIds,def.target,def.target?.name||def.name,undefined,scope);
+      if(!job)return;
+      await withNativeQueueLock(async()=>{
+        if(stop||coverage!==snapshot||!enabled()||!collectionWorkVisible()||document.hidden)throw Error('Scan or page changed. No queue saved.');
+        if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');
+        if(!validNativeCollectionQueue(job))throw Error('Invalid recommendation plan.');
+        await save(NATIVE_QUEUE,job);
+      });
+      nativeJob=job;update('Recommended collection plan saved. Review the assignment queue below; no native changes made yet.');
+    }catch(e){update(String(e?.message||e));}finally{busy=false;stop=false;render();}
+  }
+  function renderCollectionRecommendations(snapshot){
+    const section=make('section','','ds-collection-section');section.append(make('h3','2. Recommended collections'));
+    if(!recommendationReady(snapshot)){section.append(make('small','Run a native scan with verified collection membership to get recommendations. No Favorites change.'));return section;}
+    if(snapshot.apiListComplete!==true)section.append(make('small','Native Favorites list coverage is incomplete. Recommendations use only observed IDs; missing bots are not treated as absent.'));
+    const cached=collectionRecommendations?.snapshot===snapshot?collectionRecommendations:null;
+    const refresh=button(cached?'Refresh recommendations':'Find recommended collections',()=>void calculateCollectionRecommendations(snapshot));refresh.disabled=busy;section.append(refresh);
+    if(!cached){section.append(make('small','Uses saved tags, bot names and separate titles/subtitles. No extra network requests.'));return section;}
+    section.append(make('small',`Saved scan: ${new Date(snapshot.nativeObservedAt||snapshot.checkedAt||0).toLocaleString()} · ${cached.checked.toLocaleString()} observed IDs · ${cached.uncollected.toLocaleString()} without observed collection membership · ${cached.unknownTags.toLocaleString()} missing tags · ${cached.unknownNames.toLocaleString()} incomplete name/title metadata. Counts are estimates from the saved scan and may overlap.`));
+    const scope=make('select');scope.setAttribute('aria-label','Recommendation scope');for(const [v,label] of [['uncollected','Only bots without a collection'],['all','All observed Favorites']]){const o=make('option',label);o.value=v;scope.append(o);}scope.value=recommendationScope;scope.disabled=busy;scope.addEventListener('change',()=>{recommendationScope=scope.value;renderCollectionManager();});section.append(scope);
+    const count=r=>recommendationScope==='uncollected'?r.uncollected:r.add;
+    const type=make('select');type.setAttribute('aria-label','Recommendation type');for(const [v,label] of [['all','All recommendation types'],['tag','Official tags'],['title','Name/title themes and keywords']]){const o=make('option',label);o.value=v;type.append(o);}type.value=recommendationType;type.disabled=busy;type.addEventListener('change',()=>{recommendationType=type.value;renderCollectionManager();});section.append(type);
+    const ranked=cached.rows.filter(r=>count(r)>0&&(recommendationType==='all'||r.type===recommendationType)).sort((a,b)=>Number(!!b.target)-Number(!!a.target)||Number(a.generic)-Number(b.generic)||count(b)-count(a)||a.name.localeCompare(b.name));
+    const threshold=make('select');threshold.setAttribute('aria-label','Local overlap threshold');for(const v of [.75,.85,.95]){const o=make('option',`Group suggestions with ${Math.round(v*100)}% local overlap`);o.value=String(v);threshold.append(o);}threshold.value=String(recommendationOverlapThreshold);threshold.disabled=busy;threshold.addEventListener('change',()=>{recommendationOverlapThreshold=Number(threshold.value);renderCollectionManager();});section.append(threshold);
+    const grouped=groupOverlappingRecommendations(ranked,cached.overlaps||new Map(),recommendationOverlapThreshold),rows=grouped.primary;
+    section.append(make('small','Overlap uses unique matched Favorites UUIDs (Jaccard), not global statistics. Similar suggestions remain available separately; existing destinations are preserved. Uncollected-only is the default; choose All to review overlapping native assignments.'));
+
+    const appendRow=(parent,r,overlap=null)=>{
+      const line=make('div','','ds-collection-recommendation');const info=make('div');info.append(make('strong',r.target?.name||r.name),make('small',`${count(r).toLocaleString()} possible additions · ${r.total.toLocaleString()} total matches`),make('small',` ${r.tag?'Tag: '+r.tag+(r.words.length?' · ':''):''}${r.words.length?(r.discovered?'Discovered name/title: ':'Name/title: ')+r.words.join(', '):''}`.trim()));
+      if(overlap)info.append(make('small',`${Math.round(overlap.score*100)}% local overlap with ${overlap.match.target?.name||overlap.match.name} · alternative rule, not merged.`));
+      const free=r.target?remainingCollectionItems(r.target):NATIVE_COLLECTION_ITEM_LIMIT,slots=remainingCollectionSlots(snapshot);
+      const needs=Math.ceil(Math.max(0,count(r)-free)/NATIVE_COLLECTION_ITEM_LIMIT)+(r.target?0:1);
+      info.append(make('small',r.ambiguous?'Multiple similarly named collections; use manual sorting to choose.':r.target?`Existing collection · ${free.toLocaleString()} free places${needs?' · '+needs+' additional collection(s) needed':''}`:`New collection · ${needs} slot(s) needed`));
+      if(!r.ambiguous&&slots!==null&&needs>slots)info.append(make('small',`Only ${slots} new collection slot(s) available. Narrow the scope or use manual sorting.`));
+      const action=button(r.target?'Review additions':'Review new collection',()=>void prepareRecommendation(r,snapshot,recommendationScope));action.disabled=busy||!!nativeJob||r.ambiguous||slots===null||needs>slots;line.append(info,action);parent.append(line);
+    };
+    if(!rows.length)section.append(make('p','No additional matches in this scope. Refresh missing metadata if needed.'));
+    else{
+      for(const [kind,label] of [['tag','Official tag recommendations'],['title','Name/title recommendations']]){
+        const group=rows.filter(r=>r.type===kind);if(!group.length)continue;
+        section.append(make('h3',label));
+        for(const r of group.slice(0,6))appendRow(section,r);
+        if(group.length>6){const more=make('details');more.append(make('summary',`More ${kind==='tag'?'tag':'name/title'} recommendations (${group.length-6})`));for(const r of group.slice(6))appendRow(more,r);section.append(more);}
+      }
+    }
+    if(grouped.alternatives.length){const more=make('details');more.open=recommendationShowOverlaps;more.addEventListener('toggle',()=>{recommendationShowOverlaps=more.open;});more.append(make('summary',`Overlapping alternatives (${grouped.alternatives.length})`));for(const alt of grouped.alternatives)appendRow(more,alt.row,alt);section.append(more);}
+    if(recommendationType!=='tag')section.append(make('small','Discovered words/phrases need at least 5 matching bots from 3 known creators. Common words are excluded; review suggested themes before assigning.'+(cached.discoveredCount>40?' Showing 40 of '+cached.discoveredCount+' discovered suggestions.':'')+(cached.discoveryLimited?' Term analysis reached its memory bound; discovery is incomplete.':'')));
+    if(nativeJob)section.append(make('small','Finish or dismiss the current assignment queue before preparing another recommendation.'));
+    section.append(make('small','Recommendations never create collections or remove Favorites automatically. Refresh the native scan after applying assignments to update counts.'));
+    return section;
+  }
+  // Archive data/tags.json (blob 9becbb9e0c8da0c5e8e0cdc9846dd243e91ef6b2):
+  // 90 current creator-picker labels plus the retired Step-Family label.
+  const collectionTagCatalogue=Object.freeze('NSFW|Male|Female|Trans|Non-Binary|LGBTQ+|MalePOV|FemalePOV|AI Assistant|Action|Adventure|Age Play|Anal|Anime|Anthro|Bondage|CNC|Cheating|Chubby|Comedy|Corruption|Crossdressing|Dominant|Drama|English|Fantasy|Fat|Feet|Femboy|Fictional Media|Flatulence|Friend|Furry|Futanari|Game|Gentle Dom|Giant|Gothic|Hero|Historical|Horror|Impregnation|Inanimate|Inflation|Lactation|Low Quality|MILF|MLM|Magic|Married Partner|Masochistic|Mature|Mind Control|Monster|Multiple Characters|Muscle|Mystery|Mythological|NTR|Nature|Non-English|Omegaverse|Oral|Original Character|Partner|Pregnant|RPG|Real|Romantic|Roommate|Sadistic|Scenario|Sci-Fi|Servant|Simulator|Size Difference|Slave|Smell|Step-Family|Submissive|Supernatural|Switch|Tomboy|Transformation|Tsundere|Villain|Vore|WLW|Watersport|Wholesome|Yandere'.split('|'));
+  // Storage transports can reorder object properties. Compare JSON values,
+  // not property insertion order; array order and every field still matter.
+  function sameStoredRecord(a,b){
+    if(a===b)return true;
+    if(a==null||b==null||typeof a!==typeof b||typeof a!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+    if(Array.isArray(a))return a.length===b.length&&a.every((v,i)=>sameStoredRecord(v,b[i]));
+    const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameStoredRecord(a[k],b[k]));
+  }
+  function keywordTerms(raw){return [...new Set((Array.isArray(raw)?raw:String(raw||'').split(',')).map(t=>String(t||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean))];}
+  function collectionRuleKeywords(rule){return keywordTerms(rule?.keywords);}
+  function keywordPattern(term){
+    const escaped=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return new RegExp('(?:^|[^\\p{L}\\p{N}])'+escaped+'(?=$|[^\\p{L}\\p{N}])','u');
+  }
+  function ruleCriteriaForEditor(rule){
+    const tags=collectionRuleTags(rule),keywords=collectionRuleKeywords(rule);
+    // The earlier UI suggested these two as tags. Only prefill the corrected
+    // fields in the editor; saved rules and queues are unchanged until Save.
+    const moved=rule&&!Array.isArray(rule.keywords)?tags.filter(t=>['gl','lesbian'].includes(t)):[];
+    return {tags:tags.filter(t=>!moved.includes(t)),keywords:[...new Set([...keywords,...moved])],moved};
+  }
+  function collectionRuleTags(rule){
+    const raw=Array.isArray(rule?.tags)?rule.tags:[rule?.tag];
+    return [...new Set(raw.map(tag=>String(tag||'').trim().toLowerCase()).filter(Boolean))];
+  }
+  function collectionRuleMode(rule){return ['manual','review','fill'].includes(rule?.mode)?rule.mode:'manual';}
+  function validCollectionRule(rule){
+    const tags=collectionRuleTags(rule);
+    const words=collectionRuleKeywords(rule),validTerms=terms=>terms.length<=20&&terms.every(t=>t.length<=120&&!/[\x00-\x1f\x7f]/.test(t));
+    return rule?.version===1&&/^[a-f0-9]{64}$/.test(rule.accountKey||'')&&UUID.test(rule.collectionId||'')&&typeof rule.name==='string'&&rule.name.trim()&&typeof rule.tag==='string'&&rule.tag.length<=120&&(tags.length+words.length)>0&&validTerms(tags)&&validTerms(words)&&!words.includes('*')&&(!tags.includes('*')||(tags.length===1&&!words.length))&&(!Array.isArray(rule.tags)||rule.tags.length===tags.length)&&(!Object.hasOwn(rule,'keywords')||Array.isArray(rule.keywords)&&rule.keywords.every(w=>typeof w==='string')&&rule.keywords.length===words.length)&&(!Object.hasOwn(rule,'includeExisting')||typeof rule.includeExisting==='boolean')&&(!Object.hasOwn(rule,'uncollectedOnly')||typeof rule.uncollectedOnly==='boolean')&&Array.isArray(rule.seen)&&rule.seen.length<=150000&&Array.isArray(rule.pending)&&rule.pending.length<=150000&&(!rule.mode||['manual','review','fill'].includes(rule.mode))&&(!rule.overflowPrefix||typeof rule.overflowPrefix==='string'&&rule.overflowPrefix.length<=80&&!/[\x00-\x1f\x7f]/.test(rule.overflowPrefix));
+  }
+  // Continuation collections are explicitly enabled by a prefix. Only an
+  // exact, unique numbered name from a fully verified scan can be reused.
+  function ruleCollectionFamily(rule,snapshot,dest){
+    const family=[dest];const prefix=String(rule.overflowPrefix||'').trim();
+    if(!prefix)return family;
+    const counts=new Map();for(const c of snapshot.nativeCollections||[]){const name=String(c.name||'').toLowerCase();counts.set(name,(counts.get(name)||0)+1);}
+    const continuations=[];
+    for(const c of snapshot.nativeCollections||[]){
+      if(c.id===dest.id||!UUID.test(c.id||'')||!Array.isArray(c.ids)||c.ids.length!==c.itemCount||counts.get(String(c.name||'').toLowerCase())!==1)continue;
+      const label=String(c.name||'');if(!label.toLowerCase().startsWith(prefix.toLowerCase()+' '))continue;
+      const number=label.slice(prefix.length+1);if(!/^\d{2,5}$/.test(number)||Number(number)<2)continue;
+      continuations.push({c,number:Number(number)});
+    }
+    continuations.sort((a,b)=>a.number-b.number||a.c.name.localeCompare(b.c.name));
+    return family.concat(continuations.map(row=>row.c));
+  }
+  function ruleFamilyMembers(rule,snapshot,dest){return new Set(ruleCollectionFamily(rule,snapshot,dest).flatMap(c=>uniq(c.ids)));}
+  function buildRuleAssignmentTargets(rule,snapshot,dest,rawIds){
+    const slots=remainingCollectionSlots(snapshot);
+    if(slots===null)throw Error('Native collection count is unverified; rescan first.');
+    const family=ruleCollectionFamily(rule,snapshot,dest),members=ruleFamilyMembers(rule,snapshot,dest);
+    const ids=uniq(rawIds).filter(id=>!members.has(id));const targets=[];let offset=0;
+    for(const c of family){const count=Math.min(remainingCollectionItems(c),ids.length-offset);if(count>0){targets.push({collectionId:c.id,name:c.name,ids:ids.slice(offset,offset+count)});offset+=count;}if(offset===ids.length)break;}
+    // Only use the free native slots. Unplanned IDs remain pending rather
+    // than making an otherwise useful partially full destination unusable.
+    if(rule.overflowPrefix&&offset<ids.length&&slots>0){const extra=ids.slice(offset,offset+slots*NATIVE_COLLECTION_ITEM_LIMIT);targets.push(...buildSplitTargets(extra,rule.overflowPrefix,NATIVE_COLLECTION_ITEM_LIMIT,snapshot.nativeCollections||[],slots,2));offset+=extra.length;}
+    return {targets,deferred:ids.length-offset};
+  }
+  function makeRuleQueue(rule,snapshot,targets){
+    const [first,...remaining]=targets;if(!first)return null;
+    const now=Date.now();return {version:1,createdAt:now,updatedAt:now,accountKey:rule.accountKey,collectionId:first.collectionId||'',name:first.name,ids:first.ids,confirmed:[],notCurrent:[],...(UUID.test(rule.ruleId||'')?{ruleId:rule.ruleId}:{}),...(remaining.length?{split:{size:NATIVE_COLLECTION_ITEM_LIMIT,total:targets.length,remaining,completed:[]}}:{})};
+  }
+  function replaceableRuleQueue(job,rule){
+    if(!job)return true;
+    return validNativeCollectionQueue(job)&&!!rule.ruleId&&job.ruleId===rule.ruleId&&job.accountKey===rule.accountKey&&!job.pendingPass&&!nativePending(job).length&&!job.notCurrent.length&&!(job.split?.remaining?.length)&&!(job.split?.completed||[]).some(c=>c.notCurrent.length);
+  }
+  // Existing single-rule v1 records still work as manual, single-tag rules.
+  // All queue mutations retain the existing cross-tab Web Lock and readback.
+  function ruleFromFields(snapshot,prior,{collectionId,tags,keywords,mode,overflowPrefix,backfill,uncollectedOnly=true}){
+    const c=(snapshot.nativeCollections||[]).find(c=>c.id===collectionId);if(!c)throw Error('Choose a verified collection.');
+    const sameTarget=validCollectionRule(prior)&&prior.accountKey===snapshot.accountKey&&prior.collectionId===c.id;
+    tags=[...new Set(String(tags||'').split(',').map(t=>t.trim().toLowerCase()).filter(Boolean))];
+    keywords=keywordTerms(keywords);
+    if(!tags.length&&!keywords.length||tags.length>20||keywords.length>20||[...tags,...keywords].some(t=>t.length>120||/[\x00-\x1f\x7f]/.test(t))||keywords.includes('*')||tags.includes('*')&&(tags.length!==1||keywords.length))throw Error('Enter up to 20 exact tags and/or 20 name/title keywords, or * alone in tags.');
+    if(!['manual','review','fill'].includes(mode))throw Error('Choose a rule behavior.');
+    overflowPrefix=String(overflowPrefix||'').trim();if(overflowPrefix.length>80||/[\x00-\x1f\x7f]/.test(overflowPrefix))throw Error('Invalid continuation prefix.');
+    const sameCriteria=sameTarget&&sameStoredRecord(collectionRuleTags(prior),tags)&&sameStoredRecord(collectionRuleKeywords(prior),keywords)&&prior.name===c.name&&(prior.overflowPrefix||'')===overflowPrefix;
+    const unchanged=sameCriteria&&(prior.uncollectedOnly!==false)===(uncollectedOnly!==false);
+    const family=ruleFamilyMembers({overflowPrefix},snapshot,c),observed=uniq(snapshot.apiIds);
+    const pending=uniq([...(sameCriteria?prior.pending:[]),...(backfill?observed:[])]).filter(id=>!family.has(id));
+    const next={version:1,ruleId:unchanged&&UUID.test(prior.ruleId||'')?prior.ruleId:crypto.randomUUID(),accountKey:snapshot.accountKey,collectionId:c.id,name:c.name,tag:tags[0]||'',tags,keywords,includeExisting:!!backfill,uncollectedOnly:uncollectedOnly!==false,mode,overflowPrefix,seen:uniq([...(sameCriteria?prior.seen:[]),...observed]),pending,updatedAt:Date.now()};
+    if(!validCollectionRule(next))throw Error('Invalid rule or observation limit reached.');return next;
+  }
+  async function configureCollectionRule(){
+    if(busy||!enabled()||coverage?.membershipScope!=='native-collection-read'||coverage.partial)return;
+    const snapshot=coverage,dlg=openCollectionManager();if(!dlg)return;
+    const editToken={};managerEditing=editToken;const main=dlg.querySelector('.ds-collection-manager-body');main.replaceChildren(make('p','Loading saved rule…'));
+    try{
+      const prior=await get(COLLECTION_RULE);if(!dlg.open||!enabled()||managerEditing!==editToken)return;if(coverage!==snapshot)throw Error('Saved scan changed. Reopen the editor.');
+      const choices=snapshot.nativeCollections||[];if(!choices.length)throw Error('Create a native collection first, then scan again.');
+      const current=validCollectionRule(prior)&&prior.accountKey===snapshot.accountKey?prior:null;
+      const form=make('form','','ds-collection-rule-form');
+      const field=(label,control,hint='')=>{const wrap=make('label');wrap.append(make('strong',label),control);if(hint)wrap.append(make('small',hint));form.append(wrap);return control;};
+      const dest=make('select');for(const c of choices){const o=make('option',`${c.name} (${c.itemCount.toLocaleString()}/2,000)`);o.value=c.id;dest.append(o);}if(choices.some(c=>c.id===current?.collectionId))dest.value=current.collectionId;
+      field('Destination collection',dest,'Create new collections using SpicyChat’s native + New button.');
+      const criteria=ruleCriteriaForEditor(current);
+      const tags=make('input');tags.type='text';tags.maxLength=2420;tags.placeholder='WLW, Fantasy';tags.value=criteria.tags.join(', ');field('Match any exact tag',tags,'Comma separated. Use * alone for every observed Favorite.');
+      const picker=make('select');const promptOption=make('option','Choose a tag to add…');promptOption.value='';picker.append(promptOption);
+      for(const label of collectionTagCatalogue){const option=make('option',label==='Step-Family'?label+' (historical)':label);option.value=label;picker.append(option);}
+      field('Add from Archive tag catalogue',picker,'90 current picker tags + 1 historical tag. You can also type observed tags manually.');
+      picker.addEventListener('change',()=>{if(picker.value){const values=tags.value.split(',').map(t=>t.trim()).filter(Boolean);if(!values.some(t=>t.toLowerCase()===picker.value.toLowerCase()))values.push(picker.value);tags.value=values.join(', ');picker.value='';}});
+      const keywords=make('input');keywords.type='text';keywords.maxLength=2420;keywords.placeholder='GL, Lesbian';keywords.value=criteria.keywords.join(', ');field('OR name/title contains any keyword',keywords,'Whole words or phrases, case-insensitive. GL does not match glow or girl. Not matched against descriptions or private personalities.');
+      if(criteria.moved.length)form.append(make('small','GL / Lesbian from the earlier rule have been prefilled as keywords, not tags. Save to apply this change.'));
+      const mode=make('select');for(const [v,label] of [['manual','Manual — review on request'],['review','Review — prepare queue after a verified scan'],['fill','Fill — prepare queue and offer first native confirmation']]){const o=make('option',label);o.value=v;mode.append(o);}mode.value=current?collectionRuleMode(current):'review';field('Assignment behavior',mode,'Native writes still require confirmation; no unattended writes.');
+      const prefix=make('input');prefix.type='text';prefix.maxLength=80;prefix.placeholder='Optional, e.g. WLW';prefix.value=current?.overflowPrefix||'';field('Overflow collection prefix',prefix,'Blank = stop at capacity. A prefix allows reviewed continuation collections.');
+      const backfill=make('input');backfill.type='checkbox';backfill.checked=current?.includeExisting!==false;const back=make('label','','ds-collection-check');back.append(backfill,make('span','Include existing observed Favorites (recommended for filling a collection)'));form.append(back);
+      const uncollected=make('input');uncollected.type='checkbox';uncollected.checked=current?.uncollectedOnly!==false;const scopeLabel=make('label','','ds-collection-check');scopeLabel.append(uncollected,make('span','Only bots without a collection (recommended)'));form.append(scopeLabel,make('small','This is independent of existing vs new Favorites. Uncheck to allow additional memberships; no source collections are removed.'));
+      const message=make('p');message.setAttribute('role','status');form.append(message);
+      const controls=make('div','','ds-full-tools');const submit=make('button','Save rule','ds-full-btn');submit.type='submit';controls.append(submit,button('Cancel',()=>{managerEditing=false;renderCollectionManager();}));
+      const persist=async disable=>{
+        if(busy||managerEditing!==editToken)return;busy=true;submit.disabled=true;message.textContent='Saving…';
+        try{
+          const next=disable?null:ruleFromFields(snapshot,prior,{collectionId:dest.value,tags:tags.value,keywords:keywords.value,mode:mode.value,overflowPrefix:prefix.value,backfill:backfill.checked,uncollectedOnly:uncollected.checked});
+          await withNativeQueueLock(async()=>{
+            if(!enabled()||!dlg.open||managerEditing!==editToken)throw Error('Rule editor closed or inactive. Reopen and retry.');
+            if(coverage!==snapshot)throw Error('Native scan changed. Reopen the rule editor.');
+            const stored=await get(COLLECTION_RULE);
+            if(!sameStoredRecord(stored,prior))throw Error('Saved collection rule changed. Reopen the editor to load it.');
+            if(!enabled()||!dlg.open||managerEditing!==editToken||coverage!==snapshot)throw Error('Rule editor or native scan changed during verification. Reopen and retry.');
+            if(next)await save(COLLECTION_RULE,next);else await putChecked(COLLECTION_RULE,null,v=>v===null);
+          });
+          collectionRule=next;ruleReviewScope=null;if(managerEditing===editToken)managerEditing=false;update(next?`Rule saved. ${next.pending.length.toLocaleString()} retained IDs to check. Select Find matching Favorites next.`:'Rule disabled. Existing queue unchanged.');
+        }catch(e){message.textContent=e.message;update(e.message);}finally{busy=false;submit.disabled=false;render();}
+      };
+      if(current)controls.append(button('Disable rule',()=>{if(confirm('Disable this local rule? Existing native assignments and queue remain unchanged.'))void persist(true);}));
+      form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();void persist(false);});main.replaceChildren(make('h3','Collection assignment rule'),form);
+    }catch(e){if(managerEditing===editToken)managerEditing=false;update(e.message);renderCollectionManager();}
   }
   async function refreshCollectionRule(snapshot){
     await withNativeQueueLock(async()=>{
       const rule=await get(COLLECTION_RULE);if(!validCollectionRule(rule)||rule.accountKey!==snapshot.accountKey||snapshot.membershipScope!=='native-collection-read'||snapshot.partial)return;
       const dest=(snapshot.nativeCollections||[]).find(c=>c.id===rule.collectionId&&c.name===rule.name);if(!dest)return;
-      const seen=new Set(uniq(rule.seen)),current=new Set(uniq(snapshot.apiIds)),members=new Set(uniq(dest.ids)),pending=new Set(uniq(rule.pending));
+      const seen=new Set(uniq(rule.seen)),current=new Set(uniq(snapshot.apiIds)),members=ruleFamilyMembers(rule,snapshot,dest),pending=new Set(uniq(rule.pending));
       for(const id of current){if(!seen.has(id))pending.add(id);seen.add(id);}
       for(const id of pending)if(members.has(id))pending.delete(id);
       // An ID absent from a bounded native list is not proof of an unfavorite.
       if(seen.size>150000||pending.size>150000)throw Error('Suggestion history safety bound reached; review or recreate rule.');
       const next={...rule,seen:[...seen],pending:[...pending],updatedAt:Date.now()};
-      if(JSON.stringify(await get(COLLECTION_RULE))!==JSON.stringify(rule))return;
+      if(!sameStoredRecord(await get(COLLECTION_RULE),rule))return;
       await save(COLLECTION_RULE,next);collectionRule=next;
     });
   }
-  function collectionRuleCandidates(rule,snapshot,dest){
-    const current=new Set(uniq(snapshot.apiIds)),members=new Set(uniq(dest.ids));
-    const result={ids:[],unknownTags:0,nonmatching:0,notCurrentlyObserved:0,alreadyAssigned:0};
-    for(const id of uniq(rule.pending)){
+  function collectionRuleCandidates(rule,snapshot,dest,{includeExisting=rule.includeExisting===true,uncollectedOnly=rule.uncollectedOnly!==false}={}){
+    const current=new Set(uniq(snapshot.apiIds)),members=ruleFamilyMembers(rule,snapshot,dest),wanted=new Set(collectionRuleTags(rule)),patterns=collectionRuleKeywords(rule).map(keywordPattern);
+    const scope=includeExisting?uniq([...rule.pending,...current]):uniq(rule.pending);
+    const result={ids:[],checked:scope.length,unknownTags:0,unknownTitles:0,nonmatching:0,notCurrentlyObserved:0,alreadyAssigned:0,otherCollection:0,tagMatches:0,keywordMatches:0};
+    if(uncollectedOnly&&!recommendationReady(snapshot))throw Error('Complete native collection scan required for uncollected-only sorting.');
+    const collected=uncollectedOnly?collectionIndex(snapshot.nativeCollections).byId:null;
+    for(const id of scope){
       if(members.has(id)){result.alreadyAssigned++;continue;}
       if(!current.has(id)){result.notCurrentlyObserved++;continue;}
-      const tags=rule.tag==='*'?[]:normalizeTags(localMetadata(id,snapshot.meta?.[id]).tags);
-      if(rule.tag==='*'||tags.some(t=>t.toLowerCase()===rule.tag))result.ids.push(id);
-      else if(!tags.length)result.unknownTags++;else result.nonmatching++;
+      if(collected?.has(id)){result.otherCollection++;continue;}
+      if(wanted.has('*')){result.ids.push(id);result.tagMatches++;continue;}
+      const m=localMetadata(id,snapshot.meta?.[id]),tags=normalizeTags(m.tags);
+      const name=String(m.name||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase(),title=String(m.title||m.subtitle||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+      const tagMatch=tags.some(t=>wanted.has(t.toLowerCase())),keywordMatch=patterns.some(p=>name!==id&&p.test(name)||p.test(title));
+      if(tagMatch||keywordMatch){result.ids.push(id);if(tagMatch)result.tagMatches++;if(keywordMatch)result.keywordMatches++;continue;}
+      const unknownTags=wanted.size>0&&!tags.length,unknownTitles=patterns.length>0&&(!name||name===id||!title&&!snapshot.meta?.[id]?.ruleTitleCheckedAt);
+      if(unknownTags)result.unknownTags++;if(unknownTitles)result.unknownTitles++;if(!unknownTags&&!unknownTitles)result.nonmatching++;
     }
     return result;
   }
-  async function reviewCollectionRule(){
-    if(busy||!validCollectionRule(collectionRule)||coverage?.partial||coverage?.membershipScope!=='native-collection-read'||coverage.accountKey!==collectionRule.accountKey)return;
+  async function reviewCollectionRule({automatic=false,runFirst=false,expectedSnapshot=null,includeExisting=undefined,uncollectedOnly=undefined}={}){
+    if(busy||!enabled()||!collectionWorkVisible()||document.hidden||DS.canStartForegroundWork?.()===false||!validCollectionRule(collectionRule)||coverage?.partial||coverage?.membershipScope!=='native-collection-read'||coverage.accountKey!==collectionRule.accountKey)return false;
     const rule=collectionRule,snapshot=coverage,dest=(snapshot.nativeCollections||[]).find(c=>c.id===rule.collectionId&&c.name===rule.name);
-    if(!dest){update('Rule destination no longer verified. Review native collections.');return;}
-    busy=true;
+    if(automatic&&(snapshot!==expectedSnapshot||snapshot.apiListComplete!==true||collectionRuleMode(rule)==='manual'))return false;
+    if(!dest){update('Rule destination no longer verified. Review native collections.');return false;}
+    busy=true;let queued=false;
     try{
-      const result=collectionRuleCandidates(rule,snapshot,dest),ids=result.ids;
-      const summary=`${ids.length} matching · ${result.unknownTags} unknown tags · ${result.nonmatching} other tags · ${result.notCurrentlyObserved} not observed in current scan · ${result.alreadyAssigned} already assigned.`;
-      if(!ids.length){update('No matching candidates. '+summary+' Retained observations are not treated as unfavorited.');return;}
-      if(!confirm(`Prepare ${ids.length} matching observed IDs for ${dest.name}?\n${summary}\nThese IDs may be older Favorites newly visible to QoL. Every native write pass still requires verification and confirmation.`))return;
-      const job={version:1,createdAt:Date.now(),updatedAt:Date.now(),accountKey:rule.accountKey,collectionId:dest.id,name:dest.name,ids,confirmed:[],notCurrent:[]};
-      await withNativeQueueLock(async()=>{if(!enabled()||coverage!==snapshot||JSON.stringify(await get(COLLECTION_RULE))!==JSON.stringify(rule))throw Error('Collection rule or scan changed. Reopen and retry.');if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing queue first.');await save(NATIVE_QUEUE,job);});
-      nativeJob=job;update('Rule candidates saved to native queue. Review and run explicitly. '+summary);
+      const only=automatic?(rule.uncollectedOnly!==false):(uncollectedOnly??(rule.uncollectedOnly!==false));
+      const result=collectionRuleCandidates(rule,snapshot,dest,{includeExisting:includeExisting??rule.includeExisting===true,uncollectedOnly:only}),ids=result.ids;
+      const summary=`${result.checked.toLocaleString()} IDs checked · ${ids.length.toLocaleString()} matching (${result.tagMatches} tag, ${result.keywordMatches} keyword; may overlap) · ${result.unknownTags} unknown tags · ${result.unknownTitles} incomplete name/title metadata · ${result.nonmatching} nonmatching · ${result.notCurrentlyObserved} not observed in current scan · ${result.alreadyAssigned} already assigned to destination family · ${result.otherCollection} in other collections (excluded).`;
+      if(!ids.length){update((result.checked?'No matching candidates. ':'No retained IDs to check. Use Find matching Favorites for existing bots. ')+summary+(result.unknownTags||result.unknownTitles?' Refresh missing tags & titles and try again.':'')+' Retained observations are not treated as unfavorited.');return false;}
+      const {targets,deferred}=buildRuleAssignmentTargets(rule,snapshot,dest,ids);
+      if(!targets.length){update('No free verified capacity in the selected collection family. Matching IDs remain pending. '+summary);return false;}
+      const planned=targets.reduce((n,t)=>n+t.ids.length,0),preview=targets.slice(0,12).map(t=>`${t.name}: ${t.ids.length}`).join('\n')+(targets.length>12?'\n… more planned collections':'');
+      if(!automatic&&!confirm(`Prepare ${planned} matching observed IDs?\n${preview}\n${deferred} retained for lack of capacity.\n${summary}\nNative writes still require confirmation.`))return false;
+      const job=makeRuleQueue(rule,snapshot,targets);
+      await withNativeQueueLock(async()=>{
+        if(!enabled()||!collectionWorkVisible()||document.hidden||coverage!==snapshot)throw Error('Collection manager or native scan changed. Reopen and retry.');
+        if(!sameStoredRecord(await get(COLLECTION_RULE),rule))throw Error('Saved collection rule changed. Reopen the editor to load it.');
+        if(!enabled()||!collectionWorkVisible()||document.hidden||coverage!==snapshot)throw Error('Collection manager or native scan changed during verification. Reopen and retry.');
+        const prior=await get(NATIVE_QUEUE);if(!replaceableRuleQueue(prior,rule))throw Error('Existing native queue retained; finish or dismiss it before applying the rule.');
+        await save(NATIVE_QUEUE,job);
+      });
+      nativeJob=job;queued=true;update(`Rule queue prepared: ${planned} across ${targets.length} collection(s); ${deferred} retained for lack of capacity. `+summary);
     }catch(e){update(e.message);}finally{busy=false;render();}
+    // Only an explicitly selected fill mode, immediately after this exact
+    // completed scan, can offer the first native confirmation. No page event
+    // or stored rule alone authorizes unattended native writes.
+    if(queued&&automatic&&runFirst&&collectionRuleMode(rule)==='fill'&&coverage===snapshot&&enabled()&&collectionWorkVisible()&&!document.hidden&&DS.canStartForegroundWork?.()!==false)await runNativeCollectionJob({expectedRule:rule,expectedJob:nativeJob});
+    return queued;
   }
   function nativePending(job){const done=new Set([...(job.confirmed||[]),...(job.notCurrent||[])]);return uniq(job.ids).filter(id=>!done.has(id));}
   function nextSplitTarget(job){
     if(nativePending(job).length||!job.split?.remaining?.length)return null;
     const [next,...remaining]=job.split.remaining;
-    return {...job,name:next.name,ids:next.ids,collectionId:'',confirmed:[],notCurrent:[],updatedAt:Date.now(),split:{...job.split,remaining,completed:[...job.split.completed,{name:job.name,collectionId:job.collectionId,ids:job.ids,confirmed:job.confirmed,notCurrent:job.notCurrent}]}};
+    return {...job,name:next.name,ids:next.ids,collectionId:next.collectionId||'',confirmed:[],notCurrent:[],updatedAt:Date.now(),split:{...job.split,remaining,completed:[...job.split.completed,{name:job.name,collectionId:job.collectionId,ids:job.ids,confirmed:job.confirmed,notCurrent:job.notCurrent}]}};
   }
   async function withNativeQueueLock(fn){
     if(!navigator.locks?.request)throw Error('Native bulk migration requires browser Web Locks. Use the native collection picker on this browser.');
     return navigator.locks.request('dsq-favorites-native-collection-queue',{ifAvailable:true},async lock=>{if(!lock)throw Error('Another tab is processing the native collection queue.');return fn();});
   }
-  async function prepareSplitJob(sourceIds=null,preferredName='Favorites'){
+  async function prepareSplitJob(sourceIds=null,preferredName='Favorites',reviewedScope=null){
     if(busy||coverage?.partial||coverage?.membershipScope!=='native-collection-read'){update('Scan native Favorites & collections first.');return;}
     try{
-      const source=sourceIds===null?observedUncollected(coverage):uniq(sourceIds);
+      const snapshot=coverage;
+      const choice=sourceIds===null?{ids:assignmentScopeIds(snapshot,observedUncollected(snapshot)).ids,scope:DEFAULT_COLLECTION_SCOPE}:reviewedScope?{ids:assignmentScopeIds(snapshot,sourceIds,reviewedScope).ids,scope:reviewedScope}:chooseAssignmentScope(snapshot,sourceIds);
+      if(!choice)return;
+      const source=choice.ids;
       if(!source.length)throw Error('No observed Favorites to split.');
       let keep=0;
       if(sourceIds===null){const raw=prompt('Leave the first N observed uncollected Favorites in the main list. 0 sorts all observed IDs. The order is listing/API order, not verified favorite dates.','1800');if(raw===null)return;if(!/^\d+$/.test(raw.trim())||!Number.isSafeInteger(Number(raw))||Number(raw)<0)throw Error('Enter a nonnegative whole number.');keep=Number(raw);}
-      const raw=prompt('Bots per new collection. Staff confirmed collections can display more than 2,000. This is your planning size, not a native maximum.','1800');if(raw===null)return;
+      const raw=prompt('Bots per new collection (1–2,000; official native maximum 2,000).','1800');if(raw===null)return;
       if(!/^\d+$/.test(raw.trim()))throw Error('Enter a whole number.');const size=Number(raw);
       const prefix=prompt('Name prefix for the numbered collections:',preferredName||'Favorites');if(prefix===null)return;
-      const targets=buildSplitTargets(source.slice(keep),prefix,size,coverage.nativeCollections);
+      const targets=buildSplitTargets(source.slice(keep),prefix,size,coverage.nativeCollections,remainingCollectionSlots(coverage));
       const count=targets.reduce((n,t)=>n+t.ids.length,0);
       const preview=targets.slice(0,12).map(t=>`${t.name}: ${t.ids.length.toLocaleString()}`).join('\n')+(targets.length>12?`\n… ${targets.length-12} more collections`: '');
       if(!confirm(`Prepare ${count.toLocaleString()} IDs in ${targets.length} new collections?\n${preview}\n\n${keep?`Leave up to ${Math.min(keep,source.length)} observed IDs unassigned by this plan. `:''}Only currently verified native Favorites will be assigned. Existing collections are not deleted. Each run is confirmed separately. This does not guarantee coverage of hidden or unreturned IDs.`))return;
-      if(!/^[a-f0-9]{64}$/.test(coverage.accountKey||''))throw Error('Native account scope not verified. Rescan first.');
+      if(coverage!==snapshot||!/^[a-f0-9]{64}$/.test(snapshot.accountKey||''))throw Error('Native scan or account changed. Rescan first.');
       const [first,...remaining]=targets;
       const job={version:1,createdAt:Date.now(),accountKey:coverage.accountKey,collectionId:'',name:first.name,ids:first.ids,confirmed:[],notCurrent:[],updatedAt:Date.now(),split:{size,total:targets.length,remaining,completed:[]}};
-      await withNativeQueueLock(async()=>{if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');await save(NATIVE_QUEUE,job);});
+      await withNativeQueueLock(async()=>{if(coverage!==snapshot)throw Error('Saved scan changed. Reopen the preview.');if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');if(coverage!==snapshot)throw Error('Saved scan changed. Reopen the preview.');await save(NATIVE_QUEUE,job);});
       nativeJob=job;update(`Saved split plan: ${targets.length} collections, ${count.toLocaleString()} observed IDs. Run the queue when ready.`);render();
     }catch(e){update(e.message);}
   }
-  async function prepareNativeCollectionJob(sourceIds=null,preferredName=''){
+  async function prepareNativeCollectionJob(sourceIds=null,preferredName='',reviewedScope=null){
     if(busy||coverage?.partial||coverage?.membershipScope!=='native-collection-read'){update('Scan native Favorites & collections first.');return;}
     try{
       if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');
       const current=new Set(coverage.ids||[]),matching=new Set(matches().map(m=>m.id));
-      const requested=uniq(sourceIds||[...selected]);const ids=requested;
-      if(!ids.length||(!sourceIds&&ids.some(id=>!matching.has(id))))throw Error('Select observed Favorites or a QoL folder.');
+      const requested=uniq(sourceIds||[...selected]);
+      if(!requested.length||(!sourceIds&&requested.some(id=>!matching.has(id))))throw Error('Select observed Favorites or a QoL folder.');
+      const snapshot=coverage,scopeResult=reviewedScope?{ids:assignmentScopeIds(snapshot,requested,reviewedScope).ids,scope:reviewedScope}:chooseAssignmentScope(snapshot,requested);
+      if(!scopeResult)return;
+      const ids=scopeResult.ids;
+      if(!ids.length)throw Error('No eligible IDs in the selected collection scope.');
       if((sourceIds||ids.some(id=>!current.has(id)))&&!confirm(`All ${ids.length} selected IDs will be checked against native Favorites before assignment. ${ids.filter(id=>!current.has(id)).length} were outside the saved scan. Bots not verified as Favorites will be skipped, not automatically favorited. Continue?`))return;
       const collections=coverage.nativeCollections||[];
-      const choice=prompt('Choose a native collection:\n'+collections.map((c,i)=>`${i+1}. ${c.name} (${c.itemCount})`).join('\n')+'\n0. Create a new collection\nS. Split into numbered collections','0');if(choice===null)return;
-      if(choice.trim().toLowerCase()==='s'){await prepareSplitJob(ids,preferredName||'Favorites');return;}
+      const choice=prompt('Choose a native collection:\n'+collections.map((c,i)=>`${i+1}. ${c.name} (${c.itemCount}/2,000; ${remainingCollectionItems(c)} free)`).join('\n')+'\n0. Create a new collection\nS. Split into numbered collections','0');if(choice===null)return;
+      if(choice.trim().toLowerCase()==='s'){await prepareSplitJob(ids,preferredName||'Favorites',scopeResult.scope);return;}
       const target=choice.trim()==='0'?null:collections[Number(choice)-1];if(choice.trim()!=='0'&&!target)throw Error('Invalid collection selection.');
       const name=target?.name||prompt('Name for the new native collection:',preferredName);if(name===null)return;
       const cleanName=String(name||'').trim();if(!cleanName||cleanName.length>100||/[\x00-\x1f\x7f]/.test(cleanName))throw Error('Invalid collection name.');
-      if(!confirm(`Prepare ${ids.length.toLocaleString()} native collection assignments to “${cleanName}”? No native changes are made until you run the queue.`))return;
-      const job={version:1,createdAt:Date.now(),accountKey:coverage.accountKey,collectionId:target?.id||'',name:cleanName,ids,confirmed:[],notCurrent:[],updatedAt:Date.now()};
+      const job=planCollectionAssignments(snapshot,ids,target,cleanName,undefined,scopeResult.scope);if(!job)return;
       if(!/^[a-f0-9]{64}$/.test(job.accountKey||''))throw Error('Native account scope not verified. Rescan first.');
-      await withNativeQueueLock(async()=>{if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');await save(NATIVE_QUEUE,job);});nativeJob=job;update('Native collection queue saved. Run it when ready.');render();
+      await withNativeQueueLock(async()=>{if(coverage!==snapshot)throw Error('Saved scan changed. Reopen the preview.');if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native collection queue first.');if(coverage!==snapshot)throw Error('Saved scan changed. Reopen the preview.');await save(NATIVE_QUEUE,job);});nativeJob=job;update('Native collection queue saved. Run it when ready.');render();
     }catch(e){update(e.message);}
   }
   async function mergeNativeToQolFolder(){
@@ -1024,35 +1512,58 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }catch(e){update(e.message);}
   }
   function validNativeCollectionQueue(job){
-    if(job?.version!==1||!/^([a-f0-9]{64})$/.test(job.accountKey||'')||!Number.isSafeInteger(job.createdAt)||!Number.isSafeInteger(job.updatedAt)||typeof job.name!=='string'||!job.name.trim()||job.name.length>100||/[\x00-\x1f\x7f]/.test(job.name)||job.collectionId&&!UUID.test(job.collectionId))return false;
+    if(job?.version!==1||job.ruleId!=null&&!UUID.test(job.ruleId)||!/^([a-f0-9]{64})$/.test(job.accountKey||'')||!Number.isSafeInteger(job.createdAt)||!Number.isSafeInteger(job.updatedAt)||typeof job.name!=='string'||!job.name.trim()||job.name.length>100||/[\x00-\x1f\x7f]/.test(job.name)||job.collectionId&&!UUID.test(job.collectionId))return false;
     if(![job.ids,job.confirmed,job.notCurrent].every(a=>Array.isArray(a)&&a.length<=150000&&uniq(a).length===a.length))return false;
     const ids=new Set(job.ids),done=new Set(job.confirmed);
     if(!job.ids.length||!job.confirmed.every(id=>ids.has(id))||!job.notCurrent.every(id=>ids.has(id)&&!done.has(id)))return false;
     const pass=job.pendingPass;
     if(pass!=null&&(!UUID.test(pass.id||'')||pass.version!==1||pass.accountKey!==job.accountKey||pass.collectionId!==job.collectionId||pass.name!==job.name||!Array.isArray(pass.ids)||!pass.ids.length||pass.ids.length>500||uniq(pass.ids).length!==pass.ids.length||pass.ids.some(id=>!ids.has(id)||done.has(id)||job.notCurrent.includes(id))))return false;
-    if(job.split){const sp=job.split;if(!Number.isSafeInteger(sp.size)||sp.size<1||!Array.isArray(sp.remaining)||!Array.isArray(sp.completed)||sp.remaining.length+sp.completed.length+1!==sp.total)return false;const seen=new Set(ids);for(const entry of [...sp.remaining,...sp.completed]){if(typeof entry?.name!=='string'||!entry.name.trim()||entry.name.length>100||!Array.isArray(entry.ids)||!entry.ids.length||uniq(entry.ids).length!==entry.ids.length||entry.ids.some(id=>seen.has(id)))return false;entry.ids.forEach(id=>seen.add(id));if(seen.size>150000)return false;}for(const entry of sp.completed){if(![entry.confirmed,entry.notCurrent].every(a=>Array.isArray(a)&&uniq(a).length===a.length)||entry.collectionId&&!UUID.test(entry.collectionId))return false;const assigned=new Set(entry.ids),finished=[...entry.confirmed,...entry.notCurrent];if(new Set(finished).size!==entry.ids.length||finished.length!==entry.ids.length||finished.some(id=>!assigned.has(id)))return false;}}
+    if(job.split){const sp=job.split;if(!Number.isSafeInteger(sp.size)||sp.size<1||!Array.isArray(sp.remaining)||!Array.isArray(sp.completed)||sp.remaining.length+sp.completed.length+1!==sp.total)return false;const seen=new Set(ids);for(const entry of [...sp.remaining,...sp.completed]){if(typeof entry?.name!=='string'||!entry.name.trim()||entry.name.length>100||entry.collectionId&&!UUID.test(entry.collectionId)||!Array.isArray(entry.ids)||!entry.ids.length||uniq(entry.ids).length!==entry.ids.length||entry.ids.some(id=>seen.has(id)))return false;entry.ids.forEach(id=>seen.add(id));if(seen.size>150000)return false;}for(const entry of sp.completed){if(![entry.confirmed,entry.notCurrent].every(a=>Array.isArray(a)&&uniq(a).length===a.length)||entry.collectionId&&!UUID.test(entry.collectionId))return false;const assigned=new Set(entry.ids),finished=[...entry.confirmed,...entry.notCurrent];if(new Set(finished).size!==entry.ids.length||finished.length!==entry.ids.length||finished.some(id=>!assigned.has(id)))return false;}}
     return true;
   }
-  async function runNativeCollectionJob(){
+  function runGuard(){if(stop||document.hidden||!enabled()||!collectionWorkVisible()||DS.canStartForegroundWork?.()===false)throw Error('Paused; saved progress retained. Resume when ready.');}
+  async function approveRun(plan){
+    runGuard();const receipt=await auth('authorize-favorite-run','',plan);
+    if(!receipt?.ok||receipt.runId!==plan.runId||receipt.accountKey!==plan.accountKey||plan.kind==='later'&&receipt.scopeKey!==plan.scopeKey)throw Error(receipt?.status||'Run approval unavailable; reload both replacement files.');
+    runGuard();
+  }
+  function endRun(runId){window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-end-'+Date.now(),action:'end-favorite-run',plan:{runId}})}));}
+  async function waitNativeCooldown(result,retries){
+    // Retry only an explicit rate-limit response, never an ambiguous timeout,
+    // server failure or capacity rejection. Reconciliation precedes each write.
+    const ms=result?.retryAfterMs;
+    if(!/^HTTP 429(?:\b|$)/.test(result?.status||'')||!Number.isFinite(ms)||ms<1000||ms>60000||retries>=2)return false;
+    for(let remaining=ms;remaining>0;remaining-=500){runGuard();if(remaining===ms||remaining%5000===0)update(`Rate limited. Resuming in ${Math.ceil(remaining/1000)}s… Saved progress retained.`);await sleep(Math.min(remaining,500));}
+    runGuard();return true;
+  }
+  async function runNativeCollectionJob({expectedRule=null,expectedJob=null}={}){
     if(busy||!enabled()||document.hidden)return;
     try{await withNativeQueueLock(async()=>{
       let job=await get(NATIVE_QUEUE);if(!validNativeCollectionQueue(job))throw Error('No valid native collection queue. Existing queue retained.');
       if(DS.sharedRuntimeCapability?.('nativeCollectionWrite')!==true)throw Error('Native collection assignments are unavailable on this runtime.');
+      if(expectedRule&&(document.hidden||!collectionWorkVisible()||!enabled()||DS.canStartForegroundWork?.()===false||!sameStoredRecord(await get(COLLECTION_RULE),expectedRule)||job.ruleId!==expectedRule.ruleId||!sameStoredRecord(job,expectedJob)))throw Error('Rule or queue changed; review the saved queue manually.');
       if(nativeJob&&(nativeJob.createdAt!==job.createdAt||nativeJob.name!==job.name||nativeJob.updatedAt!==job.updatedAt))throw Error('Queue changed in another tab. Reload before running.');
-      const next=nextSplitTarget(job);
-      if(next){await save(NATIVE_QUEUE,next);job=next;nativeJob=next;}
-      const pending=nativePending(job);
-      if(!pending.length){update('Queue is finished. Review skipped IDs or dismiss it.');return;}
+      if(job.split?.size>NATIVE_COLLECTION_ITEM_LIMIT){throw Error('Saved plan exceeds the newly confirmed 2,000-member limit. Copy unfinished IDs to Later before dismissing and replanning.');}
+      const pending=nativePending(job),maxItems=Math.min(NATIVE_COLLECTION_ITEM_LIMIT,job.split?.size||NATIVE_COLLECTION_ITEM_LIMIT);
+      const targets=[{name:job.name,collectionId:job.collectionId||'',ids:pending,maxItems},...(job.split?.remaining||[]).map(t=>({...t,maxItems}))].filter(t=>t.ids.length);
+      if(!targets.length){update('Queue is finished. Review skipped IDs or dismiss it.');return;}
+      const runId=crypto.randomUUID();let retries=0;
+      collectionRecommendations=null;nativeWriteRunning=true;busy=true;stop=false;render();
+      try{
+        await approveRun({runId,kind:'collections',accountKey:job.accountKey,targets});
+        while(true){
+          runGuard();if(!sameStoredRecord(await get(NATIVE_QUEUE),job))throw Error('Saved queue changed; resume to reconcile.');
+          const next=nextSplitTarget(job);if(next){await save(NATIVE_QUEUE,next);job=next;nativeJob=next;}
+          const pending=nativePending(job);if(!pending.length){update('Native assignment queue finished. Review skipped IDs or dismiss it.');break;}
       // Persist exact intended pass before the native side can submit. A
       // disconnected reply leaves this pass intact; Resume reads native
       // membership again before attempting any missing assignments.
       const pass=job.pendingPass||{version:1,id:crypto.randomUUID(),accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:pending.slice(0,500)};
       if(!job.pendingPass){job={...job,pendingPass:pass,updatedAt:Date.now()};await save(NATIVE_QUEUE,job);nativeJob=job;}
       const group=pass.ids,requested=new Set(group);
-      nativeWriteRunning=true;busy=true;stop=false;render();update(`Native collection queue: ${job.name} · ${job.confirmed.length}/${job.ids.length} confirmed. Checking next ${group.length}…`);
-      try{
-        const result=await auth('collection-write','',{transactionVersion:1,transactionId:pass.id,accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:group,...(job.split?{maxItems:job.split.size}:{})});
-        const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==job.createdAt||latest.name!==job.name||latest.updatedAt!==job.updatedAt)throw Error('Saved queue changed; resume to reconcile native membership.');
+      runGuard();update(`Native collection queue: ${job.name} · ${job.confirmed.length}/${job.ids.length} confirmed. Checking next ${group.length}…`);
+        const result=await auth('collection-write','',{runId,transactionVersion:1,transactionId:pass.id,accountKey:job.accountKey,collectionId:job.collectionId,name:job.name,ids:group,maxItems:Math.min(NATIVE_COLLECTION_ITEM_LIMIT,job.split?.size||NATIVE_COLLECTION_ITEM_LIMIT)});
+        const latest=await get(NATIVE_QUEUE);if(!sameStoredRecord(latest,job))throw Error('Saved queue changed; resume to reconcile native membership.');
         if(result?.transactionVersion!==1||result.transactionId!==pass.id||result.accountKey!==job.accountKey||!Array.isArray(result.verified)||!Array.isArray(result.notCurrent))throw Error((result?.status||'Native result unconfirmed')+'; saved pass retained for verification on Resume.');
         const verified=uniq(result.verified),notCurrent=uniq(result.notCurrent),vset=new Set(verified);
         if(verified.length!==result.verified.length||notCurrent.length!==result.notCurrent.length||[...verified,...notCurrent].some(id=>!requested.has(id))||notCurrent.some(id=>vset.has(id))||verified.length&&!result.collectionId)throw Error('Unexpected native queue result; resume to reconcile.');
@@ -1060,10 +1571,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(result?.collectionId){if(!UUID.test(result.collectionId)||latest.collectionId&&latest.collectionId!==result.collectionId)throw Error('Target changed.');latest.collectionId=result.collectionId;}
         latest.confirmed=uniq([...latest.confirmed,...verified]);const done=new Set(latest.confirmed);latest.notCurrent=uniq([...latest.notCurrent,...notCurrent]).filter(id=>!done.has(id));latest.updatedAt=Date.now();latest.lastStatus=String(result?.status||'unknown').slice(0,160);
         delete latest.pendingPass;
-        await save(NATIVE_QUEUE,latest);nativeJob=latest;
+        await save(NATIVE_QUEUE,latest);nativeJob=latest;job=latest;
+        // New-observation rules only consume assignments confirmed by native readback.
+        // The queue is saved first, so an interrupted write cannot silently lose work.
+        if(latest.ruleId&&verified.length){try{const rule=await get(COLLECTION_RULE);if(validCollectionRule(rule)&&rule.ruleId===latest.ruleId&&rule.accountKey===latest.accountKey){const done=new Set(verified);const next={...rule,pending:uniq(rule.pending).filter(id=>!done.has(id)),updatedAt:Date.now()};await save(COLLECTION_RULE,next);collectionRule=next;}}catch(e){console.warn('[QoL] Confirmed collection assignments retained in queue; rule update deferred',e?.message);}}
         const more=latest.split?.remaining?.length||0;
-        update(`${latest.name}: ${latest.confirmed.length}/${latest.ids.length} confirmed; ${latest.notCurrent.length} not verified Favorites. ${result?.ok?'Pass finished.':'Paused: '+(result?.status||'unknown')+'.'} ${more?`${more} more planned collections. `:''}Run the next pass explicitly; already assigned IDs are rechecked.`);
-      }finally{busy=false;nativeWriteRunning=false;stop=false;render();}
+        renderCollectionManager();
+        update(`${latest.name}: ${latest.confirmed.length}/${latest.ids.length} confirmed; ${latest.notCurrent.length} skipped. ${more?`${more} more planned collections. `:''}${result.ok?'Progress saved.':'Paused: '+(result.status||'unknown')+'.'}`);
+        if(stop||document.hidden||!enabled()||!collectionWorkVisible()){update('Native assignment paused. Saved progress retained.');break;}
+        if(!result.ok){if(await waitNativeCooldown(result,retries)){retries++;continue;}break;}
+        retries=0;
+        await sleep(300);
+        }
+      }finally{endRun(runId);busy=false;nativeWriteRunning=false;stop=false;render();}
     });}catch(e){update('Native queue stopped: '+e.message);}
   }
   function stopNativeCollectionJob(){
@@ -1191,6 +1711,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       :is([data-testid="SearchClientCharacterListing"],[data-testid="SearchClientCharacterListingBody"]) [role="tablist"]:has(#${TAB}){max-width:100%;min-width:0;overflow-x:auto;}
       :is([data-testid="SearchClientCharacterListing"],[data-testid="SearchClientCharacterListingBody"]) [role="tablist"]:has(#${TAB}) + [data-testid="AppliedFiltersBarView"]{flex-shrink:0;min-width:140px}
       #${PANEL} .ds-full-tools > span{line-height:1.4;flex:1 1 250px}
+      #${MANAGER_BUTTON},#${MANAGER} .ds-full-btn{font:inherit;padding:8px 12px;border:1px solid var(--gray-7,#60646c);border-radius:7px;background:var(--gray-3,#22242a);color:inherit;cursor:pointer;max-width:100%;white-space:normal}
+      #${MANAGER}{position:fixed;inset:0;box-sizing:border-box;width:min(620px,calc(100vw - 24px));max-width:calc(100vw - 24px);height:fit-content;max-height:calc(100vh - 30px);max-height:calc(100dvh - 30px);overflow:auto;background:#171719;color:#eee;border:1px solid #575b66;border-radius:14px;padding:18px;font:14px/1.45 system-ui,sans-serif;margin:auto;overscroll-behavior:contain}
+      html.light #${MANAGER}{background:#fff;color:#222;border-color:#bbb}
+      #${MANAGER}::backdrop{background:rgba(0,0,0,.55)}
+      #${MANAGER} .ds-full-btn:disabled{opacity:.45;cursor:default}
+      #${MANAGER} *{box-sizing:border-box}
+      #${MANAGER} .ds-collection-manager-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+      #${MANAGER} h2,#${MANAGER} h3{margin:0 0 8px;font-weight:650} #${MANAGER} h2{font-size:20px} #${MANAGER} h3{font-size:15px}
+      #${MANAGER} p{margin:8px 0;overflow-wrap:anywhere} #${MANAGER} small{display:block;color:inherit;opacity:.78;margin:5px 0}
+      #${MANAGER} .ds-collection-section{border-top:1px solid var(--gray-6,#555);padding:14px 0;min-width:0}
+      #${MANAGER} .ds-full-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+      #${MANAGER} .ds-collection-recommendation{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--gray-6,#555)}
+      #${MANAGER} .ds-collection-recommendation>div{min-width:0;overflow-wrap:anywhere} #${MANAGER} .ds-collection-recommendation>button{flex-shrink:0;max-width:45%}
+      #${MANAGER} .ds-full-advanced{margin:10px 0} #${MANAGER} summary{cursor:pointer}
+      #${MANAGER} .ds-collection-rule-form{display:grid;gap:14px} #${MANAGER} label{display:grid;gap:5px;min-width:0}
+      #${MANAGER} .ds-collection-check{display:flex;align-items:flex-start;gap:8px} #${MANAGER} input[type=checkbox]{margin-top:4px;flex:none}
+      #${MANAGER} :is(input:not([type=checkbox]),select){box-sizing:border-box;width:100%;min-width:0;padding:9px;border:1px solid var(--gray-7,#60646c);border-radius:6px;color:inherit;background:var(--gray-2,#22242a);font:inherit}
+      html.light #${MANAGER} :is(input:not([type=checkbox]),select){background:#f5f5f5}
+
 
     `;document.head.append(st);
   }
@@ -1203,7 +1742,466 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }
     }
   }
+  function collectionCapacityPanel(snapshot){
+    const collections=snapshot.nativeCollections||[],total=verifiedCollectionCount(snapshot),slots=remainingCollectionSlots(snapshot),idx=collectionIndex(collections);
+    const box=make('details','','ds-full-advanced');
+    const title=make('summary',`Native collection capacity · ${total===null?'count unverified':`${total}/60 collections · ${slots} free slots`}`);box.append(title);
+    const count=Array.isArray(snapshot.nativeListIds)?snapshot.nativeListIds.length:null;
+    box.append(make('p',`Official limits: ${MAIN_FAVORITES_LIMIT.toLocaleString()} main Favorites, 60 collections, 2,000 memberships per collection (120,000 combined memberships, not necessarily unique bots).`));
+    box.append(make('p',`Saved observation: ${count===null?'native list not read':`${count.toLocaleString()} IDs returned by the Favorites endpoint`} · ${collections.length} verified collections · ${idx.memberships.toLocaleString()} verified memberships across ${idx.byId.size.toLocaleString()} distinct IDs · ${idx.multiple.toLocaleString()} IDs in more than one verified collection.`));
+    box.append(make('small','Counts reflect the last saved scan, not live server state. Main-list meaning, collection-only Favorite status, and removal semantics are not established. Missing membership in a partial scan is not proof of absence.'));
+    // 60 small rows at most, no new API reads. Do not truncate older saved evidence.
+    const rows=make('div','','ds-full-tools');
+    for(const c of collections){const row=make('div');row.style.cssText='flex:1 1 260px;min-width:0;overflow-wrap:anywhere';
+      row.append(make('strong',c.name),make('span',` · ${c.itemCount.toLocaleString()}/2,000 · ${remainingCollectionItems(c).toLocaleString()} free${c.itemCount>NATIVE_COLLECTION_ITEM_LIMIT?' (observed over announced limit)':''}`));
+      const meter=make('progress');meter.max=NATIVE_COLLECTION_ITEM_LIMIT;meter.value=Math.min(c.itemCount,NATIVE_COLLECTION_ITEM_LIMIT);meter.setAttribute('aria-label',`${c.name} saved capacity`);meter.style.cssText='display:block;width:100%;height:6px';row.append(meter);rows.append(row);
+    }box.append(rows);
+    const tools=make('div','','ds-full-tools');const exp=button('Export private collection backup',()=>exportCollectionBackup(snapshot));exp.disabled=busy||!/^[a-f0-9]{64}$/.test(snapshot.accountKey||'');tools.append(exp);
+    const imp=button('Review collection backup for recovery…',importCollectionBackup);imp.disabled=busy||snapshot.partial||snapshot.membershipScope!=='native-collection-read'||!!nativeJob;tools.append(imp);box.append(tools);return box;
+  }
+  function exportCollectionBackup(snapshot){
+    if(!enabled()||coverage!==snapshot||!/^[a-f0-9]{64}$/.test(snapshot.accountKey||''))return;
+    const payload={format:'dsq-private-favorite-collections',version:1,exportedAt:Date.now(),accountKey:snapshot.accountKey,observedAt:snapshot.nativeObservedAt||snapshot.checkedAt,collectionCount:verifiedCollectionCount(snapshot),membershipComplete:snapshot.membershipScope==='native-collection-read',listComplete:snapshot.apiListComplete===true,listIds:uniq(snapshot.nativeListIds),collections:(snapshot.nativeCollections||[]).map(c=>({id:c.id,name:c.name,itemCount:c.itemCount,ids:uniq(c.ids)}))};
+    if(!confirm('Export the saved native collection names and memberships to a private local JSON file? Keep it private. This is a saved observation, not a live account backup.'))return;
+    DS.downloadTextFile?.(JSON.stringify(payload),`spicychat-private-collections-${new Date().toISOString().slice(0,10)}.json`,'application/json;charset=utf-8',{requestPermission:true});
+  }
+  function validateCollectionBackup(payload,accountKey){
+    if(payload?.format!=='dsq-private-favorite-collections'||payload.version!==1||!/^[a-f0-9]{64}$/.test(accountKey||'')||payload.accountKey!==accountKey||!Array.isArray(payload.collections)||payload.collections.length>10000)throw Error('Invalid backup or different account.');
+    const seen=new Set();let memberships=0;
+    for(const c of payload.collections){if(!UUID.test(c?.id||'')||seen.has(c.id.toLowerCase())||typeof c.name!=='string'||!c.name.trim()||c.name.length>200||!Array.isArray(c.ids)||c.ids.length!==c.itemCount||uniq(c.ids).length!==c.ids.length)throw Error('Invalid collection membership backup.');seen.add(c.id.toLowerCase());memberships+=c.ids.length;if(memberships>300000)throw Error('Backup exceeds local safety bound.');}
+    return payload.collections;
+  }
+  function importCollectionBackup(){
+    if(busy||nativeJob||coverage?.partial||coverage?.membershipScope!=='native-collection-read')return;
+    const snapshot=coverage,input=make('input');input.type='file';input.accept='.json,application/json';
+    input.addEventListener('change',async()=>{try{
+      const f=input.files?.[0];if(!f||f.size>20*1024*1024)throw Error('Choose a private collection JSON backup under 20 MiB.');
+      const rows=validateCollectionBackup(JSON.parse(await f.text()),snapshot.accountKey);
+      if(!enabled()||coverage!==snapshot||busy||nativeJob)throw Error('Saved scan changed. Reopen recovery.');
+      if(!rows.length)throw Error('No verified collection memberships in backup.');
+      const choice=prompt('Select a saved collection to review. Recovery only adds currently verified Favorites; it does not recreate missing favorites or remove memberships.\n'+rows.map((c,i)=>`${i+1}. ${c.name} (${c.itemCount})`).join('\n'),'1');if(choice===null)return;
+      const c=rows[Number(choice)-1];if(!c)throw Error('Invalid collection selection.');
+      await prepareNativeCollectionJob(c.ids,c.name);
+    }catch(e){update('Collection backup review stopped: '+e.message);}},{once:true});input.click();
+  }
+  function appendNativeQueueControls(actions){
+    if(nativeJob?.ids?.length){
+      const remaining=nativePending(nativeJob).length;
+      const split=nativeJob.split;
+      const nextCount=split?.remaining?.[0]?.ids?.length||0;
+      if(split){const finished=split.completed||[];actions.append(make('span',`Split plan · collection ${finished.length+1}/${split.total} · ${finished.reduce((n,t)=>n+t.confirmed.length,0)+nativeJob.confirmed.length} verified total · ${finished.reduce((n,t)=>n+t.notCurrent.length,0)+nativeJob.notCurrent.length} skipped total`));}
+      actions.append(make('span',`Native queue → ${nativeJob.name}: ${nativeJob.confirmed.length}/${nativeJob.ids.length} verified · ${nativeJob.notCurrent.length} skipped`));
+      if(nativeJob.pendingPass)actions.append(make('small','Interrupted or awaiting native pass verification. Resume rechecks membership before assigning.'));
+      if(nativeJob.lastStatus&&nativeJob.lastStatus!=='success')actions.append(make('small','Last native result: '+nativeJob.lastStatus+' (local guard or server response; inspect before retry)'));
+      const run=button(nativeWriteRunning?'Stop native migration':remaining||nextCount?`Run / resume all ${remaining+(split?.remaining||[]).reduce((n,t)=>n+t.ids.length,0)} remaining assignments`:'Queue finished',()=>{if(nativeWriteRunning)stopNativeCollectionJob();else void runNativeCollectionJob();});run.disabled=busy&&!nativeWriteRunning||!nativeWriteRunning&&!remaining&&!nextCount;actions.append(run);
+      if(!busy&&split){const skipped=uniq([...(split.completed||[]).flatMap(t=>t.notCurrent||[]),...nativeJob.notCurrent]);if(skipped.length)actions.append(button(`Copy all skipped IDs to Later (${skipped.length})`,async()=>{if(busy||!confirm(`Copy ${skipped.length} unverified IDs to Later? No native Favorites will change.`))return;busy=true;try{update(DS.describeLaterMigration(await saveLater(skipped)));}catch(e){update(e.message);}finally{busy=false;render();}}));}
+      if(!busy&&(remaining||nextCount))actions.append(button('Copy unfinished IDs to Later…',async()=>{try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');const ids=uniq([...nativePending(latest),...(latest.split?.remaining||[]).flatMap(t=>t.ids||[])]);if(!ids.length||!confirm(`Copy ${ids.length.toLocaleString()} unfinished IDs to Later? Existing native assignments and the queue will remain unchanged.`))return;busy=true;try{update(DS.describeLaterMigration(await saveLater(ids)));}finally{busy=false;}});render();}catch(e){update(e.message);}}));
+      if(!busy&&nativeJob.notCurrent.length)actions.append(button('Recheck skipped IDs',async()=>{try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');latest.notCurrent=[];latest.updatedAt=Date.now();await save(NATIVE_QUEUE,latest);nativeJob=latest;});render();}catch(e){update(e.message);}}));
+      if(!busy)actions.append(button('Dismiss native queue',async()=>{if(!confirm('Dismiss the saved queue? Native collection assignments already made will remain.'))return;try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');if(await DS.storageSet?.({[NATIVE_QUEUE]:null},{immediate:true})!==true)throw Error('Could not clear queue.');if(await get(NATIVE_QUEUE))throw Error('Queue not cleared.');nativeJob=null;});render();}catch(e){update(e.message);}}));
+    }
+  }
+  function openCollectionManager(mode='collections'){
+    if(!enabled()||!collectionEra())return null;
+    // Later can open the manager before the native/recovered listing mounts.
+    // The dialog must own its stylesheet dependency, not rely on mount().
+    css();
+    let dlg=document.getElementById(MANAGER);
+    if(!dlg){
+      dlg=make('dialog');dlg.id=MANAGER;dlg.dataset.dsOwned='1';dlg.setAttribute('aria-labelledby','ds-collection-manager-title');
+      const header=make('div','','ds-collection-manager-head'),h=make('h2','Manage collections');h.id='ds-collection-manager-title';
+      const close=button('Close',()=>{if(busy&&(nativeWriteRunning||managerMode==='later'))stopCollectionWork();dlg.close();});header.append(h,close);
+      const main=make('div','','ds-collection-manager-body');const stat=make('p',status);stat.id='ds-collection-manager-status';stat.setAttribute('role','status');
+      dlg.append(header,stat,main);dlg.addEventListener('close',()=>{if(!dlg.open){managerEditing=false;if(busy&&(nativeWriteRunning||managerMode==='later'))stopCollectionWork();}});document.body.append(dlg);
+    }
+    managerMode=mode==='later'?'later':'collections';laterTransferPage=0;managerEditing=false;
+    dlg.querySelector('#ds-collection-manager-title').textContent=managerMode==='later'?'Later → Favorites':'Manage collections';
+    if(!dlg.open){try{dlg.showModal();}catch(e){update('Could not open collection manager: '+e.message);return null;}}
+    renderCollectionManager();return dlg;
+  }
+  function stopCollectionWork(){if(nativeWriteRunning)stopNativeCollectionJob();else{stop=true;window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-read'})}));if(managerMode==='later')window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-write'})}));update('Stopping after current request…');}}
+  // Local, account-scoped organizer. Native membership is never inferred from
+  // the unscoped opened list. Every native write uses the existing verified queue.
+  let organizerState=null,organizerReads=new Set(),organizerGenuineIds=new Set(),organizerReadView=null;
+  const organizerKey=scope=>'dsqCollectionOrganizerV1:'+scope;
+  const organizerReadKey=scope=>'dsqCollectionReadV1:'+scope;
+  const cleanOrganizerIds=(value,limit=150000)=>Array.isArray(value)&&value.length<=limit&&uniq(value).length===value.length?uniq(value):null;
+  function validOrganizer(value,identity){
+    return value?.version===1&&value.accountKey===identity.accountKey&&value.scopeKey===identity.scopeKey&&
+      !!cleanOrganizerIds(value.genuine,10000)&&Array.isArray(value.priority)&&value.priority.length<=60&&new Set(value.priority).size===value.priority.length&&value.priority.every(k=>typeof k==='string'&&k.length<=160)&&
+      Array.isArray(value.pairs)&&value.pairs.length<=60&&new Set(value.pairs.map(p=>recommendationLabel(p?.main))).size===value.pairs.length&&value.pairs.every(p=>p&&typeof p.main==='string'&&p.main.length>0&&p.main.length<=100&&typeof p.read==='string'&&p.read.length>0&&p.read.length<=100&&recommendationLabel(p.main)!==recommendationLabel(p.read))&&
+      (!value.transfer||validOrganizerTransfer(value.transfer));
+  }
+  function validOrganizerTransfer(t){
+    if(!t||!UUID.test(t.id||'')||!cleanOrganizerIds(t.ids,10000)||!t.ids.length||!cleanOrganizerIds(t.checked,10000)||!cleanOrganizerIds(t.liked,10000))return false;
+    const ids=new Set(t.ids),checked=new Set(t.checked);return t.checked.every(id=>ids.has(id))&&t.liked.every(id=>checked.has(id));
+  }
+  function organizerGenuine(id){return !!organizerState&&organizerState.accountKey===coverage?.accountKey&&organizerGenuineIds.has(id);}
+  async function currentOrganizerIdentity(){
+    const identity=await auth('organizer-account');
+    if(!identity?.ok||! /^[a-f0-9]{64}$/.test(identity.accountKey||'')||! /^[a-f0-9]{64}$/.test(identity.scopeKey||''))throw Error('Authenticated account not available. Open native Favorites and try again.');
+    return identity;
+  }
+  async function loadOrganizer(){
+    organizerState=null;organizerReads=new Set();organizerGenuineIds=new Set();
+    const identity=await currentOrganizerIdentity();
+    const raw=await get(organizerKey(identity.scopeKey));
+    if(raw!=null&&!validOrganizer(raw,identity))throw Error('Saved organizer configuration is invalid; retained unchanged.');
+    organizerState=raw||{version:1,accountKey:identity.accountKey,scopeKey:identity.scopeKey,genuine:[],priority:[],pairs:[],transfer:null};
+    const reads=await get(organizerReadKey(identity.scopeKey));
+    if(reads!=null&&!cleanOrganizerIds(reads))throw Error('Saved Read evidence is invalid; retained unchanged.');
+    organizerReads=new Set(reads||[]);organizerGenuineIds=new Set(organizerState.genuine);return organizerState;
+  }
+  async function changeOrganizer(identity,mutator){
+    if(!navigator.locks?.request)throw Error('Organizer changes require Web Locks on this runtime.');
+    return navigator.locks.request('dsq-collection-organizer:'+identity.scopeKey,{ifAvailable:true},async lock=>{
+      if(!lock)throw Error('Organizer is being changed in another tab.');
+      const current=await currentOrganizerIdentity();if(current.scopeKey!==identity.scopeKey||current.accountKey!==identity.accountKey)throw Error('Account changed; no organizer changes saved.');
+      const key=organizerKey(identity.scopeKey),raw=await get(key);
+      if(raw!=null&&!validOrganizer(raw,identity))throw Error('Invalid saved organizer; retained.');
+      const next=mutator(raw||{version:1,accountKey:identity.accountKey,scopeKey:identity.scopeKey,genuine:[],priority:[],pairs:[],transfer:null});
+      if(!validOrganizer(next,identity))throw Error('Invalid organizer configuration or selection limit.');
+      await save(key,next);organizerState=next;organizerGenuineIds=new Set(next.genuine);return next;
+    });
+  }
+  async function organizerWork(fn){
+    if(busy||!enabled()||document.hidden)return;
+    busy=true;stop=false;render();
+    try{await fn();}catch(e){update((managerMode==='later'?'Later transfer: ':'Organizer: ')+String(e?.message||e));}finally{busy=false;stop=false;render();}
+  }
+  async function markOrganizerGenuine(ids,mark){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),snapshot=coverage;
+      if(!recommendationReady(snapshot)||snapshot.accountKey!==state.accountKey)throw Error('Refresh the native account scan before marking Favorites.');
+      const observed=new Set(snapshot.apiIds),chosen=uniq(ids).filter(id=>observed.has(id));
+      if(!chosen.length)throw Error('Select observed Favorites first.');
+      if(!confirm(`${mark?'Mark':'Unmark'} ${chosen.length} observed bots as Genuine Favorites? This is a private QoL marker; native memberships stay unchanged.`))return;
+      await changeOrganizer(state,current=>{const set=new Set(current.genuine);for(const id of chosen)mark?set.add(id):set.delete(id);return {...current,genuine:[...set]};});
+      update('Genuine Favorites updated locally. No native changes.');
+    });
+  }
+  DS.prepareLaterFavoritesTransfer=async rawIds=>{
+    if(!enabled()||!collectionEra()||busy||document.hidden)throw Error('Open native Favorites with recovery enabled first.');
+    if(!await hydrateRecoveryWhenNeeded())throw Error('Could not load Favorites organizer.');
+    if(busy)throw Error('Organizer is busy.');
+    busy=true;stop=false;try{
+    const ids=uniq(rawIds).filter(id=>(DS.state?.laterBotIdSet?.has?.(id)||DS.state?.laterBots?.ids?.includes(id)));if(!ids.length||ids.length>10000)throw Error('Select 1–10,000 Later bots.');
+    const state=await loadOrganizer();
+    await changeOrganizer(state,current=>{
+      const prior=current.transfer,chosen=uniq([...(prior?.ids||[]),...ids]);
+      if(chosen.length>10000)throw Error('Transfer queue exceeds 10,000 bots.');
+      return {...current,transfer:{id:prior?.id||crypto.randomUUID(),ids:chosen,checked:prior?.checked||[],liked:prior?.liked||[]}};
+    });
+    if(!openCollectionManager('later'))throw Error('Transfer saved; reopen using Resume Favorites transfer.');update('Later transfer checklist saved. Review the full transfer to start.');
+    }finally{busy=false;stop=false;render();}
+    if(managerMode==='later'&&document.getElementById(MANAGER)?.open){if(!DS.isNativeAndroidStorage?.()&&DS.sharedRuntimeCapability?.('nativeCollectionWrite')===true)await addOrganizerTransfer();else await checkOrganizerTransfer(false,true);}
+  };
+  DS.openLaterFavoritesTransfer=async()=>{
+    if(!enabled()||!collectionEra()||busy||document.hidden)throw Error('Open Later with Favorites recovery enabled first.');
+    if(!await hydrateRecoveryWhenNeeded()||busy)throw Error('Organizer is unavailable or busy.');
+    busy=true;stop=false;try{const state=await loadOrganizer();if(!state.transfer)throw Error('No saved transfer. Select Later bots and choose Add selected to Favorites.');
+      if(!openCollectionManager('later'))throw Error('Could not open Later transfer.');update('Saved Later transfer reopened. No native changes.');
+    }finally{busy=false;render();}
+  };
+  async function readLiveLaterIds(){
+    const saved=await get(DS.LATER_BOTS_KEY||'laterBots');
+    if(!saved||!Array.isArray(saved.ids)||saved.ids.some(id=>typeof id!=='string'))throw Error('Saved Later list unavailable. No native additions or local removals started for this batch.');
+    return new Set(uniq(saved.ids));
+  }
+  async function checkOrganizerBatch(state,ids){
+    for(let retries=0;;retries++){
+      runGuard();const result=await auth('organizer-check','',{accountKey:state.accountKey,ids});
+      if(result?.ok||!await waitNativeCooldown(result,retries))return result;
+    }
+  }
+  async function checkOrganizerTransfer(recheck=false,confirmed=false){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer();let t=state.transfer;if(!t)throw Error('No Later transfer checklist.');
+      const checked=new Set(t.checked),liked=new Set(t.liked);
+      const candidates=recheck?t.ids.filter(id=>checked.has(id)&&!liked.has(id)):t.ids.filter(id=>!checked.has(id));
+      if(!candidates.length){update('All selected bots have been checked.');return;}
+      if(!confirmed&&!confirm(`Check all ${candidates.length} selected bots against native Favorites? No native changes.`))return;
+      await withNativeQueueLock(async()=>{
+        for(let i=0;i<candidates.length;i+=500){
+          runGuard();if(!sameStoredRecord((await get(organizerKey(state.scopeKey)))?.transfer,t))throw Error('Transfer changed; retry verification.');
+          const ids=candidates.slice(i,i+500),receipt=await checkOrganizerBatch(state,ids);
+          const result=cleanOrganizerIds(receipt?.likedIds,500),requested=new Set(ids);
+          if(stop||!receipt?.ok||receipt.accountKey!==state.accountKey||receipt.scopeKey!==state.scopeKey||!result||result.some(id=>!requested.has(id)))throw Error(receipt?.status||'Favorite verification stopped; checklist retained.');
+          const next=await changeOrganizer(state,current=>{
+            if(!sameStoredRecord(current.transfer,t))throw Error('Transfer checklist changed; retry verification.');
+            const verified=new Set(result);for(const id of ids){checked.add(id);if(verified.has(id))liked.add(id);else liked.delete(id);}
+            return {...current,transfer:{...t,checked:[...checked],liked:[...liked],recheckOffset:0}};
+          });t=next.transfer;
+          update(`Checked ${i+ids.length}/${candidates.length} bots · ${liked.size}/${t.ids.length} verified Favorites.`);renderCollectionManager();
+          if(i+ids.length<candidates.length)await sleep(300);
+        }
+      });update(`Verification finished. ${liked.size}/${t.ids.length} selected bots are native Favorites. Later unchanged.`);
+    });
+  }
+  async function addOrganizerTransfer(){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer();let t=state.transfer;if(!t)throw Error('No Later transfer checklist.');
+      if(DS.isNativeAndroidStorage?.())throw Error('Native bulk addition is not validated on this Android host yet.');
+      const runId=crypto.randomUUID();
+      await withNativeQueueLock(async()=>{
+        try{
+          runGuard();if(!sameStoredRecord((await get(organizerKey(state.scopeKey)))?.transfer,t))throw Error('Transfer changed; resume.');
+          const liveLater=await readLiveLaterIds(),liked=new Set(t.liked);
+          const selection=t.ids.filter(id=>!liked.has(id)&&liveLater.has(id));
+          if(!selection.length){update('No remaining Later candidates. Recheck Favorites if needed.');return;}
+          await approveRun({runId,kind:'later',accountKey:state.accountKey,scopeKey:state.scopeKey,ids:selection});
+          let retries=0,completed=0;
+          const pending=new Set(selection);
+          while(pending.size){
+            runGuard();if(!sameStoredRecord((await get(organizerKey(state.scopeKey)))?.transfer,t))throw Error('Transfer changed; resume.');
+            const live=await readLiveLaterIds();
+            for(const id of pending)if(!live.has(id))pending.delete(id);
+            const ids=[...pending].slice(0,50);if(!ids.length)break;
+            runGuard();update(`Adding Favorites · ${completed}/${selection.length} verified in this run · ${pending.size} remaining…`);
+            const receipt=await auth('organizer-add-favorites','',{runId,accountKey:state.accountKey,scopeKey:state.scopeKey,ids});
+            const checked=cleanOrganizerIds(receipt?.checkedIds,50),verified=cleanOrganizerIds(receipt?.likedIds,50),requested=new Set(ids);
+            if(!receipt?.ok||receipt.accountKey!==state.accountKey||receipt.scopeKey!==state.scopeKey||!checked||!verified||checked.some(id=>!requested.has(id))||verified.some(id=>!checked.includes(id)))throw Error((receipt?.status||'Addition not confirmed')+'; checklist retained. Recheck before resuming.');
+            const next=await changeOrganizer(state,current=>{
+              if(!sameStoredRecord(current.transfer,t))throw Error('Checklist changed; native additions may have succeeded. Recheck before resuming.');
+              const done=new Set(t.checked),liked=new Set(t.liked),matches=new Set(verified);for(const id of checked){done.add(id);if(matches.has(id))liked.add(id);else liked.delete(id);}
+              return {...current,transfer:{...t,checked:[...done],liked:[...liked]}};
+            });t=next.transfer;for(const id of verified)pending.delete(id);completed+=verified.length;
+            renderCollectionManager();update(`${t.liked.length}/${t.ids.length} verified Favorites. Progress saved.`);
+            if(stop||document.hidden||!enabled()||!collectionWorkVisible()){update('Transfer paused. Verified progress saved; resume when ready.');return;}
+            if(receipt.status!=='complete'){if(await waitNativeCooldown(receipt,retries)){retries++;continue;}update('Transfer paused: '+receipt.status+'. Recheck before resuming.');return;}
+            if(verified.length!==ids.length)throw Error('Incomplete native success; resume to recheck.');
+            retries=0;if(pending.size)await sleep(300);
+          }
+          update(`Transfer finished: ${completed}/${selection.length} verified in this run; ${t.liked.length}/${t.ids.length} total verified. Later and collections unchanged. Refresh native Favorites when done.`);
+        }finally{endRun(runId);}
+      });
+    });
+  }
+  async function removeVerifiedLater(){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),t=state.transfer;if(!t?.liked.length)throw Error('Verify Later Favorites first.');
+      const liveLater=await readLiveLaterIds();
+      const ids=t.liked.filter(id=>liveLater.has(id));
+      if(!ids.length){update('No verified candidates remain in Later.');return;}
+      if(!confirm(`Recheck all ${ids.length} selected Later bots and remove only those still confirmed as native Favorites from QoL Later? Native Favorites and collections stay unchanged. Avoid editing Later in other tabs during this operation.`))return;
+      let removed=0,absent=0,skipped=0;
+      await withNativeQueueLock(async()=>{
+        if(typeof DS.removeSavedLaterBots!=='function')throw Error('Later cleanup helper unavailable. Reload both replacement files.');
+        for(let i=0;i<ids.length;i+=500){
+          runGuard();if(!sameStoredRecord((await get(organizerKey(state.scopeKey)))?.transfer,t))throw Error('Transfer checklist changed.');
+          const group=ids.slice(i,i+500),receipt=await checkOrganizerBatch(state,group);
+          const verified=cleanOrganizerIds(receipt?.likedIds,500),requested=new Set(group);
+          if(stop||!receipt?.ok||receipt.accountKey!==state.accountKey||receipt.scopeKey!==state.scopeKey||!verified||verified.some(id=>!requested.has(id)))throw Error('Native readback failed; this batch was not removed. Earlier verified removals retained.');
+          runGuard();if(verified.length){const result=await DS.removeSavedLaterBots(verified,{guard:async()=>{
+            const identity=await currentOrganizerIdentity();if(identity.accountKey!==state.accountKey||identity.scopeKey!==state.scopeKey||stop||!enabled()||document.hidden)throw Error('Account changed or stopped.');
+            const latest=await get(organizerKey(state.scopeKey));if(!sameStoredRecord(latest?.transfer,t))throw Error('Transfer checklist changed. Nothing removed from this batch.');
+          }});removed+=result.removed;absent+=result.alreadyAbsent||0;}
+          skipped+=group.length-verified.length;
+          update(`Later cleanup: ${i+group.length}/${ids.length} checked · ${removed} removed · ${skipped} not verified, retained.`);renderCollectionManager();
+          if(i+group.length<ids.length)await sleep(300);
+        }
+      });update(`${removed} freshly verified Favorites removed from local Later only. ${absent} already absent; ${skipped} unverified retained. Native memberships unchanged.`);
+    });
+  }
+  // Sorting follows the first matching configured rule only. A full first
+  // destination defers the bot instead of silently assigning a lower priority.
+  async function primaryTargets(snapshot,state,reads,sourceIds=null,shouldStop=()=>false){
+    const collections=snapshot.nativeCollections||[],defs=recommendationDefinitions(collections),byId=collectionIndex(collections).byId;
+    const genuine=new Set(state.genuine),observed=new Set(snapshot.apiIds),chosen=uniq(sourceIds||snapshot.apiIds).filter(id=>observed.has(id)&&!byId.has(id)&&!genuine.has(id));
+    const pairs=new Map(state.pairs.map(p=>[recommendationLabel(p.main),p.read])),groups=new Map(),deferred={unmatched:0,capacity:0,ambiguous:0};
+    let slots=remainingCollectionSlots(snapshot);
+    const ordered=state.priority.map(key=>defs.get(key)).filter(Boolean),orderedDefs=new Map(ordered.map(d=>[d.key,d]));
+    for(let i=0;i<chosen.length;i++){
+      if(i%200===0){if(shouldStop())throw Error('Primary preview cancelled.');await sleep(0);}
+      const id=chosen[i];
+      const matches=recommendationMatches(id,localMetadata(id,snapshot.meta?.[id]),orderedDefs),def=ordered.find(d=>matches.has(d.key));
+      if(!def){deferred.unmatched++;continue;}if(def.ambiguous){deferred.ambiguous++;continue;}
+      const main=def.target?.name||def.name,read=pairs.get(recommendationLabel(main)),name=read&&reads.has(id)?read:main,key=recommendationLabel(name);
+      if(!groups.has(key)){
+        const exact=collections.filter(c=>recommendationLabel(c.name)===key);
+        if(exact.length>1){deferred.ambiguous++;continue;}
+        const target=exact[0];if(!target&&slots<=0){deferred.capacity++;continue;}
+        if(!target)slots--;groups.set(key,{name:target?.name||name,collectionId:target?.id||'',ids:[],capacity:target?remainingCollectionItems(target):NATIVE_COLLECTION_ITEM_LIMIT});
+      }
+      const group=groups.get(key);if(group.ids.length>=group.capacity){deferred.capacity++;continue;}group.ids.push(id);
+    }
+    return {targets:[...groups.values()].filter(g=>g.ids.length).map(({capacity,...g})=>g),deferred};
+  }
+  function readCopyTargets(snapshot,state,reads){
+    const collections=snapshot.nativeCollections||[],genuine=new Set(state.genuine),assigned=new Set(),groups=new Map();let slots=remainingCollectionSlots(snapshot),deferred=0,legacy=0;
+    for(const pair of state.pairs){
+      const sources=collections.filter(c=>recommendationLabel(c.name)===recommendationLabel(pair.main)),destinations=collections.filter(c=>recommendationLabel(c.name)===recommendationLabel(pair.read));
+      if(sources.length!==1||destinations.length>1)continue;
+      const source=sources[0],dest=destinations[0],existing=new Set(dest?.ids||[]),key=recommendationLabel(pair.read);
+      for(const id of source.ids){
+        if(genuine.has(id)||assigned.has(id)||existing.has(id))continue;
+        if(!reads.has(id)){if(DS.state?.openedChatMeta?.[id]?.hasConfirmedUserMessage===true)legacy++;continue;}
+        assigned.add(id);
+        if(!groups.has(key)){if(!dest&&slots<=0){deferred++;continue;}if(!dest)slots--;groups.set(key,{name:dest?.name||pair.read,collectionId:dest?.id||'',ids:[],capacity:dest?remainingCollectionItems(dest):NATIVE_COLLECTION_ITEM_LIMIT});}
+        const group=groups.get(key);if(group.ids.length>=group.capacity){deferred++;continue;}group.ids.push(id);
+      }
+    }
+    return {targets:[...groups.values()].filter(g=>g.ids.length).map(({capacity,...g})=>g),deferred,legacy};
+  }
+  async function queueOrganizerTargets(state,snapshot,targets,description){
+    if(!targets.length){update('No eligible assignments. '+description);return;}
+    if(!confirm(`Prepare reviewed collection assignments?\n${targets.map(t=>t.name+': '+t.ids.length).join('\n')}\n\n${description}\nNo source memberships or Favorites will be removed.`))return;
+    const job=makeRuleQueue({accountKey:state.accountKey},snapshot,targets);
+    await withNativeQueueLock(async()=>{
+      if(stop||coverage!==snapshot||document.hidden||!enabled())throw Error('Saved scan changed. Review again.');
+      const current=await currentOrganizerIdentity();if(current.accountKey!==state.accountKey)throw Error('Account changed.');
+      if(!sameStoredRecord(await get(organizerKey(state.scopeKey)),state))throw Error('Organizer settings changed; review again.');
+      if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native assignment queue first.');
+      if(!validNativeCollectionQueue(job))throw Error('Invalid assignment queue.');await save(NATIVE_QUEUE,job);
+    });nativeJob=job;update('Organizer assignment queue saved. Run all reviewed assignments below.');
+  }
+  async function planOrganizer(kind){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),snapshot=coverage;
+      if(!recommendationReady(snapshot)||snapshot.accountKey!==state.accountKey)throw Error('Refresh native Favorites and collections first.');
+      if(kind==='read'){
+        const plan=readCopyTargets(snapshot,state,organizerReads);await queueOrganizerTargets(state,snapshot,plan.targets,`Read copies only (native source removal not verified). ${plan.deferred} deferred; ${plan.legacy} legacy local observations require review.`);return;
+      }
+      if(!state.priority.length)throw Error('Configure primary priorities first.');
+      const source=kind==='later'?state.transfer?.liked:null;if(kind==='later'&&!source?.length)throw Error('Verify Later Favorites first.');
+      const plan=await primaryTargets(snapshot,state,organizerReads,source,()=>stop||coverage!==snapshot||document.hidden||!enabled());await queueOrganizerTargets(state,snapshot,plan.targets,`Uncollected only. ${plan.deferred.unmatched} unmatched; ${plan.deferred.capacity} deferred for capacity; ${plan.deferred.ambiguous} ambiguous. Genuine Favorites protected.`);
+    });
+  }
+  async function configureOrganizerPriority(){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),defs=recommendationDefinitions(coverage?.nativeCollections||[]),names=[...defs.values()];
+      const prior=state.priority.map(k=>defs.get(k)?.name||k).join(', ');
+      const answer=prompt('Enter primary category names in priority order, comma-separated. First matching category wins.\nAvailable: '+names.map(d=>d.name).join(', '),prior||'WLW, Fantasy, Mafia, Romance');if(answer===null)return;
+      const keys=[];for(const name of answer.split(',').map(recommendationLabel).filter(Boolean)){
+        const matches=names.filter(d=>recommendationLabel(d.name)===name||d.key===name);if(matches.length!==1)throw Error('Unknown or ambiguous primary category: '+name);keys.push(matches[0].key);
+      }
+      await changeOrganizer(state,c=>({...c,priority:[...new Set(keys)]}));update('Primary category order saved. No native changes.');
+    });
+  }
+  async function configureOrganizerPair(){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),names=[...new Set([...(coverage?.nativeCollections||[]).map(c=>c.name),...state.priority.map(k=>recommendationDefinitions(coverage?.nativeCollections||[]).get(k)?.name).filter(Boolean)])];
+      const answer=prompt('Main category name (exact). Available: '+names.join(', ')+'\nEnter an existing category or configured primary category.',names[0]||'');if(answer===null)return;
+      const key=recommendationLabel(answer),matches=names.filter(n=>recommendationLabel(n)===key);if(matches.length!==1)throw Error('Choose an unambiguous main category.');
+      const main=matches[0],prior=state.pairs.find(p=>recommendationLabel(p.main)===key);
+      const read=prompt('Read category name. Leave blank to disable this pair.',prior?.read||`${main} Read`);if(read===null)return;
+      const dest=read.trim();if(dest&&(dest.length>100||/[\x00-\x1f\x7f]/.test(dest)||recommendationLabel(dest)===key))throw Error('Invalid Read category name.');
+      await changeOrganizer(state,c=>{const pairs=c.pairs.filter(p=>recommendationLabel(p.main)!==key);if(dest){if(pairs.some(p=>recommendationLabel(p.read)===recommendationLabel(dest)||recommendationLabel(p.main)===recommendationLabel(dest)||recommendationLabel(p.read)===key))throw Error('Read destinations must be distinct and cannot form chained pairs.');pairs.push({main,read:dest});}return {...c,pairs};});update('Main/Read pair saved. New confirmed chat evidence is collected locally when Opened tracking is enabled.');
+    });
+  }
+  async function importLegacyReadEvidence(){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),snapshot=coverage;if(!recommendationReady(snapshot)||snapshot.accountKey!==state.accountKey)throw Error('Refresh native scan first.');
+      const relevant=new Set((snapshot.nativeCollections||[]).filter(c=>state.pairs.some(p=>recommendationLabel(p.main)===recommendationLabel(c.name))).flatMap(c=>c.ids));
+      const ids=[...relevant].filter(id=>!organizerReads.has(id)&&DS.state?.openedChatMeta?.[id]?.hasConfirmedUserMessage===true);
+      if(!ids.length){update('No additional legacy confirmed-chat observations in paired collections.');return;}
+      // Explicit review only: old metadata is not account scoped.
+      if(!confirm(`${ids.length} bots in paired collections have old local confirmed-chat observations. These observations are not account-scoped. Confirm that they belong to this SpicyChat account before importing them as Read evidence?`))return;
+      if(!navigator.locks?.request)throw Error('Read evidence import requires Web Locks.');
+      await navigator.locks.request('dsq-collection-read:'+state.scopeKey,async()=>{
+        const identity=await currentOrganizerIdentity();if(identity.accountKey!==state.accountKey)throw Error('Account changed.');
+        const key=organizerReadKey(state.scopeKey),old=await get(key);if(old!=null&&!cleanOrganizerIds(old))throw Error('Invalid saved evidence.');
+        const next=uniq([...(old||[]),...ids]);if(next.length>150000)throw Error('Read evidence limit exceeded.');await save(key,next);organizerReads=new Set(next);
+      });update('Reviewed legacy Read evidence imported locally.');
+    });
+  }
+  let archivePublicationReceipt=null;
+  async function verifyArchivePublication(){
+    return organizerWork(async()=>{
+      if(!confirm('Verify the two public Archive publication files? No local bot IDs, account data, or collection information will be sent. The catalogue remains inactive until production and takedown handling are reviewed.'))return;
+      const result=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Archive verification timed out')),30000);try{chrome.runtime.sendMessage({type:'DS_ARCHIVE_COLLECTION_VERIFY'},r=>{clearTimeout(timer);if(chrome.runtime.lastError)reject(Error(chrome.runtime.lastError.message));else resolve(r);});}catch(e){clearTimeout(timer);reject(e);}});
+      if(!result?.ok)throw Error(result?.error||'Archive publication not verified');archivePublicationReceipt=result;update('Production publication verified. Copy the receipt for review; catalogue consumption remains gated.');
+    });
+  }
+  function renderOrganizer(snapshot){
+    const section=make('section','','ds-collection-section');section.append(make('h3','Organizer — Primary, Read & Genuine Favorites'));
+    const controls=make('div','','ds-full-tools');const add=(label,fn,disabled=false)=>{const b=button(label,fn);b.disabled=busy||disabled;controls.append(b);return b;};
+    add(organizerState?'Refresh organizer evidence':'Open account organizer',()=>void organizerWork(async()=>{await loadOrganizer();update('Account organizer loaded. No native changes.');}));
+    add('Verify Archive publication',()=>void verifyArchivePublication());
+    if(archivePublicationReceipt){section.append(make('small',`Archive publication: ${archivePublicationReceipt.generatedAt} · ${archivePublicationReceipt.bytes} decoded bytes · ${archivePublicationReceipt.textRows} text rows`));add('Copy Archive publication receipt',()=>void navigator.clipboard.writeText(JSON.stringify(archivePublicationReceipt,null,2)).catch(e=>update(e.message)));}
+    const state=organizerState;if(!state){section.append(controls,make('small','Private account-scoped settings. Open explicitly to verify the current account; no network requests on manager open.'));return section;}
+    const ready=recommendationReady(snapshot)&&snapshot.accountKey===state.accountKey;
+    section.append(make('p',`${state.genuine.length} Genuine Favorites · ${state.priority.length} primary priorities · ${state.pairs.length} Main/Read pairs · ${organizerReads.size} account-scoped or reviewed Read observations.`));
+    if(!ready)section.append(make('small','Refresh native scan for this account before planning assignments.'));
+    const defs=recommendationDefinitions(snapshot?.nativeCollections||[]);
+    if(state.priority.length)section.append(make('small','Priority: '+state.priority.map(k=>defs.get(k)?.name||k).join(' → ')));
+    add('Configure primary priority…',()=>void configureOrganizerPriority());add('Plan uncollected primary assignments',()=>void planOrganizer('primary'),!ready||!state.priority.length);
+    add('Configure Main / Read pair…',()=>void configureOrganizerPair());add('Review legacy chatted evidence…',()=>void importLegacyReadEvidence(),!ready||!state.pairs.length);
+    add('Plan Read copies (keep Main)',()=>void planOrganizer('read'),!ready||!state.pairs.length);
+    add('View Genuine Favorites',()=>{openGenuineView();},!ready);
+    if(state.pairs.length&&ready){
+      for(const pair of state.pairs){const source=(snapshot.nativeCollections||[]).filter(c=>recommendationLabel(c.name)===recommendationLabel(pair.main));const ids=source.length===1?source[0].ids:[];const read=ids.filter(id=>organizerReads.has(id)).length;section.append(make('small',`${pair.main} → ${pair.read}: ${read} confirmed Read / ${ids.length-read} not confirmed (unknown, not necessarily unread).`));const destination=(snapshot.nativeCollections||[]).filter(c=>recommendationLabel(c.name)===recommendationLabel(pair.read));if(source.length===1||destination.length===1){const view={main:source.length===1?source[0].id:'',read:destination.length===1?destination[0].id:''};add('View '+pair.main+' (Main)',()=>openOrganizerPairView(view,false));add('View '+pair.read+' (Read)',()=>openOrganizerPairView(view,true));}}
+      section.append(make('small','Read evidence is captured from authenticated successful native chat/history responses. Opening alone is not enough. Native moves and automatic removal are unavailable until the removal contract is verified.'));
+    }
+    section.append(controls);return section;
+  }
+  function renderLaterTransfer(){
+    const section=make('section','','ds-collection-section');
+    const t=organizerState?.transfer;
+    section.append(make('h3','Add selected bots to native Favorites'),make('small','No collections are created or assigned. Collection sorting is a separate action.'));
+    if(!t){section.append(make('p','No saved transfer checklist.'));return section;}
+    const liked=new Set(t.liked),checked=new Set(t.checked),liveLater=new Set(DS.state?.laterBots?.ids||[]);
+    const missing=t.ids.filter(id=>checked.has(id)&&!liked.has(id)),remaining=t.liked.filter(id=>liveLater.has(id)).length;
+    const unchecked=t.ids.length-checked.size;
+    section.append(make('strong',`${liked.size}/${t.ids.length} verified Favorites`),make('p',`${unchecked} unchecked · ${missing.length} not favorited at last check · ${remaining} verified still in Later`));
+    const progress=make('progress');progress.max=t.ids.length;progress.value=liked.size;progress.setAttribute('aria-label','Favorites verified');progress.style.cssText='width:100%;height:8px';section.append(progress);
+    const controls=make('div','','ds-full-tools');const add=(label,fn,disabled=false)=>{const b=button(label,fn);b.disabled=busy||disabled;controls.append(b);};
+    add(`Check remaining Favorites (${unchecked})`,()=>void checkOrganizerTransfer(),!unchecked);
+    add('Recheck missing Favorites',()=>void checkOrganizerTransfer(true),!missing.length);
+    const eligible=t.ids.filter(id=>!liked.has(id)&&liveLater.has(id)).length;
+    add(`Add / resume all remaining Favorites (${eligible})`,()=>void addOrganizerTransfer(),!eligible||DS.isNativeAndroidStorage?.()||DS.sharedRuntimeCapability?.('nativeCollectionWrite')!==true);
+    if(busy)controls.append(button('Stop after current request',stopCollectionWork));
+    section.append(controls);
+    if(missing.length){
+      section.append(make('small',DS.isNativeAndroidStorage?.()?'Bulk addition is not validated on this Android host. Use the native heart, then recheck.':'All remaining selected bots are checked and added in smaller batches automatically. Progress is saved; a native failure pauses the transfer. Profiles below remain available for manual recovery.'));
+      const details=make('details');details.open=true;details.append(make('summary',`Profiles still needing a native heart (${missing.length})`));
+      const pages=Math.ceil(missing.length/48);laterTransferPage=Math.min(laterTransferPage,pages-1);const start=laterTransferPage*48;
+      const list=make('div','','ds-full-tools');for(const id of missing.slice(start,start+48)){const link=make('a',localMetadata(id)?.name||id);link.href=`https://spicychat.ai/chatbot/${id}`;link.target='_blank';link.rel='noopener noreferrer';link.style.cssText='overflow-wrap:anywhere;max-width:100%;text-decoration:underline';list.append(link);}details.append(list);
+      if(pages>1){const nav=make('div','','ds-full-tools');const prev=button('Previous profiles',()=>{laterTransferPage--;renderCollectionManager();}),next=button('Next profiles',()=>{laterTransferPage++;renderCollectionManager();});prev.disabled=laterTransferPage===0;next.disabled=laterTransferPage===pages-1;nav.append(prev,make('span',`Page ${laterTransferPage+1} of ${pages}`),next);details.append(nav);}section.append(details);
+    }
+    if(!unchecked&&!missing.length)section.append(make('p','All selected bots are verified native Favorites. No collection changes made.'));
+    const cleanup=make('div','','ds-full-tools');const remove=button(`Remove verified from Later… (${remaining})`,()=>void removeVerifiedLater());remove.disabled=busy||!remaining;cleanup.append(remove);
+    const dismiss=button('Dismiss transfer checklist',()=>void organizerWork(async()=>{const current=await loadOrganizer();if(current.transfer?.id!==t.id)throw Error('Transfer changed; reopen.');if(!confirm('Dismiss this checklist? All Later and native Favorites remain unchanged.'))return;await changeOrganizer(current,c=>{if(c.transfer?.id!==t.id)throw Error('Transfer changed; reopen.');return {...c,transfer:null};});update('Checklist dismissed.');}));dismiss.disabled=busy;cleanup.append(dismiss);section.append(cleanup,make('small','Later entries are kept by default. Optional removal requires fresh native Favorites checks and its own confirmation. Unverified bots remain in Later.'));
+    return section;
+  }
+  function openOrganizerPairView(id,read){
+    organizerReadView=id;document.getElementById(MANAGER)?.close();setActive(true);filter=read?'organizer-read':'organizer-main';collectionFilter='';page=1;selected.clear();render();
+  }
+  function openGenuineView(){
+    document.getElementById(MANAGER)?.close();setActive(true);filter='genuine';collectionFilter='';page=1;selected.clear();render();
+  }
+
+  function renderCollectionManager(){
+    const dlg=document.getElementById(MANAGER);if(!dlg?.open)return;
+    css(); // Restore styles on an explicit render even if the page replaced them.
+    if(managerEditing)return;
+    const main=dlg.querySelector('.ds-collection-manager-body');main.replaceChildren();
+    if(managerMode==='later'){main.append(renderLaterTransfer());return;}
+    const scanned=coverage?.membershipScope==='native-collection-read'&&!coverage.partial;
+    const scanSection=make('section','','ds-collection-section');scanSection.append(make('h3','1. Refresh Favorites and collections'));
+    const count=verifiedCollectionCount(coverage),scanInfo=coverage?`${(coverage.apiIds?.length||0).toLocaleString()} observed native IDs · ${count===null?'Collection count unverified':`${count}/60 collections`}`:'No saved native collection scan yet.';
+    scanSection.append(make('p',scanInfo),make('small','Saved observations may be incomplete. Scans do not remove Favorites.'));
+    const scan=button(busy?'Stop after current request':'Refresh native scan',()=>{if(busy)stopCollectionWork();else void refreshCoverage();});scanSection.append(scan);
+    if(nativeRefreshNeeded&&!busy)scanSection.append(button('Reload once & scan',()=>{if(!confirm('Reload Favorites once, then resume the read-only scan?'))return;try{sessionStorage.setItem(RESUME_NATIVE,'manager');location.reload();}catch{update('Reload manually and refresh the native scan.');}}));
+    if(coverage){const cap=collectionCapacityPanel(coverage);scanSection.append(cap);}
+    main.append(scanSection,renderCollectionRecommendations(coverage));
+    const ruleSection=make('section','','ds-collection-section');ruleSection.append(make('h3','3. Set up collection sorting'));
+    const rule=validCollectionRule(collectionRule)&&collectionRule.accountKey===coverage?.accountKey?collectionRule:null;
+    ruleSection.append(make('p',rule?`${rule.name} · ${collectionRuleMode(rule)} mode`:'No collection assignment rule configured.'));
+    if(rule){const tags=collectionRuleTags(rule),words=collectionRuleKeywords(rule);ruleSection.append(make('small',`Tags: ${tags.join(', ')||'None'} · Name/title keywords: ${words.join(', ')||'None'}`));}
+    if(rule&&ruleCriteriaForEditor(rule).moved.length)ruleSection.append(make('small','This rule contains GL / Lesbian as exact tags. Edit and save to use them as name/title keywords.'));
+    if(rule)ruleSection.append(make('small',`${rule.includeExisting?'Existing observed Favorites included':'New observations only for scan-triggered rules'} · ${rule.uncollectedOnly!==false?'Uncollected only':'All collection memberships allowed'} · ${rule.pending.length.toLocaleString()} retained IDs (not a match count).`));
+    const edit=button(rule?'Edit rule':'Configure sorting rule',()=>void configureCollectionRule());edit.disabled=busy||!scanned||!coverage.nativeCollections?.length;
+    const reviewScope=make('select');reviewScope.setAttribute('aria-label','Sorting rule scope');for(const [v,label] of [['uncollected','Only bots without a collection'],['all','All observed Favorites']]){const o=make('option',label);o.value=v;reviewScope.append(o);}reviewScope.value=ruleReviewScope||(rule?.uncollectedOnly===false?'all':DEFAULT_COLLECTION_SCOPE);reviewScope.disabled=busy||!scanned||!rule;reviewScope.addEventListener('change',()=>{ruleReviewScope=reviewScope.value;});
+    const review=button('Find matching Favorites',()=>void reviewCollectionRule({includeExisting:true,uncollectedOnly:reviewScope.value==='uncollected'}));review.disabled=busy||!scanned||!rule;
+    const meta=button('Refresh missing tags & titles',()=>void refreshMissingMetadata({includeTitles:true}));meta.disabled=busy||!coverage;
+    const row=make('div','','ds-full-tools');row.append(edit,reviewScope,review,meta);if(rule&&!rule.includeExisting&&rule.pending.length){const fresh=button('Find retained new matches',()=>void reviewCollectionRule({includeExisting:false,uncollectedOnly:reviewScope.value==='uncollected'}));fresh.disabled=busy||!scanned;row.append(fresh);}ruleSection.append(row);
+    ruleSection.append(make('small',scanned?'Find matching Favorites searches existing observed Favorites using the selected scope, even if no new IDs are retained. Missing metadata can prevent matches.':'Refresh the native scan before configuring or applying a rule.'));main.append(ruleSection,renderOrganizer(coverage));
+    const queueSection=make('section','','ds-collection-section');queueSection.append(make('h3','4. Apply reviewed assignments'));
+    const actions=make('div','','ds-full-tools');if(nativeJob?.ids?.length)appendNativeQueueControls(actions);else actions.append(make('p','No assignment queue yet. Find matching Favorites or review a recommendation first.'));
+    queueSection.append(actions,make('small','Native confirmation and readback are required. No automatic source removals.'));main.append(queueSection);
+  }
   function render(){
+    renderCollectionManager();
     const el=document.getElementById(PANEL);if(!el||!active||!enabled())return;
     const renderStartedAt=performance.now();
     const renderToken=DS.diagOperationStart?.('favorites-recovery','render-panel',{mode:viewMode});
@@ -1252,8 +2250,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }));}
     extra.append(all);
     if(coverage?.membershipScope==='native-collection-read'&&!coverage.partial){
-      extra.append(button('Native collection → QoL folder…',()=>void mergeNativeToQolFolder()),button('QoL folder → native collection…',()=>void mergeQolToNativeFolder()),button('Split uncollected Favorites into collections…',()=>void prepareSplitJob()),button('Suggest collections from saved tags…',()=>void suggestTagCollections()),button('Configure new-observation collection rule…',()=>void configureCollectionRule()));
-      if(collectionRule?.accountKey===coverage.accountKey)extra.append(button(`Review retained rule observations (${collectionRule.pending?.length||0})…`,()=>void reviewCollectionRule()));
+      extra.append(button('Native collection → QoL folder…',()=>void mergeNativeToQolFolder()),button('QoL folder → native collection…',()=>void mergeQolToNativeFolder()),button('Split uncollected Favorites into collections…',()=>void prepareSplitJob()),button('Suggest collections from saved tags…',()=>void suggestTagCollections()));
       extra.append(button('Copy Favorites beyond a chosen count to Later…',async()=>{
         if(busy)return;
         const raw=prompt('Keep the first N IDs in the saved listing/API order. Copy the rest (excluding collection members) to Later. This order is not a verified favorite date.','2000');if(raw===null)return;
@@ -1288,12 +2285,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(autoTitles){scheduledTitlePages.clear();render();}
     });
     autoLabel.append(autoCheck,make('span','Load up to 12 missing titles on each Recovered page'));if(!scopedCoverage())extra.append(autoLabel);
-    const summary=make('span',scopedCoverage()?(coverage?`Unified IDs: ${unifiedIds(coverage).length.toLocaleString()} · ${coverage.membershipScope==='native-collection-read'?`${coverage.nativeCollections?.length||0}/${coverage.nativeCollectionsTotal??coverage.nativeCollections?.length??0} native collections verified; ${coverage.apiIds?.length??coverage.ids.length} API IDs; total account coverage unverified`:'native collection membership unverified'}`:'Scan observed IDs or copy an earlier saved backup.'):coverage?`Native listing ${coverage.listingVerified?coverage.listingCount:'unverified'} · Found outside listing ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found).length} · Not returned by search ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found===false).length} · Account ${coverage.ids.length}${coverage.partial?' · partial scan':''}`:'Scan to find bots missing from native Favorites');toolbar.append(summary);el.append(toolbar,more);
+    const summary=make('span',scopedCoverage()?(coverage?`Unified IDs: ${unifiedIds(coverage).length.toLocaleString()} · ${coverage.membershipScope==='native-collection-read'?`${coverage.nativeCollections?.length||0}/${coverage.nativeCollectionsTotal??coverage.nativeCollections?.length??0} native collections verified; ${coverage.apiIds?.length??coverage.ids.length} combined native API IDs; total account coverage unverified`:'native collection membership unverified'}`:'Scan observed IDs or copy an earlier saved backup.'):coverage?`Native listing ${coverage.listingVerified?coverage.listingCount:'unverified'} · Found outside listing ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found).length} · Not returned by search ${coverage.ids.filter(id=>coverage.meta[id]?.recovered&&coverage.meta[id]?.found===false).length} · Account ${coverage.ids.length}${coverage.partial?' · partial scan':''}`:'Scan to find bots missing from native Favorites');toolbar.append(summary);el.append(toolbar,more);
     if(coverage?.membershipScope==='native-collection-read'&&!coverage.partial){
       const count=observedUncollected(coverage).length;
-      if(count>2000){const notice=make('div',`Saved scan: ${count.toLocaleString()} observed uncollected Favorites. The 2,000 main-list limit is display-only; collections can exceed 2,000. Prepare a plan if desired. `,'ds-full-tools');const plan=button('Prepare overflow collections…',()=>void prepareSplitJob());plan.disabled=busy||!!nativeJob;notice.append(plan);el.append(notice);}
+      if(count>2000){const notice=make('div',`Saved scan: ${count.toLocaleString()} observed list IDs without verified collection membership. The announced main Favorites capacity is 2,000; the meaning of this API list is not fully verified. Prepare a plan if desired. `,'ds-full-tools');const plan=button('Prepare overflow collections…',()=>void prepareSplitJob());plan.disabled=busy||!!nativeJob;notice.append(plan);more.append(notice);}
     }
-    if(scopedCoverage()&&coverage){const collections=coverage.nativeCollections||[],largest=collections.reduce((n,c)=>Math.max(n,Number(c.itemCount)||0),0);const evidence=make('small',`Main Favorites: 2,000 display limit announced; collection maximum and collection-count maximum unknown. Saved evidence: ${collections.length} verified collections${largest?`; largest ${largest.toLocaleString()} bots`:''}. Counts establish observed coverage, not a maximum.`);el.append(evidence);}
+    if(scopedCoverage()&&coverage)more.append(collectionCapacityPanel(coverage));
     const stat=make('p',status);stat.id='ds-full-status';stat.style.opacity='.8';el.append(stat);
     if(!coverage){finishRender(0,'no-coverage');return;}
     if(coverage.listingVerified!==true&&!scopedCoverage()){el.append(make('p','Native listing has not been fully verified yet. Run Scan Favorites first so QoL does not accidentally label every account favorite as recovered.'));finishRender(0,'unverified-listing');return;}
@@ -1314,8 +2311,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     field('input',search,'Search recovered favorites',v=>search=v);
     field('input',tag,'Filter by tag',v=>tag=v);
     if(scopedCoverage()&&['all','recovered'].includes(filter))filter='account';
-    field('select',filter,[...(scopedCoverage()?[['account','Unified: native + saved recovery'],['native-confirmed','Confirmed by last native API scan'],['local-only','Locally saved / listing-only (unverified)']]:[['all','Recovered favorites'],['recovered','Recovered only'],['account','All account favorites (advanced)']]),['later','Already in Later'],['chatted','Confirmed chatted'],['indexed','Conversation indexed (availability unverified)'],['opened-no-chat','Opened without confirmed chat'],['opened','Opened (not necessarily chatted)'],['unopened','Not opened'],['blocked','Blocked'],['missing-tags','Missing tags'],['unavailable','Not returned by search'],['history',scopedCoverage()?'Saved history outside observed list (membership unknown)':'Favorite History only (not current)'],['excluded','Excluded from suggestions'],['suggest','Cleanup candidates']],v=>filter=v);
-    if(scopedCoverage()){const choices=[['','All native collections'],['none','No collection membership observed (not proof of absence)'],...(coverage.nativeCollections||[]).map(c=>[c.id,`${c.name} (${c.itemCount})`])];if(!choices.some(([id])=>id===collectionFilter))collectionFilter='';field('select',collectionFilter,choices,v=>collectionFilter=v);}
+    field('select',filter,[...(scopedCoverage()?[['account','Unified: native + saved recovery'],['native-confirmed','Returned by native Favorites endpoint'],['collection-only','Collection membership only'],['local-only','Locally saved / listing-only (unverified)']]:[['all','Recovered favorites'],['recovered','Recovered only'],['account','All account favorites (advanced)']]),['genuine','Genuine Favorites (QoL)'],...(organizerReadView?[['organizer-main','Paired Main — not confirmed Read'],['organizer-read','Paired Read — confirmed']]:[]),['later','Already in Later'],['chatted','Confirmed chatted'],['indexed','Conversation indexed (availability unverified)'],['opened-no-chat','Opened without confirmed chat'],['opened','Opened (not necessarily chatted)'],['unopened','Not opened'],['blocked','Blocked'],['missing-tags','Missing tags'],['unavailable','Not returned by search'],['history',scopedCoverage()?'Saved history outside observed list (membership unknown)':'Favorite History only (not current)'],['excluded','Excluded from suggestions'],['suggest','Cleanup candidates']],v=>filter=v);
+    if(scopedCoverage()){const choices=[['','All native collections'],['none','Native list IDs with no observed collection membership'],['multiple','Membership in multiple verified collections'],...(coverage.nativeCollections||[]).map(c=>[c.id,`${c.name} (${c.itemCount}/2,000)`])];if(!choices.some(([id])=>id===collectionFilter))collectionFilter='';field('select',collectionFilter,choices,v=>collectionFilter=v);}
     field('select',sort,[['name','Name A-Z'],['creator','Creator'],
       ['added-new','Recently added to Favorites (observed)'],['added-old','Oldest observed additions'],
       ['recent','Reverse account order (not a date)']],v=>sort=v);
@@ -1348,23 +2345,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         bots:ids.map(id=>({id,wasLoaded:false,...(DS.state?.favoriteBots?.meta?.[id]||coverage?.meta?.[id]||{})}))};
       DS.downloadTextFile?.(JSON.stringify(payload,null,2),`favorites-recovery-${Date.now()}.json`,'application/json;charset=utf-8',{requestPermission:true});
     }));
+    actions.append(button('Mark selected Genuine Favorites…',()=>void markOrganizerGenuine([...selected],true)),button('Unmark selected Genuine Favorites…',()=>void markOrganizerGenuine([...selected],false)));
     actions.append(button(`Copy to Later (${selected.size})`,()=>void prepare('later')),button('Copy to Later + QoL folder…',()=>void prepare('folder')));
     if(!scopedCoverage())actions.append(button('Unfavorite selected',()=>void prepare('unfavorite')),button('Move to Later + Unfavorite',()=>void prepare('move')));
     else {actions.append(button('Review visible selection in native collections…',()=>void DS.reviewFavoriteCollectionSelection?.(uniq([...selected])).catch(e=>update(e.message))));actions.append(make('small','QoL copies leave native Favorites unchanged. Native collection assignments require a fresh scan and explicit confirmation.'));}
     if(coverage?.membershipScope==='native-collection-read'&&!coverage.partial)actions.append(button('Queue selected for native collection…',()=>void prepareNativeCollectionJob()));
-    if(nativeJob?.ids?.length){
-      const remaining=nativePending(nativeJob).length;
-      const split=nativeJob.split;
-      const nextCount=split?.remaining?.[0]?.ids?.length||0;
-      if(split){const finished=split.completed||[];actions.append(make('span',`Split plan · collection ${finished.length+1}/${split.total} · ${finished.reduce((n,t)=>n+t.confirmed.length,0)+nativeJob.confirmed.length} verified total · ${finished.reduce((n,t)=>n+t.notCurrent.length,0)+nativeJob.notCurrent.length} skipped total`));}
-      actions.append(make('span',`Native queue → ${nativeJob.name}: ${nativeJob.confirmed.length}/${nativeJob.ids.length} verified · ${nativeJob.notCurrent.length} skipped`));
-      if(nativeJob.pendingPass)actions.append(make('small','Interrupted or awaiting native pass verification. Resume rechecks membership before assigning.'));
-      if(nativeJob.lastStatus&&nativeJob.lastStatus!=='success')actions.append(make('small','Last native result: '+nativeJob.lastStatus+' (not a confirmed capacity limit)'));
-      const run=button(nativeWriteRunning?'Stop native migration':remaining?`Run next ${Math.min(500,remaining)} native assignments`:nextCount?`Start next collection (${split.remaining[0].name})`:'Queue finished',()=>{if(nativeWriteRunning)stopNativeCollectionJob();else void runNativeCollectionJob();});run.disabled=busy&&!nativeWriteRunning||!nativeWriteRunning&&!remaining&&!nextCount;actions.append(run);
-      if(!busy&&split){const skipped=uniq([...(split.completed||[]).flatMap(t=>t.notCurrent||[]),...nativeJob.notCurrent]);if(skipped.length)actions.append(button(`Copy all skipped IDs to Later (${skipped.length})`,async()=>{if(busy||!confirm(`Copy ${skipped.length} unverified IDs to Later? No native Favorites will change.`))return;busy=true;try{update(DS.describeLaterMigration(await saveLater(skipped)));}catch(e){update(e.message);}finally{busy=false;render();}}));}
-      if(!busy&&nativeJob.notCurrent.length)actions.append(button('Recheck skipped IDs',async()=>{try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');latest.notCurrent=[];latest.updatedAt=Date.now();await save(NATIVE_QUEUE,latest);nativeJob=latest;});render();}catch(e){update(e.message);}}));
-      if(!busy)actions.append(button('Dismiss native queue',async()=>{if(!confirm('Dismiss the saved queue? Native collection assignments already made will remain.'))return;try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');if(await DS.storageSet?.({[NATIVE_QUEUE]:null},{immediate:true})!==true)throw Error('Could not clear queue.');if(await get(NATIVE_QUEUE))throw Error('Queue not cleared.');nativeJob=null;});render();}catch(e){update(e.message);}}));
-    }
+    appendNativeQueueControls(actions);
     if(cleanupQueue?.mode==='api'&&cleanupQueue.ids?.length){
       const job=cleanupQueue;
       const verified=job.confirmed?.length||0,failed=job.skipped?.length||0,pending=job.pending?.length||0;
@@ -1390,7 +2376,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const manage=make('details');manage.className='ds-full-advanced';manage.open=cleanupExpanded;
     const manageTitle=make('summary',`${scopedCoverage()?'Migration & bulk actions':'Cleanup & bulk actions'} · ${selected.size} selected`);
     manageTitle.addEventListener('click',event=>{event.preventDefault();cleanupExpanded=!cleanupExpanded;manage.open=cleanupExpanded;});
-    manage.append(manageTitle,actions);if(scopedCoverage()&&!busy)manage.open=true;
+    manage.append(manageTitle,actions);
     el.append(manage,make('p',`${result.length} matching ${filter==='history'?'history records':scopedCoverage()?'saved / observed IDs':filter==='account'?'account favorites':'favorites missing from the native listing'} · Page ${page}/${count} · ${selected.size} selected. Opened does not imply a chat exists.`));
     const grid=make('div');grid.className='ds-full-grid';
     for(const m of shown){const card=make('article');card.className='ds-full-card';card.dataset.dsBotId=m.id;
@@ -1406,10 +2392,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }body.append(copy);
       const badges=make('div');badges.className='ds-full-tags';
       if(!m.tags.length){const missing=make('span','Tags not available');missing.dataset.tagUnknown='1';badges.append(missing);}
-      const evidence=m.nativeConfirmed?'Native confirmed at saved scan':m.historyOnly?'Local history; membership unknown':m.listingEvidenceOnly?'Saved listing; membership unverified':'Membership unverified';
+      const evidence=m.nativeConfirmed?'Returned by Favorites endpoint at saved scan':m.nativeMemberships.length?'Collection member; Favorite status unverified':m.historyOnly?'Local history; membership unknown':m.listingEvidenceOnly?'Saved listing; membership unverified':'Membership unverified';
       card.dataset.dsFavoriteEvidence=evidence;
       if(scopedCoverage()){const marker=make('span',evidence);marker.title=evidence;marker.style.fontWeight='600';badges.append(marker);for(const c of m.nativeMemberships){const chip=make('span','Collection: '+c.name);chip.title='Verified at saved scan';badges.append(chip);}}
       for(const t of [...m.tags.slice(0,15),...(m.inLater?['In Later']:[]),...(m.confirmedChat?['Chatted (confirmed)']:[]),...(m.indexedConversation?['Indexed chat']:[]),...(m.excluded?['Excluded']:[]),...(m.historyOnly?[scopedCoverage()?'Saved history; membership unknown':'Favorite History only']:[]),...(m.listingEvidenceOnly?['Saved listing; current membership unverified']:[]),...m.folders.map(f=>'Folder: '+f),...(m.unavailable?['Not returned by search']:[]),...(m.metadataUnknown?['Metadata not checked']:[])])badges.append(make('span',t));
+      if(organizerGenuine(m.id))badges.append(make('span','Genuine Favorite'));
       if(m.opened)badges.append(make('span','Opened','ds-full-opened'));
       for(const badge of badges.children)badge.title=badge.textContent;
       if(badges.childElementCount){badges.tabIndex=0;badges.setAttribute('aria-label','Tags and saved status');}body.append(badges);
@@ -1421,6 +2408,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       });links.append(laterBtn);}
       body.append(links);card.append(body);grid.append(card);
     }el.append(grid);
+    if(DS.state?.settings?.reduceAnimatedBotImages&&DS.state?.settings?.animatedImagesListings){if(DS.applySavedCardAnimationControls)DS.applySavedCardAnimationControls(grid);else DS.scheduleRun?.({priority:'slow',source:'recovered-card-media'});}
     const paging=make('div');paging.className='ds-full-pager';const go=n=>{page=Math.max(1,Math.min(count,n));render();el.scrollIntoView({block:'start',behavior:'instant'});};
     paging.append(button('‹',()=>go(page-1)));for(let n=1;n<=count;n++)if(n===1||n===count||Math.abs(n-page)<=4){const b=button(String(n),()=>go(n));b.dataset.current=n===page?'1':'0';paging.append(b);}else if(n===2&&page>6||n===page+5&&page<count-5)paging.append(make('span','…'));paging.append(button('›',()=>go(page+1)));el.append(paging);
     finishRender(shown.length);
@@ -1469,6 +2457,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(active&&!panel?.isConnected){mount();panel=document.getElementById(PANEL);}
     if(active&&!panel?.isConnected){active=false;} // Never hide SpicyChat before the replacement exists.
     if(panel&&panel.hidden===active)panel.hidden=!active;
+    if(!active&&panel?.childElementCount)panel.replaceChildren();
     applyMode();
     if(active)render();
     else {
@@ -1480,7 +2469,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
   }
   function mount(){
-    if(!enabled()){setActive(false,false);document.getElementById(TAB)?.remove();document.getElementById(PANEL)?.remove();return;}
+    if(!enabled()){setActive(false,false);document.getElementById(TAB)?.remove();document.getElementById(PANEL)?.remove();document.getElementById(MANAGER_BUTTON)?.remove();document.getElementById(MANAGER)?.remove();managerEditing=false;return;}
     if(!recoveryInitialized){void hydrateRecoveryWhenNeeded();return;}
     if(location.hash==='#recovered'&&!active){active=true;viewMode='separate';}
     // SPA navigation can use pushState without firing a hashchange event.
@@ -1517,6 +2506,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       launch.addEventListener('click',e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();setActive(true);});
       launch.id=TAB;native.insertAdjacentElement('beforebegin',launch);
     }
+    let manageButton=document.getElementById(MANAGER_BUTTON);
+    if(collectionEra()&&tabs&&(!manageButton||manageButton.parentElement!==tabs)){
+      manageButton?.remove();manageButton=button('Manage collections',()=>openCollectionManager());manageButton.id=MANAGER_BUTTON;manageButton.dataset.dsOwned='1';tabs.append(manageButton);
+    }else if(!collectionEra()){manageButton?.remove();document.getElementById(MANAGER)?.remove();managerEditing=false;}
     if(launch){
       const label=active?'Recovered (QoL) · Open':'Recovered (QoL)';
       if(launch.textContent!==label)launch.textContent=label;
@@ -1529,7 +2522,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       native.insertAdjacentElement('afterend',panel);panel.hidden=!active;
     }
     if(active&&panel.hidden){panel.hidden=false;}
-    if(!active&&!panel.hidden){panel.hidden=true;applyMode();}
+    if(!active&&!panel.hidden){panel.hidden=true;panel.replaceChildren();applyMode();}
     if(active&&(!panel.childElementCount||lastRenderedLater!==DS.state?.laterBots||lastRenderedHistory!==DS.state?.favoriteBots))render();
     // Keep the style flag in sync with the actual mounted panel.
     if(active&&panel.hidden===false&&document.documentElement.dataset.dsFullFavoritesActive!=='1'&&viewMode==='separate')applyMode();
@@ -1544,7 +2537,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   DS.openFullFavorites=()=>{if(!recoveryInitialized){void hydrateRecoveryWhenNeeded().then(ok=>{if(ok&&enabled())setActive(true);});return;}mount();setActive(true);};
   DS.isFullFavoritesActive=()=>active&&enabled();
   DS.closeFullFavorites=()=>setActive(false);
-  const onRoute=()=>{if(!isPage())return;const wanted=location.hash==='#recovered';if(wanted!==active)setActive(wanted,false);else mount();};
+  const onRoute=()=>{if(!isPage()){organizerState=null;organizerReads=new Set();organizerGenuineIds=new Set();organizerReadView=null;document.getElementById(MANAGER)?.remove();managerEditing=false;return;}const wanted=location.hash==='#recovered';if(wanted!==active)setActive(wanted,false);else mount();};
   window.addEventListener('popstate',onRoute);
   window.addEventListener('hashchange',onRoute);
   let recoveryInitialized = false;
@@ -1572,7 +2565,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(collectionEra()&&membership&&/^[a-f0-9]{64}$/.test(membership.accountKey||'')&&Array.isArray(membership.ids)&&uniq(membership.ids).length===membership.ids.length&&Number(membership.observedAt)>Number(coverage?.nativeObservedAt||coverage?.checkedAt||0)){
         const apiIds=uniq(membership.ids),listing=uniq(membership.verifiedListingIds),ids=uniq([...apiIds,...listing]),current=new Set(ids),same=coverage?.accountKey===membership.accountKey;
         const old=same?coverage:null;
-        coverage={...old,version:1,ids,localRecoveredIds:retainedIds(old).filter(id=>!current.has(id)),meta:old?.meta||{},accountKey:membership.accountKey,apiIds,nativeListIds:uniq(membership.listIds),nativeCollections:membership.collections||[],nativeCollectionsTotal:membership.collectionsTotal??membership.collections?.length??0,verifiedListingIds:listing,listingEvidenceAt:membership.listingObservedAt||0,nativeObservedAt:membership.observedAt,checkedAt:membership.observedAt,apiListComplete:membership.listComplete===true,membershipScope:membership.membershipComplete?'native-collection-read':'collection-era-observed',partial:false};
+        coverage={...old,version:1,ids,localRecoveredIds:uniq([...retainedIds(old),...[fullMembership,partialMembership].filter(m=>m?.accountKey===membership.accountKey).flatMap(m=>[...(m.ids||[]),...(m.retainedIds||[])])]).filter(id=>!current.has(id)),meta:old?.meta||{},accountKey:membership.accountKey,apiIds,nativeListIds:uniq(membership.listIds),nativeCollections:membership.collections||[],nativeCollectionsTotal:membership.collectionListVerified===true||membership.membershipComplete?membership.collectionsTotal??membership.collections?.length??0:null,nativeCollectionListVerified:membership.collectionListVerified===true||membership.membershipComplete,verifiedListingIds:listing,listingEvidenceAt:membership.listingObservedAt||0,nativeObservedAt:membership.observedAt,checkedAt:membership.observedAt,apiListComplete:membership.listComplete===true,membershipScope:membership.membershipComplete?'native-collection-read':'collection-era-observed',partial:false};
         status=`Using ${membership.membershipComplete?"a saved":"a partial"} native scan from ${new Date(membership.observedAt).toLocaleString()}. Current account coverage is not guaranteed; refresh to verify.`;
       }
       historySyncPending=historySync?.state==='pending'&&historySync?.checkedAt===coverage?.checkedAt;
@@ -1581,9 +2574,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       recoveryInitialized=true;
       if(enabled()) mount();
       // Keep one-shot recovery behavior, but only on the page where it applies.
-      let resume=false;
-      try{resume=sessionStorage.getItem(RESUME_NATIVE)==='1';sessionStorage.removeItem(RESUME_NATIVE);}catch{}
-      if(resume&&enabled())setTimeout(()=>{setActive(true);void refreshCoverage(false,true);},2500);
+      let resume='';
+      try{resume=sessionStorage.getItem(RESUME_NATIVE)||'';sessionStorage.removeItem(RESUME_NATIVE);}catch{}
+      if(['1','manager'].includes(resume)&&enabled())setTimeout(()=>{if(!enabled())return;if(resume==='manager'){if(!openCollectionManager())return;}else setActive(true);void refreshCoverage(false,true);},2500);
       if(isPage())setTimeout(()=>void capturePassive(),900);
       return true;
     }).catch(error => {

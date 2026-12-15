@@ -1993,8 +1993,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.listingDirtyNeedsFullPass = true;
     return {cards, rows};
   };
+  // Resolve a pending cooperative yield when the ordinary listing becomes
+  // hidden, rather than retaining the entire card snapshot until a throttled
+  // timer fires. Explicit/protected jobs keep their existing admission rules.
+  function cardFilterCanAbandon() {
+    const s=DS.state;
+    return s.settings.pauseQolInHiddenTabs===true && !DS.androidLifecycle?.managed && !DS.isQolWorkerTab?.() &&
+      !s.autoFillRunning && !s.favoriteNativeScanActive && !s.listingRefillHelperRequestActive && !s.manualImportRunning &&
+      !s.quickDislikeWorker && !s.quickLessLikeWorker && !s.recommendationWorker && !s.listingRefillWorker && !s.myCreationsAutoLoadRunning &&
+      !s.bulkChatHistoryLoadActive && !s.chatExportLock?.active && !s.lorebookImportActive && !s.lorebookNativeCaptureActive &&
+      !DS.adaptiveConversationProtectionObserved?.() && DS.getAdaptiveLifecycleEligibility?.()!=='protected-or-active-work';
+  }
+  function cardFilterShouldSuspend() {
+    return document.hidden && cardFilterCanAbandon();
+  }
+  function cardFilterYield(delay=0) {
+    return new Promise(resolve=>{
+      let timer;
+      const finish=()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',onVisibility);resolve();};
+      const onVisibility=()=>{if(cardFilterShouldSuspend()||!DS.canStartForegroundWork())finish();};
+      timer=setTimeout(finish,delay);
+      document.addEventListener('visibilitychange',onVisibility);
+      onVisibility();
+    });
+  }
   DS.applyCardHiding = function applyCardHiding(options = {}) {
-    if (!DS.canStartForegroundWork()) return;
+    if (!DS.canStartForegroundWork() || cardFilterShouldSuspend()) return;
     if (cardHidingInFlight) {
       cardHidingQueued = { ...options, force: !!(options.force || cardHidingQueued?.force) };
       const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
@@ -2011,19 +2035,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(cardHidingQueued&&cardHidingRetryReason==='filter-revision-changed'){
           const start=performance.now();let revision=cardFilterKey();
           for(let i=0;i<3;i++){
-            await new Promise(resolve=>setTimeout(resolve,100));
-            if(!DS.canStartForegroundWork()||!DS.state.settings.enabled||performance.now()-start>=350)break;
+            await cardFilterYield(100);
+            if(!DS.canStartForegroundWork()||cardFilterShouldSuspend()||!DS.state.settings.enabled||performance.now()-start>=350)break;
             const current=cardFilterKey();if(current===revision)break;revision=current;
           }
         }
-        next = cardHidingQueued;
+        next = cardFilterShouldSuspend() || !DS.canStartForegroundWork() ? null : cardHidingQueued;
       } while (next);
     }).finally(() => { cardHidingInFlight = null; cardHidingQueued = null; });
     return cardHidingInFlight;
   };
   async function applyCardHidingPass(options = {}) {
     cardHidingRetryReason="none";
-    if (!DS.canStartForegroundWork() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
+    if (!DS.canStartForegroundWork() || cardFilterShouldSuspend() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     const ownership = DS.foregroundWorkToken();
     const stable = !options.force && DS.state.cardHidingHasFullPass === true &&
       !DS.state.listingDirtyNeedsFullPass && !DS.state.listingDirtyCards?.size &&
@@ -2061,9 +2085,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pendingLanguagePass = hasPendingLanguageUnhideVerification();
     const filterKey = cardFilterKey();
     const routeKey = location.href;
-    let cancelReason='none';
+    let cancelReason='none', staleYield=false;
     const passStale=()=>{
-      cancelReason=!DS.foregroundWorkCurrent(ownership)?'foreground-changed':!DS.state.settings.enabled?'disabled':DS.isLaterFavoritesTabActive?.()||routeKey!==location.href||DS.isSingleChatPage?.()||DS.isBotProfilePage?.()?'route-changed':filterKey!==cardFilterKey()?'filter-revision-changed':'none';
+      cancelReason=!DS.foregroundWorkCurrent(ownership)?'foreground-changed':cardFilterShouldSuspend()||staleYield?'background-yield-stale':!DS.state.settings.enabled?'disabled':DS.isLaterFavoritesTabActive?.()||routeKey!==location.href||DS.isSingleChatPage?.()||DS.isBotProfilePage?.()?'route-changed':filterKey!==cardFilterKey()?'filter-revision-changed':'none';
       return cancelReason!=='none';
     };
     const dirty = DS.state.listingDirtyCards instanceof Set
@@ -2125,8 +2149,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       for (let i = 0; i < cards.length; i++) {
         if (i && (i % sliceCards === 0 || performance.now() - sliceStarted >= sliceBudgetMs)) {
           const waitStarted = performance.now();
-          await new Promise(resolve => setTimeout(resolve, 0));
-          traceYieldMs += performance.now() - waitStarted;
+          await cardFilterYield();
+          const waitMs=performance.now()-waitStarted;
+          traceYieldMs += waitMs;
+          staleYield=waitMs>30000&&cardFilterCanAbandon();
           sliceStarted = performance.now();
           if (passStale()) {
             DS.state.cardHidingHasFullPass = false;
@@ -2178,8 +2204,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Typical 48-card creator pages also benefit from short paint/input
         // breaks. Critical hide decisions still run before cosmetic passes.
         const yieldStarted = performance.now();
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await cardFilterYield();
         lastCardYieldAt = performance.now();
+        staleYield=lastCardYieldAt-yieldStarted>30000&&cardFilterCanAbandon();
         favoriteCreatorLookup = recommendationLookup = undefined;
         filterYieldMs += performance.now() - yieldStarted;
         traceYieldMs = normalizationYieldMs + filterYieldMs;

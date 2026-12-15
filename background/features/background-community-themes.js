@@ -120,4 +120,58 @@
     getCatalog().then(respond).catch(e=>respond({ok:false,error:String(e?.message||e).slice(0,150)}));
     return true;
   });
+  // Publication gate only: fetch and validate the real public files on an
+  // explicit request. Do not return or enable the catalogue until the first
+  // production receipt and takedown invalidation contract have been reviewed.
+  const COLLECTION_URL='https://data.spicychatarchive.drache.uk/indexes/collection-recommendations.json';
+  const DIRECTORY_URL='https://spicychatarchive.drache.uk/data/statistics-directory.json';
+  const COLLECTION_LIMIT=512*1024;
+  async function boundedPublication(url){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+    try{
+      const response=await fetch(url,{method:'GET',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-cache',headers:{Accept:'application/json'},signal:controller.signal});
+      if(!response.ok)throw Error('Publication HTTP '+response.status);
+      const reader=response.body?.getReader();if(!reader)throw Error('Streaming response unavailable');
+      let size=0;const chunks=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>COLLECTION_LIMIT){void reader.cancel();throw Error('Decoded publication exceeds 512 KiB');}chunks.push(value);}}finally{try{reader.releaseLock();}catch{}}
+      const bytes=new Uint8Array(size);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.byteLength;}
+      const json=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+      const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+      return {json,size,sha256};
+    }finally{clearTimeout(timer);}
+  }
+  const count=v=>Number.isSafeInteger(v)&&v>=0;
+  const label=v=>typeof v==='string'&&v.length>0&&v.length<=120&&!/[\x00-\x1f\x7f]/.test(v);
+  const norm=v=>String(v).normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  const term=v=>label(v)&&v===norm(v)&&v.split(' ').length<=3&&v.split(' ').every(w=>w.length<=32&&/^\p{L}+$/u.test(w)&&!/[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f\uac00-\ud7af]/u.test(w));
+  const metric=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
+  function validateCollectionPublication(data){
+    const c=data?.coverage,at=Date.parse(data?.generatedAt||'');
+    if(data?.schemaVersion!==1||data.contract!=='archive-collection-recommendations-v1'||data.analysisVersion!==1||!Number.isFinite(at)||at<=0||at>Date.now()+300000)throw Error('Unsupported publication identity or timestamp');
+    if(!c||!['indexedBots','textEvidenceBots','taggedBots','taggedTextBots'].every(k=>count(c[k]))||c.textEvidenceBots>c.indexedBots||c.taggedBots>c.indexedBots||c.taggedTextBots>Math.min(c.textEvidenceBots,c.taggedBots)||typeof c.source!=='string'||!c.source.includes('suppressed IDs excluded'))throw Error('Invalid coverage');
+    const tags=data.officialTags,rows=data.recommendations,pairs=data.tagPairs;
+    if(!Array.isArray(tags)||!tags.length||tags.length>256||!Array.isArray(rows)||rows.length>240||!Array.isArray(pairs)||pairs.length>60)throw Error('Invalid catalogue row bounds');
+    const ids=new Set(),official=new Set();
+    for(const t of tags){if(!t||t.kind!=='official-tag'||!label(t.label)||t.id!=='tag:'+norm(t.label)||ids.has(t.id)||!Array.isArray(t.officialTags)||t.officialTags.length!==1||t.officialTags[0]!==t.label||!count(t.globalCount)||t.globalCount>c.taggedBots||typeof t.historicalOnly!=='boolean')throw Error('Invalid official tag row');ids.add(t.id);official.add(t.label);}
+    const counts=(r,max)=>['globalCount','nameCount','titleCount'].every(k=>count(r[k])&&r[k]<=max)&&r.nameCount<=r.globalCount&&r.titleCount<=r.globalCount&&r.globalCount<=r.nameCount+r.titleCount;
+    for(const row of rows){
+      if(!row||row.kind!=='text'||!term(row.term)||!label(row.label)||row.id!=='text:'+row.term||ids.has(row.id)||!counts(row,c.textEvidenceBots)||!count(row.exactNameCount)||row.exactNameCount>row.nameCount||!count(row.taggedCount)||row.taggedCount>row.globalCount||!['supported-association','recurring-phrase'].includes(row.confidence))throw Error('Invalid text row');ids.add(row.id);
+      const aliases=row.aliases;if(!Array.isArray(aliases)||aliases.length>4||new Set(aliases.map(a=>a?.term)).size!==aliases.length||aliases.some(a=>!a||!term(a.term)||a.term===row.term||!counts(a,c.textEvidenceBots)||a.term.normalize('NFKD').replace(/\p{M}/gu,'')!==row.term.normalize('NFKD').replace(/\p{M}/gu,'')))throw Error('Invalid observed aliases');
+      if(!Array.isArray(row.relatedTerms)||row.relatedTerms.length>6||!row.relatedTerms.every(term)||!Array.isArray(row.relatedKeywords)||row.relatedKeywords.length>4||row.relatedKeywords.some(k=>!k||!term(k.term)||!count(k.jointCount)||k.jointCount>row.globalCount||!metric(k.lift)||!metric(k.jaccard)||k.jaccard>1))throw Error('Invalid advisory terms');
+      if(!Array.isArray(row.relatedTags)||row.relatedTags.length>4||row.relatedTags.some(t=>!t||!official.has(t.tag)||!['jointCount','termTaggedCount','tagBaselineCount','baselineBots'].every(k=>count(t[k]))||t.jointCount>Math.min(t.termTaggedCount,t.tagBaselineCount)||t.baselineBots!==c.taggedTextBots||!metric(t.conditionalShare)||t.conditionalShare>1||!metric(t.lift)))throw Error('Invalid advisory tag association');
+      if(!row.languageEvidence||typeof row.languageEvidence!=='object'||Array.isArray(row.languageEvidence)||Object.keys(row.languageEvidence).length>6||Object.values(row.languageEvidence).some(v=>!count(v)||v>row.globalCount))throw Error('Invalid language evidence');
+    }
+    const pairKeys=new Set();for(const p of pairs){if(!p||!Array.isArray(p.tags)||p.tags.length!==2||p.tags[0]===p.tags[1]||!p.tags.every(t=>official.has(t))||!count(p.globalCount)||p.globalCount>c.taggedBots||p.taggedBaselineBots!==c.taggedBots||!metric(p.lift))throw Error('Invalid tag pair');const key=p.tags.slice().sort().join('\0');if(pairKeys.has(key))throw Error('Duplicate tag pair');pairKeys.add(key);}
+    return {generatedAt:data.generatedAt,schemaVersion:1,analysisVersion:1,contract:data.contract,coverage:{indexedBots:c.indexedBots,textEvidenceBots:c.textEvidenceBots,taggedBots:c.taggedBots,taggedTextBots:c.taggedTextBots},officialTags:tags.length,textRows:rows.length,tagPairs:pairs.length};
+  }
+  let publicationPromise=null;
+  dsqRegisterBackgroundMessageHandler('DS_ARCHIVE_COLLECTION_VERIFY','archive-community-themes',(msg,sender,respond)=>{
+    if(!permitted(sender)||Object.keys(msg||{}).some(k=>k!=='type')){respond({ok:false,error:'Invalid publication verification request'});return false;}
+    if(!publicationPromise)publicationPromise=(async()=>{
+      const directory=await boundedPublication(DIRECTORY_URL),d=directory.json;
+      if(d?.schemaVersion!==1||d.contract!=='archive-statistics-directory-v1'||!Array.isArray(d.datasets)||d.datasets.length>256||d.datasets.filter(x=>x?.id==='collection-recommendations'&&x.url===COLLECTION_URL&&x.timestampField==='generatedAt').length!==1)throw Error('Collection catalogue not verified in production directory');
+      const publication=await boundedPublication(COLLECTION_URL),receipt=validateCollectionPublication(publication.json);
+      return {ok:true,...receipt,bytes:publication.size,sha256:publication.sha256,checkedAt:new Date().toISOString(),directorySha256:directory.sha256};
+    })().finally(()=>{publicationPromise=null;});
+    publicationPromise.then(respond).catch(e=>respond({ok:false,error:String(e?.message||e).slice(0,150)}));return true;
+  });
 })();

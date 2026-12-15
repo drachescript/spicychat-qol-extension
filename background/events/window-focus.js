@@ -14,6 +14,6 @@ chrome.windows.onFocusChanged.addListener(windowId => {
       }
       if (settings.lowMemoryProtectionEnabled) scheduleLowMemoryProtectionScan(250);
     }
-  });
+  }).catch(error => dsqBackgroundTaskFailed("window-focus", error));
 });
 }

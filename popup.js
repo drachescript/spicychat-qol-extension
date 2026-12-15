@@ -32,7 +32,8 @@ const DEFAULT_SETTINGS = {
   popupShowNsfwStatus: true,
   popupShowOpenedCount: false,
   popupShowBlockedCount: false,
-  popupShowStorageDetails: false
+  popupShowStorageDetails: false,
+  showBulkChatResearchExport: false
 };
 
 function settingStorageKey(name) {
@@ -280,6 +281,16 @@ function setVersionLabel() {
     version ? `v${version}` : "";
 }
 
+function renderResearchExportShortcut(settings) {
+  const button = document.getElementById("openResearchExport");
+  if (!button) return;
+  const profile = window.__DSQ_BUILD_PROFILE__;
+  const installed = !profile?.generated || (Array.isArray(profile.features)
+    ? profile.features.includes("bulk-chat-research")
+    : !Array.isArray(profile.bundles) || profile.bundles.includes("chatList"));
+  button.hidden = !installed || settings.enabled !== true || settings.showBulkChatResearchExport !== true;
+}
+
 async function load() {
   setVersionLabel();
 
@@ -306,6 +317,8 @@ async function load() {
     ...DEFAULT_SETTINGS,
     ...(result.settings || {})
   };
+
+  renderResearchExportShortcut(settings);
 
   const opened =
     Array.isArray(result.openedChats)
@@ -575,6 +588,22 @@ document.getElementById("openChatBackground")?.addEventListener("click", async (
   else document.getElementById("status").textContent = "Open a chat and enable any Custom Pictures subsection to use it.";
 });
 
+document.getElementById("openResearchExport")?.addEventListener("click", event => {
+  const button = event.currentTarget;
+  if (button.hidden || button.disabled) return;
+  button.disabled = true;
+  const failed = () => {
+    button.disabled = false;
+    document.getElementById("status").textContent = "Could not open Research Export. Please try again.";
+  };
+  try {
+    chrome.tabs.create({ url: "https://spicychat.ai/chats?ds-research-export=1" }, tab => {
+      if (chrome.runtime.lastError || !tab) failed();
+      else window.close();
+    });
+  } catch { failed(); }
+});
+
 document.getElementById("viewChanges")?.addEventListener("click", async () => {
   await storageRemove(RELEASE_NOTICE_KEY);
   chrome.runtime.sendMessage({ type: "DS_OPEN_OPTIONS_CHANGELOG" }, () => window.close());
@@ -656,6 +685,10 @@ reportLinkClear?.addEventListener("click", async () => {
   finally { reportLinkClear.disabled = reportLinks.length === 0; }
 });
 chrome.storage?.onChanged?.addListener((changes, area) => {
-  if (area === "local" && changes?.[reportLinkKey]) refreshReportLinks();
+  if (area !== "local") return;
+  if (changes?.[reportLinkKey]) refreshReportLinks();
+  if (changes?.settings || changes?.[settingStorageKey("enabled")] || changes?.[settingStorageKey("showBulkChatResearchExport")]) {
+    void storageGet(["settings"]).then(result => renderResearchExportShortcut({ ...DEFAULT_SETTINGS, ...result.settings }));
+  }
 });
 refreshReportLinks();

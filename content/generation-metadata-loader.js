@@ -63,6 +63,11 @@ if (!(() => { try {
   let quotaEnabled = false, openedTracking = false, performanceDiagnostics = false, personaHistory = false, desktopActivity = false;
   window.__DSQ_OPENED_EVIDENCE_BUFFER__ ||= [];
   window.addEventListener("ds-qol-opened-evidence-v1",event=>{if(window.DragonScriptQoL?.state?.openedClickTrackerInstalled)return;try{const row=JSON.parse(event.detail);const buffer=window.__DSQ_OPENED_EVIDENCE_BUFFER__;if(buffer.length<32)buffer.push(row);}catch{}});
+  window.__DSQ_ORGANIZER_READ_BUFFER__ ||= [];
+  window.addEventListener('ds-qol-organizer-read-evidence-v1',event=>{
+    if(typeof window.__DSQ_ORGANIZER_READ_RECEIVE__==='function'){window.__DSQ_ORGANIZER_READ_RECEIVE__(event);return;}
+    if(window.__DSQ_ORGANIZER_READ_BUFFER__.length<32)window.__DSQ_ORGANIZER_READ_BUFFER__.push(event.detail);
+  });
   const lifecycle=globalThis.DSQAndroidLifecycle;
   window.addEventListener("ds-qol-android-generation-v1",e=>{try{const row=JSON.parse(e.detail); lifecycle?.activity("generation",row.id,row.phase);}catch{}});
 

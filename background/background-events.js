@@ -22,12 +22,12 @@ registerQolBackgroundInstalled();
 
 registerQolBackgroundStartup();
 
-if (dsqBackgroundHasFeature("performance-mode")) configureAutoAfkAlarm(false);
+if (dsqBackgroundHasFeature("performance-mode")) dsqObserveBackgroundTask("worker-start-auto-afk", configureAutoAfkAlarm(false));
 getDuplicateTabSettings().then(settings => {
-  if (settings.enabled !== false && settings.duplicateTabGuardEnabled) queueDuplicateTabScan({ focusExisting: false });
-});
+  if (settings.enabled !== false && settings.duplicateTabGuardEnabled) return queueDuplicateTabScan({ focusExisting: false });
+}).catch(error => dsqBackgroundTaskFailed("worker-start-duplicate", error));
 if (typeof configureChatNudgeAlarm === "function") configureChatNudgeAlarm(false);
-if (dsqBackgroundHasFeature("creator-workspace")) configureCreatorBotWatchAlarm(false);
+if (dsqBackgroundHasFeature("creator-workspace")) dsqObserveBackgroundTask("worker-start-creator-watch", configureCreatorBotWatchAlarm(false));
 initializeHelperLifecycleRecovery();
 
 // v0.2.25 account/device sync is intentionally isolated from the large

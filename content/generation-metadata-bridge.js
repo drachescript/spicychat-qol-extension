@@ -456,7 +456,8 @@
     if(requestBot&&requestBot!==botId||!conversation&&!requestBot)return null;
     return {botId,conversation:requestConversation||conversation,kind:'user-message',path:location.pathname};
   }
-  function openedResponse(scope,status,data){
+  const organizerEvidenceSeen=new Set();
+  function openedResponse(scope,status,data,requestScope){
     if(!openedTracking||!scope||status<200||status>=300||!data||data.error||data.success===false)return;
     const now=location.pathname.match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36}))?\/?$/i);
     if(!now||openedId(now[1])!==scope.botId||scope.conversation&&now[2]&&openedId(now[2])!==scope.conversation)return;
@@ -472,6 +473,12 @@
       // a bare route change or zero-valued list counter never is.
     }
     try{window.dispatchEvent(new CustomEvent('ds-qol-opened-evidence-v1',{detail:JSON.stringify({botId:scope.botId,evidence:scope.kind,conversationId:conversation})}));}catch{}
+    if(scope.kind==='history'||scope.kind==='user-message')void Promise.resolve(requestScope).then(key=>{
+      if(!/^[a-f0-9]{64}$/.test(key||'')||!openedTracking)return;
+      const signature=key+':'+scope.botId;if(organizerEvidenceSeen.has(signature))return;
+      if(organizerEvidenceSeen.size>=4096)organizerEvidenceSeen.clear();organizerEvidenceSeen.add(signature);
+      window.dispatchEvent(new CustomEvent('ds-qol-organizer-read-evidence-v1',{detail:JSON.stringify({scopeKey:key,botId:scope.botId})}));
+    }).catch(()=>{});
   }
   // Retain only native conversation associations, not chat text or Persona definitions.
   // A list counter is not evidence that a user sent a message. First-page history
@@ -523,7 +530,7 @@
       let quota=null;try{quota=quotaRequest(method,url,body,gen);}catch{}
       const accountRead=quotaAccountRequest(method,url), history=enabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url), quotaHistory=quotaEnabled&&approvedQuotaUrl(url)&&isMessagesRequest(method,url)&&/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname),historyStartedAt=Date.now(),historyEpoch=quotaEpoch;
       const persona=personaObservationRequest(method,url);const stats=statsAction(method,url);let scope=Promise.resolve(null);
-      if(generationRequest||quota||accountRead||quotaHistory||stats||persona)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
+      if(generationRequest||quota||accountRead||quotaHistory||stats||persona||opened)try{scope=quotaScope(new Headers(init.headers??input?.headers).get('authorization'));}catch{}
       quotaBindRequest(quota,scope);
       const finishActivity=generationActivity(method,url,gen);
       let result;try{result=originalFetch.apply(this,args);}catch(error){finishActivity();throw error;}
@@ -544,7 +551,7 @@
         if(!response?.clone||stream){if(!stream)finishActivity();quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
         const readMetadata=enabled&&response.ok&&(history||generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
-        if(!readMetadata&&!readQuota){if((opened||persona)&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>{if(opened)openedResponse(opened,response.status,data);if(persona)personaObservation(persona,data,scope);}).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
+        if(!readMetadata&&!readQuota){if((opened||persona)&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>{if(opened)openedResponse(opened,response.status,data,scope);if(persona)personaObservation(persona,data,scope);}).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}
         const measureRead=measure, readAt=measureRead?performance.now():0;
         // Request context belongs to this promise, not a 60-second observer
         // deadline. A slow native response is still eligible on completion.
@@ -555,7 +562,7 @@
         clone.json().then(data=>{
           if(measureRead&&measure)measured("generationObserverFetchReadWallMs",performance.now()-readAt);
           const processingAt=measure?performance.now():0;
-          if(opened)try{openedResponse(opened,response.status,data);}catch{}
+          if(opened)try{openedResponse(opened,response.status,data,scope);}catch{}
           if(persona&&response.ok)try{personaObservation(persona,data,scope);}catch{}
           if(enabled&&readMetadata&&history)try{emitLoadedMessages(data);}catch{}
           if(quotaHistory&&response.status>=200&&response.status<300)try{quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);}catch{}
@@ -572,7 +579,7 @@
   const originalSend = XMLHttpRequest.prototype.send;
   const originalSetHeader=XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.setRequestHeader=function(name,value){
-    if((enabled||quotaEnabled||personaHistory)&&String(name).toLowerCase()==='authorization'&&approvedQuotaUrl(this.__dsqMetadataUrl))this.__dsqQuotaScope=quotaScope(value);
+    if((enabled||quotaEnabled||personaHistory||openedTracking)&&String(name).toLowerCase()==='authorization'&&approvedQuotaUrl(this.__dsqMetadataUrl))this.__dsqQuotaScope=quotaScope(value);
     return originalSetHeader.call(this,name,value);
   };
   XMLHttpRequest.prototype.open = function (method,url,...rest) {
@@ -599,7 +606,7 @@
         if(readMetadata||readQuota||(opened||persona)&&status>=200&&status<300&&quotaResponseBodyAllowed(String(get('content-type')||''),get('content-length')))try{const raw=this.responseType==='json'?null:this.responseText;if(readMetadata||readQuota||raw===null||raw.length<=524288)data=this.responseType==='json'?this.response:JSON.parse(raw);}catch{}
         if(measureRead&&measure&&(readMetadata||readQuota)){measured("generationObserverXhrReads");measured("generationObserverXhrReadMs",performance.now()-readAt);if(!data)measured("generationObserverParseFailures");}
         const processingAt=measure?performance.now():0;
-        if(data&&opened)openedResponse(opened,status,data);
+        if(data&&opened)openedResponse(opened,status,data,scope);
         if(data&&persona&&status>=200&&status<300)personaObservation(persona,data,scope);
         if(data&&readMetadata){if(history)emitLoadedMessages(data);if(generationRequest)emitGenerationResponse(data,generationRequest,scope);}
         if(data&&quotaHistory&&status>=200&&status<300)quotaHistoryObserved(data,historyStartedAt,historyEpoch,scope,url);

@@ -1112,6 +1112,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(changes[TEMP_OPENED_KEY])tempMembership(changes[TEMP_OPENED_KEY].newValue);
       if(changes.settings||changes['dsSettingV1:enabled']||changes['dsSettingV1:trackOpenedChats'])queueMicrotask(refresh);
     });}catch{}
+    // Separate request-account-scoped evidence for opt-in Main/Read planning.
+    // Existing unscoped opened history is never silently promoted to this store.
+    window.__DSQ_ORGANIZER_READ_RECEIVE__=event=>{
+      let row;try{row=JSON.parse(event.detail);}catch{return;}
+      if(!DS.state.settings?.enabled||!DS.state.settings?.enableFavoritesRecovery||!DS.state.settings?.trackOpenedChats||!openedUuid.test(row?.botId||'')||! /^[a-f0-9]{64}$/.test(row?.scopeKey||'')||!navigator.locks?.request)return;
+      const scope=row.scopeKey,bot=row.botId,configKey='dsqCollectionOrganizerV1:'+scope,key='dsqCollectionReadV1:'+scope;
+      void navigator.locks.request('dsq-collection-read:'+scope,async()=>{
+        const config=(await DS.storageGet([configKey],{strict:true}))?.[configKey];
+        if(config?.version!==1||config.scopeKey!==scope||!Array.isArray(config.pairs)||!config.pairs.length)return;
+        const old=(await DS.storageGet([key],{strict:true}))?.[key];
+        if(old!=null&&(!Array.isArray(old)||old.some(id=>!openedUuid.test(id))))return;
+        const ids=new Set(old||[]);if(ids.has(bot)||ids.size>=150000)return;
+        ids.add(bot);await DS.storageSet({[key]:[...ids]},{immediate:true});
+      }).catch(()=>{});
+    };
+    for(const detail of (window.__DSQ_ORGANIZER_READ_BUFFER__||[]).splice(0))window.__DSQ_ORGANIZER_READ_RECEIVE__({detail});
     window.addEventListener('ds-qol-opened-evidence-v1',event=>{
       let item;try{item=JSON.parse(event.detail);}catch{return;}
       if(!openedUuid.test(item?.botId||'')||!['history','user-message','greeting-save'].includes(item.evidence)||item.botId!==currentBot())return;

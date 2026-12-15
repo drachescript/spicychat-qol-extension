@@ -27,9 +27,9 @@ chrome.tabs.onCreated.addListener(tab => {
 
   getDuplicateTabSettings().then(settings => {
     if (settings.enabled !== false && settings.duplicateTabGuardEnabled) {
-      queueDuplicateTabScan({ initiatorTabId: tab.id, focusExisting: !!tab.active });
+      return queueDuplicateTabScan({ initiatorTabId: tab.id, focusExisting: !!tab.active });
     }
-  });
+  }).catch(error => dsqBackgroundTaskFailed("tab-created-duplicate", error));
 
   getAutoAfkSettings().then(settings => {
     if (settings.enabled === false) return;
@@ -37,6 +37,6 @@ chrome.tabs.onCreated.addListener(tab => {
       markAutoAfkActivity(tab.id);
     }
     if (settings.lowMemoryProtectionEnabled) scheduleLowMemoryProtectionScan(500);
-  });
+  }).catch(error => dsqBackgroundTaskFailed("tab-created-activity", error));
 });
 }

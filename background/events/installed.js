@@ -24,12 +24,12 @@ chrome.runtime.onInstalled.addListener(details => {
       chrome.runtime.getManifest?.().version || "", details?.previousVersion || ""
     ).then(() => verifyOpenSpicyTabRuntimes()).catch(() => {});
   }
-  syncAutoAfkTabs().finally(() => configureAutoAfkAlarm(false));
+  dsqObserveBackgroundTask("installed-auto-afk", syncAutoAfkTabs().finally(() => configureAutoAfkAlarm(false)));
   getDuplicateTabSettings().then(settings => {
-    if (settings.enabled !== false && settings.duplicateTabGuardEnabled) queueDuplicateTabScan({ focusExisting: false });
-  });
+    if (settings.enabled !== false && settings.duplicateTabGuardEnabled) return queueDuplicateTabScan({ focusExisting: false });
+  }).catch(error => dsqBackgroundTaskFailed("installed-duplicate", error));
   if (dsqBackgroundHasFeature("chat-nudges") && typeof configureChatNudgeAlarm === "function") configureChatNudgeAlarm(true);
-  if (dsqBackgroundHasFeature("creator-workspace") && typeof configureCreatorBotWatchAlarm === "function") configureCreatorBotWatchAlarm(true);
+  if (dsqBackgroundHasFeature("creator-workspace") && typeof configureCreatorBotWatchAlarm === "function") dsqObserveBackgroundTask("installed-creator-watch", configureCreatorBotWatchAlarm(true));
   initializeHelperLifecycleRecovery();
 });
 }

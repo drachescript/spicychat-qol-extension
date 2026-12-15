@@ -84,7 +84,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // the user explicitly enables animation control we conservatively treat
     // avatar WebPs as candidates. Freezing a static WebP is visually identical,
     // while this makes animated WebP cards obey the same setting as GIF cards.
-    return /cdn\.nd-api\.com\/avatars\/.*\.webp(?:$|[?#])/i.test(src);
+    return /cdn\.nd-api\.com\/avatars\/.*\.webp(?:$|[?#])/i.test(src) || (!!el.closest?.('.ds-full-picture, .ds-later-picture') && /\.webp(?:$|[?#])/i.test(src));
   }
 
   function isMessageMedia(el) {
@@ -96,6 +96,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function isListingImage(el) {
+    if (el.closest?.('.ds-full-picture, .ds-later-picture')) return true;
     if (el.closest?.("a[href*='/chat/']")) return true;
     let node = el.parentElement;
     for (let i = 0; node && i < 6; i++, node = node.parentElement) {
@@ -145,7 +146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!img?.naturalWidth || !img?.naturalHeight || !canvas) return false;
     // Saved-for-Later thumbnails are small: do not allocate multi-megapixel
     // frozen WebP canvases just to display a ~175px card image.
-    const laterThumb = !!img.closest?.('#ds-favorites-later-panel');
+    const laterThumb = !!img.closest?.('#ds-favorites-later-panel, #ds-favorites-full-panel');
     const mobile = DS.isNativeAndroidStorage?.() || window.innerWidth <= 760;
     const listing = mobile && isListingImage(img);
     const cap = laterThumb || listing ? 384 : mobile ? 768 : Infinity;
@@ -430,6 +431,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     mediaScanTimer = setTimeout(slice, 0);
   };
 
+  // QoL-owned grids can remount without a native listing mutation. Apply the
+  // existing setting to only the newly rendered page, without another observer.
+  DS.applySavedCardAnimationControls = root => {
+    const settings=DS.state?.settings||{};
+    if(!root?.isConnected||!settings.enabled||!settings.reduceAnimatedBotImages||!settings.animatedImagesListings)return;
+    DS.state.animationControlWasActive=true;installAnimationVisibilityGuard();
+    for(const img of frozen.keys())if(!img.isConnected)unfreezeImage(img);
+    for(const img of root.querySelectorAll('img[src]'))if(eligible(img,settings))handleImage(img,'hover');
+  };
   DS.removeAnimationControls = cleanup;
 })();
 

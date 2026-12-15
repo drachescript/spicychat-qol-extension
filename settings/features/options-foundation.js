@@ -1271,9 +1271,13 @@ function managerImageSourceLooksAnimated(srcValue) {
 function drawManagerImageFrame(image, canvas) {
   if (!image?.naturalWidth || !image?.naturalHeight || !canvas) return false;
   try {
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+    // Manager thumbnails are small; cap their freeze-frame bitmap rather
+    // than retaining an additional full-resolution image for every card.
+    const scale=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
+    const width=Math.max(1,Math.round(image.naturalWidth*scale)),height=Math.max(1,Math.round(image.naturalHeight*scale));
+    if(canvas.width!==width)canvas.width=width;
+    if(canvas.height!==height)canvas.height=height;
+    canvas.getContext("2d")?.drawImage(image, 0, 0, width, height);
     return true;
   } catch {
     return false;
@@ -1283,8 +1287,9 @@ function drawManagerImageFrame(image, canvas) {
 function freezeManagerAnimatedImage(image) {
   const state = managerAnimatedImageState.get(image);
   if (!state) return;
+  const alreadyFrozen=!state.hovering&&image.style.display==='none'&&!state.canvas.hidden;
   state.hovering = false;
-  drawManagerImageFrame(image, state.canvas);
+  if(!alreadyFrozen)drawManagerImageFrame(image, state.canvas);
   image.style.display = "none";
   state.canvas.hidden = false;
 }
@@ -1293,10 +1298,13 @@ function installManagerAnimationGuard() {
   if (managerAnimationGuardInstalled) return;
   managerAnimationGuardInstalled = true;
   const freezeAll = () => {
-    for (const image of managerAnimatedImageState.keys()) freezeManagerAnimatedImage(image);
+    releaseManagerImages(document);
   };
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") freezeAll();
+    if (document.visibilityState !== "visible") {
+      freezeAll();
+      if (typeof isAndroidSupportWebView==='function'&&isAndroidSupportWebView()&&typeof recoveryPresentationCache!=='undefined') recoveryPresentationCache=null;
+    }
   }, true);
   window.addEventListener("blur", freezeAll, true);
 }
@@ -1363,11 +1371,11 @@ function releaseManagerImages(root = document) {
   // pointing at their real CDN URL after tab/section changes. Just freeze any
   // animated manager image when its page is no longer active.
   for (const [image, state] of managerAnimatedImageState) {
-    if (!image.isConnected) {
+    if (!image.isConnected || !state.host?.isConnected || !state.host?.contains(image)) {
       try {
         state.host?.removeEventListener("mouseenter", state.enter);
         state.host?.removeEventListener("mouseleave", state.leave);
-        state.canvas?.remove();
+        if(state.canvas){state.canvas.width=0;state.canvas.height=0;state.canvas.remove();}
       } catch {}
       managerAnimatedImageState.delete(image);
       continue;

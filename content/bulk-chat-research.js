@@ -717,7 +717,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Read-only, sequential, page-local retries. Do not mutate the accepted
   // cursor or accumulated messages until a page has passed validation.
   async function readSpeedHistory(entry,checkpointProgress){
-    let lastId='',pageSize=100,pages=0,expected=null,header=null,terminalEvidence=null;
+    let lastId='',pageSize=200,pages=0,expected=null,header=null,terminalEvidence=null;
     const byId=new Map(),seenCursors=new Set();let previousOldest=null;
     const listed=Number.isSafeInteger(entry.expectedMessages)&&entry.expectedMessages>=0?entry.expectedMessages:null;
     while(pages<2000){
@@ -750,7 +750,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           let end=null;
           if(!rows.length)end='empty-page';
           else if(Object.hasOwn(oldest,'prev_id')&&!oldest.prev_id)end='explicit-root';
-          else if(rows.length<pageSize&&!oldest.prev_id&&(known===null||known===total))end='short-page';
+          else if(rows.length<Math.min(pageSize,100)&&!oldest.prev_id&&(known===null||known===total))end='short-page';
           if(end&&oldest?.prev_id&&!byId.has(String(oldest.prev_id))&&!batch.has(String(oldest.prev_id)))fail('incomplete-history','History ended with an unresolved older message reference.');
           if(rows.length>pageSize)speedTrace('speed-history-expanded-page',{pageIndex:pages+1,retryCount:attempt,responseStatus:Number(res?.httpStatus)||200,requestedPageLimit:pageSize,observedStructure:'messages-array',observedRows:rows.length,...checkpointProgress()});
           accepted={data,count:known,batch,next,end,oldest};break;
@@ -759,7 +759,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           const evidence={...speedPageEvidence(error,pages+1,attempt),requestedPageLimit:pageSize};
           const smaller=pageSize>50&&(['response-too-large','page-too-large'].includes(error?.code)||[413].includes(Number(error?.httpStatus))||(pages===0&&[400,422].includes(Number(error?.httpStatus))));
           const retryable=(smaller||speedFailureRetryable(error))&&attempt<2;
-          if(smaller&&retryable)pageSize=50;
+          if(smaller&&retryable)pageSize=pageSize>100?100:50;
           speedTrace('speed-history-failure',{...evidence,willRetry:retryable,...checkpointProgress()});
           if(!retryable){error.speedEvidence=evidence;throw error;}
           addPhase('speedHistoryRetries',0);
@@ -1168,7 +1168,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return String(history.messages.at(-1).id);
   }
   async function readHistory(entry, previous = null, fullAudit = false) {
-    let lastId = '', pageSize = 100, first = true, complete = false, pages = 0;
+    let lastId = '', pageSize = 200, first = true, complete = false, pages = 0;
     let expected = nativeCount(entry.expectedMessages), header = null, terminalEvidence=null;
     const originalAnchor = verifiedHistoryAnchor(previous);
     const anchor = fullAudit ? '' : originalAnchor;
@@ -1181,8 +1181,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         res = await retry(() => researchHistoryPage(
           entry.botId, entry.conversationId, {limit:pageSize,lastId,forceRefresh:first}), 'Chat history');
       } catch (error) {
-        if (first && [400, 413, 422].includes(Number(error?.httpStatus || 0)) && pageSize > 50) {
-          pageSize = 50; continue;
+        if (pageSize > 50 && (Number(error?.httpStatus)===413 || ['response-too-large','page-too-large'].includes(error?.code) || (first&&[400,422].includes(Number(error?.httpStatus||0))))) {
+          pageSize = pageSize>100?100:50; continue;
         }
         throw error;
       }
@@ -1194,7 +1194,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // An unexpectedly empty first page must not erase an existing backup.
         if (originalAnchor && rows.length === 0) throw Error('History API returned an empty page for a saved chat; existing checkpoint kept');
       }
-      const parseStart = performance.now();
+      const parseStart = performance.now();let sliceStart=parseStart;
       for (let i = 0; i < rows.length; i++) {
         const message = rows[i];
         const id = String(message?.id || '');
@@ -1205,7 +1205,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             throw Error('Conflicting message content under one ID');
         } else byId.set(id, clean);
         if (anchor && id === anchor) { anchorFound = true; break; }
-        if (i && i % 25 === 0) await yieldLocal();
+        if(i&&i%25===0){ensureNotCancelled();if(performance.now()-sliceStart>=8){await yieldLocal();sliceStart=performance.now();ensureNotCancelled();}}
       }
       addPhase('historyParsing', performance.now() - parseStart);
       pages++; first = false;
@@ -1213,7 +1213,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const oldest = rows.at(-1);
       if(!rows.length&&previousOldest?.prev_id)throw Error('History ended while an older message is still referenced; saved checkpoint kept');
       // A short page alone must not stop a chain that explicitly references older history.
-      if (!rows.length || (oldest && Object.hasOwn(oldest, 'prev_id') && !oldest.prev_id) || (rows.length < pageSize&&!oldest?.prev_id)) {
+      if (!rows.length || (oldest && Object.hasOwn(oldest, 'prev_id') && !oldest.prev_id) || (rows.length < Math.min(pageSize,100)&&!oldest?.prev_id)) {
         complete = true; terminalEvidence=!rows.length?'empty-page':Object.hasOwn(oldest,'prev_id')&&!oldest.prev_id?'explicit-root':'short-page'; break;
       }
       previousOldest=oldest;

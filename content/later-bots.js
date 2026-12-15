@@ -66,6 +66,40 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (await DS.storageSet?.({[key]:next},{immediate:true}) !== true) throw Error('Could not save '+key);
     return readMigrationStore(key);
   }
+  // Both direct removal and verified transfer cleanup use the authoritative
+  // saved list, never a whole-record equality check against the UI projection.
+  // The migration lock also serializes copies/imports using this same store.
+  function sameLaterRecord(a,b) {
+    if(a===b)return true;
+    if(a==null||b==null||typeof a!==typeof b||typeof a!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+    if(Array.isArray(a))return a.length===b.length&&a.every((v,i)=>sameLaterRecord(v,b[i]));
+    const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameLaterRecord(a[k],b[k]));
+  }
+  DS.removeSavedLaterBots = (rawIds, {guard}={}) => withMigrationLock(async()=>{
+    const requested=new Set((rawIds||[]).filter(validMigrationId).map(id=>id.toLowerCase()));
+    if(!requested.size)throw Error('No valid Later chatbot IDs selected.');
+    if(document.hidden||DS.state?.settings?.enabled===false||DS.canStartForegroundWork?.()===false)throw Error('Later removal requires the active page.');
+    if(guard)await guard();
+    const key=DS.LATER_BOTS_KEY||'laterBots',old=await readMigrationStore(key);
+    if(!old||typeof old!=='object'||Array.isArray(old)||!Array.isArray(old.ids)||!old.meta||typeof old.meta!=='object'||Array.isArray(old.meta)||old.ids.some(id=>typeof id!=='string'))throw Error('Saved Later list unavailable or invalid. Nothing removed.');
+    const matches=id=>requested.has(String(id).trim().toLowerCase());
+    const removed=new Set(old.ids.filter(matches).map(id=>id.trim().toLowerCase()));
+    const next={...old,ids:old.ids.filter(id=>!matches(id)),meta:{...old.meta}};
+    // Only delete metadata for IDs actually present in the saved Later list.
+    for(const id of Object.keys(next.meta))if(removed.has(id.trim().toLowerCase()))delete next.meta[id];
+    // Detect a concurrent persisted mutation while preparing the local change.
+    // Other legacy writers do not all share this lock, so it is not a global CAS.
+    if(!sameLaterRecord(await readMigrationStore(key),old))throw Error('Saved Later list changed during cleanup. Retry; nothing removed by this operation.');
+    if(document.hidden||DS.state?.settings?.enabled===false||DS.canStartForegroundWork?.()===false)throw Error('Page changed. Nothing removed.');
+    const saved=removed.size?await writeMigrationStore(key,next):old;
+    if(!sameLaterRecord(saved,next))throw Error('Later removal readback differs. Reopen Later to check the saved list before retrying.');
+    // Mirror core hydration rather than comparing raw storage with the projection.
+    DS.state.laterBots={ids:DS.uniqueClean(saved.ids),meta:saved.meta};
+    DS.refreshFastLookupCaches?.();DS.markLaterButtonsSavedStateDirty?.();DS.updateLaterBotButtons?.();
+    for(const id of [...ui.selected])if(matches(id))ui.selected.delete(id);
+    ui.lastStore=null;if(ui.active)render();
+    return {removed:removed.size,alreadyAbsent:requested.size-removed.size};
+  });
   function migrationFolderName(value) {
     const name=String(value||'').trim();
     if (!name || name.length>80 || /[\r\n,]/.test(name) || ['all','__none__','__unfoldered__','__proto__','prototype','constructor'].includes(name.toLowerCase())) throw Error('Choose a non-reserved folder name (1–80 characters, no commas or line breaks).');
@@ -892,16 +926,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const button=(label,action,click)=>{const b=document.createElement('button');b.type='button';b.className='ds-later-action';b.textContent=label;b.dataset.action=action;b.addEventListener('click',click);return b;};
   async function removeSaved(ids) {
     if(!ids.length||ui.changing)return;
-    const previous=DS.state.laterBots||{ids:[],meta:{}};
-    const rejected=new Set(ids);
-    const updated={ids:(previous.ids||[]).filter(id=>!rejected.has(id)),meta:{...(previous.meta||{})}};
-    for(const id of rejected) delete updated.meta[id];
-    if(typeof DS.saveLaterBots!=='function')return;
     ui.changing=true;
-    try{await DS.saveLaterBots(updated);
-      for(const id of rejected)ui.selected.delete(id);
-      ui.lastStore=null;render();
-    }finally{ui.changing=false;}
+    try{const result=await DS.removeSavedLaterBots(ids);ui.tagStatus=`Removed ${result.removed} from Later. Native Favorites unchanged.`;}
+    catch(e){ui.tagStatus=String(e?.message||e);}
+    finally{ui.changing=false;if(ui.active)render();}
   }
   function filtered() {
     const all=entries();const search=ui.search.toLowerCase().trim();
@@ -981,7 +1009,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(items.length!==ids.size||!confirm(`Assign ${items.length.toLocaleString()} saved bots to the private QoL folder “${folder}”?`))return;
       ui.changing=true;try{ui.tagStatus=DS.describeLaterMigration(await DS.copyFavoritesToLater(items,{folder}));ui.selected.clear();}catch(e){ui.tagStatus=e.message;}finally{ui.changing=false;if(ui.active)render();}
     });folderAction.disabled=!ui.selected.size||ui.changing;actions.append(folderAction);
-    if(DS.state?.settings?.enableFavoritesRecovery===true){actions.append(button('Recover / migrate Favorites','recover-favorites',()=>DS.openFullFavorites?.()));}
+    if(DS.state?.settings?.enableFavoritesRecovery===true){
+      const transfer=button('Add selected to Favorites…','transfer-favorites',()=>void DS.prepareLaterFavoritesTransfer?.([...ui.selected]).catch(e=>{ui.tagStatus=e.message;render();}));
+      transfer.disabled=!ui.selected.size||ui.changing||typeof DS.prepareLaterFavoritesTransfer!=='function';actions.append(transfer);
+      const resume=button('Resume Favorites transfer','resume-favorites',()=>void DS.openLaterFavoritesTransfer?.().catch(e=>{ui.tagStatus=e.message;render();}));resume.disabled=ui.changing||typeof DS.openLaterFavoritesTransfer!=='function';actions.append(resume);
+      actions.append(button('Recover / migrate Favorites','recover-favorites',()=>DS.openFullFavorites?.()));
+    }
     const remove=button(`Remove selected (${ui.selected.size})`,'remove-selected',()=>{
       const ids=[...ui.selected];if(ids.length&&confirm(`Remove ${ids.length} bot(s) from your QoL Later list?\nYour SpicyChat Favorites will not change.`))void removeSaved(ids);
     });remove.disabled=!ui.selected.size||ui.changing;actions.append(remove);

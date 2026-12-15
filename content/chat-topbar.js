@@ -500,7 +500,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function applyChatExportButtons() {
     const settings = DS.state.settings || {};
-    if (!settings.showChatExportButton) {
+    const showCopy=settings.showChatCopyButton ?? !!settings.showChatExportButton;
+    const showExport=!!settings.showChatExportButton;
+    if (!showCopy && !showExport) {
       cleanupChatExportButtons();
       return;
     }
@@ -517,7 +519,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!actions) return;
 
     let copy = actions.querySelector(".ds-chat-copy-button");
-    if (!copy) {
+    if(!showCopy)copy?.remove();
+    else if (!copy) {
       copy = document.createElement("button");
       copy.type = "button";
       copy.className = "ds-chat-title-mini-button ds-chat-copy-button";
@@ -533,7 +536,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     let exp = actions.querySelector(".ds-chat-export-button");
-    if (!exp) {
+    if(!showExport)exp?.remove();
+    else if (!exp) {
       exp = document.createElement("button");
       exp.type = "button";
       exp.className = "ds-chat-title-mini-button ds-chat-export-button";
@@ -766,7 +770,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.chatJumpToStartShortcut ||
       settings.chatOpenWindowShortcut ||
       settings.chatGenerationSettingsShortcut ||
-      settings.showChatExportButton ||
+      settings.showChatExportButton || settings.showChatCopyButton === true ||
       settings.showChatTopBarTools
     );
 

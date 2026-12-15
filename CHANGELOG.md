@@ -2,6 +2,30 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.27
+- Added a Favorites collection manager to help organize your bots, with suggested collections, previews and collection capacity information. <!-- qol-setting:enableFavoritesRecovery -->
+- Updated Favorites to support SpicyChat's limits of 60 collections, 2,000 bots per collection and 2,000 main Favorites. Added private collection backups and options to split overflowing collections.
+- Added collection suggestions based on bot tags, names and titles. Similar suggestions are grouped so you can avoid creating nearly identical collections.
+- Added collection rules for existing and newly favorited bots. Choose which categories take priority when a bot matches several rules.
+- Collection suggestions and bulk assignments now focus on bots without a collection by default. You can still choose to include all Favorites.
+- Added Main and Read collection pairs for bots you have actually chatted with. Bots can be copied into Read collections without removing them from their original collections.
+- Added private Genuine Favorites markers to protect your favorite bots from automatic sorting plans.
+- Added bulk transfer from Later to main Favorites on desktop, without assigning a collection. Already favorited bots are skipped, and you can optionally remove verified Favorites from Later.
+- Bulk Favorites transfers and collection assignments now continue automatically through the entire reviewed selection. Progress is saved, and you can stop and resume without confirming every small batch.
+- Fixed collection manager layout, saved rules, transfer progress and Later removal issues. Improved recovery after incomplete Favorites scans.
+- Added a manual check for the public Archive collection recommendation catalogue. Archive-powered matching is not enabled yet.
+- Added separate settings for the Copy and Export buttons in the chat header. <!-- qol-setting:showChatCopyButton --> <!-- qol-setting:showChatExportButton -->
+- Fixed Copy and Export unnecessarily opening the large-chat window after refreshing a normal-sized saved chat. Copy automatically copies verified history when possible.
+- Added a preferred chat history method and restored the option to load older messages through the page. <!-- qol-setting:chatExportHistoryMode -->
+- Improved large chat exports so they continue across batches automatically, save progress and can resume after interruptions.
+- Improved repeat exports and recovery when SpicyChat returns messages in an unexpected order. Earlier saved exports are kept while recovery is checked.
+- Improved chat export accuracy and warnings for missing or incomplete history. JSON and GZIP exports now include verified message links when available.
+- Improved normal, Research and Speed Export performance by reducing unnecessary storage reads and using larger history pages where supported.
+- Added a Research Export shortcut to the extension popup when Research Export is enabled.
+- Fixed recovered Favorites cards ignoring the animated-image reduction setting. <!-- qol-setting:reduceAnimatedBotImages -->
+- Reduced memory usage from saved bot thumbnails and improved card filtering performance.
+- Improved settings loading reliability and performance reports.
+
 ## 0.3.26
 - Split Persona Manager features into separate settings and added a choice of native name, display name or title in chat.
 - Fixed missing Persona Manager controls on the new Persona cards.

@@ -162,7 +162,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function safeRawDiagnosticNumber(key, value) {
     if (!Number.isSafeInteger(value)) return false;
     if (key === "rawCountDifference") return true;
-    return value >= 0 && ["rawUniqueCount", "rawRowsChecked", "rawRowsSeen", "duplicateRawRows", "missingRawIds"].includes(key);
+    return value >= 0 && ["rawRows", "rawIdentities", "rawUniqueCount", "rawRowsChecked", "rawRowsSeen", "duplicateRawRows", "missingRawIds"].includes(key);
   }
 
   function summarizeSensitive(value) {
@@ -1357,7 +1357,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         result: safeResult
       };
       const helperTerminal=token.feature==="quick-dislike" && token.operation==="helper";
-      const exportMarker=token.feature==="chat-export" && ["saved-chain-audit","api-history-append","api-history-resume","api-history-progress","api-history-export","api-export-file"].includes(token.operation);
+      const exportMarker=token.feature==="chat-export" && ["saved-chain-audit","staged-chain-audit","staged-chain-failure","staged-chain-repair","api-history-append","api-history-resume","api-history-progress","api-history-export","api-export-file"].includes(token.operation);
       const important = durationMs >= v2State.normalOperationThresholdMs ||
         !["completed", "ok", "unchanged", "skipped"].includes(ended.outcome) ||
         (queueWaitMs != null && queueWaitMs >= 100);

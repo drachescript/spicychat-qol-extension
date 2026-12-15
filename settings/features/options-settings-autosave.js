@@ -1073,6 +1073,8 @@ function autosaveSettingKeysForControl(control) {
   const id = String(control.id || "").trim();
   if (!id) return [];
   if (id === "quickDislikeOnBlock") return ["quickDislikeIdleEnabled"];
+  // Materialize the inherited Copy choice before changing the old combined switch.
+  if (id === "showChatExportButton" && typeof loadedSettingsSnapshot.showChatCopyButton !== "boolean" && document.getElementById("showChatCopyButton")) return ["showChatCopyButton", id];
   if (id === "chatBubbleAiActionMode" || id === "chatBubbleUserActionMode") return [id, "chatBubblePreserveActionColors"];
   return readSingleSettingFromPage(id) === SETTINGS_AUTOSAVE_MISSING ? [] : [id];
 }

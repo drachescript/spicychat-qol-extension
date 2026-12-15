@@ -485,7 +485,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "enableChatOrganizer",
   "showSavedChatQuickActions",
   "showRandomChatButton",
-  "showChatExportButton",
+  "showChatExportButton", "showChatCopyButton",
   "showBulkChatResearchExport",
   "chatExportIncludeRulebook",
   "chatExportIncludeRulebookState",
@@ -719,6 +719,7 @@ const PRESET_VALUES = {
     enableCreatorTriggerPreview: true,
     enableRulebookDiagnostics: true,
     showChatExportButton: true,
+    showChatCopyButton: true,
     protectDraftDuringMessageRemoval: true,
     enableLocalChangeHistory: true
   }

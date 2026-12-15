@@ -1086,14 +1086,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(!DS.sameFavoriteIdMembership?.(inMemory.ids,saved.ids))DS.state.favoriteBotIdSet=new Set(saved.ids);
   }
   // API-only IDs can have no public metadata. Preserve previous fields and dates.
-  async function rememberAccountIds(ids,at){const run=()=>rememberAccountIdsUnlocked(ids,at);return navigator.locks?.request?navigator.locks.request('dsq-favorite-history-write-v1',run):run();}
-  async function rememberAccountIdsUnlocked(ids,at){
+  async function rememberAccountIds(ids,at,listIds=ids){const run=()=>rememberAccountIdsUnlocked(ids,at,listIds);return navigator.locks?.request?navigator.locks.request('dsq-favorite-history-write-v1',run):run();}
+  async function rememberAccountIdsUnlocked(ids,at,listIds){
     const key=DS.FAVORITE_BOTS_KEY||'favoriteBots';const raw=await getStored(key);
     if(raw==null&&DS.state.favoriteBots?.ids?.length)throw Error('Favorite history read unavailable');
     if(raw!=null&&(!Array.isArray(raw.ids)||!raw.meta||typeof raw.meta!=='object'))throw Error('Invalid Favorite history');
-    const store=snapshot(raw),known=new Set(store.ids);let changed=false;
-    for(const id of ids){const prior=store.meta[id]||{};if(!known.has(id)){known.add(id);store.ids.push(id);changed=true;}
-      if(prior.favoriteMembership!=='current'||prior.removedAt||prior.removedReason){store.meta[id]={...prior,id,savedAt:prior.savedAt||at,lastConfirmedFavoriteAt:at,favoriteMembership:'current',removedAt:0,removedReason:''};changed=true;}}
+    const store=snapshot(raw),known=new Set(store.ids),nativeList=new Set(listIds);let changed=false;
+    for(const id of ids){const prior=store.meta[id]||{};if(!known.has(id)){known.add(id);store.ids.push(id);store.meta[id]={...prior,id,savedAt:prior.savedAt||at,favoriteMembership:prior.favoriteMembership||'unknown'};changed=true;}
+      // Membership in a collection alone is not a native Favorite check.
+      if(nativeList.has(id)&&(prior.favoriteMembership!=='current'||prior.removedAt||prior.removedReason)){store.meta[id]={...prior,id,savedAt:prior.savedAt||at,lastConfirmedFavoriteAt:at,favoriteMembership:'current',removedAt:0,removedReason:''};changed=true;}}
     if(changed){const saved=await saveAndVerify(key,store,store.ids);DS.state.favoriteBots=saved;DS.state.favoriteBotIdSet=new Set(saved.ids);}
   }
   async function syncVisibleFavorites() {
@@ -1141,7 +1142,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // chooses and saves a destination in SpicyChat; QoL never clicks a save row.
   DS.reviewFavoriteCollectionSelection=async rawIds=>{
     if(!collectionLayout()||!isPage()||state.busy||state.scanning||nativeSelecting())throw Error('Close any native selection or running scan first.');
-    const ids=unique(rawIds||[]),available=cards(),route=location.pathname+location.search;
+    const requested=unique(rawIds||[]),route=location.pathname+location.search;
+    if(!requested.length)throw Error('Select bots first.');
+    if(typeof DS.chooseFavoriteCollectionAssignmentScope!=='function')throw Error('QoL collection scope is unavailable. Use SpicyChat’s native Select control manually.');
+    const scoped=await DS.chooseFavoriteCollectionAssignmentScope(requested);if(!scoped)return;
+    if(!collectionLayout()||!isPage()||state.busy||state.scanning||nativeSelecting()||location.pathname+location.search!==route)throw Error('Selection or route changed. Reopen the preview.');
+    const ids=scoped.ids,available=cards();
     if(!ids.length||ids.some(id=>!available.get(id)?.matches('[data-testid="SelectableHitCard"]')))throw Error('Only IDs mounted on the current native page can be staged. Use Later for other recovered IDs.');
     if(!confirm(`Open native collection selection for ${ids.length} visible bots? You will choose or create a collection in SpicyChat. Nothing is saved automatically.`))return;
     state.busy=true;
@@ -1280,7 +1286,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
     const normalize=rows=>{if(!Array.isArray(rows)||rows.length>150000||rows.some(v=>typeof v!=="string"||!uuid.test(v)))return null;const ids=rows.map(v=>v.toLowerCase());return new Set(ids).size===ids.length?ids:null;};
     if(data?.schemaVersion!==1||!/^[a-f0-9]{64}$/.test(data.accountKey||'')||typeof data.listComplete!=="boolean"||typeof data.membershipComplete!=="boolean"||!Number.isSafeInteger(data.observedAt)||data.observedAt<=0||!Array.isArray(data.collections)||data.collections.length>10000)return null;
-    if(data.ok===true&&(!data.listComplete||!data.membershipComplete))return null;
+    if(data.ok===true&&(!data.listComplete||!data.membershipComplete)||data.collectionListVerified===false&&data.membershipComplete)return null;
     const ids=normalize(data.ids),listIds=normalize(data.listIds);if(!ids||!listIds)return null;
     const union=new Set(listIds),collectionIds=new Set(),verified=[];
     for(const c of data.collections){
@@ -1295,7 +1301,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     if(union.size!==ids.length||ids.some(id=>!union.has(id)))return null;
     if(!ids.length&&!data.listComplete&&!data.membershipComplete&&!verified.length)return null;
-    return {schemaVersion:1,accountKey:data.accountKey,observedAt:data.observedAt,ids,listIds,collections:verified,collectionsTotal:data.collections.length,listComplete:data.listComplete,membershipComplete:data.membershipComplete};
+    return {schemaVersion:1,accountKey:data.accountKey,observedAt:data.observedAt,ids,listIds,collections:verified,collectionsTotal:data.collectionListVerified===true||data.membershipComplete?data.collections.length:null,collectionListVerified:data.collectionListVerified===true||data.membershipComplete,listComplete:data.listComplete,membershipComplete:data.membershipComplete};
   }
   function readObservedAccountFavorites(collections = false) {
     if (!isPage() || state.cancelScan) return Promise.resolve({ ids: null, reason: 'scan interrupted' });
@@ -1342,10 +1348,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const apiSet=new Set(ids),outsideApi=verifiedListingIds.filter(id=>!apiSet.has(id)).length;
     // Do not overwrite a more useful verified list with a failed/partial read.
     const result={version:1,accountKey:native.accountKey,observedAt:native.observedAt,ids,listIds:native.listIds,collections:native.collections,
-      listComplete:native.listComplete===true,membershipComplete:native.membershipComplete===true,collectionsTotal:native.collectionsTotal??native.collections.length,listingOutsideApi:outsideApi,verifiedListingIds,listingObservedAt};
-    if(ids.length)await rememberAccountIds(ids,native.observedAt);
+      listComplete:native.listComplete===true,membershipComplete:native.membershipComplete===true,collectionsTotal:native.collectionListVerified===true||native.membershipComplete?native.collectionsTotal??native.collections.length:null,collectionListVerified:native.collectionListVerified===true||native.membershipComplete,listingOutsideApi:outsideApi,verifiedListingIds,listingObservedAt};
+    const current=new Set([...ids,...verifiedListingIds]);
+    const retained=unique([previous,partial].filter(s=>s?.accountKey===native.accountKey).flatMap(s=>[...(s.ids||[]),...(s.retainedIds||[]),...(s.verifiedListingIds||[])])).filter(id=>!current.has(id));
+    if(retained.length+current.size>300000)throw Error('Native observation recovery exceeds local safety bound; previous snapshots retained.');
+    result.retainedIds=retained;
     const key=result.membershipComplete?'dsFavoritesNativeMembershipV1':'dsFavoritesNativeMembershipPartialV1';
     if(await DS.storageSet?.({[key]:result},{immediate:true})!==true)throw Error('Native membership snapshot could not be saved');
+    // A legacy history write must not discard a successful native observation.
+    try{if(ids.length)await rememberAccountIds(ids,native.observedAt,native.listIds);}catch(e){console.warn('[QoL] Native observation saved; Favorite History update deferred',e?.message);}
     return result;
   }
   async function scanAccountOnly(){
@@ -1359,7 +1370,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(state.cancelScan||!isPage())return;
       if(!result.native)throw Error(result.reason||'Native account membership unavailable');
       const saved=await persistNativeMembership(result.native);
-      setScanStatus(`Native account API: ${saved.ids.length} unique IDs · ${saved.collections.length}/${saved.collectionsTotal} collections verified · ${saved.listComplete?'API pagination ended':'API list incomplete: '+result.reason}${saved.listingOutsideApi?' · '+saved.listingOutsideApi+' previously verified listing IDs outside API coverage':''} · QoL saved ${DS.state.favoriteBots?.ids?.length||0}. No IDs removed.`,true);
+      setScanStatus(`Native account API: ${saved.ids.length} unique IDs · ${saved.collections.length}/${saved.collectionsTotal??'unknown'} collections verified · ${saved.listComplete?'API pagination ended':'API list incomplete: '+result.reason}${saved.listingOutsideApi?' · '+saved.listingOutsideApi+' previously verified listing IDs outside API coverage':''} · QoL saved ${DS.state.favoriteBots?.ids?.length||0}. No IDs removed.`,true);
     }catch(e){setScanStatus('Native account read stopped: '+e.message+' · saved history retained.',true);}
     finally{state.scanning=false;DS.state.favoriteNativeScanActive=false;if(scanButton)scanButton.textContent='Scan Favorites';historyControls();}
   }
@@ -1636,7 +1647,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       const description = listingVerified ? 'Listing checked' : state.cancelScan ? 'Stopped' : 'Partial';
       const detail = listingVerified
-        ? (era?(native?` · ${native.collections.length}/${native.collectionsTotal} native collections verified${native.listComplete?'':' · API pagination incomplete: '+accountSnapshot.reason}${listingOutsideApi?` · ${listingOutsideApi} listing IDs not returned by account API`:''} · API coverage beyond returned IDs unknown`:` · native account read incomplete (${accountSnapshot.reason||'unknown'}); historical IDs retained`):accountVerified ? ' · account membership agrees' : ` · no automatic removal${accountSnapshot.reason ? ` (${accountSnapshot.reason})` : ''}`)
+        ? (era?(native?` · ${native.collections.length}/${native.collectionsTotal??'unknown'} native collections verified${native.listComplete?'':' · API pagination incomplete: '+accountSnapshot.reason}${listingOutsideApi?` · ${listingOutsideApi} listing IDs not returned by account API`:''} · API coverage beyond returned IDs unknown`:` · native account read incomplete (${accountSnapshot.reason||'unknown'}); historical IDs retained`):accountVerified ? ' · account membership agrees' : ` · no automatic removal${accountSnapshot.reason ? ` (${accountSnapshot.reason})` : ''}`)
         : ` · ${stopReason || 'not all pages were verified'}${expected!==null&&expected>entries.size?` · ${expected-entries.size} listing IDs not seen`:''}${duplicateCards?` · ${duplicateCards} repeated IDs`:''}${unfilledCards?` · ${unfilledCards} cards with unfilled favorite state`:''}${missingMetadata?` · ${missingMetadata} cards without metadata`:''}${accountIds?` · ${accountIds.filter(id=>!entries.has(id)).length} account IDs not seen in this partial scan`:''} · saved IDs retained`;
       setScanStatus(`${description}: ${entries.size}${expected === null ? '' : `/${expected}`} favorites across ${visited.size} page${visited.size === 1 ? '' : 's'}${countComparison(expected, finalAccount, accountIds, listedIds, currentAccountSnapshot)}${detail}.`, true);
     } catch (error) {

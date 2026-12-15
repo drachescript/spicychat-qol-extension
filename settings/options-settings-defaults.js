@@ -631,6 +631,7 @@ const DEFAULT_SETTINGS = {
   deepImportMaxPages: 80,
 
   showChatExportButton: false,
+  showChatCopyButton: null, // null inherits the legacy combined switch until explicitly configured
   showBulkChatResearchExport: false,
   chatExportLoadPreviousMessages: false,
   chatExportHistoryMode: "api",

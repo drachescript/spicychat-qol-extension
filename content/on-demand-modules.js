@@ -128,7 +128,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
     "chatTopBarAddLaterButton", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
-    "chatGenerationSettingsShortcut", "showChatExportButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
+    "chatGenerationSettingsShortcut", "showChatExportButton", "showChatCopyButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
     "hideChatDropdownMemoryItem", "hideUnlockCustomVoices"
   ]);
@@ -366,7 +366,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("lorebook-backup",(lorebookEditor && any(settings,["lorebookBackupToolsEnabled","lorebookBackupsEnabled"])) ||
       params.has("dsQolLorebookExport") || params.has("dsQolLorebookBackupWorker"));
     add("my-creations-backup",myCreations && any(settings,["enableMyCreationsBulkBackup","enableAccountMigrationAssistant"]));
-    add("chat-export",chat && any(settings,["showChatExportButton","showQuickPanel","enableCommandPalette","showChatTopBarTools"]));
+    add("chat-export",chat && any(settings,["showChatExportButton", "showChatCopyButton","showQuickPanel","enableCommandPalette","showChatTopBarTools"]));
     add("persona-full-backup",PERSONAS.test(path) && settings.personaFullBackupEnabled === true);
     add("profile-export",(PROFILES.test(path) || /^\/(?:[a-z]{2}\/)?group\/[0-9a-f-]{36}\/?$/i.test(path)) && settings.enableProfileExport === true);
     add("creator-writing-assistant",(botEditor||lorebookEditor) && settings.enableCreatorWritingAssistant === true);
