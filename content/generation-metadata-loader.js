@@ -137,16 +137,24 @@ if (!(() => { try {
   function countRecovery(key,n=1){storageMeasurements[key]=(storageMeasurements[key]||0)+n;}
   function recoveryStatus(text,kind="pending",scope=null){
     if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
+    // Confirmed local recovery is routine, not a user-actionable failure.
+    // Never let a later pending row overwrite an unresolved loss warning.
+    if(lastNotice?.kind==='unconfirmed'&&kind!=='unconfirmed'){
+      countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
+    }
     storageMeasurements.generationMetadataRecoveryStatus=text;
     const root=document.documentElement;if(!root)return;
     root.dataset.dsqModelRecoveryStatus=text;
     let notice=document.getElementById('dsq-model-recovery-notice');
     const now=Date.now();
-    // A confirmed local outbox must not replace a warning about unconfirmed data.
+    if(kind==='pending'){
+      if(lastNotice?.kind==='pending'&&lastNotice.scope!==scope)scope=null;
+      lastNotice={kind,scope,at:now};
+      notice?.remove();
+      countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
+    }
     // Dismiss applies to the current incident, not just the current DOM node.
-    if(lastNotice && ((lastNotice.kind==='unconfirmed'&&kind!=='unconfirmed') ||
-        (lastNotice.kind===kind&&(notice||now-lastNotice.at<noticeCooldownMs)))){
-      if(lastNotice.kind==='pending'&&kind==='pending'&&lastNotice.scope!==scope)lastNotice.scope=null;
+    if(lastNotice?.kind===kind&&(notice||now-lastNotice.at<noticeCooldownMs)){
       countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
     }
     lastNotice={kind,scope,at:now};

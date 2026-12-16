@@ -11,6 +11,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const routeCheckStartedAt = performance.now();
 
     DS.state.lastUrl = location.href;
+    DS.closeChatSummary?.();
     DS.cancelLocalConfirmation?.();
     DS.handleChatSearchRouteChange?.();
     DS.syncAdaptiveTabLifecycle?.("route-change");

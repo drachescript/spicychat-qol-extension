@@ -68,6 +68,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = `
+      #ds-lorebook-entry-organizer{margin:6px 0;font:13px/1.4 system-ui;min-width:0}
+      #ds-lorebook-entry-organizer button,#ds-lorebook-entry-organizer input,#ds-lorebook-entry-organizer select{color:inherit;background:transparent;border:1px solid rgba(127,127,127,.45);border-radius:6px;padding:7px;max-width:100%;min-width:0}
+      #ds-lorebook-entry-organizer select option{color:CanvasText;background:Canvas}
+      #ds-lorebook-entry-organizer button:disabled{opacity:.5}
+      #ds-lorebook-entry-organizer .ds-lb-org-panel{display:grid;gap:6px;padding:8px;border:1px solid rgba(127,127,127,.4);border-radius:8px;min-width:0}
+      #ds-lorebook-entry-organizer .ds-lb-org-controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+      #ds-lorebook-entry-organizer .ds-lb-org-controls input[type=search]{flex:1 1 180px}
+      #ds-lorebook-entry-organizer .ds-lb-org-list{max-height:55vh;overflow:auto;overscroll-behavior:contain}
+      #ds-lorebook-entry-organizer .ds-lb-org-folder{padding:4px 0;border-bottom:1px solid rgba(127,127,127,.25)}
+      #ds-lorebook-entry-organizer .ds-lb-org-folder>button{width:100%;text-align:left;overflow-wrap:anywhere}
+      #ds-lorebook-entry-organizer .ds-lb-org-entry{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 3px}
+      #ds-lorebook-entry-organizer .ds-lb-org-entry span{flex:1 1 100px;overflow-wrap:anywhere}
+      #ds-lorebook-entry-organizer .ds-lb-org-entry input{width:18px;height:18px;flex:none}
       #${TOOLBAR_ID}{display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:4px 0;margin:2px 0 7px}
       #${TOOLBAR_ID} button{font:600 11px/1.15 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;border:1px solid rgba(127,127,127,.32);border-radius:6px;padding:4px 7px;background:transparent;color:inherit;cursor:pointer}
       #${TOOLBAR_ID} button:disabled{opacity:.5;cursor:not-allowed}
@@ -938,6 +951,137 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return data;
   }
 
+  // Local organization only: no native writes, inferred IDs or native row reordering.
+  const ENTRY_ORG_KEY = 'dsLorebookEntryOrganizationV1';
+  const ENTRY_ORG_ID = 'ds-lorebook-entry-organizer';
+  const entryOrgUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const entryOrgEmpty = () => ({folders:[],assignments:{},collapsed:[]});
+  // ENTRY_ORG_VALIDATOR_START
+  function validateLorebookEntryOrganization(value) {
+    if (value === undefined) return {};
+    const obj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const scope = /^[0-9a-f]{64}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    if (!obj(value) || Object.keys(value).length > 500 || JSON.stringify(value).length > 3000000) throw Error('Invalid or oversized Lorebook organization data.');
+    for (const [key, b] of Object.entries(value)) {
+      if (!scope.test(key) || !obj(b) || Object.keys(b).some(k=>!['folders','assignments','collapsed'].includes(k)) || !Array.isArray(b.folders) || b.folders.length > 100 || !obj(b.assignments) || Object.keys(b.assignments).length > 5000 || !Array.isArray(b.collapsed)) throw Error('Invalid Lorebook organization record.');
+      const ids=new Set(), names=new Set();
+      for (const f of b.folders) {
+        if (!obj(f) || Object.keys(f).some(k=>!['id','name','color'].includes(k)) || !uuid.test(f.id) || ids.has(f.id) || typeof f.name!=='string' || !f.name.trim() || f.name!==f.name.trim() || f.name.length>80 || names.has(f.name.normalize('NFKC').toLowerCase()) || typeof f.color!=='string' || !/^(?:|#[0-9a-f]{6})$/.test(f.color)) throw Error('Invalid Lorebook folder.');
+        ids.add(f.id); names.add(f.name.normalize('NFKC').toLowerCase());
+      }
+      if (Object.entries(b.assignments).some(([id,folder])=>!uuid.test(id)||!ids.has(folder)) || b.collapsed.length>101 || new Set(b.collapsed).size!==b.collapsed.length || b.collapsed.some(id=>id!==''&&!ids.has(id))) throw Error('Invalid Lorebook folder assignment.');
+    }
+    return value;
+  }
+  // ENTRY_ORG_VALIDATOR_END
+  function verifiedOrganizerEntries(raw, bookId) {
+    if (raw?.source!=='current-live-api' || raw?.lorebook?.id!==bookId || raw.lorebook.nativeEvidence?.lorebookId!==bookId || !raw.lorebook.creatorId || raw.completeness?.entries!==true || raw.completeness?.entryCountVerified!==true || !Array.isArray(raw.entries) || raw.entries.length!==raw.lorebook.entryCount || raw.entries.length>5000) throw Error('A complete, verified Lorebook is required.');
+    const seen=new Set();
+    for (const e of raw.entries) {
+      if (!entryOrgUUID.test(e.id) || seen.has(e.id) || e.nativeEvidence?.entryId!==e.id || e.nativeEvidence?.lorebookId!==bookId) throw Error('Stable entry identities are unavailable. No folders changed.');
+      seen.add(e.id);
+    }
+    return raw.entries;
+  }
+  function entryOrgCurrent(route, root) {
+    const r=lorebookRoute();
+    return !!root?.isConnected && r?.id===route.id && r.page==='entries' && settings().enabled!==false && settings().lorebookEntryOrganizer===true && !DS.state?.lorebookNativeCaptureActive && !DS.state?.lorebookImportActive && !DS.activeLorebookEntryImport && !window.__DSQ_TAB_GATE__?.paused;
+  }
+  async function entryOrgAccount() {
+    const a=(await DS.readSubscriptionSnapshot?.({force:true}))?.accountKey;
+    if (!/^[a-f0-9]{64}$/.test(a||'')) throw Error('Could not verify the signed-in account.');
+    return a;
+  }
+  function entryOrgNode(tag, text='') {const n=document.createElement(tag);n.textContent=text;return n;}
+  function entryOrgButton(text,fn){const n=entryOrgNode('button',text);n.type='button';n.addEventListener('click',fn);return n;}
+  function entryOrgMatch(row, entries) {
+    const d=readCompleteNativeListRow(row); if(!d)return null;
+    const matches=entries.filter(e=>clean(e.name,50)===d.name && clean(e.content,24000)===d.content && JSON.stringify(unique(e.keywords,12))===JSON.stringify(d.keywords));
+    return matches.length===1?matches[0]:null;
+  }
+  function ensureEntryOrganizer() {
+    const route=lorebookRoute(), old=document.getElementById(ENTRY_ORG_ID);
+    if (!route || route.page!=='entries' || !entryOrgUUID.test(route.id) || settings().enabled===false || settings().lorebookEntryOrganizer!==true) {old?.remove();return;}
+    const header=document.querySelector("[data-testid='EntriesListServer-Header']");
+    if(!header){old?.remove();return;}
+    if(old?.dataset.bookId===route.id && old.parentElement===header.parentElement) return;
+    old?.remove();
+    const root=entryOrgNode('section');root.id=ENTRY_ORG_ID;root.dataset.bookId=route.id;
+    const launch=entryOrgButton('Organize entries',()=>openEntryOrganizer(route,root));root.append(launch);header.insertAdjacentElement('afterend',root);
+  }
+  async function openEntryOrganizer(route,root) {
+    if (!entryOrgCurrent(route,root) || root.dataset.open==='1') return;
+    root.dataset.open='1';
+    let entries=[], account='', scope='', state=entryOrgEmpty(), busy=true, page=0, selection=new Set();
+    const current=()=>entryOrgCurrent(route,root)&&root.dataset.open==='1'&&root.contains(panel);
+    const status=entryOrgNode('p','Reading verified Lorebook entries…');status.setAttribute('role','status');
+    const panel=entryOrgNode('div');panel.className='ds-lb-org-panel';
+    const close=entryOrgButton('Close',()=>{root.dataset.open='0';panel.remove();entries=[];selection.clear();launch.hidden=false;});
+    const launch=root.querySelector('button');launch.hidden=true;root.append(panel);panel.append(close,status);
+    const query=entryOrgNode('input');query.type='search';query.placeholder='Search names, keywords or content';query.setAttribute('aria-label','Search all Lorebook folders');
+    const folder=entryOrgNode('select');folder.setAttribute('aria-label','Destination folder');
+    const list=entryOrgNode('div');list.className='ds-lb-org-list';
+    const summary=entryOrgNode('p');
+    const controls=entryOrgNode('div');controls.className='ds-lb-org-controls';
+    const name=entryOrgNode('input');name.placeholder='Folder name';name.maxLength=80;name.setAttribute('aria-label','Folder name');
+    const color=entryOrgNode('select');color.setAttribute('aria-label','Folder color');
+    for(const [v,label] of [['','No color'],['#60a5fa','Blue'],['#22c55e','Green'],['#a78bfa','Purple'],['#ec4899','Pink'],['#eab308','Yellow'],['#f97316','Orange'],['#94a3b8','Gray']])color.append(new Option(label,v));
+    const checkAccount=async()=>{if(!current()||await entryOrgAccount()!==account||!current())throw Error('Account or Lorebook changed. Close and reopen the organizer.');};
+    const store=async()=>validateLorebookEntryOrganization((await DS.storageGet([ENTRY_ORG_KEY],{strict:true}))[ENTRY_ORG_KEY]);
+    const matching=()=>{const q=query.value.normalize('NFKC').toLowerCase().trim();return entries.filter(e=>!q||[e.name,e.content,...(e.keywords||[])].some(t=>String(t).normalize('NFKC').toLowerCase().includes(q)));};
+    const selectedFolder=()=>state.folders.find(f=>f.id===folder.value);
+    function render() {
+      if(!current())return;
+      const prior=folder.value;folder.replaceChildren(new Option('Uncategorized',''),...state.folders.map(f=>new Option(f.name,f.id)));folder.value=state.folders.some(f=>f.id===prior)?prior:'';
+      const rows=matching(), names=new Map(), liveIds=new Set(entries.map(e=>e.id));for(const e of entries)names.set(e.name,(names.get(e.name)||0)+1);const grouped=new Map([['',[]],...state.folders.map(f=>[f.id,[]])]);
+      for(const e of rows) (grouped.get(state.assignments[e.id])||grouped.get('')).push(e);
+      const flattened=[];for(const f of [...state.folders,{id:'',name:'Uncategorized',color:''}]){const group=grouped.get(f.id);if(!state.collapsed.includes(f.id))for(const e of group)flattened.push(e);}
+      page=Math.max(0,Math.min(page,Math.ceil(flattened.length/50)-1));const shown=new Set(flattened.slice(page*50,page*50+50).map(e=>e.id));
+      list.replaceChildren();
+      for(const f of [...state.folders,{id:'',name:'Uncategorized',color:''}]){
+        const group=grouped.get(f.id), collapsed=state.collapsed.includes(f.id), section=entryOrgNode('section');section.className='ds-lb-org-folder';
+        const toggle=entryOrgButton(`${collapsed?'▸':'▾'} ${f.name} (${group.length})`,()=>mutate(b=>{if(b.collapsed.includes(f.id))b.collapsed=b.collapsed.filter(id=>id!==f.id);else b.collapsed.push(f.id);}));toggle.setAttribute('aria-expanded',String(!collapsed));if(f.color)toggle.style.borderInlineStart=`5px solid ${f.color}`;section.append(toggle);
+        if(!collapsed)for(const e of group){if(!shown.has(e.id))continue;const line=entryOrgNode('div');line.className='ds-lb-org-entry';const check=entryOrgNode('input');check.type='checkbox';check.checked=selection.has(e.id);check.setAttribute('aria-label',`Select ${e.name||'unnamed entry'} (${e.id.slice(-8)})`);check.addEventListener('change',()=>{if(check.checked)selection.add(e.id);else selection.delete(e.id);summary.textContent=`${rows.length}/${entries.length} matching · ${selection.size} selected · Page ${page+1}/${Math.max(1,Math.ceil(flattened.length/50))}`;});const label=entryOrgNode('span',`${e.name||'Unnamed entry'}${names.get(e.name)>1?' · '+e.id.slice(-8):''}`);label.title=(e.keywords||[]).join(', ');const locate=entryOrgButton('Find native entry',()=>{if(!current())return;const matches=findEntryRows().filter(row=>entryOrgMatch(row,entries)?.id===e.id);if(matches.length===1){matches[0].scrollIntoView({block:'center'});status.textContent='Native row located. Use its usual editing controls.';}else status.textContent='Entry is not uniquely identifiable in the loaded native rows. Search or load it in SpicyChat, then Refresh.';});line.append(check,label,locate);section.append(line);}
+        list.append(section);
+      }
+      summary.textContent=`${rows.length}/${entries.length} matching · ${selection.size} selected · Page ${page+1}/${Math.max(1,Math.ceil(flattened.length/50))}`;
+      prev.disabled=busy||page===0;next.disabled=busy||(page+1)*50>=flattened.length;
+      for(const b of controls.querySelectorAll('button'))if(b!==prev&&b!==next)b.disabled=busy;
+      const orphan=Object.keys(state.assignments).filter(id=>!liveIds.has(id)).length;
+      if(orphan)summary.textContent+=` · ${orphan} saved assignments not in this snapshot (retained)`;
+    }
+    async function mutate(change) {
+      if(busy||!current())return;busy=true;status.textContent='Saving local organization…';render();
+      try {
+        if(!navigator.locks?.request)throw Error('Safe shared storage locking is unavailable in this browser.');
+        await navigator.locks.request(ENTRY_ORG_KEY,{ifAvailable:true},async lock=>{
+          if(!lock)throw Error('Another organizer is saving. Try again.');await checkAccount();
+          const all=await store();if(!current())throw Error('Organizer closed. Nothing changed.');
+          const b=JSON.parse(JSON.stringify(all[scope]||entryOrgEmpty()));change(b);all[scope]=b;validateLorebookEntryOrganization(all);
+          if(!current()||await DS.storageSet({[ENTRY_ORG_KEY]:all},{immediate:true})!==true)throw Error('Organization save was not confirmed. Refresh before retrying.');
+          const saved=await store();if(JSON.stringify(saved[scope])!==JSON.stringify(b))throw Error('Organization readback differs. Refresh before retrying.');state=saved[scope];
+        });if(current())status.textContent='Saved locally. Native Lorebook unchanged.';
+      }catch(e){if(current())status.textContent=String(e?.message||e);}
+      finally{busy=false;if(current())render();}
+    }
+    function editFolder(b,id){const n=name.value.trim();if(!n)throw Error('Enter a folder name.');const f={id:id||crypto.randomUUID(),name:n,color:color.value};if(id){const i=b.folders.findIndex(x=>x.id===id);if(i<0)throw Error('Folder changed. Refresh.');b.folders[i]=f;}else b.folders.push(f);}
+    const prev=entryOrgButton('Previous 50',()=>{page--;render();}),next=entryOrgButton('Next 50',()=>{page++;render();});
+    controls.append(query,entryOrgButton('Select matching',()=>{for(const e of matching())selection.add(e.id);render();}),entryOrgButton('Clear selection',()=>{selection.clear();render();}),entryOrgButton('Use native selection',()=>{const nativeRows=new Set(findEntryRows());const rows=selectedRows().filter(row=>nativeRows.has(row));let n=0;for(const row of rows){const e=entryOrgMatch(row,entries);if(e){selection.add(e.id);n++;}}status.textContent=`Matched ${n}/${rows.length} selected native rows. Unverified rows skipped.`;render();}),folder,entryOrgButton('Move selected',()=>{const id=folder.value,ids=[...selection];if(!ids.length){status.textContent='Select entries first.';return;}void mutate(b=>{if(id&&!b.folders.some(f=>f.id===id))throw Error('Folder changed. Refresh.');const valid=new Set(entries.map(e=>e.id));for(const e of ids){if(!valid.has(e))continue;if(id)b.assignments[e]=id;else delete b.assignments[e];}});}),name,color,entryOrgButton('Create folder',()=>mutate(b=>editFolder(b,''))),entryOrgButton('Rename / recolor folder',()=>{const f=selectedFolder();if(!f){status.textContent='Choose a folder first.';return;}void mutate(b=>editFolder(b,f.id));}),entryOrgButton('Delete folder',()=>{const f=selectedFolder();if(!f||!confirm(`Remove folder “${f.name}”? Entries will become Uncategorized; no Lorebook entries are deleted.`))return;void mutate(b=>{b.folders=b.folders.filter(x=>x.id!==f.id);for(const [id,d] of Object.entries(b.assignments))if(d===f.id)delete b.assignments[id];b.collapsed=b.collapsed.filter(id=>id!==f.id);});}),prev,next);
+    folder.addEventListener('change',()=>{const f=selectedFolder();name.value=f?.name||'';color.value=f?.color||'';});query.addEventListener('input',()=>{page=0;render();});
+    async function refresh(){if(!current())return;busy=true;status.textContent='Reading verified Lorebook entries…';try{
+      if(!DS.getCurrentOwnLorebookBackupDataApiOnly)await DS.optionalModuleLoader?.ensure?.('lorebook-tags');
+      const a=await entryOrgAccount();if(!current())return;
+      if(typeof DS.getCurrentOwnLorebookBackupDataApiOnly!=='function')throw Error('Verified Lorebook reader unavailable.');
+      const raw=await DS.getCurrentOwnLorebookBackupDataApiOnly(route.id,{persistCapture:false,progress:s=>{if(current())status.textContent=String(s);}});
+      const rows=verifiedOrganizerEntries(raw,route.id);const owner=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-account-v1:'+raw.lorebook.creatorId))),x=>x.toString(16).padStart(2,'0')).join('');
+      if(a!==owner||await entryOrgAccount()!==a||!current())throw Error('Lorebook owner or active account could not be verified.');
+      const all=await store();if(!current())return;account=a;scope=`${a}:${route.id}`;state=all[scope]||entryOrgEmpty();entries=rows;selection.clear();page=0;
+      if(!controls.isConnected)panel.append(controls,summary,list);status.textContent='Local folders only. Refresh after native edits. No native entry priority or AI context changes.';
+    }catch(e){entries=[];selection.clear();controls.remove();summary.remove();list.remove();if(current())status.textContent=String(e?.message||e);}finally{busy=false;if(current()&&controls.isConnected)render();}}
+    const reload=entryOrgButton('Refresh entries',()=>{if(!busy)void refresh();});panel.insertBefore(reload,status);await refresh();
+  }
+
   function showLoadedEntryOrganizer() {
     const toolbar=document.getElementById(TOOLBAR_ID), route=lorebookRoute();if(!toolbar||!route?.id)return;
     toolbar.querySelector('[data-ds-lb-organizer-review]')?.remove();
@@ -989,6 +1133,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const duplicateKeys = new Set([...keywordOwners.entries()].filter(([,list]) => list.length > 1).map(([key]) => key));
       const duplicateCount = duplicateKeys.size;
       ensureManagerToolbar();
+    ensureEntryOrganizer();
       for (const row of rows) {
         const data = analyzedEntries.get(rowInfo(row)?.name);
         const tools = row.nextElementSibling?.classList?.contains("ds-lb-row-tools") ? row.nextElementSibling : null;
@@ -1657,6 +1802,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.handleLorebookWorkflowRouteChange = function handleLorebookWorkflowRouteChange(){
     ensureAnalysisForCurrentLorebook();
     const route = lorebookRoute();
+    const org = document.getElementById(ENTRY_ORG_ID);
+    if (org && (route?.id !== org.dataset.bookId || route?.page !== "entries")) org.remove();
     const transfer = document.getElementById(TRANSFER_ID);
     if (transfer && (route?.id !== transfer.dataset.bookId || route.page !== "entries")) transfer.remove();
     if (!route) {
@@ -1667,6 +1814,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.removeLorebookWorkflowTools = function removeLorebookWorkflowTools(){
+    document.getElementById(ENTRY_ORG_ID)?.remove();
     document.getElementById(TOOLBAR_ID)?.remove();
     document.querySelectorAll(".ds-lb-row-tools,.ds-lb-edit-page-shortcut,[data-ds-edit-lorebook-menu],.ds-lb-draft-banner").forEach(n=>n.remove());
   };

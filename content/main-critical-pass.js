@@ -29,7 +29,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let optionalChatSliceAt = 0;
     const mobile = !!(DS.getRuntimeEnvironment?.()?.android || DS.getAndroidEnvironment?.()?.android);
     const optionalMobileStep = (name, minGap) => {
-      if (!mobile) return true;
+      if (!mobile && runtimeProfile() !== "maximum" && runtimeProfile() !== "aggressive") return true;
       const s = DS.state;
       const times = s.androidOptionalChatStepTimes ||= {};
       const trigger = String(s.lastRunTrigger || "");
@@ -38,18 +38,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const composer = document.querySelector('[data-testid="ChatV2MessageBox"]');
       const row = times[name];
       const now = Date.now();
-      const urgent = trigger === "android-optional-settle" || /route|settings|repair|startup|visible|manual|wake/i.test(trigger);
+      const urgent = trigger === "android-optional-settle" || /route|settings|repair|startup|visible|manual|wake/i.test(trigger) || (!mobile && /storage|menu|later|persona|composer|header/i.test(trigger));
       const pressure = Number(s.runtimePerformance?.autoPressureLongTask10s || 0) > 500 || now < Number(s.androidRendererQuietUntil || 0);
-      if (!urgent && row?.epoch === epoch && row.settings === s.settings && row.header === header && row.composer === composer && now - row.at < (pressure ? minGap * 2 : minGap)) {
+      if (!urgent && row?.epoch === epoch && row.settings === s.settings && row.header === header && row.composer === composer && (mobile || row.revision === s.domRevision) && now - row.at < (pressure ? minGap * 2 : minGap)) {
         // Defer at most until the next allowed pass; no recurring idle poll.
         if (!s.androidOptionalChatSettleTimer) {
           const delay=Math.max(100, (pressure ? minGap*2 : minGap) - (now-row.at));
           s.androidOptionalChatSettleTimer=setTimeout(()=>{s.androidOptionalChatSettleTimer=0;if(DS.isSingleChatPage?.()&&`${location.pathname}|${s.routeWorkEpoch||0}`===epoch&&!DS.isQolPausedForTab?.()) DS.scheduleRun?.({priority:"critical",source:"android-optional-settle"});},delay);
         }
-        const p = runtimeCounters(); p.androidOptionalChatStepSkips = (p.androidOptionalChatStepSkips || 0) + 1;
+        const p = runtimeCounters(); if (mobile) p.androidOptionalChatStepSkips = (p.androidOptionalChatStepSkips || 0) + 1;
+        else p.desktopOptionalChatStepSkips = (p.desktopOptionalChatStepSkips || 0) + 1;
         return false;
       }
-      times[name] = { epoch, settings:s.settings, header, composer, at: now }; return true;
+      times[name] = { epoch, settings:s.settings, header, composer, revision:s.domRevision, at: now }; return true;
     };
     const yieldOptional = () => {
       if (!optionalChatSliceAt || document.hidden) return null;
@@ -212,7 +213,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       if (!listing) {
-        await runRoutedFeatureStep(plan, "profiles", "creator follow buttons", () => !!settings.showFollowCreatorButtons || !!document.querySelector(".ds-creator-follow-button"), () => DS.updateCreatorFollowButtons?.());
+        await runRoutedFeatureStep(plan, "creatorFollowContext", "creator follow buttons", () => !!settings.showFollowCreatorButtons || !!document.querySelector(".ds-creator-follow-button"), () => DS.updateCreatorFollowButtons?.());
       }
 
       // Save & Stay / Save & Chat also needs to run just after SpicyChat
@@ -375,8 +376,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (plan.botEditor || plan.lorebookEditor) {
         const snippetWanted = anySetting(settings, ["botEditorShowCharButton", "botEditorShowUserButton", "botEditorShowContinueButton", "botEditorShowNoControlButton", "botEditorShowCustomSnippets", "botEditorAutoOpenAdvanced"]);
         const bulkInputWanted = anySetting(settings, ["lorebookBulkKeywordPaste", "lorebookExpandEntryEditor", "botTagBulkPaste"]);
-        await runFeatureStep("bot editor snippets", snippetWanted || !!document.querySelector("[data-ds-bot-editor-snippet]"), () => DS.applyBotEditorSnippetTools?.());
-        await runFeatureStep("creation bulk input tools", bulkInputWanted || !!document.querySelector("[data-ds-creation-bulk-input]"), () => DS.applyCreationBulkInputTools?.());
+        await runRoutedFeatureStep(plan, "creationEditorContext", "bot editor snippets", snippetWanted || !!document.querySelector("[data-ds-bot-editor-snippet]"), () => DS.applyBotEditorSnippetTools?.());
+        await runRoutedFeatureStep(plan, "creationEditorContext", "creation bulk input tools", bulkInputWanted || !!document.querySelector(".ds-creation-bulk-tools,.ds-lorebook-content-expanded,.ds-lorebook-entry-dialog-expanded"), () => DS.applyCreationBulkInputTools?.());
       } else {
         runtimeCounters().routeFeatureGroupSkips = Number(runtimeCounters().routeFeatureGroupSkips || 0) + 1;
       }
@@ -389,8 +390,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       await runFeatureStep("chat lorebook manager", !!settings.enableChatLorebookManager, () => DS.applyChatLorebookManager?.());
       await runFeatureStep("private lorebook bridge", !!settings.enablePrivateLorebookBridge || !!document.getElementById("ds-private-lorebook-bridge-launch"), () => DS.applyPrivateLorebookBridge?.());
-      const lorebookWorkflowWanted = anySetting(settings, ["lorebookDefaultEntriesTab", "lorebookRememberEntrySort", "lorebookProtectEntryDrafts", "lorebookEditShortcuts", "lorebookEntryManager"]);
-      await runRoutedFeatureStep(plan, "lorebook", "lorebook workflow tools", () => lorebookWorkflowWanted || !!document.getElementById("ds-lorebook-manager-toolbar") || !!document.querySelector(".ds-lb-draft-banner,.ds-lb-edit-page-shortcut,[data-ds-edit-lorebook-menu]"), () => DS.applyLorebookWorkflowTools?.());
+      const lorebookWorkflowWanted = anySetting(settings, ["lorebookDefaultEntriesTab", "lorebookRememberEntrySort", "lorebookProtectEntryDrafts", "lorebookEditShortcuts", "lorebookEntryManager", "lorebookEntryOrganizer"]);
+      await runRoutedFeatureStep(plan, "lorebook", "lorebook workflow tools", () => lorebookWorkflowWanted || !!document.getElementById("ds-lorebook-entry-organizer") || !!document.getElementById("ds-lorebook-manager-toolbar") || !!document.querySelector(".ds-lb-draft-banner,.ds-lb-edit-page-shortcut,[data-ds-edit-lorebook-menu]"), () => DS.applyLorebookWorkflowTools?.());
       await runRoutedFeatureStep(plan, "botEditor", "bot editor local memory", () => !!botEditorRoute() && (!!settings.enableCreationAudit || !!settings.rememberBotImagePrompt || !!DS.state.botEditorLocalMemoryWasActive), () => DS.applyBotEditorLocalMemory?.());
       await runRoutedFeatureStep(plan, "botEditor", "bot editor backup", () => (!!settings.botBackupToolsEnabled && botEditorRoute()) || !!DS.state.botBackupWasActive || !!document.getElementById("ds-bot-backup-tools"), () => DS.applyBotBackupTools?.());
       await runRoutedFeatureStep(plan, "botEditor", "creator backup field restore", () => !!botEditorRoute() || !!document.getElementById("ds-qol-field-restore-banner"), () => DS.applyCreatorWorkspaceRestore?.());

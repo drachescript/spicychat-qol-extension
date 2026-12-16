@@ -11,6 +11,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   let pendingRestores = null;
+  let topBarPass = null;
+  function passQuery(key, selector) {
+    if (!topBarPass) return document.querySelector(selector);
+    if (!Object.hasOwn(topBarPass, key)) topBarPass[key] = document.querySelector(selector);
+    return topBarPass[key];
+  }
   function unhideReason(reason) {
     if (pendingRestores) { pendingRestores.add(reason); return; }
     DS.qsa(`[data-ds-reason='chat-topbar:${reason}']`).forEach(el => DS.unhideElement?.(el));
@@ -27,19 +33,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getBotProfileAnchor() {
-    return document.querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
+    return passQuery("botProfile", "a[aria-label='chatbot-profile'][href*='/chatbot/']");
   }
 
   function getChatProfileAnchor() {
-    return getBotProfileAnchor() || document.querySelector("a[aria-label='chatbot-profile'][href*='/group/']");
+    return getBotProfileAnchor() || passQuery("groupProfile", "a[aria-label='chatbot-profile'][href*='/group/']");
   }
 
   function getCreatorAnchor() {
-    return document.querySelector("a[aria-label='creator-profile'][href*='/creator/']");
+    return passQuery("creator", "a[aria-label='creator-profile'][href*='/creator/']");
   }
 
   function getChatDropdownButton() {
-    return document.querySelector("button[aria-label='chat-dropdown']");
+    return passQuery("dropdown", "button[aria-label='chat-dropdown']");
   }
 
   // SpicyChat renders the owner-only "Edit Chatbot" menu entry as a button.
@@ -304,7 +310,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanupChatExportButtons() {
-    DS.qsa(".ds-chat-copy-button, .ds-chat-export-button").forEach(button => button.remove());
+    DS.qsa(".ds-chat-copy-button, .ds-chat-export-button, .ds-chat-summary-button").forEach(button => button.remove());
   }
 
   function applyHeaderLaterButton() {
@@ -502,7 +508,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const settings = DS.state.settings || {};
     const showCopy=settings.showChatCopyButton ?? !!settings.showChatExportButton;
     const showExport=!!settings.showChatExportButton;
-    if (!showCopy && !showExport) {
+    const showSummary=settings.showChatSummaryButton===true;
+    if (!showCopy && !showExport && !showSummary) {
       cleanupChatExportButtons();
       return;
     }
@@ -551,6 +558,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }, true);
       actions.appendChild(exp);
     }
+    let summary=actions.querySelector(".ds-chat-summary-button");
+    if(!showSummary)summary?.remove();
+    else if(!summary){summary=document.createElement("button");summary.type="button";summary.className="ds-chat-title-mini-button ds-chat-summary-button";summary.textContent="Summarize";summary.title="Summarize this chat locally (no AI)";summary.setAttribute("aria-label",summary.title);summary.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();DS.summarizeCurrentChat?.();},true);actions.appendChild(summary);}
   }
 
   // React can reconstruct the creator header frequently. Reapply only when
@@ -759,6 +769,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyChatTopBarTools = function applyChatTopBarTools() {
     const settings = DS.state.settings || {};
     const onChat = !!settings.enabled && DS.isSingleChatPage?.();
+    if(!onChat||settings.showChatSummaryButton!==true)DS.closeChatSummary?.();
     applyNativeChatHeaderVisibility(onChat, settings);
     applyNativePersonaPillVisibility(onChat, settings);
     applyReplyRatingVisibility(onChat, settings);
@@ -770,13 +781,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.chatJumpToStartShortcut ||
       settings.chatOpenWindowShortcut ||
       settings.chatGenerationSettingsShortcut ||
-      settings.showChatExportButton || settings.showChatCopyButton === true ||
+      settings.showChatExportButton || settings.showChatCopyButton === true || settings.showChatSummaryButton === true ||
       settings.showChatTopBarTools
     );
 
     const hadActions = DS.state.chatTopBarActionsWereActive;
     const reasons = new Set();
     pendingRestores = reasons;
+    topBarPass = {};
     try {
       DS.state.chatTopBarWasActive = !!(onChat && (hasTools || settings.keepChatHeaderVisibleWhileTyping === true || settings.hideChatPlayingAsPersona === true || settings.hideChatReplyRatingButton === true));
       DS.state.chatTopBarActionsWereActive = !!(onChat && hasTools);
@@ -805,6 +817,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       applyMenuCleanup();
     } finally {
       pendingRestores = null;
+      topBarPass = null;
       flushHeaderRestores(reasons);
       if (hadActions || (onChat && hasTools)) cleanupEmptyTitleActions();
     }

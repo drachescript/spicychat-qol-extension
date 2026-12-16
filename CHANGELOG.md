@@ -2,6 +2,32 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.28
+- Added a separate option to hide the advanced composer menu entirely, without hiding Suggest Prompt or the separate OOC shortcut. <!-- qol-setting:hideChatAdvancedMenu -->
+- Fixed page-based chat exports losing ordinary dialogue when a message also contains a native command. The OOC checkbox now controls the command portion independently in this case.
+- Android now defaults to Maximum Performance and lightweight chat rendering. Saved performance choices and desktop defaults are unchanged.
+- Reduced unnecessary card-filter yields, repeated chat controls and sidebar work, and overlapping optional listing maintenance. Long-chat rendering updates now cancel obsolete work and only queue changed message classes.
+- Kept Lorebook keyword tools attached to the native field when its input changes or fills up. Reduced repeated editor updates and improved keyword verification and recovery during imports, including background tabs. Confirmed saves are not repeated.
+- Restored settings and backup registration for the Lorebook and Favorites collection organizers alongside Summarize Chat.
+- Fixed Lorebook editor helpers disappearing when switching tabs, including Insert copied and the expanded editor. Running entry imports can continue in background tabs when the native editor is ready, without bypassing save verification.
+- Added an optional Summarize Chat button that selects and organizes source excerpts locally, with adjustable scope, length and focus. No AI service, generation credits or automatic recap injection. <!-- qol-setting:showChatSummaryButton -->
+- Copy and Export now finish checking an already recovered chat automatically when only the end of the conversation needs verification. Incomplete or changed history still triggers a warning.
+- Added an OOC preset to help the AI respect your persona and avoid inventing weaknesses or treating NPC assumptions as facts.
+- Added an OOC preset to reduce repetitive narration and unnecessary callbacks to past events while keeping story continuity.
+- Organize Lorebook entries into colored folders, search across them, and move selected entries together. Folders are saved locally, included in QoL backups, and never change how the AI uses your Lorebook. <!-- qol-setting:lorebookEntryOrganizer -->
+- Hiding the plus icon now shows a three-dot menu instead, so you can still access advanced chat tools and Suggest Prompt.
+- Reduced repeated bot filtering and report-link scans, especially on mobile. Filters still recheck when rules change and recover more quickly when you return to a tab.
+- Removed repeated generation recovery notices when information is safely saved locally. Important warnings still appear if the information could not be saved.
+- Android chat exports now show progress and Cancel while loading, with an option to use the slower page-loading method instead. Memory limits also apply to Android browser exports that cannot save progress to disk.
+- Fixed a conflict that could make Follow buttons disappear and reappear on bot listings. Reduced unnecessary card updates and prevented text cleanup from blanking card names or removing native card markup.
+- Fixed the Manage collections button disappearing when Later or Favorites recovery is disabled.
+- Research Export now protects running jobs from accidental navigation and remembers the queue when you reload the same tab. Interrupted jobs can resume before the next queued export without clearing saved progress.
+- Save sorting rules for multiple collections, combine several tags or name/title keywords into one collection, and sort all matching Favorites together without reviewing established categories again. An optional review setting lets you check the plan first.
+- Added a separate setting for the Favorites collection manager, so you can sort bots into collections without enabling Favorites recovery. <!-- qol-setting:enableFavoritesCollectionManager -->
+- Improved large chat export verification when SpicyChat returns alternate replies. QoL checks saved message links locally, keeps alternate replies in the backup, and shows the actual conversation length separately. You no longer need to download the whole chat again just to check these saved messages.
+- Research Export now lets you queue several exports or scans, including Speed followed by Fresh (or the other way around). Jobs run one at a time, and you can pause or remove pending work.
+- Improved Copy reliability when chat history takes longer to load. The full verified chat is copied automatically when the browser allows it, without needing to reload the page.
+
 ## 0.3.27
 - Added a Favorites collection manager to help organize your bots, with suggested collections, previews and collection capacity information. <!-- qol-setting:enableFavoritesRecovery -->
 - Updated Favorites to support SpicyChat's limits of 60 collections, 2,000 bots per collection and 2,000 main Favorites. Added private collection backups and options to split overflowing collections.

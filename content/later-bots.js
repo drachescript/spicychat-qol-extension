@@ -902,13 +902,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pager=native.parentElement?.querySelector(':scope > [data-testid="ListingPagination"]');
     if(pager && !pager.classList.contains('ds-later-native-pagination'))pager.classList.add('ds-later-native-pagination');
   }
+  // This navigation is shared by Later, Recovered and the independent collection
+  // manager. Each feature removes only its own launcher. Prune the container
+  // only when the native-return shortcut is its sole remaining child.
+  DS.pruneFavoritesQoLNavigation = () => {
+    const nav=document.getElementById('ds-favorites-qol-navigation');
+    if(nav&&[...nav.children].every(child=>child.dataset.dsFavoritesNativeBack==='1'))nav.remove();
+  };
   // Native collection chips are a separate tab system, not an extension tab bar.
   DS.getFavoritesQoLNavigation = native => {
     if(!native?.closest('[data-testid="FavoriteCollectionsListing"]')) return native?.querySelector('[role="tablist"]')||null;
     const header=native.querySelector('[data-testid="ListingHeader"]');if(!header)return null;
     let nav=header.querySelector('#ds-favorites-qol-navigation');
     if(!nav){nav=document.createElement('nav');nav.id='ds-favorites-qol-navigation';nav.dataset.dsOwned='1';nav.setAttribute('aria-label','QoL Favorites views');nav.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;';
-      const back=document.createElement('button');back.type='button';back.textContent='Native Favorites / collections';back.style.cssText='padding:7px 10px;border:1px solid currentColor;border-radius:6px;';
+      const back=document.createElement('button');back.type='button';back.dataset.dsFavoritesNativeBack='1';back.textContent='Native Favorites / collections';back.style.cssText='padding:7px 10px;border:1px solid currentColor;border-radius:6px;';
       back.addEventListener('click',()=>{DS.closeFullFavorites?.();DS.closeLaterFavoritesTab?.();});nav.append(back);header.prepend(nav);}
     return nav;
   };
@@ -1113,7 +1120,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         document.documentElement.removeAttribute('data-ds-later-active');
         document.getElementById(PANEL_ID)?.remove();ui.panel=null;
         document.getElementById('ds-favorites-later-tab')?.remove();
-        const nav=document.getElementById('ds-favorites-qol-navigation');if(nav&&!nav.querySelector('#ds-favorites-full-open'))nav.remove();
+        DS.pruneFavoritesQoLNavigation();
         ui.active=false;return;
       }
       ensureCss();

@@ -10,7 +10,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const DEFAULT_COLLECTION_SCOPE='uncollected';
   let ruleReviewScope=null;
   let managerMode='collections',laterTransferPage=0,managerEditing=false, collectionRecommendations=null, recommendationScope=DEFAULT_COLLECTION_SCOPE, recommendationType='all', recommendationOverlapThreshold=.85, recommendationShowOverlaps=false;
-  const collectionWorkVisible=()=>active||!!document.getElementById(MANAGER)?.open;
+  const collectionWorkVisible=()=>document.getElementById(MANAGER)?.open?(managerMode==='later'?recoveryEnabled():managerEnabled()):active&&recoveredViewEnabled();
   const NATIVE_COLLECTION_LIMIT=60,NATIVE_COLLECTION_ITEM_LIMIT=2000,MAIN_FAVORITES_LIMIT=2000;
   const verifiedCollectionCount=c=>c?.nativeCollectionListVerified===true||c?.membershipScope==='native-collection-read'?c.nativeCollectionsTotal??c.nativeCollections?.length??null:null;
   const remainingCollectionSlots=c=>{const n=verifiedCollectionCount(c);return Number.isSafeInteger(n)&&n>=0?Math.max(0,NATIVE_COLLECTION_LIMIT-n):null;};
@@ -36,7 +36,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const uniq=ids=>[...new Set((ids||[]).map(x=>String(x||'').toLowerCase()).filter(x=>UUID.test(x)))];
   const text=x=>String(x||'').trim().slice(0,1200);
   const isPage=()=>/^\/(?:[a-z]{2}\/)?favorite-bots\/?$/i.test(DS.normalizedRoutePath?.() || location.pathname);
-  const enabled=()=>isPage() && DS.state?.settings?.enabled!==false && DS.state?.settings?.enableFavoritesRecovery===true;
+  const recoveryEnabled=()=>isPage() && DS.state?.settings?.enabled!==false && DS.state?.settings?.enableFavoritesRecovery===true;
+  const managerEnabled=()=>isPage() && DS.state?.settings?.enabled!==false && DS.state?.settings?.enableFavoritesCollectionManager===true;
+  const enabled=()=>recoveryEnabled()||managerEnabled();
+  let managerView=false;
+  const recoveredViewEnabled=()=>recoveryEnabled()||(managerView&&managerEnabled());
   // The native collection rollout changes what 'Favorites' can mean. Never
   // infer account-wide absence from an unsorted-list observation.
   const collectionEra=()=>!!(DS.favoritesCollectionLayout?.()||document.querySelector('[data-testid="FavoriteCollectionsListing"]'));
@@ -356,7 +360,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       let done=false;
       const finish=r=>{if(done)return;done=true;clearTimeout(timer);window.removeEventListener('ds-qol-favorites-account-response-v1',receive);resolve(r);};
       const receive=e=>{try{const detail=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;if(detail?.requestId===requestId)finish(detail);}catch{}};
-      const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),['read-collections','collection-write','organizer-account','organizer-check','organizer-add-favorites','authorize-favorite-run'].includes(action)?95000:17500);
+      const timer=setTimeout(()=>finish({ok:false,status:'timeout'}),action==='organizer-account'?5000:['read-collections','collection-write','organizer-check','organizer-add-favorites','authorize-favorite-run'].includes(action)?95000:17500);
       window.addEventListener('ds-qol-favorites-account-response-v1',receive);
       window.DSCardTokenBridgeLoader?.ensure?.();
       const detail={requestId,action,id,...(plan?{plan}:{})};window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:requestId.endsWith('-json')?JSON.stringify(detail):detail}));
@@ -552,7 +556,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   async function refreshCoverage(forceAll=false,fromNativeReload=false){
     if (!DS.canStartForegroundWork()) return;
     if(busy||!enabled())return;
-    if(!fromNativeReload && !confirm('Read current account favorite IDs and check missing bots in small read-only searches? '+(collectionRuleMode(collectionRule)==='fill'?'If your collection rule matches, QoL will prepare a queue and offer a native assignment confirmation after a complete scan.':'No Favorites will change during the scan.')))return;
+    if(!fromNativeReload && !confirm('Read current account favorite IDs and check missing bots in small read-only searches? '+(managerEnabled()&&collectionRuleMode(collectionRule)==='fill'?'If your collection rule matches, QoL will prepare a queue and offer a native assignment confirmation after a complete scan.':'No Favorites will change during the scan.')))return;
     nativeRefreshNeeded=false;
     busy=true;stop=false;render();let partial=null,ruleScan=null,recommendationScan=null;
     try{
@@ -647,7 +651,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       partial.partial=stop||partial.batchesDone<maxRequests;partial.checkedAt=Date.now();
       coverage=partial;await saveCoverage(partial);
       if(recommendationReady(partial))recommendationScan=partial;
-      if(era&&!partial.partial&&native.membershipComplete){try{await refreshCollectionRule(partial);if(native.listComplete===true&&!fromNativeReload)ruleScan=partial;}catch(e){console.warn('[QoL] Collection suggestions not refreshed',e?.message);}}
+      if(managerEnabled()&&era&&!partial.partial&&native.membershipComplete){try{await refreshCollectionRule(partial);if(native.listComplete===true&&!fromNativeReload)ruleScan=partial;}catch(e){console.warn('[QoL] Collection suggestions not refreshed',e?.message);}}
       let historyIssue='';
       if(!partial.partial&&!era){
         try{
@@ -669,11 +673,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         : partial?.batchesDone ? `Recovery search finished ${partial.batchesDone}/${partial.batchesTotal} batches; results kept in this tab but storage needs attention: ${e.message}. Favorites ID backup is separate.` : `Recovery stopped: ${e.message}`);
     }
     finally{busy=false;stop=false;render();}
-    if(recommendationScan&&coverage===recommendationScan&&document.getElementById(MANAGER)?.open){
+    if(managerEnabled()&&recommendationScan&&coverage===recommendationScan&&document.getElementById(MANAGER)?.open&&managerMode==='collections'){
+      if(!organizerState||organizerState.accountKey!==recommendationScan.accountKey)await organizerWork(async()=>{await loadOrganizer();});
       const completed=await calculateCollectionRecommendations(recommendationScan);
       if(completed!==true)return; // Stopping the post-scan preview must not launch an automatic rule.
     }
-    if(ruleScan&&coverage===ruleScan&&collectionRuleMode(collectionRule)!=='manual')await reviewCollectionRule({automatic:true,runFirst:true,expectedSnapshot:ruleScan});
+    if(managerEnabled()&&ruleScan&&coverage===ruleScan&&collectionRuleMode(collectionRule)!=='manual')await reviewCollectionRule({automatic:true,runFirst:true,expectedSnapshot:ruleScan});
   }
   async function refreshMissingMetadata({includeTitles=false}={}){
     if(busy||!coverage||!collectionWorkVisible()||!enabled()||DS.canStartForegroundWork?.()===false)return;
@@ -1050,7 +1055,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function recommendationMatches(id,m,defs){
     const tags=new Set(normalizeTags(m.tags).map(recommendationLabel)),fields=recommendationText(id,m),keys=new Set();let terms;
     for(const [key,def] of defs){
-      if(def.tag&&tags.has(recommendationLabel(def.tag))||def.patterns?.some(p=>fields.some(t=>p.test(t))))keys.add(key);
+      if(def.tag&&tags.has(recommendationLabel(def.tag))||def.tags?.some(t=>tags.has(recommendationLabel(t)))||def.patterns?.some(p=>fields.some(t=>p.test(t))))keys.add(key);
       else if(def.discovered){terms??=discoveredTitleTerms(fields);if(terms.has(def.term))keys.add(key);}
     }
     return keys;
@@ -1194,7 +1199,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }catch(e){update(String(e?.message||e));}finally{busy=false;stop=false;render();}
   }
   function renderCollectionRecommendations(snapshot){
-    const section=make('section','','ds-collection-section');section.append(make('h3','2. Recommended collections'));
+    const section=make('section','','ds-collection-section');section.append(make('h3','3. Recommended collections'));
     if(!recommendationReady(snapshot)){section.append(make('small','Run a native scan with verified collection membership to get recommendations. No Favorites change.'));return section;}
     if(snapshot.apiListComplete!==true)section.append(make('small','Native Favorites list coverage is incomplete. Recommendations use only observed IDs; missing bots are not treated as absent.'));
     const cached=collectionRecommendations?.snapshot===snapshot?collectionRecommendations:null;
@@ -1204,7 +1209,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const scope=make('select');scope.setAttribute('aria-label','Recommendation scope');for(const [v,label] of [['uncollected','Only bots without a collection'],['all','All observed Favorites']]){const o=make('option',label);o.value=v;scope.append(o);}scope.value=recommendationScope;scope.disabled=busy;scope.addEventListener('change',()=>{recommendationScope=scope.value;renderCollectionManager();});section.append(scope);
     const count=r=>recommendationScope==='uncollected'?r.uncollected:r.add;
     const type=make('select');type.setAttribute('aria-label','Recommendation type');for(const [v,label] of [['all','All recommendation types'],['tag','Official tags'],['title','Name/title themes and keywords']]){const o=make('option',label);o.value=v;type.append(o);}type.value=recommendationType;type.disabled=busy;type.addEventListener('change',()=>{recommendationType=type.value;renderCollectionManager();});section.append(type);
-    const ranked=cached.rows.filter(r=>count(r)>0&&(recommendationType==='all'||r.type===recommendationType)).sort((a,b)=>Number(!!b.target)-Number(!!a.target)||Number(a.generic)-Number(b.generic)||count(b)-count(a)||a.name.localeCompare(b.name));
+    const activeRules=savedDefinitions(snapshot),matching=cached.rows.filter(r=>count(r)>0&&(recommendationType==='all'||r.type===recommendationType)),established=matching.filter(r=>ruleCoversRecommendation(r,activeRules));
+    const ranked=matching.filter(r=>!established.includes(r)).sort((a,b)=>Number(!!b.target)-Number(!!a.target)||Number(a.generic)-Number(b.generic)||count(b)-count(a)||a.name.localeCompare(b.name));
     const threshold=make('select');threshold.setAttribute('aria-label','Local overlap threshold');for(const v of [.75,.85,.95]){const o=make('option',`Group suggestions with ${Math.round(v*100)}% local overlap`);o.value=String(v);threshold.append(o);}threshold.value=String(recommendationOverlapThreshold);threshold.disabled=busy;threshold.addEventListener('change',()=>{recommendationOverlapThreshold=Number(threshold.value);renderCollectionManager();});section.append(threshold);
     const grouped=groupOverlappingRecommendations(ranked,cached.overlaps||new Map(),recommendationOverlapThreshold),rows=grouped.primary;
     section.append(make('small','Overlap uses unique matched Favorites UUIDs (Jaccard), not global statistics. Similar suggestions remain available separately; existing destinations are preserved. Uncollected-only is the default; choose All to review overlapping native assignments.'));
@@ -1216,9 +1222,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const needs=Math.ceil(Math.max(0,count(r)-free)/NATIVE_COLLECTION_ITEM_LIMIT)+(r.target?0:1);
       info.append(make('small',r.ambiguous?'Multiple similarly named collections; use manual sorting to choose.':r.target?`Existing collection · ${free.toLocaleString()} free places${needs?' · '+needs+' additional collection(s) needed':''}`:`New collection · ${needs} slot(s) needed`));
       if(!r.ambiguous&&slots!==null&&needs>slots)info.append(make('small',`Only ${slots} new collection slot(s) available. Narrow the scope or use manual sorting.`));
-      const action=button(r.target?'Review additions':'Review new collection',()=>void prepareRecommendation(r,snapshot,recommendationScope));action.disabled=busy||!!nativeJob||r.ambiguous||slots===null||needs>slots;line.append(info,action);parent.append(line);
+      const action=button(r.target?'Review additions':'Review new collection',()=>void prepareRecommendation(r,snapshot,recommendationScope));action.disabled=busy||!!nativeJob||r.ambiguous||slots===null||needs>slots;const actions=make('div','','ds-full-tools');const remember=button('Save / combine rule…',()=>void editReusableRule(r));remember.disabled=busy;actions.append(remember,action);line.append(info,actions);parent.append(line);
     };
-    if(!rows.length)section.append(make('p','No additional matches in this scope. Refresh missing metadata if needed.'));
+    if(established.length){const details=make('details');details.append(make('summary',`Already covered by saved rules (${established.length})`),make('small','Use Sort using saved rules instead of reviewing these again.'));for(const r of established)appendRow(details,r);section.append(details);}
+    if(!rows.length)section.append(make('p','No additional uncovered matches in this scope. Refresh missing metadata if needed.'));
     else{
       for(const [kind,label] of [['tag','Official tag recommendations'],['title','Name/title recommendations']]){
         const group=rows.filter(r=>r.type===kind);if(!group.length)continue;
@@ -1321,7 +1328,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(!validCollectionRule(next))throw Error('Invalid rule or observation limit reached.');return next;
   }
   async function configureCollectionRule(){
-    if(busy||!enabled()||coverage?.membershipScope!=='native-collection-read'||coverage.partial)return;
+    if(busy||!managerEnabled()||coverage?.membershipScope!=='native-collection-read'||coverage.partial)return;
     const snapshot=coverage,dlg=openCollectionManager();if(!dlg)return;
     const editToken={};managerEditing=editToken;const main=dlg.querySelector('.ds-collection-manager-body');main.replaceChildren(make('p','Loading saved rule…'));
     try{
@@ -1351,11 +1358,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         try{
           const next=disable?null:ruleFromFields(snapshot,prior,{collectionId:dest.value,tags:tags.value,keywords:keywords.value,mode:mode.value,overflowPrefix:prefix.value,backfill:backfill.checked,uncollectedOnly:uncollected.checked});
           await withNativeQueueLock(async()=>{
-            if(!enabled()||!dlg.open||managerEditing!==editToken)throw Error('Rule editor closed or inactive. Reopen and retry.');
+            if(!managerEnabled()||!dlg.open||managerEditing!==editToken)throw Error('Rule editor closed or inactive. Reopen and retry.');
             if(coverage!==snapshot)throw Error('Native scan changed. Reopen the rule editor.');
             const stored=await get(COLLECTION_RULE);
             if(!sameStoredRecord(stored,prior))throw Error('Saved collection rule changed. Reopen the editor to load it.');
-            if(!enabled()||!dlg.open||managerEditing!==editToken||coverage!==snapshot)throw Error('Rule editor or native scan changed during verification. Reopen and retry.');
+            if(!managerEnabled()||!dlg.open||managerEditing!==editToken||coverage!==snapshot)throw Error('Rule editor or native scan changed during verification. Reopen and retry.');
             if(next)await save(COLLECTION_RULE,next);else await putChecked(COLLECTION_RULE,null,v=>v===null);
           });
           collectionRule=next;ruleReviewScope=null;if(managerEditing===editToken)managerEditing=false;update(next?`Rule saved. ${next.pending.length.toLocaleString()} retained IDs to check. Select Find matching Favorites next.`:'Rule disabled. Existing queue unchanged.');
@@ -1400,7 +1407,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return result;
   }
   async function reviewCollectionRule({automatic=false,runFirst=false,expectedSnapshot=null,includeExisting=undefined,uncollectedOnly=undefined}={}){
-    if(busy||!enabled()||!collectionWorkVisible()||document.hidden||DS.canStartForegroundWork?.()===false||!validCollectionRule(collectionRule)||coverage?.partial||coverage?.membershipScope!=='native-collection-read'||coverage.accountKey!==collectionRule.accountKey)return false;
+    if(busy||!managerEnabled()||!collectionWorkVisible()||document.hidden||DS.canStartForegroundWork?.()===false||!validCollectionRule(collectionRule)||coverage?.partial||coverage?.membershipScope!=='native-collection-read'||coverage.accountKey!==collectionRule.accountKey)return false;
     const rule=collectionRule,snapshot=coverage,dest=(snapshot.nativeCollections||[]).find(c=>c.id===rule.collectionId&&c.name===rule.name);
     if(automatic&&(snapshot!==expectedSnapshot||snapshot.apiListComplete!==true||collectionRuleMode(rule)==='manual'))return false;
     if(!dest){update('Rule destination no longer verified. Review native collections.');return false;}
@@ -1427,7 +1434,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Only an explicitly selected fill mode, immediately after this exact
     // completed scan, can offer the first native confirmation. No page event
     // or stored rule alone authorizes unattended native writes.
-    if(queued&&automatic&&runFirst&&collectionRuleMode(rule)==='fill'&&coverage===snapshot&&enabled()&&collectionWorkVisible()&&!document.hidden&&DS.canStartForegroundWork?.()!==false)await runNativeCollectionJob({expectedRule:rule,expectedJob:nativeJob});
+    if(queued&&automatic&&runFirst&&collectionRuleMode(rule)==='fill'&&coverage===snapshot&&managerEnabled()&&collectionWorkVisible()&&!document.hidden&&DS.canStartForegroundWork?.()!==false)await runNativeCollectionJob({expectedRule:rule,expectedJob:nativeJob});
     return queued;
   }
   function nativePending(job){const done=new Set([...(job.confirmed||[]),...(job.notCurrent||[])]);return uniq(job.ids).filter(id=>!done.has(id));}
@@ -1789,6 +1796,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const remaining=nativePending(nativeJob).length;
       const split=nativeJob.split;
       const nextCount=split?.remaining?.[0]?.ids?.length||0;
+      if(!busy&&managerMode==='collections'&&organizerState?.accountKey===nativeJob.accountKey&&organizerState.reviewSavedRules===true&&(remaining||nextCount)){
+        const details=make('details');details.open=true;details.append(make('summary','Planned additions by collection'));const list=make('div');for(const t of [{name:nativeJob.name,ids:nativePending(nativeJob)},...(split?.remaining||[])])if(t.ids.length)list.append(make('div',`${t.name}: ${t.ids.length.toLocaleString()} planned additions`));details.append(list);actions.append(details);
+      }
       if(split){const finished=split.completed||[];actions.append(make('span',`Split plan · collection ${finished.length+1}/${split.total} · ${finished.reduce((n,t)=>n+t.confirmed.length,0)+nativeJob.confirmed.length} verified total · ${finished.reduce((n,t)=>n+t.notCurrent.length,0)+nativeJob.notCurrent.length} skipped total`));}
       actions.append(make('span',`Native queue → ${nativeJob.name}: ${nativeJob.confirmed.length}/${nativeJob.ids.length} verified · ${nativeJob.notCurrent.length} skipped`));
       if(nativeJob.pendingPass)actions.append(make('small','Interrupted or awaiting native pass verification. Resume rechecks membership before assigning.'));
@@ -1800,8 +1810,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(!busy)actions.append(button('Dismiss native queue',async()=>{if(!confirm('Dismiss the saved queue? Native collection assignments already made will remain.'))return;try{await withNativeQueueLock(async()=>{const latest=await get(NATIVE_QUEUE);if(latest?.createdAt!==nativeJob.createdAt||latest.name!==nativeJob.name||latest.updatedAt!==nativeJob.updatedAt)throw Error('Queue changed. Reload first.');if(await DS.storageSet?.({[NATIVE_QUEUE]:null},{immediate:true})!==true)throw Error('Could not clear queue.');if(await get(NATIVE_QUEUE))throw Error('Queue not cleared.');nativeJob=null;});render();}catch(e){update(e.message);}}));
     }
   }
-  function openCollectionManager(mode='collections'){
-    if(!enabled()||!collectionEra())return null;
+  function openCollectionManager(mode='collections',loadRules=true){
+    if(!(mode==='later'?recoveryEnabled():managerEnabled())||!collectionEra())return null;
     // Later can open the manager before the native/recovered listing mounts.
     // The dialog must own its stylesheet dependency, not rely on mount().
     css();
@@ -1815,8 +1825,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     managerMode=mode==='later'?'later':'collections';laterTransferPage=0;managerEditing=false;
     dlg.querySelector('#ds-collection-manager-title').textContent=managerMode==='later'?'Later → Favorites':'Manage collections';
-    if(!dlg.open){try{dlg.showModal();}catch(e){update('Could not open collection manager: '+e.message);return null;}}
-    renderCollectionManager();return dlg;
+    const newlyOpened=!dlg.open;
+    if(newlyOpened){try{dlg.showModal();}catch(e){update('Could not open collection manager: '+e.message);return null;}}
+    renderCollectionManager();
+    if(loadRules&&newlyOpened&&managerMode==='collections'&&!busy)void organizerWork(async()=>{await loadOrganizer();});
+    return dlg;
   }
   function stopCollectionWork(){if(nativeWriteRunning)stopNativeCollectionJob();else{stop=true;window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-read'})}));if(managerMode==='later')window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-write'})}));update('Stopping after current request…');}}
   // Local, account-scoped organizer. Native membership is never inferred from
@@ -1829,7 +1842,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return value?.version===1&&value.accountKey===identity.accountKey&&value.scopeKey===identity.scopeKey&&
       !!cleanOrganizerIds(value.genuine,10000)&&Array.isArray(value.priority)&&value.priority.length<=60&&new Set(value.priority).size===value.priority.length&&value.priority.every(k=>typeof k==='string'&&k.length<=160)&&
       Array.isArray(value.pairs)&&value.pairs.length<=60&&new Set(value.pairs.map(p=>recommendationLabel(p?.main))).size===value.pairs.length&&value.pairs.every(p=>p&&typeof p.main==='string'&&p.main.length>0&&p.main.length<=100&&typeof p.read==='string'&&p.read.length>0&&p.read.length<=100&&recommendationLabel(p.main)!==recommendationLabel(p.read))&&
-      (!value.transfer||validOrganizerTransfer(value.transfer));
+      (!Object.hasOwn(value,'customRules')||validCustomRules(value.customRules))&&(!Object.hasOwn(value,'reviewSavedRules')||typeof value.reviewSavedRules==='boolean')&&(!value.transfer||validOrganizerTransfer(value.transfer));
+  }
+  // Account-scoped reusable OR rules. Existing native destinations are bound
+  // to their exact IDs; a renamed/deleted destination must be reviewed again.
+  function validCustomRules(rules){
+    const terms=a=>Array.isArray(a)&&a.length<=20&&a.every(t=>typeof t==='string'&&t===recommendationLabel(t)&&t.length>0&&t.length<=120&&t!=='*'&&!/[\x00-\x1f\x7f]/.test(t))&&new Set(a).size===a.length;
+    return Array.isArray(rules)&&rules.length<=60&&new Set(rules.map(r=>r?.key)).size===rules.length&&new Set(rules.map(r=>recommendationLabel(r?.name))).size===rules.length&&rules.every(r=>r&&typeof r.key==='string'&&r.key.startsWith('custom:')&&UUID.test(r.key.slice(7))&&typeof r.name==='string'&&r.name.trim()===r.name&&r.name.length>0&&r.name.length<=100&&!/[\x00-\x1f\x7f]/.test(r.name)&&typeof r.collectionId==='string'&&(!r.collectionId||UUID.test(r.collectionId))&&terms(r.tags)&&terms(r.words)&&r.tags.length+r.words.length>0);
+  }
+  function organizerDefinitions(collections,state){
+    const defs=recommendationDefinitions(collections);
+    for(const r of state?.customRules||[]){
+      const exact=collections.filter(c=>recommendationLabel(c.name)===recommendationLabel(r.name));
+      const target=r.collectionId?exact.find(c=>c.id===r.collectionId&&c.name===r.name):exact[0];
+      defs.set(r.key,{key:r.key,name:r.name,tag:'',tags:r.tags,words:r.words,patterns:r.words.map(keywordPattern),target:target||null,ambiguous:exact.length>1||!!r.collectionId&&!target,custom:true});
+    }
+    return defs;
+  }
+  function ruleCoversRecommendation(r,defs){
+    const tags=[...(r.tags||[]),...(r.tag?[r.tag]:[])].map(recommendationLabel),words=(r.words||[]).map(recommendationLabel);
+    return defs.some(d=>!d.ambiguous&&tags.every(t=>[...(d.tags||[]),...(d.tag?[d.tag]:[])].map(recommendationLabel).includes(t))&&words.every(w=>(d.words||[]).map(recommendationLabel).includes(w))&&(tags.length+words.length>0));
+  }
+  function savedDefinitions(snapshot,state=organizerState){
+    if(!state||snapshot?.accountKey!==state.accountKey)return [];
+    const defs=organizerDefinitions(snapshot.nativeCollections||[],state);
+    return state.priority.map(k=>defs.get(k)).filter(Boolean);
   }
   function validOrganizerTransfer(t){
     if(!t||!UUID.test(t.id||'')||!cleanOrganizerIds(t.ids,10000)||!t.ids.length||!cleanOrganizerIds(t.checked,10000)||!cleanOrganizerIds(t.liked,10000))return false;
@@ -1864,7 +1901,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     });
   }
   async function organizerWork(fn){
-    if(busy||!enabled()||document.hidden)return;
+    if(busy||!enabled()||!collectionWorkVisible()||document.hidden)return;
     busy=true;stop=false;render();
     try{await fn();}catch(e){update((managerMode==='later'?'Later transfer: ':'Organizer: ')+String(e?.message||e));}finally{busy=false;stop=false;render();}
   }
@@ -1880,7 +1917,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     });
   }
   DS.prepareLaterFavoritesTransfer=async rawIds=>{
-    if(!enabled()||!collectionEra()||busy||document.hidden)throw Error('Open native Favorites with recovery enabled first.');
+    if(!recoveryEnabled()||!collectionEra()||busy||document.hidden)throw Error('Open native Favorites with recovery enabled first.');
     if(!await hydrateRecoveryWhenNeeded())throw Error('Could not load Favorites organizer.');
     if(busy)throw Error('Organizer is busy.');
     busy=true;stop=false;try{
@@ -1896,7 +1933,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(managerMode==='later'&&document.getElementById(MANAGER)?.open){if(!DS.isNativeAndroidStorage?.()&&DS.sharedRuntimeCapability?.('nativeCollectionWrite')===true)await addOrganizerTransfer();else await checkOrganizerTransfer(false,true);}
   };
   DS.openLaterFavoritesTransfer=async()=>{
-    if(!enabled()||!collectionEra()||busy||document.hidden)throw Error('Open Later with Favorites recovery enabled first.');
+    if(!recoveryEnabled()||!collectionEra()||busy||document.hidden)throw Error('Open Later with Favorites recovery enabled first.');
     if(!await hydrateRecoveryWhenNeeded()||busy)throw Error('Organizer is unavailable or busy.');
     busy=true;stop=false;try{const state=await loadOrganizer();if(!state.transfer)throw Error('No saved transfer. Select Later bots and choose Add selected to Favorites.');
       if(!openCollectionManager('later'))throw Error('Could not open Later transfer.');update('Saved Later transfer reopened. No native changes.');
@@ -2005,7 +2042,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Sorting follows the first matching configured rule only. A full first
   // destination defers the bot instead of silently assigning a lower priority.
   async function primaryTargets(snapshot,state,reads,sourceIds=null,shouldStop=()=>false){
-    const collections=snapshot.nativeCollections||[],defs=recommendationDefinitions(collections),byId=collectionIndex(collections).byId;
+    const collections=snapshot.nativeCollections||[],defs=organizerDefinitions(collections,state),byId=collectionIndex(collections).byId;
     const genuine=new Set(state.genuine),observed=new Set(snapshot.apiIds),chosen=uniq(sourceIds||snapshot.apiIds).filter(id=>observed.has(id)&&!byId.has(id)&&!genuine.has(id));
     const pairs=new Map(state.pairs.map(p=>[recommendationLabel(p.main),p.read])),groups=new Map(),deferred={unmatched:0,capacity:0,ambiguous:0};
     let slots=remainingCollectionSlots(snapshot);
@@ -2042,17 +2079,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
     return {targets:[...groups.values()].filter(g=>g.ids.length).map(({capacity,...g})=>g),deferred,legacy};
   }
-  async function queueOrganizerTargets(state,snapshot,targets,description){
+  async function queueOrganizerTargets(state,snapshot,targets,description,{skipPreview=false}={}){
     if(!targets.length){update('No eligible assignments. '+description);return;}
-    if(!confirm(`Prepare reviewed collection assignments?\n${targets.map(t=>t.name+': '+t.ids.length).join('\n')}\n\n${description}\nNo source memberships or Favorites will be removed.`))return;
+    if(!skipPreview&&!confirm(`Prepare reviewed collection assignments?\n${targets.map(t=>t.name+': '+t.ids.length).join('\n')}\n\n${description}\nNo source memberships or Favorites will be removed.`))return;
     const job=makeRuleQueue({accountKey:state.accountKey},snapshot,targets);
     await withNativeQueueLock(async()=>{
-      if(stop||coverage!==snapshot||document.hidden||!enabled())throw Error('Saved scan changed. Review again.');
-      const current=await currentOrganizerIdentity();if(current.accountKey!==state.accountKey)throw Error('Account changed.');
+      if(stop||coverage!==snapshot||document.hidden||!managerEnabled()||!collectionWorkVisible())throw Error('Saved scan changed. Review again.');
+      const current=await currentOrganizerIdentity();if(current.accountKey!==state.accountKey||current.scopeKey!==state.scopeKey)throw Error('Account changed.');
       if(!sameStoredRecord(await get(organizerKey(state.scopeKey)),state))throw Error('Organizer settings changed; review again.');
       if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing native assignment queue first.');
+      if(stop||coverage!==snapshot||document.hidden||!managerEnabled()||!collectionWorkVisible())throw Error('Saved scan changed. Review again.');
       if(!validNativeCollectionQueue(job))throw Error('Invalid assignment queue.');await save(NATIVE_QUEUE,job);
-    });nativeJob=job;update('Organizer assignment queue saved. Run all reviewed assignments below.');
+    });nativeJob=job;update('Organizer assignment queue saved. '+description);return job;
   }
   async function planOrganizer(kind){
     return organizerWork(async()=>{
@@ -2066,20 +2104,134 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const plan=await primaryTargets(snapshot,state,organizerReads,source,()=>stop||coverage!==snapshot||document.hidden||!enabled());await queueOrganizerTargets(state,snapshot,plan.targets,`Uncollected only. ${plan.deferred.unmatched} unmatched; ${plan.deferred.capacity} deferred for capacity; ${plan.deferred.ambiguous} ambiguous. Genuine Favorites protected.`);
     });
   }
+  async function editReusableRule(seed=null,key=null){
+    if(busy||!managerEnabled()||!recommendationReady(coverage))return;
+    const snapshot=coverage,dlg=document.getElementById(MANAGER);if(!dlg?.open)return;
+    await organizerWork(async()=>{
+      const state=await loadOrganizer();if(snapshot!==coverage||state.accountKey!==snapshot.accountKey||!dlg.open||!managerEnabled())throw Error('Account or scan changed. Refresh native scan.');
+      const defs=organizerDefinitions(snapshot.nativeCollections,state),selected=key?defs.get(key):null;
+      if(key&&!selected)throw Error('Rule no longer exists.');
+      const editToken={};managerEditing=editToken;
+      const main=dlg.querySelector('.ds-collection-manager-body'),form=make('form','','ds-collection-rule-form');
+      const field=(label,control,hint='')=>{const wrap=make('label');wrap.append(make('strong',label),control);if(hint)wrap.append(make('small',hint));form.append(wrap);return control;};
+      const dest=make('select');const option=(value,label)=>{const o=make('option',label);o.value=value;dest.append(o);};
+      option('new','Create or name a collection');for(const c of snapshot.nativeCollections)option(c.id,c.name+' (existing)');
+      for(const r of state.customRules||[])if(!r.collectionId&&!snapshot.nativeCollections.some(c=>recommendationLabel(c.name)===recommendationLabel(r.name)))option(r.key,r.name+' (saved rule)');
+      const initial=selected?.target||seed?.target;dest.value=initial?.id||((selected?.custom&&!selected.target&&!selected.ambiguous)?selected.key:'new');if(!dest.value)dest.value='new';
+      field('Collection destination',dest,'Choose an existing collection to combine matching criteria, or name a new one.');
+      const name=make('input');name.maxLength=100;name.value=selected?.name||seed?.target?.name||seed?.name||'';field('Collection name',name);
+      const tags=make('input');tags.maxLength=2420;tags.placeholder='Fantasy, Villain';field('Match any exact tag',tags,'Comma separated. Only exact tags match.');
+      const words=make('input');words.maxLength=2420;words.placeholder='boss, ceo, mafia, mafias';field('OR name/title contains any of these',words,'Comma separated whole words or phrases; any one match qualifies.');
+      const message=make('p');message.setAttribute('role','status');form.append(message);
+      const seedTags=[...(seed?.tags||[]),...(seed?.tag?[seed.tag]:[])],seedWords=seed?.words||[];
+      const criteriaFor=(destinationName)=>{
+        const same=[...defs.values()].filter(d=>(d.custom||state.priority.includes(d.key))&&recommendationLabel(d.target?.name||d.name)===recommendationLabel(destinationName));
+        const source=[...same,...(selected?[selected]:[])];
+        return {tags:keywordTerms([...source.flatMap(d=>[...(d.tags||[]),...(d.tag?[d.tag]:[])]),...seedTags]),words:keywordTerms([...source.flatMap(d=>d.words||[]),...seedWords])};
+      };
+      const fill=()=>{const c=snapshot.nativeCollections.find(c=>c.id===dest.value),r=(state.customRules||[]).find(r=>r.key===dest.value);name.disabled=dest.value!=='new';if(c||r)name.value=(c||r).name;const values=criteriaFor(name.value);tags.value=values.tags.join(', ');words.value=values.words.join(', ');};
+      fill();dest.addEventListener('change',()=>{if(dest.value==='new')name.value=selected?.name||seed?.name||'';fill();});
+      const controls=make('div','','ds-full-tools'),submit=make('button','Save sorting rule','ds-full-btn');submit.type='submit';controls.append(submit,button('Cancel',()=>{managerEditing=false;renderCollectionManager();}));form.append(controls);
+      form.addEventListener('submit',async e=>{e.preventDefault();if(busy||managerEditing!==editToken)return;busy=true;submit.disabled=true;
+        try{
+          if(!managerEnabled()||!dlg.open||coverage!==snapshot||document.hidden)throw Error('Account or scan changed. Reopen the editor.');
+          const label=name.value.trim(),exact=snapshot.nativeCollections.filter(c=>recommendationLabel(c.name)===recommendationLabel(label));
+          const c=exact.find(c=>c.id===dest.value)|| (exact.length===1?exact[0]:null);if(exact.length>1)throw Error('Multiple collections have the same name; rename one before saving this sorting rule.');
+          const existing=(state.customRules||[]).find(r=>recommendationLabel(r.name)===recommendationLabel(label));
+          if(existing&&dest.value==='new'&&existing.key!==selected?.key)throw Error('Select the existing saved rule or collection from the destination list to combine its criteria.');
+          if(selected?.custom&&existing&&existing.key!==selected.key)throw Error('Edit the destination rule directly to merge criteria.');
+          const rule={key:existing?.key||(selected?.custom?selected.key:'custom:'+crypto.randomUUID()),name:c?.name||label,collectionId:c?.id||'',tags:keywordTerms(tags.value),words:keywordTerms(words.value)};
+          if(!validCustomRules([rule]))throw Error('Enter a collection name and up to 20 tags and 20 keywords.');
+          if(selected?.custom&&selected.target&&!c&&recommendationLabel(selected.name)===recommendationLabel(label))throw Error('Existing destination missing; refresh the scan.');
+          await changeOrganizer(state,current=>{
+            if(!sameStoredRecord(current,state)||!managerEnabled()||!dlg.open||managerEditing!==editToken||coverage!==snapshot||document.hidden)throw Error('Organizer changed; reopen editor.');
+            const replace=new Set([rule.key,...(selected?[selected.key]:[]),...savedDefinitions(snapshot,current).filter(d=>recommendationLabel(d.target?.name||d.name)===recommendationLabel(rule.name)).map(d=>d.key)]);
+            const priority=[];for(const k of current.priority){if(replace.has(k)){if(!priority.includes(rule.key))priority.push(rule.key);}else priority.push(k);}if(!priority.includes(rule.key))priority.push(rule.key);
+            return {...current,priority,customRules:[...(current.customRules||[]).filter(r=>r.key!==rule.key&&r.key!==selected?.key),rule]};
+          });managerEditing=false;update('Sorting rule saved. Use Sort using saved rules to apply all established categories together.');
+        }catch(err){message.textContent=String(err.message||err);update(message.textContent);}finally{busy=false;submit.disabled=false;renderCollectionManager();}
+      });
+      main.replaceChildren(make('h3','Reusable collection sorting rule'),form);
+    });
+  }
+  async function changeReusablePriority(key,action){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer();if(!state.priority.includes(key))throw Error('Rule is not active.');
+      if(action==='remove'&&!confirm('Stop using this sorting rule? Existing collection memberships stay unchanged.'))return;
+      await changeOrganizer(state,c=>{if(!sameStoredRecord(c,state))throw Error('Rules changed; reopen.');const priority=[...c.priority],i=priority.indexOf(key);if(action==='remove')priority.splice(i,1);else{const j=i+(action==='up'?-1:1);if(j>=0&&j<priority.length)[priority[i],priority[j]]=[priority[j],priority[i]];}return {...c,priority,...(action==='remove'?{customRules:(c.customRules||[]).filter(r=>r.key!==key)}:{})};});update('Saved sorting rules updated. Existing memberships unchanged.');
+    });
+  }
+  function existingRuleSuggestions(snapshot,state){
+    const defs=[...recommendationDefinitions(snapshot.nativeCollections||[]).values()],configured=new Set([...savedDefinitions(snapshot,state).map(d=>recommendationLabel(d.target?.name||d.name)),...(state.customRules||[]).map(r=>recommendationLabel(r.name))]),groups=new Map();
+    for(const d of defs){if(!d.target||d.ambiguous||configured.has(recommendationLabel(d.target.name)))continue;const c=d.target;
+      if(!groups.has(c.id))groups.set(c.id,{name:c.name,collectionId:c.id,tags:[],words:[]});const rule=groups.get(c.id);if(d.tag)rule.tags.push(d.tag);rule.words.push(...(d.words||[]));
+    }
+    return [...groups.values()].map(r=>({...r,tags:keywordTerms(r.tags),words:keywordTerms(r.words)})).sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  async function adoptExistingRules(){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer(),snapshot=coverage;if(!managerEnabled()||!recommendationReady(snapshot)||snapshot.accountKey!==state.accountKey)throw Error('Refresh native scan first.');
+      const suggestions=existingRuleSuggestions(snapshot,state),available=Math.min(60-state.priority.length,60-(state.customRules||[]).length);
+      if(!suggestions.length){update('No additional recognized existing collections.');return;}
+      if(suggestions.length>available)throw Error('Saved rule limit reached. Add selected rules manually.');
+      const rules=suggestions.map(r=>({...r,key:'custom:'+crypto.randomUUID()}));if(!validCustomRules(rules))throw Error('Some suggested criteria exceed the rule limits; use the editor instead.');
+      if(!confirm('Save these sorting rules for your existing collections?\n'+rules.map(r=>r.name+': '+[...r.tags.map(t=>'tag '+t),...r.words].join(', ')).join('\n')+'\n\nExisting priorities stay first; new rules are added alphabetically. You can edit or reorder them. No Favorites will change yet.'))return;
+      await changeOrganizer(state,current=>{if(!sameStoredRecord(current,state)||coverage!==snapshot||!managerEnabled()||!collectionWorkVisible()||document.hidden)throw Error('Organizer or scan changed; review again.');return {...current,priority:[...current.priority,...rules.map(r=>r.key)],customRules:[...(current.customRules||[]),...rules]};});update('Existing collection rules saved. Sort using saved rules to apply them together.');
+    });
+  }
+  async function setReusableReview(value){
+    return organizerWork(async()=>{
+      const state=await loadOrganizer();
+      if(!managerEnabled()||!collectionWorkVisible()||document.hidden)throw Error('Collection manager no longer active.');
+      await changeOrganizer(state,current=>{if(!sameStoredRecord(current,state)||!managerEnabled()||!collectionWorkVisible()||document.hidden)throw Error('Settings changed; reopen the manager.');return {...current,reviewSavedRules:value===true};});
+      update(value?'Review before sorting enabled.':'Review before sorting disabled. Saved rules will run after one overall confirmation.');
+    });
+  }
+  function renderReusableRules(snapshot){
+    const section=make('section','','ds-collection-section');section.append(make('h3','2. Saved sorting rules'));
+    const state=organizerState,ready=recommendationReady(snapshot)&&state?.accountKey===snapshot.accountKey,defs=ready?savedDefinitions(snapshot,state):[];
+    const controls=make('div','','ds-full-tools');
+    const load=button('Load saved rules',()=>void organizerWork(async()=>{await loadOrganizer();update('Saved sorting rules loaded.');}));load.disabled=busy;controls.append(load);
+    const add=button('Add combined sorting rule…',()=>void editReusableRule());add.disabled=busy||!recommendationReady(snapshot);controls.append(add);
+    const adopt=button('Use recognized existing collections…',()=>void adoptExistingRules());adopt.disabled=busy||!ready;controls.append(adopt);
+    const apply=button('Sort using saved rules',()=>void applyReusableRules());apply.disabled=busy||!!nativeJob||!ready||!defs.length;controls.append(apply);
+    const reviewLabel=make('label','','ds-full-tools'),review=make('input');review.type='checkbox';review.checked=state?.reviewSavedRules===true;review.disabled=busy||!ready;review.addEventListener('change',()=>void setReusableReview(review.checked));reviewLabel.append(review,make('span','Review planned additions before sorting (optional)'));
+    section.append(controls,reviewLabel,make('small','Match any saved tag OR name/title keyword. First matching rule wins; only uncollected Favorites are sorted. By default, one confirmation starts the entire run, without reviewing each collection. Enable review to prepare a queue first. Existing assignments observed in the saved scan and Genuine Favorites stay protected. Refresh the native scan after changes.'));
+    if(!defs.length)section.append(make('p',ready?'No reusable rules yet. Save a recommendation or add a combined rule.':'Load your account rules and refresh the native scan if needed.'));
+    for(const [i,d] of defs.entries()){
+      const row=make('div','','ds-collection-recommendation'),info=make('div');info.append(make('strong',`${i+1}. ${d.target?.name||d.name}`),make('small',`Tags: ${[...(d.tags||[]),...(d.tag?[d.tag]:[])].join(', ')||'None'} · Name/title: ${(d.words||[]).join(', ')||'None'}`));if(d.ambiguous)info.append(make('small','Destination needs review; matching bots are deferred.'));
+      const actions=make('div','','ds-full-tools');for(const [label,fn,disabled] of [['Edit',()=>void editReusableRule(null,d.key),false],['↑',()=>void changeReusablePriority(d.key,'up'),i===0],['↓',()=>void changeReusablePriority(d.key,'down'),i===defs.length-1],['Remove',()=>void changeReusablePriority(d.key,'remove'),false]]){const b=button(label,fn);b.disabled=busy||disabled;actions.append(b);}row.append(info,actions);section.append(row);
+    }
+    return section;
+  }
+  async function applyReusableRules(){
+    let queued=null,review=false;
+    await organizerWork(async()=>{
+      const state=await loadOrganizer(),snapshot=coverage;if(!recommendationReady(snapshot)||state.accountKey!==snapshot.accountKey||!managerEnabled()||!state.priority.length)throw Error('Refresh native scan and configure sorting rules first.');
+      if(await get(NATIVE_QUEUE))throw Error('Finish or dismiss the existing queue first.');
+      const plan=await primaryTargets(snapshot,state,organizerReads,null,()=>stop||coverage!==snapshot||document.hidden||!managerEnabled()||!collectionWorkVisible());
+      const description=`${plan.deferred.unmatched} unmatched; ${plan.deferred.capacity} deferred for capacity; ${plan.deferred.ambiguous} ambiguous.`;
+      if(!plan.targets.length){update('No eligible assignments. '+description);return;}
+      review=state.reviewSavedRules===true;
+      queued=await queueOrganizerTargets(state,snapshot,plan.targets,description,{skipPreview:true});
+      if(queued&&review)update('Saved rules prepared for review. Check the assignment queue and select Run when ready. '+description);
+    });
+    if(!review&&queued&&nativeJob===queued&&managerEnabled()&&collectionWorkVisible()&&!document.hidden)await runNativeCollectionJob();
+  }
   async function configureOrganizerPriority(){
     return organizerWork(async()=>{
-      const state=await loadOrganizer(),defs=recommendationDefinitions(coverage?.nativeCollections||[]),names=[...defs.values()];
-      const prior=state.priority.map(k=>defs.get(k)?.name||k).join(', ');
-      const answer=prompt('Enter primary category names in priority order, comma-separated. First matching category wins.\nAvailable: '+names.map(d=>d.name).join(', '),prior||'WLW, Fantasy, Mafia, Romance');if(answer===null)return;
+      const state=await loadOrganizer(),defs=organizerDefinitions(coverage?.nativeCollections||[],state),names=[...defs.values()];
+      const prior=state.priority.join(', ');
+      const answer=prompt('Enter primary category names in priority order, comma-separated. First matching category wins.\nAvailable: '+names.map(d=>d.custom?d.name+' ('+d.key+')':d.name).join(', '),prior||'WLW, Fantasy, Mafia, Romance');if(answer===null)return;
       const keys=[];for(const name of answer.split(',').map(recommendationLabel).filter(Boolean)){
-        const matches=names.filter(d=>recommendationLabel(d.name)===name||d.key===name);if(matches.length!==1)throw Error('Unknown or ambiguous primary category: '+name);keys.push(matches[0].key);
+        const byKey=defs.get(name),matches=byKey?[byKey]:names.filter(d=>recommendationLabel(d.name)===name);if(matches.length!==1)throw Error('Unknown or ambiguous primary category: '+name);keys.push(matches[0].key);
       }
       await changeOrganizer(state,c=>({...c,priority:[...new Set(keys)]}));update('Primary category order saved. No native changes.');
     });
   }
   async function configureOrganizerPair(){
     return organizerWork(async()=>{
-      const state=await loadOrganizer(),names=[...new Set([...(coverage?.nativeCollections||[]).map(c=>c.name),...state.priority.map(k=>recommendationDefinitions(coverage?.nativeCollections||[]).get(k)?.name).filter(Boolean)])];
+      const state=await loadOrganizer(),names=[...new Set([...(coverage?.nativeCollections||[]).map(c=>c.name),...state.priority.map(k=>organizerDefinitions(coverage?.nativeCollections||[],state).get(k)?.name).filter(Boolean)])];
       const answer=prompt('Main category name (exact). Available: '+names.join(', ')+'\nEnter an existing category or configured primary category.',names[0]||'');if(answer===null)return;
       const key=recommendationLabel(answer),matches=names.filter(n=>recommendationLabel(n)===key);if(matches.length!==1)throw Error('Choose an unambiguous main category.');
       const main=matches[0],prior=state.pairs.find(p=>recommendationLabel(p.main)===key);
@@ -2122,7 +2274,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const ready=recommendationReady(snapshot)&&snapshot.accountKey===state.accountKey;
     section.append(make('p',`${state.genuine.length} Genuine Favorites · ${state.priority.length} primary priorities · ${state.pairs.length} Main/Read pairs · ${organizerReads.size} account-scoped or reviewed Read observations.`));
     if(!ready)section.append(make('small','Refresh native scan for this account before planning assignments.'));
-    const defs=recommendationDefinitions(snapshot?.nativeCollections||[]);
+    const defs=organizerDefinitions(snapshot?.nativeCollections||[],state);
     if(state.priority.length)section.append(make('small','Priority: '+state.priority.map(k=>defs.get(k)?.name||k).join(' → ')));
     add('Configure primary priority…',()=>void configureOrganizerPriority());add('Plan uncollected primary assignments',()=>void planOrganizer('primary'),!ready||!state.priority.length);
     add('Configure Main / Read pair…',()=>void configureOrganizerPair());add('Review legacy chatted evidence…',()=>void importLegacyReadEvidence(),!ready||!state.pairs.length);
@@ -2164,14 +2316,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return section;
   }
   function openOrganizerPairView(id,read){
-    organizerReadView=id;document.getElementById(MANAGER)?.close();setActive(true);filter=read?'organizer-read':'organizer-main';collectionFilter='';page=1;selected.clear();render();
+    if(!managerEnabled())return;managerView=true;organizerReadView=id;document.getElementById(MANAGER)?.close();setActive(true);filter=read?'organizer-read':'organizer-main';collectionFilter='';page=1;selected.clear();mount();render();
   }
   function openGenuineView(){
-    document.getElementById(MANAGER)?.close();setActive(true);filter='genuine';collectionFilter='';page=1;selected.clear();render();
+    if(!managerEnabled())return;managerView=true;document.getElementById(MANAGER)?.close();setActive(true);filter='genuine';collectionFilter='';page=1;selected.clear();mount();render();
   }
 
   function renderCollectionManager(){
-    const dlg=document.getElementById(MANAGER);if(!dlg?.open)return;
+    const dlg=document.getElementById(MANAGER);if(!dlg?.open||!(managerMode==='later'?recoveryEnabled():managerEnabled()))return;
     css(); // Restore styles on an explicit render even if the page replaced them.
     if(managerEditing)return;
     const main=dlg.querySelector('.ds-collection-manager-body');main.replaceChildren();
@@ -2183,10 +2335,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const scan=button(busy?'Stop after current request':'Refresh native scan',()=>{if(busy)stopCollectionWork();else void refreshCoverage();});scanSection.append(scan);
     if(nativeRefreshNeeded&&!busy)scanSection.append(button('Reload once & scan',()=>{if(!confirm('Reload Favorites once, then resume the read-only scan?'))return;try{sessionStorage.setItem(RESUME_NATIVE,'manager');location.reload();}catch{update('Reload manually and refresh the native scan.');}}));
     if(coverage){const cap=collectionCapacityPanel(coverage);scanSection.append(cap);}
-    main.append(scanSection,renderCollectionRecommendations(coverage));
-    const ruleSection=make('section','','ds-collection-section');ruleSection.append(make('h3','3. Set up collection sorting'));
+    main.append(scanSection,renderReusableRules(coverage),renderCollectionRecommendations(coverage));
+    const ruleSection=make('section','','ds-collection-section');ruleSection.append(make('h3','Advanced single-rule sorting (legacy)'));
     const rule=validCollectionRule(collectionRule)&&collectionRule.accountKey===coverage?.accountKey?collectionRule:null;
     ruleSection.append(make('p',rule?`${rule.name} · ${collectionRuleMode(rule)} mode`:'No collection assignment rule configured.'));
+    if(rule&&!collectionRuleTags(rule).includes('*')){const reuse=button('Copy this rule into saved sorting rules…',()=>void editReusableRule({name:rule.name,target:(coverage.nativeCollections||[]).find(c=>c.id===rule.collectionId&&c.name===rule.name),tags:collectionRuleTags(rule),words:collectionRuleKeywords(rule)}));reuse.disabled=busy||!recommendationReady(coverage);ruleSection.append(reuse,make('small','Copy the criteria, then disable the original rule here if you no longer want its separate scan-triggered behavior.'));}
     if(rule){const tags=collectionRuleTags(rule),words=collectionRuleKeywords(rule);ruleSection.append(make('small',`Tags: ${tags.join(', ')||'None'} · Name/title keywords: ${words.join(', ')||'None'}`));}
     if(rule&&ruleCriteriaForEditor(rule).moved.length)ruleSection.append(make('small','This rule contains GL / Lesbian as exact tags. Edit and save to use them as name/title keywords.'));
     if(rule)ruleSection.append(make('small',`${rule.includeExisting?'Existing observed Favorites included':'New observations only for scan-triggered rules'} · ${rule.uncollectedOnly!==false?'Uncollected only':'All collection memberships allowed'} · ${rule.pending.length.toLocaleString()} retained IDs (not a match count).`));
@@ -2446,7 +2599,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   function setActive(next, navigate=true){
     const wasActive=active;
-    active=!!next&&enabled();
+    active=!!next&&recoveredViewEnabled();
+    if(!active)managerView=false;
     if(active&&!wasActive)viewMode='separate'; // Opening the tab never silently restores Below native.
     if(navigate&&isPage()){
       const desired=active?'#recovered':(location.hash==='#recovered'?'':location.hash);
@@ -2469,12 +2623,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
   }
   function mount(){
-    if(!enabled()){setActive(false,false);document.getElementById(TAB)?.remove();document.getElementById(PANEL)?.remove();document.getElementById(MANAGER_BUTTON)?.remove();document.getElementById(MANAGER)?.remove();managerEditing=false;return;}
+    const dlg=document.getElementById(MANAGER);
+    if(dlg&&!(managerMode==='later'?recoveryEnabled():managerEnabled())){
+      if(busy)stopCollectionWork();if(dlg.open)dlg.close();dlg.remove();managerEditing=false;
+    }
+    if(!enabled()){setActive(false,false);document.getElementById(TAB)?.remove();document.getElementById(PANEL)?.remove();document.getElementById(MANAGER_BUTTON)?.remove();DS.pruneFavoritesQoLNavigation?.();return;}
+    if(!recoveredViewEnabled()&&active)setActive(false,false);
     if(!recoveryInitialized){void hydrateRecoveryWhenNeeded();return;}
-    if(location.hash==='#recovered'&&!active){active=true;viewMode='separate';}
+    if(location.hash==='#recovered'&&!active&&recoveredViewEnabled()){active=true;viewMode='separate';}
     // SPA navigation can use pushState without firing a hashchange event.
     // Do not keep the recovery stylesheet active on native Favorites URLs.
-    else if(location.hash!=='#recovered'&&active){active=false;viewMode='separate';}
+    else if(location.hash!=='#recovered'&&active){active=false;managerView=false;viewMode='separate';}
     const native=DS.getFavoritesCollectionHost?.()?.native || document.querySelector('[data-testid="SearchClientCharacterListingBody"],[data-testid="SearchClientCharacterListing"]');
     if(!native?.isConnected||!native.parentElement){
       // React may not have mounted Favorites yet. Keep #recovered for a new-tab
@@ -2495,7 +2654,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // and QoL Later. Avoid a second floating button above the native controls.
     const tabs=DS.getFavoritesQoLNavigation?.(native)||native.querySelector('[role="tablist"]');
     let launch=document.getElementById(TAB);
-    if(tabs&&(!launch||launch.parentElement!==tabs)){
+    if(!recoveryEnabled()){launch?.remove();launch=null;}
+    else if(tabs&&(!launch||launch.parentElement!==tabs)){
       launch?.remove();launch=make('a','Recovered (QoL)');
       launch.href='/favorite-bots#recovered';
       launch.addEventListener('click',e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();setActive(true);});
@@ -2507,9 +2667,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       launch.id=TAB;native.insertAdjacentElement('beforebegin',launch);
     }
     let manageButton=document.getElementById(MANAGER_BUTTON);
-    if(collectionEra()&&tabs&&(!manageButton||manageButton.parentElement!==tabs)){
+    if(managerEnabled()&&collectionEra()&&tabs&&(!manageButton||manageButton.parentElement!==tabs)){
       manageButton?.remove();manageButton=button('Manage collections',()=>openCollectionManager());manageButton.id=MANAGER_BUTTON;manageButton.dataset.dsOwned='1';tabs.append(manageButton);
-    }else if(!collectionEra()){manageButton?.remove();document.getElementById(MANAGER)?.remove();managerEditing=false;}
+    }else if(!managerEnabled()||!collectionEra()){manageButton?.remove();}
+    DS.pruneFavoritesQoLNavigation?.();
     if(launch){
       const label=active?'Recovered (QoL) · Open':'Recovered (QoL)';
       if(launch.textContent!==label)launch.textContent=label;
@@ -2534,10 +2695,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if((tab&&tab.id!==TAB&&tab.id!=='ds-favorites-later-tab')||e.target?.closest?.('[data-testid="FavoriteCollectionsPanelSection-AllFavorites-Button"],[data-testid="FavoriteCollectionsPanelSection-Collection-Button"]'))setActive(false);
   },true);
   window.addEventListener('ds-qol-favorites-native-observed-v1',()=>{if(isPage()&&DS.state?.settings?.passiveFavoritesIdBackup===true)setTimeout(()=>void capturePassive(),150);});
-  DS.openFullFavorites=()=>{if(!recoveryInitialized){void hydrateRecoveryWhenNeeded().then(ok=>{if(ok&&enabled())setActive(true);});return;}mount();setActive(true);};
-  DS.isFullFavoritesActive=()=>active&&enabled();
+  DS.openFullFavorites=()=>{if(!recoveryEnabled())return;if(!recoveryInitialized){void hydrateRecoveryWhenNeeded().then(ok=>{if(ok&&enabled())setActive(true);});return;}mount();setActive(true);};
+  DS.isFullFavoritesActive=()=>active&&recoveredViewEnabled();
   DS.closeFullFavorites=()=>setActive(false);
-  const onRoute=()=>{if(!isPage()){organizerState=null;organizerReads=new Set();organizerGenuineIds=new Set();organizerReadView=null;document.getElementById(MANAGER)?.remove();managerEditing=false;return;}const wanted=location.hash==='#recovered';if(wanted!==active)setActive(wanted,false);else mount();};
+  const onRoute=()=>{if(!isPage()){managerView=false;organizerState=null;organizerReads=new Set();organizerGenuineIds=new Set();organizerReadView=null;document.getElementById(MANAGER)?.remove();managerEditing=false;return;}const wanted=location.hash==='#recovered';if(wanted!==active)setActive(wanted,false);else mount();};
   window.addEventListener('popstate',onRoute);
   window.addEventListener('hashchange',onRoute);
   let recoveryInitialized = false;
@@ -2576,7 +2737,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // Keep one-shot recovery behavior, but only on the page where it applies.
       let resume='';
       try{resume=sessionStorage.getItem(RESUME_NATIVE)||'';sessionStorage.removeItem(RESUME_NATIVE);}catch{}
-      if(['1','manager'].includes(resume)&&enabled())setTimeout(()=>{if(!enabled())return;if(resume==='manager'){if(!openCollectionManager())return;}else setActive(true);void refreshCoverage(false,true);},2500);
+      if(['1','manager'].includes(resume)&&enabled())setTimeout(()=>{if(!enabled())return;if(resume==='manager'){if(!openCollectionManager('collections',false))return;}else {if(!recoveryEnabled())return;setActive(true);}void refreshCoverage(false,true);},2500);
       if(isPage())setTimeout(()=>void capturePassive(),900);
       return true;
     }).catch(error => {

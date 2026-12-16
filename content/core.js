@@ -810,7 +810,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
-  DS.bumpCardFilterStateRevision = function bumpCardFilterStateRevision() {
+  DS.bumpCardFilterStateRevision = function bumpCardFilterStateRevision(reason = "other") {
+    const perf = DS.state.runtimePerformance ||= {};
+    const counts = perf.cardFilterRevisionSources ||= {};
+    const source = ["storage", "language-cache-load", "language-profile", "language-card-batch", "language-card", "temporary-opened"].includes(reason) ? reason : "other";
+    counts[source] = Math.min(1000000, Number(counts[source] || 0) + 1);
+    DS.diagPerformance?.("card-filter-revision", { source });
     DS.state.cardFilterStateRevision = Number(DS.state.cardFilterStateRevision || 0) + 1;
     DS.state.cardHidingLastPassKey = "";
   };
@@ -2713,6 +2718,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.FAVORITE_CREATORS_KEY]) {
+      const prior = DS.state.favoriteCreators;
       const next = changes[DS.FAVORITE_CREATORS_KEY].newValue || {};
       DS.state.favoriteCreators = typeof DS.normalizeCreatorStore === "function"
         ? DS.normalizeCreatorStore(next)
@@ -2720,7 +2726,15 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
             handles: DS.uniqueClean(Array.isArray(next.handles) ? next.handles : []),
             meta: next.meta && typeof next.meta === "object" ? next.meta : {}
           };
-      cardFilterStateChanged = true;
+      const current = DS.state.favoriteCreators;
+      const preferenceKeys = ["showOpenedBots", "showLaterBots", "ignoreLanguageFilter", "ignoreTagWordFilters", "showAllBots"];
+      const changedFilter = before => !DS.sameFavoriteIdMembership(before?.handles, current.handles) || current.handles.some(handle =>
+          preferenceKeys.some(key => !!before?.meta?.[handle]?.preferences?.[key] !== !!current.meta?.[handle]?.preferences?.[key]));
+      const oldValue = changes[DS.FAVORITE_CREATORS_KEY].oldValue;
+      const old = oldValue && (DS.normalizeCreatorStore?.(oldValue) || oldValue);
+      // Keep real optimistic edits visible even if the local state was updated
+      // before storage notification; only metadata-only updates are skipped.
+      if (changedFilter(prior) || (old && changedFilter(old))) cardFilterStateChanged = true;
     }
 
     if (changes[DS.FOLLOWED_CREATORS_KEY]) {
@@ -2795,7 +2809,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (refreshLookups) DS.refreshFastLookupCaches?.();
-    if (cardFilterStateChanged) DS.bumpCardFilterStateRevision?.();
+    if (cardFilterStateChanged) DS.bumpCardFilterStateRevision?.("storage");
 
     // Opened-history writes are already filtered at capture time and during
     // state load. Re-running the full blocked-vs-opened sweep for every opened

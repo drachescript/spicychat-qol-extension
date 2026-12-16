@@ -134,7 +134,26 @@ const SETTINGS_BACKUP_OVERRIDES = {
 
 
 
+  function validateLorebookEntryOrganization(value) {
+    if (value === undefined) return {};
+    const obj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const scope = /^[0-9a-f]{64}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    if (!obj(value) || Object.keys(value).length > 500 || JSON.stringify(value).length > 3000000) throw Error('Invalid or oversized Lorebook organization data.');
+    for (const [key, b] of Object.entries(value)) {
+      if (!scope.test(key) || !obj(b) || Object.keys(b).some(k=>!['folders','assignments','collapsed'].includes(k)) || !Array.isArray(b.folders) || b.folders.length > 100 || !obj(b.assignments) || Object.keys(b.assignments).length > 5000 || !Array.isArray(b.collapsed)) throw Error('Invalid Lorebook organization record.');
+      const ids=new Set(), names=new Set();
+      for (const f of b.folders) {
+        if (!obj(f) || Object.keys(f).some(k=>!['id','name','color'].includes(k)) || !uuid.test(f.id) || ids.has(f.id) || typeof f.name!=='string' || !f.name.trim() || f.name!==f.name.trim() || f.name.length>80 || names.has(f.name.normalize('NFKC').toLowerCase()) || typeof f.color!=='string' || !/^(?:|#[0-9a-f]{6})$/.test(f.color)) throw Error('Invalid Lorebook folder.');
+        ids.add(f.id); names.add(f.name.normalize('NFKC').toLowerCase());
+      }
+      if (Object.entries(b.assignments).some(([id,folder])=>!uuid.test(id)||!ids.has(folder)) || b.collapsed.length>101 || new Set(b.collapsed).size!==b.collapsed.length || b.collapsed.some(id=>id!==''&&!ids.has(id))) throw Error('Invalid Lorebook folder assignment.');
+    }
+    return value;
+  }
+
 const BACKUP_STORAGE_KEYS = [
+  "dsLorebookEntryOrganizationV1",
   "settings", QOL_SYNC_DEVICE_PREFS_KEY, "dsMemoryVaultV1", OPENED_KEY, OPENED_META_KEY, BLOCKED_BOTS_KEY, QUICK_DISLIKE_HISTORY_KEY, QUICK_DISLIKE_BULK_STATE_KEY, QUICK_LESS_LIKE_HISTORY_KEY, QUICK_LESS_LIKE_BULK_STATE_KEY,
   NOT_INTERESTED_KEY, PERSONAS_KEY, LEGACY_PERSONAS_KEY, PERSONA_ORG_KEY, OOC_TEMPLATES_KEY, FAVORITE_CREATORS_KEY,
   FOLLOWED_CREATORS_KEY, CREATOR_BOT_WATCH_KEY, FAVORITE_BOTS_KEY, LATER_BOTS_KEY, BOT_ORGANIZER_KEY, CHAT_ORGANIZER_KEY, CHARACTER_QOL_PROFILES_KEY,
@@ -147,7 +166,7 @@ const BACKUP_SCOPE_IDS = [
   ...SETTINGS_BACKUP_SCOPE_IDS,
   "settings", "accountSyncRules", "optionsLayouts",
   "opened", "blocked", "notInterested", "favoriteCreators", "followedCreators", "creatorBotWatch", "favoriteBots", "laterBots",
-  "memoryVault", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "chatbotLorebookLinks",
+  "memoryVault", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "lorebookEntryOrganization", "chatbotLorebookLinks",
   "savedTextSnippets", "contextKeeperData", "storyDayTrackerData", "chatSceneNotes", "rpStateTrackerData", "chatNudges", "personas", "personaOrganization",
   "ooc", "generationProfiles", "smartFilterPresets", "smartFilterPins", "botEditorDraftHistory", "chatBookmarks", "recentlySeenBots",
   "soundscapes", "tabCleanupSessions", "tabCleanupTopics", "tabCleanupEnrichment", "localChangeHistory", "localMedia"
@@ -180,6 +199,7 @@ const BACKUP_DATA_SCOPE_DEFS = {
   botArchive: { count: result => Object.keys(normalizeBotArchive(result[BOT_ARCHIVE_KEY]).meta).length },
   lorebookStatus: { count: result => Object.keys(normalizeLorebookStatusStore(result[LOREBOOK_STATUS_KEY]).meta).length },
   lorebookBackups: { count: result => Object.keys(normalizeLorebookBackups(result[LOREBOOK_BACKUPS_KEY]).meta).length },
+  lorebookEntryOrganization: { count: result => { try { return Object.keys(validateLorebookEntryOrganization(result.dsLorebookEntryOrganizationV1)).length; } catch { return 0; } } },
   chatbotLorebookLinks: { count: result => Object.keys(result[CHATBOT_LOREBOOK_LINKS_KEY] && typeof result[CHATBOT_LOREBOOK_LINKS_KEY] === "object" ? result[CHATBOT_LOREBOOK_LINKS_KEY] : {}).length },
   savedTextSnippets: { count: result => Array.isArray(result[SAVED_TEXT_SNIPPETS_KEY]) ? result[SAVED_TEXT_SNIPPETS_KEY].length : 0 },
   contextKeeperData: { count: result => Object.keys(result[CONTEXT_KEEPER_DATA_KEY] && typeof result[CONTEXT_KEEPER_DATA_KEY] === "object" ? result[CONTEXT_KEEPER_DATA_KEY] : {}).length },

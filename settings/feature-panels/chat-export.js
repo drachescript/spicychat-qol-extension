@@ -16,6 +16,10 @@
   // Explicit local maintenance; no automatic enumeration at Settings startup.
   const section=document.getElementById('showChatExportButton')?.closest('section');
   if(section){
+    const summaryLabel=document.createElement("label");summaryLabel.className="row";
+    const summaryCheckbox=document.createElement("input");summaryCheckbox.type="checkbox";summaryCheckbox.id="showChatSummaryButton";
+    summaryLabel.append(summaryCheckbox,document.createTextNode(" Show Summarize Chat button (local, no AI)"));
+    section.insertBefore(summaryLabel,section.children[3]||null);
     const memoryLabel=document.createElement('label');memoryLabel.className='row';
     const memoryCheckbox=document.createElement('input');memoryCheckbox.type='checkbox';memoryCheckbox.id='chatExportIncludeNativeMemories';
     const memoryText=document.createElement('span');memoryText.textContent='Include native Memories in normal chat export by default (private snapshot)';
@@ -51,6 +55,8 @@
   }
   const readers = window.__DSQ_FEATURE_SETTINGS_READERS__ ||= Object.create(null);
   const loaders = window.__DSQ_FEATURE_SETTINGS_LOADERS__ ||= Object.create(null);
+  readers["showChatSummaryButton"] = () => checked("showChatSummaryButton");
+  loaders["showChatSummaryButton"] = settings => { setChecked("showChatSummaryButton", settings.showChatSummaryButton === true); };
   readers["showChatCopyButton"] = () => checked("showChatCopyButton");
   loaders["showChatCopyButton"] = settings => { setChecked("showChatCopyButton", settings.showChatCopyButton ?? !!settings.showChatExportButton); };
   readers["showChatExportButton"] = () => checked("showChatExportButton");

@@ -197,9 +197,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const nativeSidebarLinkKeys = new Map(nativeSidebarLinkSpecs.map(([key,id]) => [id,key]));
   let nativeLinkCssActive = false;
   let persistentFooterCss = '';
-  function applyPersistentFooterCss(settings) {
+  let persistentFooterSignature = null;
+  function applyPersistentFooterCss(settings, signature = sidebarSettingsSignature(settings)) {
     const styleId = 'ds-qol-sidebar-links-persistent';
     const enabled = settings.enabled !== false;
+    // CSS responds to native layout changes itself. Rebuild only on setting
+    // changes or actual stylesheet loss, not on every sidebar pass.
+    if (persistentFooterSignature === signature && (!persistentFooterCss || document.getElementById(styleId))) return;
+    persistentFooterSignature = signature;
     nativeLinkCssActive = enabled && !settings.redesignedSidebarEnabled && !!CSS.supports?.("selector(:has(*))");
     const selectors = [];
     const add = (wanted, selector) => { if (enabled && wanted) selectors.push(selector); };
@@ -367,7 +372,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getNav() {
-    return document.querySelector("nav") || document.querySelector('[role="navigation"]');
+    return document.querySelector(nativeNavSelector) || document.querySelector("nav") || document.querySelector('[role="navigation"]');
   }
 
   function textOf(el) {
@@ -967,8 +972,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const { settings } = DS.state;
 
     ensureSidebarObserver();
-    applyPersistentFooterCss(settings);
     const settingsSignature = sidebarSettingsSignature(settings);
+    applyPersistentFooterCss(settings, settingsSignature);
     // A native React sidebar update can move Personas back to the lower group
     // without replacing nav itself. Check only the two relevant links when
     // this user explicitly enabled the move; avoid a broad sidebar scan.

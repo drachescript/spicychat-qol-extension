@@ -481,7 +481,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     if (
       !settings.enabled ||
-      !(settings.trackFavoriteBots || settings.enableFavoritesRecovery) ||
+      !(settings.trackFavoriteBots || settings.enableFavoritesRecovery || settings.enableFavoritesCollectionManager) ||
       !DS.isFavoriteBotsPage?.()
     ) {
       return 0;

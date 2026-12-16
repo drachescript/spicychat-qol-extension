@@ -2,6 +2,7 @@
 if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   'use strict';
   if (location.pathname !== '/chats' || new URLSearchParams(location.search).get('ds-research-export') !== '1') return;
+  const workspaceHref=location.href;
   const DS = window.DragonScriptQoL;
   if (!DS || DS.featureBuildProfile?.isInstalled?.('bulk-chat-research') === false) return;
   const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -21,7 +22,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Read-only status for idle scanning, independent of the page's visibility.
   chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
     if(message?.type!=='DSQ_RESEARCH_BUSY_QUERY'||sender.id!==chrome.runtime.id||sender.tab)return;
-    reply({ok:true,busy:running||launching});return false;
+    reply({ok:true,busy:running||launching||queueAdding});return false;
   });
   let log, startButton, scanButton, quickScanButton, verifyButton, freshButton, cancelButton, githubButton, limitInput, allBotsInput, characterRetryInput;
   let progressTitle, progressMeter, progressEta, progressDetail, progressState = null;
@@ -391,7 +392,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       }, STATUS_PAINT_INTERVAL_MS);
     }
   }
-  function ensureNotCancelled() { if (cancelled) throw new Error('cancelled'); }
+  function ensureNotCancelled() { if (cancelled) throw new Error('cancelled'); if((running||launching)&&location.href!==workspaceHref)throw Error('Research Export page changed. Saved checkpoints are retained.'); }
   // Reuse one IndexedDB connection during an explicit, single-flight export.
   // Each checkpoint still uses its own transaction and awaits write commits.
   // Close the connection at completion; no idle connection or observer is added.
@@ -2226,7 +2227,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }
   }
   async function scanOnly(limit, quick = true) {
-    if (running) return;
+    if (running) return "failed";
+    let outcome="failed";
     running=true;cancelled=false;archiveWorkerDisabled=false;archiveBackend='not-started';
     for(const key of Object.keys(phaseMs)){delete phaseMs[key];delete phaseCount[key];delete phaseMaxMs[key];}
     progressBegin('scan');boundary('discovery-start');document.addEventListener('visibilitychange',exportVisibilityChanged);
@@ -2246,8 +2248,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         selectionNote(selection)+` ${selection.discovery.liveBotChecks} live per-bot checks; ${selection.discovery.reusedBotScans} cached lists reused` +
         (selection.discovery.unverifiedOlderBots ? `; ${selection.discovery.unverifiedOlderBots} old bots not yet scanned (use Full scan for exhaustive discovery)` : '') +
         '. Start / Resume to export.');
-      progressFinish();
+      progressFinish();outcome="completed";
     } catch (error) {
+      outcome=error?.message==='cancelled'?'cancelled':'failed';
       progressStop(error?.message==='cancelled' ? 'Cancelled' : 'Stopped');
       update(error?.message==='cancelled'?'Bot scan cancelled. Completed bot scans are saved for Resume.':
         `Bot scan stopped: ${error?.message||error}. Completed scans remain saved.`);
@@ -2261,6 +2264,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       running=false;startButton.disabled=false;freshButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;
       cancelButton.disabled=true;if(githubButton)githubButton.disabled=false;setLimitDisabled(false);
     }
+    return outcome;
   }
   // Read the verified encrypted GitHub Research catalog once per manual run.
   // This returns only message counts and newest IDs, never message contents.
@@ -2410,7 +2414,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function normalCritical(event,counts={}){
     try{DS.traceEvent?.('research-export',event,{mode:'normal',...counts},{critical:true});}catch{}
   }
-  async function run(limit, fresh = false, launchWaitMs = 0, verifyAll = false, exclusive = false) {
+  async function run(limit, fresh = false, launchWaitMs = 0, verifyAll = false, exclusive = false, queuedAccountId = null, queuedCharacterMode = null) {
     const startupAt = performance.now();
     runId = crypto.randomUUID().replaceAll('-', ''); // Fresh filenames on each export, even in the same helper tab.
     characterReadCircuit=null;lorebookReadCircuit=null;linkedLorebookRunCache.clear();
@@ -2438,10 +2442,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       update('Checking Downloads permission (a browser permission prompt can make this wait; it is not ZIP CPU time)...');
       if (!await measure('downloadPermission',()=>DS.requestDownloadPermission?.())) throw Error('Downloads permission is needed to verify that ZIP parts actually saved.');
       let resumeScope=null,observationAccount=null;
-      if(exclusive){try{const account=await measure('startupAccountRead',()=>speedNativeRequest('account'));resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1)throw Error('Verify the native account before resuming the interrupted export. '+String(e.message||e));}}
+      if(exclusive){try{const account=await measure('startupAccountRead',()=>speedNativeRequest('account'));if(queuedAccountId&&account.id!==queuedAccountId)throw Error('The native account changed. Queued export stopped before changing checkpoints.');resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(queuedAccountId||(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1))throw Error('Verify the native account before starting or resuming the export. '+String(e.message||e));}}
+      ensureNotCancelled();
       if (fresh) {
         update('Starting a fresh download of chat history, native Memories and character metadata...');
         await measure('startupCheckpointReset',()=>clearResearchCheckpoints(true));
+        if(queueActive?.mode==='fresh'&&queueActive.startedMode==='normal'){queueActive.freshResetDone=true;persistResearchQueue();}
       }
       // The last DB connection opens here and is kept only for this manual
       // run. This avoids a fresh open/close on every chat checkpoint while
@@ -2454,7 +2460,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const priorSelection = fresh ? null : await measure('selectionCheckpointRead',()=>withStore('get','__pilot_selection__'));
       // Interrupted runs reuse their exact saved catalog; after completion a
       // new Start / Resume refreshes the recent head. Full scan stays exhaustive.
-      let characterMode=characterRetryInput?.value||'reuse';
+      let characterMode=queuedCharacterMode||characterRetryInput?.value||'reuse';
       const priorRun=!fresh&&exclusive?await withStore('get',NORMAL_RUN_KEY):null;
       if(priorRun?.version===1&&priorRun.scope!==resumeScope)throw Error('Interrupted export belongs to another account. Reconnect the original account or explicitly start Fresh.');
       if(priorRun?.version===1&&!verifyAll){
@@ -2919,6 +2925,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         /pagination incomplete/i.test(String(error.reason||''))).length;
       const exportSummary = `Export finished (${selection.discovery.scannedBots} bots, ${catalog.length} saved conversations, ${selected.length} checked, ${workplan.excluded} already backed up and deferred): ${skippedUnchanged} unchanged local chats reused (${skippedGithubFast} skipped without history requests), ${skippedGithubRemoteOnly} verified only on GitHub, ${totalMessages} messages checked in this run, ${totalMemories} native Memories checked, ${characterByBot.size} updated character records, ${saved} new ZIP parts. ${emptyCharacters} empty character API records (HTTP 200), ${Math.max(0,failedCharacters-emptyCharacters)} other character fetch failures, ${retainedEmptyRefreshes} empty refreshes with earlier character data retained, ${incompleteLorebooks} incomplete Lorebooks, ${characterErrors.length} metadata issues; ${failed} Memory reads unavailable, ${historyFailed} history reads failed.` +
         (skippedUnchanged || skippedGithubRemoteOnly ? ' Keep older ZIP parts and any GitHub Research backups for reused chats; Fresh creates a complete standalone archive.' : '');
+      if(queuedAccountId&&(historyFailed||failed))exportOutcome='partial';
       const evidenceSummary=` Local evidence: ${localEvidence.collections.generations.rows} generation observations, ${localEvidence.collections.actions.rows} action observations, ${messageEvidenceCount} matched message metadata records (cache: ${messageEvidenceStatus}).`;
       update(exportSummary+evidenceSummary);
       // Stage only changed Research records. The browser's GitHub backup
@@ -2935,6 +2942,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         else update(`${exportSummary}${evidenceSummary}\n\nGitHub research backup isn't configured here. ZIP exports are local; enable the Research category in GitHub Backup to send verified records.`);
         }
       } catch(error) {
+        if(cancelled)exportOutcome='cancelled';
         boundary('github-staging-incomplete',{outcome:error?.message==='cancelled'?'cancelled':'failed'});
         update(`${exportSummary}${evidenceSummary}\n\nZIP downloads are verified, but GitHub staging needs attention: ${error?.message||error}. Your saved exports are safe.`);
       }
@@ -2970,6 +2978,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       normalCritical('normal-terminal-completion',{outcome:exportOutcome,verifiedParts:saved,conversations:completed.size,selected: selected.length,phases:researchPhaseMetrics(),historicalRetentionFailures:phaseCount.historicalCharacterRetentionFailed||0});
       running=false;startButton.disabled=false;freshButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;cancelButton.disabled=true;if(githubButton)githubButton.disabled=false;setLimitDisabled(false);
     }
+    return exportOutcome;
   }
   // Separate, account-scoped messages-only snapshot. It never marks full
   // Research checkpoints verified or stages anything to GitHub. A partial
@@ -3165,6 +3174,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       renderPhaseTimings();running=false;for(const b of [startButton,freshButton,scanButton,quickScanButton,verifyButton,githubButton,speedButton])b.disabled=false;
       cancelButton.disabled=true;setLimitDisabled(false);
     }
+    return outcome;
   }
   function setLimitDisabled(busy) {
     limitInput.disabled = busy || allBotsInput.checked;
@@ -3180,7 +3190,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   let activeResearchConfirmation = null;
   function researchPageCurrent(panel, href) {
-    return !!panel?.isConnected && location.href === href && !window.__DSQ_TAB_GATE__?.paused &&
+    return !!panel?.isConnected && href===workspaceHref && location.href === href && !window.__DSQ_TAB_GATE__?.paused &&
       DS.state?.settings?.enabled === true && DS.state?.settings?.showBulkChatResearchExport === true;
   }
   function confirmResearch(message, stage) {
@@ -3206,13 +3216,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if(done)return;done=true;
         const confirmed=accepted===true&&researchPageCurrent(panel,href)&&!cancelled;
         activeResearchConfirmation=null;
+        syncQueueControls();
         window.removeEventListener('pagehide',cancel);window.removeEventListener('popstate',cancel);
         try{if(dialog.open)dialog.close();}catch{}dialog.remove();
         try{if(previous?.isConnected&&!document.hidden)previous.focus({preventScroll:true});}catch{}
         try{DS.traceEvent?.('research-export','confirmation-closed',{stage,confirmationMode:'async-ui',confirmationWallMs:Math.round(performance.now()-started),confirmed});}catch{}
         resolve(confirmed);
       };
-      const cancel=()=>finish(false);activeResearchConfirmation=cancel;
+      const cancel=()=>finish(false);activeResearchConfirmation=cancel;syncQueueControls();
       no.addEventListener('click',cancel);yes.addEventListener('click',()=>finish(true));
       dialog.addEventListener('cancel',e=>{e.preventDefault();cancel();});dialog.addEventListener('close',cancel);
       window.addEventListener('pagehide',cancel,{once:true});window.addEventListener('popstate',cancel,{once:true});
@@ -3227,7 +3238,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const id=await DS.readPersonaHistoryAccount?.({cachedOnly:true});
     if(id!==expected||!researchPageCurrent(panel,href)||cancelled)throw Error('The verified native session changed or expired while waiting. Resume again; checkpoints are unchanged.');
   }
-  async function launch(action, fresh = false) {
+  async function launchLegacy(action, fresh = false) {
     if (running || launching) return;
     const panel=document.getElementById('ds-bulk-research-panel'),href=location.href;
     if(!researchPageCurrent(panel,href)||startButton?.disabled)return;
@@ -3244,6 +3255,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const controls=[startButton,freshButton,scanButton,quickScanButton,verifyButton,githubButton,speedButton,limitInput,allBotsInput,characterRetryInput].filter(Boolean);
     const previous=controls.map(button=>[button,button.disabled]);
     for(const button of controls)button.disabled=true;
+    syncQueueControls();
     try {
       const confirmLaunch=message=>confirmResearch(message,'launch');
       if(action==='speed'&&!await confirmLaunch('Export all chats in messages-only Speed mode? This resumes any unfinished Speed snapshot. It skips Memories, character definitions and GitHub publication. Keep earlier verified Speed ZIP parts.'))return;
@@ -3290,7 +3302,238 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         });
       }else await job();
     }catch(error){update(`Research Export could not start: ${error?.message||error}`);}
-    finally{launching=false;for(const [button,disabled] of previous)if(button.isConnected)button.disabled=disabled;}
+    finally{launching=false;for(const [button,disabled] of previous)if(button.isConnected)button.disabled=disabled;syncQueueControls();if(!queuePaused&&!cancelled)void drainResearchQueue();}
+  }
+  const RESEARCH_QUEUE_MODES=Object.freeze({speed:'Speed / Resume',fresh:'Fresh',export:'Start / Resume', 'verify-all':'Verify all','scan-full':'Full scan',scan:'Scan bots'});
+  const RESEARCH_QUEUE_LIMIT=12;
+  let queueReady=false,queueAdding=false,queuePaused=false,queueEpoch=0,queueSerial=0,queueDiscarded=false;
+  let queueActive=null,queueWait=null,queueStage='',queueNotice='',queueModeInput,queueAddButton,queueResumeButton,queueClearButton,queueRows,queueStatus;
+  const researchQueue=[];
+  // Only tab-local job instructions, never tokens, chat content, or native IDs.
+  // Restored instructions are untrusted until explicitly approved again and
+  // matched to the live native account under the existing export lock.
+  const QUEUE_JOURNAL_KEY='dsq-research-export-queue-v1';
+  let queueJournalReady=false,queueJournalWarning='',queueNeedsApproval=false;
+  const recoveryModes=new Set(['normal','speed','scan','scan-full']);
+  function queueRecord(job){return {mode:job.mode,limit:job.limit,characterMode:job.characterMode,scope:job.scope,recovery:job.startedMode||job.recovery||null,freshResetDone:job.mode==='fresh'&&job.freshResetDone===true};}
+  function persistResearchQueue(){
+    if(!queueJournalReady)return;
+    try{
+      const jobs=[...(queueActive?[queueActive]:[]),...researchQueue].map(queueRecord);
+      if(jobs.length)sessionStorage.setItem(QUEUE_JOURNAL_KEY,JSON.stringify({version:1,jobs}));
+      else sessionStorage.removeItem(QUEUE_JOURNAL_KEY);
+      queueJournalWarning='';
+    }catch{queueJournalWarning='Queue could not be saved in this tab. Export checkpoints are separate; keep this tab open.';}
+  }
+  function restoreResearchQueue(){
+    try{
+      const raw=sessionStorage.getItem(QUEUE_JOURNAL_KEY);
+      if(!raw)return;
+      if(raw.length>24000)throw Error('queue too large');
+      const saved=JSON.parse(raw);
+      if(saved?.version!==1||!Array.isArray(saved.jobs)||saved.jobs.length>RESEARCH_QUEUE_LIMIT+1)throw Error('invalid queue');
+      const jobs=saved.jobs.map(j=>{
+        if(!j||!Object.hasOwn(RESEARCH_QUEUE_MODES,j.mode)||!(j.limit==='all'||Number.isSafeInteger(j.limit)&&j.limit>0)||!['reuse','retry-failed','refresh'].includes(j.characterMode)||!/^[a-f0-9]{64}$/.test(j.scope)||!(j.recovery==null||recoveryModes.has(j.recovery)))throw Error('invalid job');
+        // Recovery can only refer to the corresponding actual execution mode.
+        if(j.recovery&&!(j.mode==='export'&&['normal','speed'].includes(j.recovery)||['fresh','verify-all'].includes(j.mode)&&j.recovery==='normal'||j.mode===j.recovery))throw Error('invalid recovery');
+        return {serial:++queueSerial,mode:j.mode,limit:j.limit,characterMode:j.characterMode,scope:j.scope,recovery:j.recovery||null,freshResetDone:j.mode==='fresh'&&j.freshResetDone===true,requestAt:performance.now()};
+      });
+      if(jobs.some(j=>j.scope!==jobs[0].scope))throw Error('mixed accounts');
+      researchQueue.push(...jobs);queuePaused=jobs.length>0;queueNeedsApproval=queuePaused;
+      if(queuePaused)queueNotice='Restored saved queue. Resume queue to continue; no export starts automatically after reload.';
+    }catch{try{sessionStorage.removeItem(QUEUE_JOURNAL_KEY);}catch{}queueNotice='Saved queue could not be restored. Existing export checkpoints are unchanged.';}
+    finally{queueJournalReady=true;}
+  }
+  function protectResearchNavigation(){return !!document.getElementById('ds-bulk-research-panel')&&!cancelled&&(running||launching||queueAdding||researchQueue.length>0&&!queuePaused);}
+  function blockedResearchNavigation(){queueNotice='Research Export is active. Cancel first, or wait for completion and close the exporter. You can use another tab.';syncQueueControls();}
+  function guardResearchClick(e){
+    if(!protectResearchNavigation()||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+    const a=e.target?.closest?.('a[href]');
+    if(!a||a.closest('#ds-bulk-research-panel,#ds-research-confirmation')||a.hasAttribute('download')||a.target&&a.target.toLowerCase()!=='_self')return;
+    if(a.href===workspaceHref)return;
+    e.preventDefault();e.stopImmediatePropagation();blockedResearchNavigation();
+  }
+  function guardResearchNavigate(e){
+    if(!protectResearchNavigation()||!e.cancelable||!e.destination?.sameDocument||e.destination.url===workspaceHref)return;
+    e.preventDefault();blockedResearchNavigation();
+  }
+  function guardResearchUnload(e){if(protectResearchNavigation()){e.preventDefault();e.returnValue='';}}
+  function leaveResearchWorkspace(){
+    persistResearchQueue();
+    if(running||launching||queueAdding||researchQueue.length){stopResearchQueue();stopArchiveWorker('cancelled');}
+  }
+  function checkResearchRoute(){if(location.href!==workspaceHref&&!cancelled)leaveResearchWorkspace();}
+  function installResearchNavigationGuard(){
+    document.addEventListener('click',guardResearchClick,true);
+    window.navigation?.addEventListener('navigate',guardResearchNavigate);
+    window.navigation?.addEventListener('currententrychange',checkResearchRoute);
+    window.addEventListener('popstate',checkResearchRoute);
+    window.addEventListener('pagehide',leaveResearchWorkspace);
+  }
+  function removeResearchNavigationGuard(){
+    document.removeEventListener('click',guardResearchClick,true);
+    window.navigation?.removeEventListener('navigate',guardResearchNavigate);
+    window.navigation?.removeEventListener('currententrychange',checkResearchRoute);
+    window.removeEventListener('popstate',checkResearchRoute);
+    window.removeEventListener('pagehide',leaveResearchWorkspace);
+    window.removeEventListener('beforeunload',guardResearchUnload);
+  }
+  async function resumeResearchQueue(){
+    if(!queueReady||running||launching||queueAdding||!researchQueue.length)return;
+    const panel=document.getElementById('ds-bulk-research-panel');if(!researchPageCurrent(panel,workspaceHref))return;
+    cancelled=false;queueAdding=true;const epoch=queueEpoch;syncQueueControls();
+    try{
+      if(!await confirmResearch('Continue the saved queue in this order?\n\n'+researchQueue.map(queueLabel).join('\n')+'\n\nInterrupted jobs resume saved progress, without another Fresh reset. Pending Fresh jobs still perform their originally requested reset.','queue-resume'))return;
+      if(epoch!==queueEpoch||cancelled||!researchPageCurrent(panel,workspaceHref))return;
+      queueNeedsApproval=false;queuePaused=false;queueNotice='';
+    }finally{queueAdding=false;syncQueueControls();if(!queuePaused&&!queueNeedsApproval&&!cancelled)void drainResearchQueue();}
+  }
+  function queueMode(action,fresh){return fresh?'fresh':action;}
+  function queueLabel(job){return `${job.recovery?'Resume interrupted '+RESEARCH_QUEUE_MODES[job.mode]:RESEARCH_QUEUE_MODES[job.mode]} · ${job.limit==='all'?'All bots':job.limit+' bots'}${job.mode==='speed'?'':' · '+({'reuse':'Reuse cached metadata','retry-failed':'Retry incomplete metadata','refresh':'Refresh metadata'}[job.characterMode]||'Reuse cached metadata')}`;}
+  function queueTrace(event,meta={}){try{DS.traceEvent?.('research-export',event,{pending:researchQueue.length,...meta});}catch{}}
+  function syncQueueControls(){
+    if(!queueStatus)return;
+    persistResearchQueue();
+    window.removeEventListener('beforeunload',guardResearchUnload);
+    if(protectResearchNavigation())window.addEventListener('beforeunload',guardResearchUnload);
+    const busy=running||launching||queueAdding;
+    const available=queueReady&&!!navigator.locks?.request;
+    const legacyBusy=(running||launching)&&!queueActive;
+    if(queueAddButton)queueAddButton.disabled=!available||legacyBusy||queueAdding||researchQueue.length>=RESEARCH_QUEUE_LIMIT||!!activeResearchConfirmation||cancelled&&busy;
+    if(queueModeInput)queueModeInput.disabled=!available||queueAdding;
+    if(queueResumeButton)queueResumeButton.disabled=!available||busy||!queuePaused||!researchQueue.length;
+    if(queueClearButton)queueClearButton.disabled=!researchQueue.length||queueAdding;
+    if(queueReady){
+      for(const b of [startButton,scanButton,quickScanButton,verifyButton,freshButton,speedButton])b.disabled=busy;
+      githubButton.disabled=busy||researchQueue.length>0;
+      setLimitDisabled(busy);
+      cancelButton.disabled=!(running||launching||queueAdding);
+    }
+    queueStatus.textContent=[queueActive?`${queueStage==='waiting'?'Waiting for exclusive access':'Running'}: ${queueLabel(queueActive)}`:'',queuePaused&&researchQueue.length?'Queue paused. Review the previous result before resuming.':'',queueNotice,queueJournalWarning].filter(Boolean).join('\n')||(!available?'Queue requires browser Web Locks.':'Jobs run one at a time. Reloading this tab restores the queue paused. Cancel or close before leaving.');
+    queueRows.replaceChildren();
+    researchQueue.forEach((job,i)=>{
+      const row=document.createElement('div');row.style.cssText='display:flex;gap:6px;align-items:center;margin:4px 0;min-width:0';
+      const label=document.createElement('span');label.style.cssText='flex:1;overflow-wrap:anywhere';label.textContent=`${i+1}. ${queueLabel(job)}`;
+      const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.style.cssText='padding:4px 7px;border-radius:5px;background:#343e5e;color:white;cursor:pointer';
+      remove.addEventListener('click',()=>{const at=researchQueue.indexOf(job);if(at>=0){researchQueue.splice(at,1);queueTrace('queue-removed',{mode:job.mode});if(!researchQueue.length&&!queueAdding){queuePaused=false;queueNeedsApproval=false;}syncQueueControls();}});
+      row.append(label,remove);queueRows.append(row);
+    });
+  }
+  function stopResearchQueue({discard=false}={}){
+    queueEpoch++;queueDiscarded=discard;cancelled=true;queuePaused=!discard&&researchQueue.length>0;
+    if(discard)researchQueue.length=0;
+    queueWait?.abort();activeResearchConfirmation?.();
+    queueNotice=discard?'Queue cleared.':'Stopping current work; queued jobs are paused.';
+    syncQueueControls();
+  }
+  async function executeQueuedResearch(job,panel,href){
+    if(!researchPageCurrent(panel,href)||cancelled)throw Error('The export page or session is no longer available.');
+    // A fresh native check, under the existing exclusive lock, before any
+    // checkpoint resets or downloads. Account IDs never enter queue diagnostics.
+    const id=(await speedNativeRequest('account')).id;
+    if((job.accountId&&id!==job.accountId)||await resumeScopeForId(id)!==job.scope)throw Error('Native account changed. Nothing in this queued job was started.');
+    ensureNotCancelled();
+    if(!researchPageCurrent(panel,href))throw Error('Research Export page changed.');
+    const startMode=mode=>{ensureNotCancelled();job.startedMode=mode;persistResearchQueue();};
+    if(job.recovery==='speed'){
+      const pending=await pendingSpeedResume();
+      if(!pending||pending.accountId!==id)throw Error('No unfinished Speed snapshot found. Check saved downloads; remove this recovery job and start a new Speed export only if needed.');
+      startMode('speed');return runSpeed(true,id);
+    }
+    if(job.recovery==='normal'){
+      if(job.mode==='fresh'&&!job.freshResetDone)throw Error('Fresh reset was not confirmed before the interruption. Existing checkpoints are unchanged by recovery. Remove this recovery job and explicitly choose Start / Resume or Fresh.');
+      startMode('normal');return run(job.limit,false,performance.now()-job.requestAt,job.mode==='verify-all',true,id,job.characterMode);
+    }
+    if(job.mode==='speed'){startMode('speed');return runSpeed(true,id);}
+    if(job.mode==='export'){
+      const pending=await pendingSpeedResume();
+      if(pending){
+        if(pending.accountId!==id)throw Error('Saved Speed export belongs to another account.');
+        if(!await confirmResearch('An unfinished Speed export was found. Resume that messages-only export instead of normal Research Export? Cancel pauses the queue without changing checkpoints.','resume-speed'))return 'cancelled';
+        await confirmSameCachedAccount(id);
+        startMode('speed');return runSpeed(true,id);
+      }
+    }
+    ensureNotCancelled();
+    if(!researchPageCurrent(panel,href))throw Error('Research Export page changed.');
+    if(job.mode==='scan'||job.mode==='scan-full'){startMode(job.mode);return scanOnly(job.limit,job.mode==='scan');}
+    startMode('normal');return run(job.limit,job.mode==='fresh',performance.now()-job.requestAt,job.mode==='verify-all',true,id,job.characterMode);
+  }
+  async function drainResearchQueue(){
+    if(launching||running||queueAdding||queuePaused||queueNeedsApproval||!researchQueue.length||!navigator.locks?.request)return;
+    const panel=document.getElementById('ds-bulk-research-panel'),href=location.href;
+    if(!researchPageCurrent(panel,href)){queuePaused=true;queueNotice='Return to Research Export to review pending jobs.';syncQueueControls();return;}
+    launching=true;cancelled=false;queueDiscarded=false;
+    try{
+      while(researchQueue.length&&!queuePaused&&!cancelled&&!queueAdding){
+        const job=researchQueue.shift();queueActive=job;queueStage='waiting';queueNotice='';
+        const ctl=new AbortController();queueWait=ctl;syncQueueControls();
+        queueTrace('queue-waiting',{mode:job.mode});
+        let outcome='failed',started=false;
+        try{
+          // No ifAvailable, no steal: wait behind other Research Export / Stats
+          // owners, without a polling loop or arbitrary 35-second export timeout.
+          await navigator.locks.request('dsq-research-export-v1',{mode:'exclusive',signal:ctl.signal},async lock=>{
+            if(!lock||ctl.signal.aborted||cancelled||!researchPageCurrent(panel,href))return;
+            queueWait=null;queueStage='running';started=true;syncQueueControls();
+            queueTrace('queue-started',{mode:job.mode,waitMs:Math.round(performance.now()-job.requestAt)});
+            outcome=await executeQueuedResearch(job,panel,href);
+          });
+        }catch(error){
+          outcome=cancelled||ctl.signal.aborted?'cancelled':'failed';
+          if(outcome==='failed')queueNotice=`${RESEARCH_QUEUE_MODES[job.mode]} could not start or finish: ${String(error?.message||error).slice(0,240)}`;
+        }finally{queueWait=null;queueActive=null;queueStage='';}
+        // Retain an interrupted job ahead of all subsequent jobs. Recovery
+        // of a started Fresh is always normal resume, never another reset.
+        if(outcome!=='completed'&&!queueDiscarded){
+          job.recovery=job.startedMode||job.recovery||null;delete job.startedMode;
+          researchQueue.unshift(job);queueNeedsApproval=true;
+        }
+        if(cancelled||outcome!=='completed'||!researchPageCurrent(panel,href)){
+          queuePaused=researchQueue.length>0||queueAdding;
+          if(!queueNotice||cancelled)queueNotice=cancelled?'Stopped. Saved export progress is retained.':`${RESEARCH_QUEUE_MODES[job.mode]} did not fully complete. Check the result before resuming.`;
+          queueTrace('queue-paused',{mode:job.mode,outcome:cancelled?'cancelled':outcome||'failed'});syncQueueControls();break;
+        }
+        queueTrace('queue-completed',{mode:job.mode});queueNotice=`${RESEARCH_QUEUE_MODES[job.mode]} finished.`;
+        syncQueueControls();
+      }
+    }finally{
+      launching=false;queueActive=null;queueWait=null;queueStage='';
+      if(cancelled&&researchQueue.length)queuePaused=true;
+      syncQueueControls();
+      // A job may have been approved while the previous job was finishing.
+      if(!queueAdding&&!queuePaused&&!cancelled&&researchQueue.length)void drainResearchQueue();
+    }
+  }
+  async function enqueueResearch(mode){
+    if(!queueReady||!navigator.locks?.request||((running||launching)&&!queueActive)||queueAdding||activeResearchConfirmation||!RESEARCH_QUEUE_MODES[mode]||researchQueue.length>=RESEARCH_QUEUE_LIMIT||cancelled&&(running||launching))return;
+    const panel=document.getElementById('ds-bulk-research-panel'),href=location.href;
+    if(!researchPageCurrent(panel,href))return;
+    let limit,characterMode=characterRetryInput?.value||'reuse';
+    try{limit=mode==='speed'?'all':chosenLimit();}catch(error){queueNotice=error.message;syncQueueControls();return;}
+    if(!running&&!launching)cancelled=false;
+    const epoch=queueEpoch;queueAdding=true;queueNotice='';syncQueueControls();
+    try{
+      // When adding behind an active job, bind to that job's already verified
+      // account. Do not compete with the active Speed history reader.
+      const accountId=queueActive?.accountId||researchQueue[0]?.accountId||(await speedNativeRequest('account')).id;
+      const scope=await resumeScopeForId(accountId);
+      if([queueActive,...researchQueue].some(j=>j&&j.scope!==scope))throw Error('Queued jobs belong to a different account. Resume using that account or clear the queue.');
+      if(queueEpoch!==epoch||!researchPageCurrent(panel,href)||cancelled)return;
+      const job={serial:++queueSerial,mode,limit,characterMode,accountId,scope,requestAt:performance.now()};
+      const descriptions={speed:'Export every conversation, messages only. Resume an unfinished Speed snapshot if present. Keep earlier verified ZIP parts.',fresh:'Download the selected chats, Memories and character metadata again. Fresh resets working normal Research checkpoints; it does not remove previously downloaded ZIPs or Speed checkpoints.',export:'Continue an interrupted normal export or check recent changes. If an unfinished Speed snapshot exists, the existing resume confirmation will still apply.', 'verify-all':'Check all selected saved chat histories, including older messages. Existing verified ZIP parts are preserved.', 'scan-full':'Recheck all bots and conversations within the selected scope. No ZIP export.',scan:'Update recent bot and conversation discovery. No ZIP export.'};
+      if(!await confirmResearch(`${queueLabel(job)}\n\n${descriptions[mode]}\n\nThis job will start automatically when its turn and the export lock are available. Keep this Research Export tab open. Jobs can take hours.`, 'queue-approve'))return;
+      if(queueEpoch!==epoch||!researchPageCurrent(panel,href)||cancelled)return;
+      researchQueue.push(job);queueTrace('queue-added',{mode});if(!queuePaused)queueNotice=`Added ${RESEARCH_QUEUE_MODES[mode]} to the queue.`;
+    }catch(error){queueNotice=`Could not queue export: ${String(error?.message||error).slice(0,240)}`;}
+    finally{queueAdding=false;if(!researchQueue.length&&!launching)queuePaused=false;syncQueueControls();if(!queuePaused&&!cancelled)void drainResearchQueue();}
+  }
+  async function launch(action,fresh=false){
+    if(action==='github'||!navigator.locks?.request){
+      if(!queueReady||queueAdding||researchQueue.length||launching||running)return;
+      return launchLegacy(action,fresh);
+    }
+    return enqueueResearch(queueMode(action,fresh));
   }
   function render() {
     if(document.getElementById('ds-bulk-research-panel')) return;
@@ -3329,6 +3572,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     startButton.disabled=true;scanButton.disabled=true;quickScanButton.disabled=true;verifyButton.disabled=true;freshButton.disabled=true;
     for(const b of [startButton,quickScanButton,scanButton,verifyButton,freshButton,speedButton,githubButton,cancelButton,close]) b.style.cssText='flex:0 1 auto;max-width:100%;padding:6px 8px;border-radius:6px;background:#343e5e;color:white;cursor:pointer;white-space:normal;overflow-wrap:anywhere;font:12px sans-serif';
     buttons.append(startButton,quickScanButton,scanButton,verifyButton,freshButton,speedButton,githubButton,cancelButton,close);panel.append(buttons);
+    const queueBox=document.createElement('section');queueBox.style.cssText='border-top:1px solid #3b4259;padding:8px 0;min-width:0';
+    const queueHeading=document.createElement('div');queueHeading.textContent='Export queue';queueHeading.style.fontWeight='600';queueBox.append(queueHeading);
+    const queueControls=document.createElement('div');queueControls.style.cssText='display:flex;gap:6px;flex-wrap:wrap;margin:5px 0;align-items:center';
+    queueModeInput=document.createElement('select');queueModeInput.setAttribute('aria-label','Next export mode');queueModeInput.style.cssText='max-width:100%;background:#343e5e;color:white;padding:5px;border-radius:5px';
+    for(const [mode,name] of Object.entries(RESEARCH_QUEUE_MODES)){const opt=document.createElement('option');opt.value=mode;opt.textContent=name;queueModeInput.append(opt);}
+    const queueButton=(label,handler)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='padding:6px 8px;border-radius:6px;background:#343e5e;color:white;cursor:pointer;font:12px sans-serif';b.addEventListener('click',handler);return b;};
+    queueAddButton=queueButton('Queue next',()=>enqueueResearch(queueModeInput.value));
+    queueResumeButton=queueButton('Resume queue',()=>resumeResearchQueue());
+    queueClearButton=queueButton('Clear pending',()=>{researchQueue.length=0;queuePaused=false;queueNeedsApproval=false;queueNotice='Pending jobs cleared. Current job is unchanged.';queueTrace('queue-cleared');syncQueueControls();});
+    queueControls.append(queueModeInput,queueAddButton,queueResumeButton,queueClearButton);queueBox.append(queueControls);
+    queueStatus=document.createElement('div');queueStatus.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;opacity:.85';queueStatus.setAttribute('role','status');
+    queueRows=document.createElement('div');queueRows.setAttribute('aria-label','Pending export jobs');queueBox.append(queueStatus,queueRows);panel.append(queueBox);syncQueueControls();
     const progressBox=document.createElement('div');
     progressBox.style.cssText='padding:8px 0;margin:4px 0 8px;border-top:1px solid #3b4259;border-bottom:1px solid #3b4259';
     progressTitle=document.createElement('div');progressTitle.textContent='Ready · 3 steps';
@@ -3357,14 +3612,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     cancelButton.addEventListener('click',()=>{
       const syncAt=performance.now();
       if(progressState?.mode==='speed'&&running){speedCancelAt=Date.now();speedTrace('speed-cancel-requested',{...speedResourceSnapshot(),at:speedCancelAt});}
-      cancelled=true;activeResearchConfirmation?.();cancelButton.disabled=true;stopArchiveWorker('cancelled');
+      stopResearchQueue();cancelButton.disabled=true;stopArchiveWorker('cancelled');
       const syncMs=performance.now()-syncAt;
       addPhase('cancelDispatchSync',syncMs);
       if (syncMs >= 32) phaseAttribution('cancelDispatchSync',syncMs);
       update('Stopping; saved research checkpoints are preserved...');
     });
-    close.addEventListener('click',()=>{if(running||launching){update('Cancel the export or confirmation before closing.');return;}panel.remove();});
+    close.addEventListener('click',()=>{if(running||launching||queueAdding){update('Cancel the export or confirmation before closing.');return;}persistResearchQueue();removeResearchNavigationGuard();panel.remove();});
     document.documentElement.append(panel);
+    installResearchNavigationGuard();
     setLimitDisabled(true);
     // Only load the small selection summary at panel startup; thousands of
     // saved conversation records are read when an export actually begins.
@@ -3398,7 +3654,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         applyProgress(interrupted?.version===1 ? 'Interrupted normal Research Export found. Start / Resume checks for unfinished Speed first; otherwise restores the saved normal configuration after account verification.' : count !== null
           ? `Restored selection: ${count} conversations. Start / Resume reuses saved discovery for an interrupted export; otherwise checks for new bots and conversations.`
           : 'Ready. Start / Resume checks recent bots and conversations; Full scan checks the entire account.');
-        startButton.disabled=false;scanButton.disabled=false;quickScanButton.disabled=false;verifyButton.disabled=false;freshButton.disabled=false;
+        restoreResearchQueue();queueReady=true;syncQueueControls();
       } catch (error) {
         if (!panel.isConnected) return;
         applyProgress('Could not read saved Research Export checkpoints. Start and Fresh are disabled to avoid changing data. Check browser storage and reopen the exporter.');

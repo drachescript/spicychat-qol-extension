@@ -699,7 +699,7 @@ if (!(() => { try {
         ids.forEach(id=>all.add(id));targets.set(name,{collectionId,maxItems,ids:new Set(ids)});
       }
       if(!current())throw Error('Account or page changed');
-      const message=plan.kind==='later'?`Add up to ${all.size} selected Later bots to main native Favorites? Existing Favorites are skipped. Later and collections stay unchanged.`:`Run all ${all.size} reviewed assignments across ${targets.size} native collection(s)? New collections may be created as reviewed. Main-list behavior may change. No unfavoriting or removal from other collections.`;
+      const message=plan.kind==='later'?`Add up to ${all.size} selected Later bots to main native Favorites? Existing Favorites are skipped. Later and collections stay unchanged.`:`Run all ${all.size} assignments across ${targets.size} native collection(s)?\n${[...targets].map(([name,target])=>name+": "+target.ids.size+(target.collectionId?"":" (may create)")).join("\n")}\nMain-list behavior may change. No unfavoriting or removal from other collections.`;
       if(!window.confirm(message+' Progress is saved in batches. Stop at any time. Continue?'))return send({ok:false,status:'cancelled'});
       if(!current())throw Error('Account or page changed');
       favoriteRunPermit={runId:plan.runId,kind:plan.kind,token,accountKey,scopeKey,targets,expires:Date.now()+180000};

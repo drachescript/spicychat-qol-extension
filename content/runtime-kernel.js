@@ -142,7 +142,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "smart filter presets": "listings",
     "smart filter cleanup": "listings",
     "creator favorite buttons": "listings",
-    "creator follow buttons": "profiles",
+    "creator follow buttons": "creatorFollowContext",
     "later buttons": "listings",
     "bot organizer": "listings",
     "bot organizer settled": "listings",
@@ -153,8 +153,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     "bot editor save actions": "creator",
     "bot editor draft history": "creator",
-    "bot editor snippets": "creator",
-    "creation bulk input tools": "creator",
+    "bot editor snippets": "creationEditorContext",
+    "creation bulk input tools": "creationEditorContext",
     "bot editor backup": "creator",
     "creator backup field restore": "creator",
     "creator moderation warnings": "creator",
@@ -216,6 +216,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // every chat pass, then the very same pass mounts it again.
     if (group === "botOrganizerContext") {
       return canRunRouteGroup(plan, "chat") || canRunRouteGroup(plan, "profiles");
+    }
+    // The settled listing pass and profile pass mount the same Follow controls.
+    // A profile-only lifecycle tears down the listing buttons on each route
+    // reconciliation and the settled pass mounts them again.
+    // These helpers are mounted on both native editors. The creator-only
+    // lifecycle removed them on every Lorebook reconciliation, including
+    // the pass that runs immediately before the hidden-tab pause.
+    if (group === "creationEditorContext") {
+      return (!!plan?.botEditor && canRunRouteGroup(plan, "creator")) ||
+        (!!plan?.lorebookEditor && canRunRouteGroup(plan, "lorebook"));
+    }
+    if (group === "creatorFollowContext") {
+      return canRunRouteGroup(plan, "listings") || canRunRouteGroup(plan, "profiles");
     }
     if (BUNDLE_BITS[group]) {
       if (!isBundleAvailable(group)) return false;

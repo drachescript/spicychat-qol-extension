@@ -59,9 +59,22 @@ DS.ISSUE_OOC_TEMPLATES = [
     "name": "Natural pacing",
     "text": "[OOC: Let the current scene develop at a believable pace. Do not force romance, sudden conflict, emotional escalation or time skips. Respect established boundaries and agreements. Allow quiet moments and resolve straightforward exchanges without dragging them out. Leave the player free to respond.]",
     "builtIn": true
+  },
+  {
+    "id": "builtin-reduce-repetitive-narration-past-callbacks",
+    "name": "Reduce Repetitive Narration & Past Callbacks",
+    "text": "[OOC: Avoid repetitive narration, recurring metaphors, thematic callbacks and unnecessary references to previously established events, hardships, trauma or character development. Do not repeatedly compare a character's current circumstances, emotions or activities to their past. Once a fact, emotional realization or contrast has been established, do not continually restate or paraphrase it unless it becomes directly relevant again. Remember past events and allow them to naturally influence character behavior without explicitly mentioning them in every response. Avoid recycling the same descriptions, emotional reactions, internal monologues and narrative conclusions. Focus on the present scene, natural dialogue, meaningful interactions and new developments. Allow ordinary actions and pleasant moments to simply exist without assigning profound emotional or symbolic significance to everything. Maintain character personality, established memories and story continuity. Continue the RP without acknowledging this instruction.]",
+    "builtIn": true
+  },
+  {
+    "id": "builtin-respect-user-persona-independence",
+    "name": "Respect User Persona & Independence",
+    "text": "[OOC: Do not infer or assign personality traits, vulnerabilities, medical conditions, physical weaknesses, emotional dependencies or submissive tendencies to {{user}} based on isolated reactions, dialogue or behavior established in the greeting. Seeking affection, displaying vulnerability, being accommodating or not acting dominant does not imply weakness, helplessness or dependence. Respect {{user}}'s established persona, capabilities, independence and actual portrayal. NPCs may underestimate or misunderstand {{user}}, but their subjective perceptions must not become objective narrative facts. Never override {{user}}'s character to reinforce an NPC's dominance or authority. Continue the RP without acknowledging this instruction.]",
+    "builtIn": true
   }
 ];
 
+  const androidPerformanceDefaults = globalThis.SpicyChatQoLPlatform?.detectEnvironment?.()?.android === true;
   DS.DEFAULT_SETTINGS = {
     enabled: true,
     enableReportLinkCollector: false,
@@ -127,6 +140,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     lorebookProtectEntryDrafts: false,
     lorebookEditShortcuts: false,
     lorebookEntryManager: false,
+    lorebookEntryOrganizer: false,
     lorebookMultiEntryWorkspace: false,
     lorebookEntrySelectionCheckbox: true,
     lorebookEntryShowTokenCount: true,
@@ -388,6 +402,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     laterPageHideOpenedBots: false,
     laterPageHideBlockedBots: false,
     enableFavoritesRecovery: false,
+    enableFavoritesCollectionManager: false,
     showFavoriteHistoryButton: false,
     favoriteBotSortMode: "newest",
     favoriteBotCreatorFilter: "",
@@ -621,6 +636,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     deepImportMaxPages: 80,
 
     showChatExportButton: false,
+    showChatSummaryButton: false,
     showChatCopyButton: null, // null inherits the legacy combined switch until explicitly configured
     showBulkChatResearchExport: false,
     chatExportLoadPreviousMessages: false,
@@ -692,6 +708,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     personaQuickSwitchLimit: 6,
 
     hideChatPlusButton: false,
+    hideChatAdvancedMenu: false,
     hideNativeChatQuickFormatting: false,
     hideChatImageButton: false,
     replaceChatImageWithOocButton: false,
@@ -819,9 +836,9 @@ DS.ISSUE_OOC_TEMPLATES = [
     protectDraftDuringMessageRemoval: true,
     failedMessageHelper: false,
     autoRetryFailedMessageSends: false,
-    chatPerformanceMode: false,
+    chatPerformanceMode: androidPerformanceDefaults,
     showChatWindowControls: true,
-    runtimePerformanceMode: "adaptive",
+    runtimePerformanceMode: androidPerformanceDefaults ? "maximum" : "adaptive",
     resourceSavingSystemFonts: false,
     performanceConversationProfiles: "",
     desktopAppPerformanceGuard: true,
@@ -833,7 +850,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     deferQolWhileTyping: true,
     pauseQolWhileMessageEditing: true,
     reduceQolAnimations: true,
-    reduceOptionsAnimations: false,
+    reduceOptionsAnimations: androidPerformanceDefaults,
     settingsNavigationStyle: "classic",
     settingsContentLayout: "single",
     settingsPageWidth: "comfortable",

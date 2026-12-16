@@ -4,11 +4,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
 
-  DS.restoreChatUiReason = function restoreChatUiReason(reason) {
-    DS.qsa(`[data-ds-reason="${reason}"]`).forEach(el => {
-      DS.unhideElement(el);
-    });
-  };
+  function restoreChatUiReasons(reasons) {
+    if (!reasons.length) return;
+    DS.qsa(reasons.map(reason => `[data-ds-reason="${reason}"]`).join(",")).forEach(el => DS.unhideElement(el));
+  }
+  DS.restoreChatUiReason = reason => restoreChatUiReasons([reason]);
 
   const OOC_SHORTCUT_CLASS = "ds-chat-ooc-shortcut";
   const OOC_WRAPPER_CLASS = "ds-chat-ooc-shortcut-wrapper";
@@ -598,11 +598,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // The native Plus button is the advanced menu trigger. Keep its identity,
+  // handlers, keyboard behavior and popup anchor; only change its icon.
+  function reconcileChatPlusVisibility(compact, hidden) {
+    const root = document.documentElement;
+    const attr = "data-ds-compact-chat-plus";
+    // Undo only hides owned by the previous implementation, including wrappers.
+    DS.restoreChatUiReason("chat-ui:plus");
+    const hideAttr = "data-ds-hide-chat-advanced-menu";
+    if (hidden && root.getAttribute(hideAttr) !== "1") root.setAttribute(hideAttr, "1");
+    else if (!hidden && root.hasAttribute(hideAttr)) root.removeAttribute(hideAttr);
+    if ((!compact || hidden) && root.hasAttribute(attr)) root.removeAttribute(attr);
+    if (!compact && !hidden) return;
+    if (!document.getElementById("ds-chat-compact-plus-style")) {
+      const style = document.createElement("style");
+      style.id = "ds-chat-compact-plus-style";
+      style.textContent = `
+        html[data-ds-hide-chat-advanced-menu="1"] button[aria-label="Plus-button"][aria-haspopup="menu"] {
+          display: none !important;
+        }
+        html[data-ds-compact-chat-plus="1"] button[aria-label="Plus-button"][aria-haspopup="menu"] > svg.lucide-plus {
+          display: none !important;
+        }
+        html[data-ds-compact-chat-plus="1"] button[aria-label="Plus-button"][aria-haspopup="menu"]::after {
+          content: "⋯";
+          font-size: 22px;
+          line-height: 1;
+          font-weight: 700;
+          pointer-events: none;
+        }
+      `;
+      (document.head || root).appendChild(style);
+    }
+    if (compact && !hidden && root.getAttribute(attr) !== "1") root.setAttribute(attr, "1");
+  }
+
   DS.applyChatUiCleanup =
     function applyChatUiCleanup() {
       const { settings } = DS.state;
       const onChat = !!settings.enabled && DS.isSingleChatPage();
       applyNativeQuickFormattingVisibility(onChat, settings);
+      reconcileChatPlusVisibility(onChat && !!settings.hideChatPlusButton, onChat && !!settings.hideChatAdvancedMenu);
       installChatEnterBehavior();
       const stackedLayout = !!onChat && !!settings.stackChatMessages;
       if (stackedLayout) DS.setAttributeIfChanged?.(document.documentElement, "data-ds-chat-message-layout", "stacked");
@@ -612,6 +648,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const hasActiveCleanup = !!(
         settings.stackChatMessages ||
         settings.hideChatPlusButton ||
+        settings.hideChatAdvancedMenu ||
         settings.hideNativeChatQuickFormatting ||
         settings.hideChatImageButton ||
         settings.replaceChatImageWithOocButton ||
@@ -629,14 +666,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       if (!onChat || !hasActiveCleanup) {
         if (DS.state.chatUiCleanupWasActive) {
-          [
+          restoreChatUiReasons([
             "chat-ui:plus",
             "chat-ui:image",
             "chat-ui:image-tooltip",
             "chat-ui:unlock-custom-voices",
             "chat-ui:unlock-custom-voices-text",
             "chat-ui:voice"
-          ].forEach(reason => DS.restoreChatUiReason(reason));
+          ]);
           DS.removeEssentialOocShortcut?.();
           DS.state.oocShortcutMode = "off";
           DS.restoreSendMessageControl();
@@ -648,22 +685,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       DS.state.chatUiCleanupWasActive = true;
       DS.restoreSendMessageControl();
-
-      if (settings.hideChatPlusButton) {
-        DS.qsa(
-          'button[aria-label="Plus-button"]'
-        ).forEach(button => {
-          DS.hideSmallControlWrapper(
-            button,
-            "chat-ui:plus",
-            [".relative"]
-          );
-        });
-      } else {
-        DS.restoreChatUiReason(
-          "chat-ui:plus"
-        );
-      }
 
       const oocShortcutMode = settings.replaceChatImageWithOocButton ? "alongside" : "off";
       if (DS.state.oocShortcutMode !== oocShortcutMode) {
@@ -683,8 +704,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (buttons.length <= 1 && textboxes.length === 0) DS.hideElement(el, "chat-ui:image-tooltip");
         });
       } else {
-        DS.restoreChatUiReason("chat-ui:image");
-        DS.restoreChatUiReason("chat-ui:image-tooltip");
+        restoreChatUiReasons(["chat-ui:image", "chat-ui:image-tooltip"]);
       }
 
       if (settings.replaceChatImageWithOocButton) {
@@ -721,16 +741,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
         });
       } else {
-        DS.restoreChatUiReason(
-          "chat-ui:unlock-custom-voices"
-        );
-
-        DS.restoreChatUiReason(
-          "chat-ui:unlock-custom-voices-text"
-        );
+        restoreChatUiReasons(["chat-ui:unlock-custom-voices", "chat-ui:unlock-custom-voices-text"]);
       }
 
-      DS.restoreSendMessageControl();
+      // Only image/voice cleanup can newly hide an enclosing native control.
+      // The first recovery above already covered the unchanged composer.
+      if (settings.hideChatImageButton || settings.hideUnlockCustomVoices) DS.restoreSendMessageControl();
     };
 })();
 }

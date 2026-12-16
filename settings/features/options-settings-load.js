@@ -248,6 +248,7 @@ async function load() {
   setChecked("lorebookProtectEntryDrafts", !!settings.lorebookProtectEntryDrafts);
   setChecked("lorebookEditShortcuts", !!settings.lorebookEditShortcuts);
   setChecked("lorebookEntryManager", !!settings.lorebookEntryManager);
+  setChecked("lorebookEntryOrganizer", !!settings.lorebookEntryOrganizer);
   setChecked("lorebookMultiEntryWorkspace", !!settings.lorebookMultiEntryWorkspace);
   setChecked("lorebookEntrySelectionCheckbox", settings.lorebookEntrySelectionCheckbox !== false);
   setChecked("lorebookEntryShowTokenCount", settings.lorebookEntryShowTokenCount !== false);
@@ -415,6 +416,7 @@ async function load() {
   setChecked("showFavoritesScanButton", settings.showFavoritesScanButton !== false);
   setChecked("showFavoriteHistoryButton", !!settings.showFavoriteHistoryButton);
   setChecked("enableFavoritesRecovery", !!settings.enableFavoritesRecovery);
+  setChecked("enableFavoritesCollectionManager", settings.enableFavoritesCollectionManager === true);
   setValue("favoriteBotSortMode", settings.favoriteBotSortMode || "newest");
   setValue("favoriteBotRelationFilter", settings.favoriteBotRelationFilter || "all");
   setValue("favoriteBotFolderFilter", settings.favoriteBotFolderFilter || "all");
@@ -460,6 +462,7 @@ async function load() {
 
 
   setChecked("hideChatPlusButton", settings.hideChatPlusButton);
+  setChecked("hideChatAdvancedMenu", settings.hideChatAdvancedMenu);
   setChecked("hideNativeChatQuickFormatting", !!settings.hideNativeChatQuickFormatting);
   setChecked("hideChatImageButton", settings.hideChatImageButton);
   setChecked("replaceChatImageWithOocButton", !!settings.replaceChatImageWithOocButton);

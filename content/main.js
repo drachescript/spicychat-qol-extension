@@ -346,7 +346,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function runRoutedFeatureStep(plan, group, name, wanted, fn) {
     const settings = DS.state?.settings || {};
-    if (creatorProfileStartupQuietActive() && ["profiles", "creator", "botEditor", "creatorModeration"].includes(String(group || ""))) {
+    if (creatorProfileStartupQuietActive() && ["profiles", "creatorFollowContext", "creator", "botEditor", "creatorModeration"].includes(String(group || ""))) {
       const counters = runtimeCounters();
       counters.creatorProfileStartupQuietDeferrals = Number(counters.creatorProfileStartupQuietDeferrals || 0) + 1;
       scheduleCreatorProfileQuietResume();

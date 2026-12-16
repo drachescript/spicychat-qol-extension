@@ -59,6 +59,7 @@ function readSettingsFromPage() {
     lorebookProtectEntryDrafts: checked("lorebookProtectEntryDrafts", false),
     lorebookEditShortcuts: checked("lorebookEditShortcuts", false),
     lorebookEntryManager: checked("lorebookEntryManager", false),
+    lorebookEntryOrganizer: checked("lorebookEntryOrganizer", false),
     lorebookMultiEntryWorkspace: checked("lorebookMultiEntryWorkspace", false),
     lorebookEntrySelectionCheckbox: checked("lorebookEntrySelectionCheckbox", true),
     lorebookEntryShowTokenCount: checked("lorebookEntryShowTokenCount", true),
@@ -191,6 +192,7 @@ function readSettingsFromPage() {
     showFavoritesScanButton: checked("showFavoritesScanButton", true),
     showFavoriteHistoryButton: checked("showFavoriteHistoryButton"),
     enableFavoritesRecovery: checked("enableFavoritesRecovery"),
+    enableFavoritesCollectionManager: checked("enableFavoritesCollectionManager"),
     favoriteBotSortMode: value("favoriteBotSortMode", "newest"),
     favoriteBotRelationFilter: value("favoriteBotRelationFilter", "all"),
     favoriteBotFolderFilter: value("favoriteBotFolderFilter", "all"),
@@ -223,6 +225,7 @@ function readSettingsFromPage() {
 
 
     hideChatPlusButton: checked("hideChatPlusButton"),
+    hideChatAdvancedMenu: checked("hideChatAdvancedMenu"),
     hideNativeChatQuickFormatting: checked("hideNativeChatQuickFormatting"),
     hideChatImageButton: checked("hideChatImageButton"),
     replaceChatImageWithOocButton: checked("replaceChatImageWithOocButton"),
@@ -610,6 +613,7 @@ function readSingleSettingFromPage(settingKey) {
     case "lorebookRememberEntrySort": return (checked("lorebookRememberEntrySort", false));
     case "lorebookProtectEntryDrafts": return (checked("lorebookProtectEntryDrafts", false));
     case "lorebookEditShortcuts": return (checked("lorebookEditShortcuts", false));
+    case "lorebookEntryOrganizer": return checked("lorebookEntryOrganizer", false);
     case "lorebookEntryManager": return (checked("lorebookEntryManager", false));
     case "lorebookMultiEntryWorkspace": return (checked("lorebookMultiEntryWorkspace", false));
     case "lorebookEntrySelectionCheckbox": return (checked("lorebookEntrySelectionCheckbox", true));
@@ -738,6 +742,7 @@ function readSingleSettingFromPage(settingKey) {
     case "showFavoritesScanButton": return (checked("showFavoritesScanButton", true));
     case "showFavoriteHistoryButton": return (checked("showFavoriteHistoryButton"));
     case "enableFavoritesRecovery": return (checked("enableFavoritesRecovery"));
+    case "enableFavoritesCollectionManager": return (checked("enableFavoritesCollectionManager"));
     case "favoriteBotSortMode": return (value("favoriteBotSortMode", "newest"));
     case "favoriteBotRelationFilter": return (value("favoriteBotRelationFilter", "all"));
     case "favoriteBotFolderFilter": return (value("favoriteBotFolderFilter", "all"));
@@ -766,6 +771,7 @@ function readSingleSettingFromPage(settingKey) {
 
 
     case "hideChatPlusButton": return (checked("hideChatPlusButton"));
+    case "hideChatAdvancedMenu": return (checked("hideChatAdvancedMenu"));
     case "hideNativeChatQuickFormatting": return (checked("hideNativeChatQuickFormatting"));
     case "hideChatImageButton": return (checked("hideChatImageButton"));
     case "replaceChatImageWithOocButton": return (checked("replaceChatImageWithOocButton"));

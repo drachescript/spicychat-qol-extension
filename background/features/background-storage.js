@@ -953,6 +953,94 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
     }catch(error){abort(error);}};
   }catch(error){abort(error);}};
 }
+// Audit a completed capture in the worker, retaining only IDs and predecessor
+// evidence. Raw page order is not the conversation path: siblings can be returned.
+function dsqCreateSavedGraphAudit(job, mountedIds) {
+  const MAX_IDS=500000, MAX_BRANCH_LABELS=10000;
+  const nodes=new Map(), seenHeads=[], ranges=job.pageSegments||[{first:1,last:job.pages}];
+  const report={schemaVersion:2,pagesExpected:job.pages,pagesRead:0,rawRowsChecked:0,distinctSavedIds:0,duplicateSavedIds:0,conflictingIdentities:0,missingLinkEvidence:0,missingParents:0,explicitRoots:0,endpointRootInferred:false,cycles:0,cycleIdentities:0,disconnectedIdentities:0,invalidPageEvidence:0,metadataConflicts:0,contradictions:0,linksChecked:0,verifiedActiveChainLength:0,offBranchCount:0,activeChainOrderMatches:true,rawCountMatches:false,originalLinksChecked:job.linksChecked,originalContradictions:job.chainBreaks,structuralIssues:0,auditComplete:true,graphVerified:false,examples:[],scope:'Local saved graph only; no server history revalidation. Raw rows retained, including off-branch replies. No chat text or message IDs in report.'};
+  let prior='',priorParent=null,head='',oldest='',standard=0,exportable=0,segmentIndex=ranges.length-1,nextPage=ranges[segmentIndex]?.first,sequence=0;
+  let validRanges=Array.isArray(ranges)&&ranges.length>0, boundary=1;
+  for(const r of ranges){if(!Number.isSafeInteger(r.first)||!Number.isSafeInteger(r.last)||r.first!==boundary||r.last<r.first){validRanges=false;break;}boundary=r.last+1;}
+  if(!validRanges||boundary!==job.pages+1)throw Error('Saved page ranges do not cover capture');
+  const issue=(kind,page,row=0)=>{if(report.examples.length<20)report.examples.push({kind,page,row});};
+  const invalid=(kind,page,row=0)=>{report.invalidPageEvidence++;issue(kind,page,row);};
+  const add=(number,page)=>{
+    const range=ranges[segmentIndex];
+    if(number!==nextPage||!range){invalid('page-order',number);return false;}
+    if(nodes.size+(Array.isArray(page?.rawIds)?page.rawIds.length:0)>MAX_IDS){report.auditComplete=false;issue('identity-budget',number);return false;}
+    report.pagesRead++;
+    const segmentStart=number===range.first, segmentEnd=number===range.last;
+    if(!page||page.jobId!==job.jobId||!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)){invalid('invalid-page',number);return false;}
+    const ids=page.rawIds, idSet=new Set(ids), links=new Map(), rows=new Map();
+    if(page.rawRows!==ids.length||page.duplicates||page.missing)invalid('raw-count-or-identity-flags',number);
+    if(page.cursorBefore!==(segmentStart?'':prior)||!(page.cursorAfter===ids.at(-1)||segmentIndex===0&&segmentEnd&&job.reason==='api-chain-start'&&page.cursorAfter===''))invalid('cursor-evidence',number);
+    if(page.lastReportedCount&&job.expectedCount&&page.lastReportedCount!==job.expectedCount){report.metadataConflicts++;issue('reported-count-changed',number);}
+    report.rawRowsChecked+=ids.length;
+    for(const pair of page.linkEvidence){
+      if(!Array.isArray(pair)||pair.length!==2||!idSet.has(pair[0])||typeof pair[1]!=='string'||pair[1]!==pair[1].trim()){invalid('invalid-link-evidence',number);continue;}
+      if(links.has(pair[0])){invalid('duplicate-link-evidence',number);if(links.get(pair[0])!==pair[1])report.conflictingIdentities++;}
+      else links.set(pair[0],pair[1]);
+    }
+    for(const row of page.messages){
+      if(!row||!idSet.has(row.id)||rows.has(row.id)){invalid('message-identity',number);continue;}
+      rows.set(row.id,row);exportable++;if(['user','human','bot','assistant','character'].includes(row.role))standard++;
+      if(row.parentLinkUnavailable===true||Object.hasOwn(row,'previousId')&&(!links.has(row.id)||row.previousId!==(links.get(row.id)||null))){report.conflictingIdentities++;issue('conflicting-parent-evidence',number);}
+    }
+    for(let i=0;i<ids.length;i++){
+      const id=ids[i], parent=links.has(id)?links.get(id):null;
+      if(typeof id!=='string'||!id||id!==id.trim()){invalid('invalid-id',number,i+1);continue;}
+      if(!head)head=id;
+      if(seenHeads.length<(job.headIds?.length||0))seenHeads.push(id);
+      if(priorParent!==null&&priorParent!==''){report.linksChecked++;if(priorParent!==id)report.contradictions++;}
+      else if(priorParent==='')report.contradictions++;
+      if(nodes.has(id)){report.duplicateSavedIds++;if(nodes.get(id).parent!==parent)report.conflictingIdentities++;issue('duplicate-id',number,i+1);}
+      else nodes.set(id,{parent,ordinal:sequence++,visit:0,active:false,exportable:rows.has(id)});
+      prior=id;priorParent=parent;oldest=id;
+    }
+    if(segmentEnd){segmentIndex--;nextPage=ranges[segmentIndex]?.first;}else nextPage++;
+    return true;
+  };
+  const finish=()=>{
+    report.distinctSavedIds=nodes.size;
+    report.rawCountMatches=report.rawRowsChecked===job.rawUniqueCount&&nodes.size===job.rawUniqueCount&&job.rawRowsSeen===job.rawUniqueCount;
+    if(report.pagesRead!==job.pages||segmentIndex!==-1||!report.rawCountMatches||exportable!==job.allActiveCount||standard!==job.standardCount||!head||!Array.isArray(job.headIds)||!job.headIds.length||job.headIds.length>20||JSON.stringify(seenHeads)!==JSON.stringify(job.headIds)){report.metadataConflicts++;issue('saved-totals-or-head',0);}
+    // Endpoint exhaustion is the legacy root evidence when the oldest row
+    // has no predecessor field. Never infer any other missing link.
+    const tail=nodes.get(oldest);
+    if(tail?.parent===null&&job.reason==='api-exhausted'&&!job.lastExpectedPrev&&report.pagesRead===job.pages){tail.parent='';report.endpointRootInferred=true;}
+    for(const node of nodes.values()){
+      if(node.parent===null)report.missingLinkEvidence++;
+      else if(node.parent===''){if(!report.endpointRootInferred||node!==tail)report.explicitRoots++;}
+      else if(!nodes.has(node.parent))report.missingParents++;
+    }
+    let id=head, lastOrdinal=-1;
+    while(id){const node=nodes.get(id);if(!node||node.active)break;node.active=true;report.verifiedActiveChainLength++;if(node.ordinal<=lastOrdinal)report.activeChainOrderMatches=false;lastOrdinal=node.ordinal;if(node.parent===null)break;id=node.parent;}
+    const reachedRoot=id==='';
+    // Iterative walk with path compression; each ID is visited at most once.
+    // A sibling is valid only if its entire predecessor path joins the same root.
+    for(const [start,node] of nodes){
+      if(node.visit)continue;
+      const path=[];let cur=start,good=false;
+      while(cur){const n=nodes.get(cur);if(!n)break;if(n.visit===2){good=true;break;}if(n.visit===3)break;if(n.visit===1){report.cycles++;const at=path.indexOf(n);report.cycleIdentities+=at<0?1:path.length-at;break;}n.visit=1;path.push(n);if(n.parent===''){good=n.active;break;}if(n.parent===null)break;cur=n.parent;}
+      for(const n of path)n.visit=good?2:3;
+    }
+    const offBranchIds=[];
+    for(const [key,node] of nodes){if(node.visit!==2)report.disconnectedIdentities++;if(!node.active){report.offBranchCount++;if(offBranchIds.length<MAX_BRANCH_LABELS)offBranchIds.push(key);if(!node.exportable){report.invalidPageEvidence++;issue('off-branch-body-unavailable',0);}}}
+    const rootCount=report.explicitRoots+(report.endpointRootInferred?1:0);
+    // Keep genuine structural failures separate from harmless adjacency differences.
+    report.structuralIssues=report.invalidPageEvidence+report.metadataConflicts+report.duplicateSavedIds+report.conflictingIdentities+report.missingLinkEvidence+report.missingParents+report.cycles+report.disconnectedIdentities+(rootCount!==1?1:0)+(reachedRoot?0:1);
+    const activeOrder=new Map();for(let i=0,cur=head;cur&&i<nodes.size;i++){const n=nodes.get(cur);if(!n||activeOrder.has(cur))break;activeOrder.set(cur,i);cur=n.parent;}
+    let last=Infinity,missing=0,orderMatches=true;
+    for(const m of mountedIds){const ordinal=activeOrder.get(m);if(ordinal===undefined){missing++;continue;}if(ordinal>=last)orderMatches=false;last=ordinal;}
+    report.mounted={status:mountedIds.length?(missing||!orderMatches?'conflict':'matched'):'not-checked',checked:mountedIds.length,missing,orderMatches};
+    if(missing||!orderMatches)report.structuralIssues++;
+    report.graphVerified=report.auditComplete&&report.structuralIssues===0;
+    return {report,offBranchIds:report.graphVerified&&offBranchIds.length===report.offBranchCount?offBranchIds:null};
+  };
+  return {add,finish,next:()=>nextPage};
+}
+
 async function dsqChatExportCheckpoint(message, sender) {
   if (message.action === 'settings-overview' || message.action === 'settings-clear') return dsqChatExportMaintenance(message,sender);
   const scope = dsqChatExportScope(sender, message);
@@ -992,6 +1080,20 @@ async function dsqChatExportCheckpoint(message, sender) {
         const pageKey=dsqExportPageKey(scope,old);
         if(action.startsWith('recovery-')){dsqExportRecoveryOperation(message,scope,old,jobs,pages,value=>{result=value;},abort);return;}
         if (action === 'get') { result = { job: old }; return; }
+        if(action==='audit-saved-graph'){
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||!['api-chain-start','api-exhausted'].includes(old.reason))throw Error('Completed saved capture changed; reopen Export');
+          const mounted=message.mountedIds;
+          if(!Array.isArray(mounted)||mounted.length>1000000||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length)throw Error('Invalid mounted message evidence');
+          const audit=dsqCreateSavedGraphAudit(old,mounted),started=performance.now();
+          const step=()=>{
+            const number=audit.next();
+            if(number===undefined){result=audit.finish();result.report.verificationWallMs=Math.round(performance.now()-started);return;}
+            const read=pages.get([pageKey,number]);
+            read.onsuccess=()=>{try{if(!audit.add(number,read.result)){result=audit.finish();result.report.verificationWallMs=Math.round(performance.now()-started);return;}step();}catch(error){abort(error);}};
+          };
+          step();return;
+        }
+
         // Bounded, read-only batching amortizes extension messaging and IDB
         // transaction overhead. A single oversized page remains readable as before.
         if(action==='page-batch'){

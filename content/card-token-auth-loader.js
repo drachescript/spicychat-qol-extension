@@ -173,7 +173,7 @@ if (!(() => { try {
       publicArchiveNeedsProfileBridge ||
       chatExportNeedsAuthBridge ||
       chatListImportNeedsAuthBridge ||
-      (isFavoritesRoute() && (!!settings.enableFavoritesRecovery || !!settings.passiveFavoritesIdBackup)) ||
+      (isFavoritesRoute() && (!!settings.enableFavoritesRecovery || !!settings.enableFavoritesCollectionManager || !!settings.passiveFavoritesIdBackup)) ||
       myCreationsBackupNeedsAuthBridge ||
       lorebookEditorNeedsAuthBridge ||
       isArchiveSetupRoute() ||
@@ -195,7 +195,7 @@ if (!(() => { try {
   }
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "passiveFavoritesIdBackup"];
+  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "enableFavoritesCollectionManager", "passiveFavoritesIdBackup"];
   const watchedSettings = {};
   const MANAGED_HEALTH_FLAG="dsSctNativeHealthEnabledV1";let managedNativeHealthEnabled=false;
   function managedNativeHealthPlatform(){try{return !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'')&&/^chrome-extension:\/\/[a-p]{32}\/$/.test(globalThis.chrome?.runtime?.getURL?.('')||'');}catch{return false;}}

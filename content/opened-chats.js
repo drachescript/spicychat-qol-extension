@@ -1116,7 +1116,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Existing unscoped opened history is never silently promoted to this store.
     window.__DSQ_ORGANIZER_READ_RECEIVE__=event=>{
       let row;try{row=JSON.parse(event.detail);}catch{return;}
-      if(!DS.state.settings?.enabled||!DS.state.settings?.enableFavoritesRecovery||!DS.state.settings?.trackOpenedChats||!openedUuid.test(row?.botId||'')||! /^[a-f0-9]{64}$/.test(row?.scopeKey||'')||!navigator.locks?.request)return;
+      if(!DS.state.settings?.enabled||!(DS.state.settings?.enableFavoritesRecovery||DS.state.settings?.enableFavoritesCollectionManager)||!DS.state.settings?.trackOpenedChats||!openedUuid.test(row?.botId||'')||! /^[a-f0-9]{64}$/.test(row?.scopeKey||'')||!navigator.locks?.request)return;
       const scope=row.scopeKey,bot=row.botId,configKey='dsqCollectionOrganizerV1:'+scope,key='dsqCollectionReadV1:'+scope;
       void navigator.locks.request('dsq-collection-read:'+scope,async()=>{
         const config=(await DS.storageGet([configKey],{strict:true}))?.[configKey];

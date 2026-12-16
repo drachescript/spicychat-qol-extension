@@ -42,7 +42,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "rulebook-public-qol": ["saveRulebooksEnabled", "rulebookTrackHistory", "rulebookBlockingEnabled", "applyBotBlockingToRulebooks", "showRulebookBlockButtons", "rulebookBlockedIds"],
   "chat-pins": ["enableChatPins"],
   "bulk-chat-research": ["showBulkChatResearchExport"],
-  "chat-export": ["showChatExportButton", "showChatCopyButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeNativeMemories", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportHistoryMode", "chatExportDefaultFormat", "chatExportHtmlLayout"],
+  "chat-export": ["showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "chatExportIncludeBotInfo", "chatExportIncludeRulebook", "chatExportIncludeRulebookState", "chatExportIncludeNativeMemories", "chatExportIncludeOocDirectives", "chatExportIncludeGenerationDetails", "chatExportNumberMessages", "chatExportIncludeAvatars", "chatExportIncludeImageLinks", "chatExportHistoryMode", "chatExportDefaultFormat", "chatExportHtmlLayout"],
   "daily-message-limit": ["dailyMessageLimitTrackerEnabled", "dailyMessageLimitShowDetailed"],
   "model-selector": ["customizeModelQuickMenu", "modelQuickFavoritesOnly", "modelFavoriteNames", "modelHiddenNames", "expandModelSelectorDescriptions", "hideModelUpgradeButtons"],
   "generation-profiles": ["enableGenerationProfiles"],

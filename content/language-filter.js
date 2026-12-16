@@ -332,7 +332,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           changed = true;
         }
       }
-      if (changed) DS.bumpCardFilterStateRevision?.();
+      if (changed) DS.bumpCardFilterStateRevision?.("language-cache-load");
     } catch {} finally {languageCacheLoaded=true;}})();
     return languageCacheLoadPromise;
   }
@@ -351,12 +351,49 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, 700);
   }
 
+  const sameLanguageEvidence = (a, b) => a?.revision === 2 && b?.revision === 2 &&
+    JSON.stringify([a.codes,a.ambiguous]) === JSON.stringify([b.codes,b.ambiguous]);
+  let cardLanguageBatch = null;
+  DS.beginCardLanguageBatch = function () {
+    if (cardLanguageBatch) return null;
+    return (cardLanguageBatch = {entries: new Map(), conflicts: new Set()});
+  };
+  DS.endCardLanguageBatch = function (batch, completed) {
+    if (!batch || batch !== cardLanguageBatch) return;
+    cardLanguageBatch = null;
+    if (!completed) return;
+    let changed = false, saved = false;
+    for (const [id, {prior, next}] of batch.entries) {
+      // Do not overwrite evidence received asynchronously during this pass, or
+      // choose between contradictory local observations of the same bot.
+      if (batch.conflicts.has(id) || languageCache.get(id) !== prior) continue;
+      if (sameLanguageEvidence(prior, next) && Date.now()-prior.updatedAt<6*60*60*1000) continue;
+      languageCache.set(id, next); saved = true;
+      if (!sameLanguageEvidence(prior, next)) changed = true;
+    }
+    if (saved) scheduleLanguageCacheSave();
+    if (changed) {
+      DS.bumpCardFilterStateRevision?.("language-card-batch");
+      DS.state.listingDirtyNeedsFullPass = true;
+      DS.scheduleRun?.({priority:"normal",source:"language-card-evidence"});
+    }
+  };
   function cacheLanguage(id, result, source = "local") {
     if (!id || (!result.codes.length && !result.ambiguous.length)) return;
     const current = languageCache.get(id);
-    if (current?.revision===2 && JSON.stringify([current.codes,current.ambiguous])===JSON.stringify([result.codes,result.ambiguous]) && Date.now()-current.updatedAt<6*60*60*1000) return;
-    languageCache.set(id,{revision:2,codes:result.codes,ambiguous:result.ambiguous,source,updatedAt:Date.now()});
-    DS.bumpCardFilterStateRevision?.();
+    const next = {revision:2,codes:result.codes,ambiguous:result.ambiguous,source,updatedAt:Date.now()};
+    const same = sameLanguageEvidence(current, next);
+    if (source === "card" && cardLanguageBatch) {
+      const previous = cardLanguageBatch.entries.get(id);
+      if (previous && !sameLanguageEvidence(previous.next, next)) cardLanguageBatch.conflicts.add(id);
+      // Record even unchanged evidence, so duplicate cards cannot silently
+      // replace it with a conflicting inference later in this same pass.
+      if (!previous && cardLanguageBatch.entries.size < 10000) cardLanguageBatch.entries.set(id,{prior:current,next});
+      return;
+    }
+    if (same && Date.now()-current.updatedAt<6*60*60*1000) return;
+    languageCache.set(id,next);
+    if (!same) DS.bumpCardFilterStateRevision?.(source === "public-profile" ? "language-profile" : "language-card");
     scheduleLanguageCacheSave();
   }
 

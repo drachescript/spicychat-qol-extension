@@ -30,7 +30,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return anySetting(settings, [
       "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator", "chatTopBarAddLaterButton",
       "showPerCharacterChatHistory", "showQuickNewChatButton", "chatAlwaysShowProfileLink",
-      "chatJumpToStartShortcut", "chatOpenWindowShortcut", "chatGenerationSettingsShortcut", "showChatExportButton", "showChatCopyButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
+      "chatJumpToStartShortcut", "chatOpenWindowShortcut", "chatGenerationSettingsShortcut", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
       "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
       "hideChatDropdownMemoryItem"
     ]);
@@ -38,7 +38,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function composerWanted(settings) {
     return anySetting(settings, [
-      "hideChatPlusButton", "hideNativeChatQuickFormatting", "hideChatImageButton", "replaceChatImageWithOocButton",
+      "hideChatPlusButton", "hideChatAdvancedMenu", "hideNativeChatQuickFormatting", "hideChatImageButton", "replaceChatImageWithOocButton",
       "autoPairAsterisks", "hideChatVoiceButton", "hideUnlockCustomVoices"
     ]);
   }

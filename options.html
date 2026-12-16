@@ -573,6 +573,7 @@ Testing"></textarea></label>
 <label class="row"><input id="showFavoritesScanButton" type="checkbox"/><span>Show Scan Favorites button</span></label>
 <p class="hint">Scan the selected native list and preserve observed IDs. Collection membership and account completeness are not inferred from a capped list.</p>
 <label class="row"><input id="showFavoriteHistoryButton" type="checkbox"/><span>Show the Favorite history button on the Favorites page</span></label>
+<label class="row"><input id="enableFavoritesCollectionManager" type="checkbox"/><span>Enable Favorites collection manager (sort bots into collections)</span></label>
 <label class="row"><input id="enableFavoritesRecovery" type="checkbox"/><span>Full Favorites (QoL) · recovery and migration</span></label>
 <p class="hint">Official native limits: 2,000 main Favorites, 60 collections and 2,000 bots per collection (120,000 memberships). Open <a href="https://spicychat.ai/favorite-bots#recovered" target="_blank" rel="noopener">Full Favorites (QoL)</a> for saved capacity indicators, collection filters, private backups and reviewed assignment / overflow plans.</p>
 <p class="hint">Copy observed IDs or saved backups into Later and private QoL folders. Native collection assignments require your review; source collection removal and legacy unfavorite queues remain paused on the new layout. Private collection data stays local.</p>
@@ -1144,7 +1145,10 @@ Testing"></textarea></label>
 <div id="ds-feature-panel-translation" data-dsq-feature-panel="translation"></div><div id="ds-feature-panel-generation-profiles" data-dsq-feature-panel="generation-profiles"></div><div id="ds-feature-panel-generation-metadata" data-dsq-feature-panel="generation-metadata"></div><div id="ds-feature-panel-rp-format-repair" data-dsq-feature-panel="rp-format-repair"></div>
 <section class="card">
 <h2>Composer and draft helpers</h2>
-<label class="row"><input id="hideChatPlusButton" type="checkbox"/><span>Hide plus button in chat input</span></label>
+<label class="row"><input id="hideChatPlusButton" type="checkbox"/><span>Hide plus icon in chat input (keep advanced menu)</span></label>
+<p class="hint">Replaces the + icon with a three-dot menu. Image sharing and other advanced tools remain accessible, and Suggest Prompt is unchanged. Turn this off to restore the original + icon.</p>
+<label class="row"><input id="hideChatAdvancedMenu" type="checkbox"/><span>Hide advanced menu completely</span></label>
+<p class="hint">Hides the entire + or three-dot menu, including access to Attach Image, Web Search and Command through that menu. Takes priority over the compact icon setting. The separate OOC and Suggest Prompt buttons are unchanged.</p>
 <label class="row"><input id="hideNativeChatQuickFormatting" type="checkbox"/><span>Hide SpicyChat's formatting shortcut beside Send (* / &quot;)</span></label>
 <label class="row"><input id="hideChatImageButton" type="checkbox"/><span>Hide image generation button</span></label>
 <label class="row"><input id="replaceChatImageWithOocButton" type="checkbox"/><span>Show OOC button in the chat input</span></label>
@@ -1470,6 +1474,7 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="lorebookRememberEntrySort" type="checkbox"/><span>Default Lorebook entries to Name sorting and remember the last sort I choose</span></label>
 <label class="row"><input id="lorebookProtectEntryDrafts" type="checkbox"/><span>Protect Lorebook entry drafts from accidental outside clicks and restore newer local drafts</span></label>
 <label class="row"><input id="lorebookEditShortcuts" type="checkbox"/><span>Add Edit Lorebook shortcuts to attached chatbot editors and chats when the attachment is known</span></label>
+<label class="row"><input id="lorebookEntryOrganizer" type="checkbox"/><span>Organize Lorebook entries into colored folders (local QoL only, does not change AI behavior)</span></label>
 <label class="row"><input id="lorebookEntryManager" type="checkbox"/><span>Enable Lorebook entry manager tools</span></label>
 <label class="row"><input id="lorebookMultiEntryWorkspace" type="checkbox"/><span>Allow multiple Lorebook entries to stay open in an editing workspace</span></label>
 <p class="hint">Open several Lorebook entries together for editing. Each saves through SpicyChat’s normal editor.</p>
@@ -2062,6 +2067,7 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input data-export-scope="botArchive" type="checkbox"/><span>Saved bot copies <span class="hint" data-export-count-for="botArchive"></span></span></label>
 <label class="row"><input data-export-scope="lorebookStatus" type="checkbox"/><span>Lorebook Status / recovery history <span class="hint" data-export-count-for="lorebookStatus"></span></span></label>
 <label class="row"><input data-export-scope="lorebookBackups" type="checkbox"/><span>Lorebook backups <span class="hint" data-export-count-for="lorebookBackups"></span></span></label>
+<label class="row"><input data-export-scope="lorebookEntryOrganization" type="checkbox"/><span>Lorebook entry folders <span class="hint" data-export-count-for="lorebookEntryOrganization"></span></span></label>
 <label class="row"><input data-export-scope="chatbotLorebookLinks" type="checkbox"/><span>Chatbot ↔ Lorebook links <span class="hint" data-export-count-for="chatbotLorebookLinks"></span></span></label>
 <label class="row"><input data-export-scope="savedTextSnippets" type="checkbox"/><span>Saved snippets <span class="hint" data-export-count-for="savedTextSnippets"></span></span></label>
 <label class="row"><input data-export-scope="contextKeeperData" type="checkbox"/><span>Context Keeper <span class="hint" data-export-count-for="contextKeeperData"></span></span></label>

@@ -620,59 +620,98 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (let i = 0; root && i < 6; i += 1, root = root.parentElement) {
       if (root.querySelector("button[aria-label='Cancel'],button[aria-label='Update']") || [...root.querySelectorAll("button")].some(node => /^(cancel|update|create|add|save)$/i.test(textOf(node, 40)))) break;
     }
-    const keyword = [...form.querySelectorAll("input")].find(input => input !== name && /keyword|tag|maximum\s*12/i.test(String(input.placeholder || ""))) || [...form.querySelectorAll("input")].find(input => input !== name);
+    const field = form.querySelector('[data-field-name="keywords"]');
+    const inputs = [...(field || form).querySelectorAll('input')].filter(input => input !== name && (!input.type || input.type === 'text'));
+    const keyword = inputs.find(input => /keyword|tag|maximum\s*12/i.test(String(input.placeholder || ""))) || (inputs.length === 1 ? inputs[0] : null);
     return { root: root || form.parentElement, form, name, keyword, content };
   }
 
+  // Only while a user-requested native step is waiting. A remount or chip
+  // mutation can wake it even when background timers are throttled. The timer
+  // fallback also observes value-property changes that do not emit mutations.
+  function nativeEditorWake(ms=100) {
+    return new Promise(resolve=>{
+      let timer,observer,done=false;
+      const finish=()=>{if(done)return;done=true;clearTimeout(timer);observer?.disconnect();document.removeEventListener('visibilitychange',finish);resolve();};
+      const host=document.body;
+      if(host && typeof MutationObserver==='function') {
+        observer=new MutationObserver(records=>{
+          if(records.some(r=>!DS.mutationIsQolOnly?.(r)))finish();
+        });
+        observer.observe(host,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['disabled','aria-disabled','placeholder']});
+      }
+      document.addEventListener('visibilitychange',finish,{once:true});
+      timer=setTimeout(finish,ms);
+    });
+  }
+  // One task boundary for a candidate that may already be ready; do not
+  // depend on an arbitrary timeout just to read an exact draft twice.
+  function nativeEditorTask() {
+    if(typeof MessageChannel!=='function')return nativeEditorWake();
+    return new Promise(resolve=>{const channel=new MessageChannel();channel.port1.onmessage=()=>{channel.port1.close();channel.port2.close();resolve();};channel.port2.postMessage(0);});
+  }
+  async function waitNativeSettlement(check, guard, timeout=6000) {
+    const start=Date.now();let last=start,active=0,first=true;
+    while(true){
+      guard?.();const now=Date.now();active+=Math.min(now-last,document.hidden?100:500);last=now;
+      if(now-start>=300000||active>=timeout)return null;
+      const result=check();if(result)return result;
+      if(first){first=false;await nativeEditorTask();}else await nativeEditorWake();
+    }
+  }
+  function sameKeywords(a,b){return JSON.stringify([...a].sort())===JSON.stringify([...b].sort());}
   async function addKeyword(input, keyword, guard = null, draft = null) {
     if (!input || input.disabled) return false;
+    if(!guard||!draft){
+      nativeSetValue(input,keyword);input.focus();await new Promise(r=>setTimeout(r,25));
+      input.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Enter',code:'Enter',keyCode:13,which:13}));
+      input.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,cancelable:true,key:'Enter',code:'Enter',keyCode:13,which:13}));
+      await new Promise(r=>setTimeout(r,65));return true;
+    }
     let manual=false;
     const mark=e=>{if(e.isTrusted && entryModalParts()?.root?.contains(e.target))manual=true;};
     const events=['input','change','click','keydown','submit'];
-    if(guard)for(const type of events)document.addEventListener(type,mark,true);
-    const check=()=>{guard?.();if(manual)throw Error('Manual entry interaction during keyword recovery. Review the open form; no automatic write sent.');};
+    for(const type of events)document.addEventListener(type,mark,true);
+    const check=()=>{guard();if(manual)throw updateFailure('manual-interaction');};
+    const expected={...draft,keywords:[...draft.keywords,keyword]};
+    let preparedInput=null,preparationAttempts=0;
     try {
-    nativeSetValue(input, keyword);
-    input.focus();
-    await new Promise(resolve => setTimeout(resolve, 25));
-    if (guard) {
-      const until = Date.now()+1200;
-      let recovered = false;
-      for (let attempt=0; attempt<13; attempt++) {
-        check();
-        const current = entryModalParts();
-        if (current && draft) {
-          const chips=JSON.stringify(exactTransferKeywords(current).sort());
-          const before=JSON.stringify([...draft.keywords].sort());
-          const after=JSON.stringify([...draft.keywords,keyword].sort());
-          if (current.name.value!==draft.name || current.content.value!==draft.content || (chips!==before && chips!==after)) throw Error('Native keyword draft changed. Review the open form; no write sent.');
-          if (chips===after && !current.keyword?.value) return true;
-          if (chips===before && current.keyword?.isConnected && !current.keyword.disabled && current.keyword.value===keyword) {
-            input=current.keyword; recovered=true; break;
-          }
-          if (current.keyword?.value && current.keyword.value!==keyword) throw Error('Native keyword text changed. Review the open form; no write sent.');
-        } else if (!draft && input.isConnected && input.value===keyword && current?.keyword===input) {recovered=true;break;}
-        if(Date.now()>=until)break;
-        await new Promise(resolve=>setTimeout(resolve,100));
-      }
-      if(!recovered)throw Error('Native keyword input unavailable or changed. Review the open form; no write sent.');
-    }
-    check();
-    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, which: 13 }));
-    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, which: 13 }));
-    await new Promise(resolve => setTimeout(resolve, 65));
-    if (guard && draft) {
-      const expected={...draft,keywords:[...draft.keywords,keyword]};
-      for(let attempt=0;attempt<12;attempt++) {
-        check();const current=entryModalParts();
-        if(verifyCreateFields(current,expected))return true;
-        if(current && (current.name.value!==draft.name || current.content.value!==draft.content || (current.keyword?.value && current.keyword.value!==keyword)))throw Error('Native keyword draft changed after Enter. No write sent.');
-        await new Promise(resolve=>setTimeout(resolve,100));
-      }
-      throw Error('Native keyword was not confirmed after Enter. No write sent; review the open form.');
-    }
-    return true;
-    } finally { if(guard)for(const type of events)document.removeEventListener(type,mark,true); }
+      // Reacquire the native input before Enter. A remount can drop pending
+      // text without dropping the committed chips. Only restore that text on
+      // an exact prior draft; never retry an already dispatched Enter.
+      const ready=await waitNativeSettlement(()=>{
+        const current=entryModalParts();if(!current)return null;
+        if(verifyCreateFields(current,expected))return {complete:true};
+        if(current.name.value!==draft.name||current.content.value!==draft.content)throw updateFailure('editor-changed');
+        const chips=exactTransferKeywords(current);
+        if(!sameKeywords(chips,draft.keywords))return null;
+        const field=current.keyword;if(!field?.isConnected||field.disabled||field.getAttribute('aria-disabled')==='true')return null;
+        if(field.value===keyword && preparedInput)return {input:field};
+        if(field.value && field.value!==keyword)throw updateFailure('chip-input-not-empty');
+        if(!field.value && field!==preparedInput && preparationAttempts<2){
+          preparationAttempts++;preparedInput=field;nativeSetValue(field,keyword);
+        }
+        return null;
+      },check);
+      if(!ready)throw updateFailure('chip-input-unavailable');
+      if(ready.complete)return true;
+      check();const current=entryModalParts();
+      if(!current||current.keyword!==ready.input||current.name.value!==draft.name||current.content.value!==draft.content||!sameKeywords(exactTransferKeywords(current),draft.keywords)||ready.input.value!==keyword)throw updateFailure('editor-changed');
+      // Native React handles Enter on its input; don't steal focus from a
+      // background tab (or invoke focus-driven editor rebuilds).
+      ready.input.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Enter',code:'Enter',keyCode:13,which:13}));
+      if(ready.input.isConnected)ready.input.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,cancelable:true,key:'Enter',code:'Enter',keyCode:13,which:13}));
+      const confirmed=await waitNativeSettlement(()=>{
+        const fresh=entryModalParts();if(!fresh)return null;
+        if(verifyCreateFields(fresh,expected))return true;
+        if(fresh.name.value!==draft.name||fresh.content.value!==draft.content)throw updateFailure('editor-changed');
+        if(fresh.keyword?.value && fresh.keyword.value!==keyword)throw updateFailure('chip-input-not-empty');
+        // Transient partial chip rendering is not authority to write again.
+        return null;
+      },check);
+      if(!confirmed)throw updateFailure('chip-readback');
+      return true;
+    } finally {for(const type of events)document.removeEventListener(type,mark,true);}
   }
 
   function findSubmitButton(parts) {
@@ -682,8 +721,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function exactTransferKeywords(parts) {
-    const clear = parts.root?.querySelector("button[aria-label='Clear all tags']");
-    return [...(parts.form?.querySelectorAll("button") || [])]
+    const field=parts.form?.querySelector('[data-field-name="keywords"]');
+    const clear = (field||parts.root)?.querySelector("button[aria-label='Clear all tags']");
+    return [...((field||parts.form)?.querySelectorAll("button") || [])]
       .filter(button => button !== clear && !/clear all/i.test(button.getAttribute("aria-label") || ""))
       .filter(button => button.querySelector("svg.lucide-x,svg[class*='lucide-x']"))
       .map(button => String(button.textContent || "").trim()).filter(Boolean);
@@ -706,16 +746,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
       !button.closest('[data-ds-owned], [id^="ds-"]') ? button : null;
   }
-  async function recoverCreateSubmit(item, add, checkTarget, manuallyChanged, readParts = entryModalParts, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms))) {
-    const deadline = now() + 4000;
-    for (let attempt = 0; attempt < 41; attempt++) {
+  async function recoverCreateSubmit(item, add, checkTarget, manuallyChanged, readParts = entryModalParts, now = Date.now, sleep = nativeEditorWake) {
+    const start=now();let last=start,active=0;
+    while(true) {
       checkTarget();
       if (manuallyChanged()) throw Error('Manual editor interaction during checkpoint; review the open entry and check the saved job before resuming.');
       const current = readParts();
       if (current && !verifyCreateFields(current, item)) throw Error('Native create fields changed; review and close the unsaved form before resuming.');
       const button = verifiedCreateSubmit(current, item, add);
       if (button) return {parts:current, button};
-      if (now() >= deadline) break;
+      const at=now();active+=Math.min(at-last,document.hidden?100:500);last=at;
+      if (active>=6000||at-start>=300000) break;
       await sleep(100);
     }
     throw Error('Native create form or Save button unavailable; review and close the unsaved form before resuming.');
@@ -724,14 +765,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // run much later than requested. Allow bounded background grace without
   // treating a replaced form as evidence of a successful write.
   async function waitImportUi(check, durable, timeout=6000) {
-    const started=Date.now();let last=started,active=0;
+    const started=Date.now();let last=started,active=0,first=true;
     while(true){
       durable.checkTarget();
-      const at=Date.now();if(!document.hidden)active+=Math.min(at-last,1000);last=at;
+      const at=Date.now();active+=Math.min(at-last,document.hidden?100:1000);last=at;
       if(at-started>=300000)throw Error('Native editor did not become ready; saved progress retained.');
       const value=check();if(value)return value;
       if(active>=timeout)throw Error('Native editor did not become ready; saved progress retained.');
-      await new Promise(resolve=>setTimeout(resolve,100));
+      if(first){first=false;await nativeEditorTask();}else await nativeEditorWake();
     }
   }
   async function waitAfterConfirmedWrite(durable,expectedCount=null) {
@@ -743,12 +784,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // count rather than sending our own GET or reopening the editor early.
       const count=nativeExistingEntryTotal(), rows=existingEntryRows();
       const root=nativeEntriesRoot();
-      const ready=!document.hidden && count!==null && (expectedCount===null||count===expectedCount) && !!root &&
+      const ready=count!==null && (expectedCount===null||count===expectedCount) && !!root &&
         (count===0||rows.length>0&&rows.every(existingEntryName)) && !document.querySelector("[data-testid='EntriesListServer'][aria-busy='true']");
       if(!ready){previousRoot=null;return false;}
       const stable=previousRoot===root&&previousCount===count;previousRoot=root;previousCount=count;return stable;
     },durable,20000);
-    await new Promise(resolve=>setTimeout(resolve,100));
+    await nativeEditorTask();
     durable.checkTarget();
   }
   async function createSpicyEntry(item, transfer = null, durable = null) {
@@ -783,8 +824,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       checkTarget();
       const current = entryModalParts();
       if (durable) {
-        if (!verifyCreateFields(current,{...item,keywords:enteredKeywords})) throw Error('Native create draft changed while entering keywords. Review the open form; no write sent.');
-        await addKeyword(current.keyword, keyword, checkTarget, {...item,keywords:enteredKeywords});
+        const draft={...item,keywords:enteredKeywords};
+        const ready=await waitNativeSettlement(()=>{const p=entryModalParts();return verifyCreateFields(p,draft)&&p.keyword?.isConnected&&!p.keyword.disabled?p:null;},checkTarget);
+        if(!ready)throw updateFailure('chip-input-unavailable');
+        if(!await addKeyword(ready.keyword,keyword,checkTarget,draft))throw updateFailure('chip-input-unavailable');
       } else {
         if (transfer && current?.content !== parts.content) throw new Error("Native entry editor changed; transfer stopped.");
         await addKeyword(parts.keyword, keyword);
@@ -980,9 +1023,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return clean(current, 24000) === clean(item.content, 24000) ? "unchanged" : "changed";
   }
 
-  async function clearKeywords(parts) {
-    const clear = parts?.form?.querySelector("button[aria-label='Clear all tags']") || parts?.root?.querySelector("button[aria-label='Clear all tags']");
-    if (clear) { clear.click(); await new Promise(resolve => setTimeout(resolve, 70)); }
+  async function clearKeywords(parts, durable=false) {
+    const field=parts?.form?.querySelector('[data-field-name="keywords"]');
+    const clear = (field||parts?.form)?.querySelector("button[aria-label='Clear all tags']");
+    if (clear) { clear.click(); if(durable)await nativeEditorTask();else await new Promise(resolve => setTimeout(resolve, 70)); }
   }
 
   function currentModalKeywords(parts) {
@@ -1015,20 +1059,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   // Wait for two fresh exact snapshots; a remount is only adopted when its
   // entire draft matches. Never close or discard a potentially user-edited form.
-  async function stableUpdateDraft(expected,guard,durable,previous=null,timeout=2400) {
-    let last=null,reason='form-unavailable',visibleMs=0,tick=Date.now();
+  async function stableUpdateDraft(expected,guard,durable,previous=null,timeout=6000) {
+    let last=null,reason='form-unavailable',activeMs=0,tick=Date.now(),fastCheck=true;
     const started=tick;
-    for(let attempt=0;attempt<100;attempt++){
-      guard();const at=Date.now();if(!document.hidden)visibleMs+=Math.min(at-tick,500);tick=at;
-      if(!document.hidden){
-        const current=entryModalParts();reason=updateDraftCategory(current,expected);
-        if(!reason){if(last?.form===current.form&&last?.name===current.name&&last?.content===current.content&&last?.keyword===current.keyword){
-          if(previous&&(previous.form!==current.form||previous.name!==current.name||previous.content!==current.content||previous.keyword!==current.keyword))durable.formRecovered?.('remounted-exact');
-          return current;
-        }last=current;}else last=null;
-      }else last=null;
-      if(visibleMs>=timeout||at-started>=300000)break;
-      await new Promise(r=>setTimeout(r,100));
+    while(true){
+      guard();const at=Date.now();
+      // A hidden document can still have a fully mounted native form. Check
+      // the same exact draft twice in either visibility state. Capped timer
+      // gaps prevent browser throttling from consuming the entire UI budget.
+      activeMs+=Math.min(at-tick,document.hidden?100:500);tick=at;
+      const current=entryModalParts();reason=updateDraftCategory(current,expected);
+      if(!reason){if(last?.form===current.form&&last?.name===current.name&&last?.content===current.content&&last?.keyword===current.keyword){
+        if(previous&&(previous.form!==current.form||previous.name!==current.name||previous.content!==current.content||previous.keyword!==current.keyword))durable.formRecovered?.('remounted-exact');
+        return current;
+      }last=current;}else last=null;
+      if(activeMs>=timeout||at-started>=300000)break;
+      if(!reason&&fastCheck){fastCheck=false;await nativeEditorTask();}else await nativeEditorWake();
     }
     throw updateFailure(reason);
   }
@@ -1045,16 +1091,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const expectedTotal=durable.expectedTotal?.();
       const currentRow=await waitImportUi(()=>{
         guard();if(expectedTotal!=null&&nativeExistingEntryTotal()!==expectedTotal)return null;
-        if(document.hidden||[...document.querySelectorAll("textarea[name='content']")].some(n=>n.offsetParent!==null)||document.querySelector("[data-testid='EntriesListServer'][aria-busy='true']"))return null;
+        if([...document.querySelectorAll("textarea[name='content']")].some(n=>n.offsetParent!==null)||document.querySelector("[data-testid='EntriesListServer'][aria-busy='true']"))return null;
         const matches=existingEntryRows().filter(r=>existingEntryName(r).toLowerCase()===nameKey);
         if(matches.length>1)throw updateFailure('ambiguous-entry');
         return matches.length===1&&!matches[0].disabled?matches[0]:null;
       },durable,5000).catch(e=>{guard();throw e.dsqFieldFailure?e:updateFailure('list-not-ready');});
-      guard();if(document.hidden||[...document.querySelectorAll("textarea[name='content']")].some(n=>n.offsetParent!==null)||!currentRow.isConnected||existingEntryName(currentRow).toLowerCase()!==nameKey)throw updateFailure('editor-changed');
+      guard();if([...document.querySelectorAll("textarea[name='content']")].some(n=>n.offsetParent!==null)||!currentRow.isConnected||existingEntryName(currentRow).toLowerCase()!==nameKey)throw updateFailure('editor-changed');
       beforeCount=nativeExistingEntryTotal();if(beforeCount===null||expectedTotal!=null&&beforeCount!==expectedTotal)throw updateFailure('list-not-ready');
       const matches=existingEntryRows().filter(r=>existingEntryName(r).toLowerCase()===nameKey);if(matches.length!==1||matches[0]!==currentRow)throw updateFailure('ambiguous-entry');
       currentRow.click();
-      parts=await waitImportUi(()=>{const p=entryModalParts();return !document.hidden&&updateDraft(p)?p:null;},durable,5000).catch(e=>{guard();throw e.dsqFieldFailure?e:updateFailure('form-unavailable');});
+      parts=await waitImportUi(()=>{const p=entryModalParts();return updateDraft(p)?p:null;},durable,5000).catch(e=>{guard();throw e.dsqFieldFailure?e:updateFailure('form-unavailable');});
       durable.phase?.('preparing-form');guard();
       const original=updateDraft(parts);
       if(!original||original.name.trim().toLowerCase()!==nameKey||String(parts.keyword?.value||'').trim())throw updateFailure('entry-identity');
@@ -1071,10 +1117,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         for(let attempt=0;attempt<2;attempt++){
           guard();const current=entryModalParts();
           if(updateDraftCategory(current,expected)||current.form!==parts.form||current.content!==parts.content||current.keyword!==parts.keyword)parts=await stableUpdateDraft(expected,guard,durable,parts);else parts=current;
-          guard();if(document.hidden)throw updateFailure('visibility-changed');
+          guard();
           try{await apply(parts);parts=await stableUpdateDraft(next,guard,durable,parts);expected=next;if(attempt)durable.formRecovered?.('stage-recovered');return;}
           catch(e){guard();if(attempt)throw e.dsqFieldFailure?e:updateFailure('chip-readback');
-            const fresh=entryModalParts();
+            if(e.dsqFieldFailure==='manual-interaction'||e.dsqFieldFailure==='editor-changed'||e.dsqFieldFailure==='chip-input-not-empty')throw e;
+            const fresh=await waitNativeSettlement(()=>{const p=entryModalParts();return !updateDraftCategory(p,next)||!updateDraftCategory(p,expected)?p:null;},guard,2400);
             if(!updateDraftCategory(fresh,next)){parts=await stableUpdateDraft(next,guard,durable,parts);expected=next;durable.formRecovered?.('readback-recovered');return;}
             if(!allowRetry||updateDraftCategory(fresh,expected))throw e.dsqFieldFailure?e:updateFailure('chip-readback');
             durable.fieldRecovery?.('retrying',e.dsqFieldFailure||'chip-readback');
@@ -1084,11 +1131,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(expected.name!==item.name)await stage({...expected,name:item.name},p=>nativeSetValue(p.name,item.name));
       if(expected.content!==nextContent)await stage({...expected,content:nextContent},p=>nativeSetValue(p.content,nextContent));
       if(JSON.stringify([...expected.keywords].sort())!==JSON.stringify([...nextKeywords].sort())){
-        if(expected.keywords.length)await stage({...expected,keywords:[]},p=>clearKeywords(p));
-        for(const keyword of nextKeywords){
+        if(expected.keywords.some(k=>!nextKeywords.includes(k)))await stage({...expected,keywords:[]},p=>clearKeywords(p,true),false);
+        for(const keyword of nextKeywords.filter(k=>!expected.keywords.includes(k))){
           await stage({...expected,keywords:[...expected.keywords,keyword]},async()=>{
-            const p=await waitImportUi(()=>{guard();const fresh=entryModalParts();return !document.hidden&&!updateDraftCategory(fresh,expected)&&fresh.keyword?.isConnected&&!fresh.keyword.disabled&&fresh.keyword.getAttribute('aria-disabled')!=='true'?fresh:null;},durable,2400).catch(e=>{guard();throw e.dsqFieldFailure?e:updateFailure('chip-input-unavailable');});
-            guard();if(document.hidden||updateDraftCategory(entryModalParts(),expected)||entryModalParts()?.keyword!==p.keyword)throw updateFailure('editor-changed');
+            const p=await waitImportUi(()=>{guard();const fresh=entryModalParts();return !updateDraftCategory(fresh,expected)&&fresh.keyword?.isConnected&&!fresh.keyword.disabled&&fresh.keyword.getAttribute('aria-disabled')!=='true'?fresh:null;},durable,2400).catch(e=>{guard();throw e.dsqFieldFailure?e:updateFailure('chip-input-unavailable');});
+            guard();if(updateDraftCategory(entryModalParts(),expected)||entryModalParts()?.keyword!==p.keyword)throw updateFailure('editor-changed');
             if(!await addKeyword(p.keyword,keyword,guard,expected))throw updateFailure('chip-input-unavailable');
           },false);
         }
@@ -1099,7 +1146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const fresh=await stableUpdateDraft(expected,guard,durable,parts);guard();
       const submit=updateButton(fresh), latest=entryModalParts();
       if(expectedTotal!=null&&nativeExistingEntryTotal()!==expectedTotal)throw updateFailure('list-not-ready');
-      if(document.hidden||updateDraftCategory(latest,expected)||latest.form!==fresh.form||latest.content!==fresh.content||updateButton(latest)!==submit||!submit||submit.disabled||submit.getAttribute('aria-disabled')==='true')throw updateFailure('submit-unavailable');
+      if(updateDraftCategory(latest,expected)||latest.form!==fresh.form||latest.content!==fresh.content||updateButton(latest)!==submit||!submit||submit.disabled||submit.getAttribute('aria-disabled')==='true')throw updateFailure('submit-unavailable');
       durable.armSubmit?.();clicked=true;submit.click();durable.saveClicked?.();durable.phase?.('awaiting-response');
     }catch(e){if(checkpointed&&!clicked&&!manual)await durable.notSent?.();throw e;}
     finally{for(const type of events)document.removeEventListener(type,mark,true);}
@@ -1614,7 +1661,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // This also makes interrupted imports safe to re-import when there are
       // more than 100 current entries.
       const existingListStartedAt = Date.now();
-      const canContinue = () => !options.signal?.aborted && (!preserve || options.transferAllowed?.() !== false);
+      const canContinue = () => !options.signal?.aborted && DS.state?.settings?.enabled !== false && !window.__DSQ_TAB_GATE__?.paused && !DS.isQolPausedForTab?.() && (!preserve || options.transferAllowed?.() !== false);
       const verified=options.durable && ['add','skip'].includes(duplicatePolicy) && options.verifiedExisting;
       const useVerified=!!verified && canContinue() && routeInfo()?.id===operation.id &&
         !document.querySelector("[data-testid='EntriesListServer-SearchInput']")?.value?.trim() &&

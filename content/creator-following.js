@@ -90,7 +90,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const following = handles.has(handle);
     DS.setTextIfChanged?.(button, following ? "Following" : "Follow");
     DS.setClassState?.(button, "is-following", following);
-    button.classList.remove("is-consent-pending");
+    if (button.classList.contains("is-consent-pending")) button.classList.remove("is-consent-pending");
     DS.setAttributeIfChanged?.(button, "aria-pressed", following ? "true" : "false");
     const title = following
       ? `Unfollow @${handle}`
@@ -120,6 +120,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         button = document.createElement("button");
         button.type = "button";
         button.className = "ds-creator-follow-button";
+        DS.markQolOwned?.(button, "creator-following");
         button.dataset.dsCreatorHandle = handle;
         button.addEventListener("click", event => {
           event.preventDefault();
@@ -130,6 +131,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (favoriteButton) favoriteButton.insertAdjacentElement("afterend", button);
         else anchor.insertAdjacentElement("afterend", button);
       }
+      DS.markQolOwned?.(button, "creator-following");
       updateButton(button, handles);
     }
 
@@ -146,6 +148,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           pageButton = document.createElement("button");
           pageButton.type = "button";
           pageButton.className = "ds-creator-follow-button ds-creator-follow-page-button";
+          DS.markQolOwned?.(pageButton, "creator-following");
           pageButton.dataset.dsCreatorPage = "1";
           pageButton.addEventListener("click", event => {
             event.preventDefault();
@@ -156,6 +159,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         if (pageButton.dataset.dsCreatorHandle !== pageHandle) pageButton.dataset.dsCreatorHandle = pageHandle;
         if (pageButton.dataset.dsCreatorLabel !== `@${pageHandle}`) pageButton.dataset.dsCreatorLabel = `@${pageHandle}`;
+        DS.markQolOwned?.(pageButton, "creator-following");
         updateButton(pageButton, handles);
       }
     }

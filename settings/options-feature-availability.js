@@ -5,11 +5,11 @@
   'use strict';
   const known = {
     interface: ['enableCommandPalette', 'showQuickPanel', 'showFloatingMiniPanel', 'hidePremium', 'hideAdvertBanners', 'enableSounds', 'showScrollToTopButton'],
-    chat: ['enableChatKeyboardShortcuts', 'chatKeyboardShortcuts', 'showChatExportButton', 'showChatCopyButton', 'chatExportIncludeBotInfo', 'chatExportIncludeRulebook', 'chatExportIncludeRulebookState', 'chatExportIncludeGenerationDetails', 'showOocTools', 'showChatTopBar', 'showMessageTimestamps', 'enableGenerationProfiles', 'enableGlobalMemory', 'enableReplyInstructions', 'showMessageBookmarks'],
+    chat: ['enableChatKeyboardShortcuts', 'chatKeyboardShortcuts', 'showChatExportButton', 'showChatCopyButton', 'showChatSummaryButton', 'chatExportIncludeBotInfo', 'chatExportIncludeRulebook', 'chatExportIncludeRulebookState', 'chatExportIncludeGenerationDetails', 'showOocTools', 'showChatTopBar', 'showMessageTimestamps', 'enableGenerationProfiles', 'enableGlobalMemory', 'enableReplyInstructions', 'showMessageBookmarks'],
     chatList: ['showChatListTools', 'enableChatOrganizer', 'enableChatPins', 'enableChatSmartFolders', 'enableChatIndex', 'chatIndexEnabled', 'chatIndexStandaloneLauncher'],
-    listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showBotRatingScores', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery'],
+    listings: ['blockCards', 'showCardGreetingTokenInfo', 'showExactMessageCounts', 'showBotRatingScores', 'showLaterBotButtons', 'showCreatorFavoriteButtons', 'showRulebookFilters', 'showLorebookFilters', 'enableBotOrganizer', 'publicPersonalityOnly', 'enableFavoritesRecovery', 'enableFavoritesCollectionManager'],
     creator: ['enableCreationAudit', 'enableMyCreationsFilters', 'enableMyCreationsBulkBackup', 'enableAccountMigrationAssistant', 'enableBotEditorDraftHistory'],
-    lorebook: ['showLorebookFilters', 'enableWikiLorebookImporter', 'enableLorebookEntryManager', 'lorebookEntryManager', 'lorebookTrackHistory'],
+    lorebook: ['showLorebookFilters', 'enableWikiLorebookImporter', 'enableLorebookEntryManager', 'lorebookEntryManager', 'lorebookEntryOrganizer', 'lorebookTrackHistory'],
     personas: ['enablePersonaOrganizer', 'personaFullBackupEnabled']
   };
   function apply() {

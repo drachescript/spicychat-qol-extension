@@ -14,6 +14,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   let displayedRoute = "";
   let lastCards = null;
   let lastRevision = -1;
+  let cardControls = new WeakMap();
+  let lastFullAuditAt = 0;
   const LINK_KEY = "dsReportBotLinksV1";
   // Only the actual APK uses the local fallback. Browser extensions retain
   // the serialized background handler and its sender validation.
@@ -82,11 +84,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function updateButton(button, id) {
     if (button.dataset.dsReportId !== id) button.dataset.dsReportId = id;
     const wasSaved = !!saved?.has(`https://spicychat.ai/chatbot/${id}`);
-    button.classList.toggle("ds-report-link-saved", wasSaved);
-    button.textContent = wasSaved ? "✓" : "+";
+    if (button.classList.contains("ds-report-link-saved") !== wasSaved) button.classList.toggle("ds-report-link-saved", wasSaved);
+    const text = wasSaved ? "✓" : "+";
+    // Keep the in-flight indicator and avoid unnecessary child-list mutations.
+    if (!button.disabled && button.textContent !== text) button.textContent = text;
     const label = wasSaved ? "Already in report link list" : "Add this bot to report link list";
-    button.setAttribute("aria-label", label);
-    button.title = label;
+    if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+    if (button.title !== label) button.title = label;
   }
   function send(message) {
     if (nativeAndroid()) return androidMessage(message);
@@ -174,6 +178,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     displayedRoute = "";
     lastCards = null;
     lastRevision = -1;
+    cardControls = new WeakMap();
+    lastFullAuditAt = 0;
   }
   DS.androidLifecycle?.subscribe((next, previous) => {
     if (!nativeAndroid() || DS.canStartForegroundWork?.() === false || !collectorActive) return;
@@ -191,7 +197,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const revision = Number(DS.state?.domRevision || 0);
     // The collector follows the existing changed-card pipeline. Identical
     // collections do not rescan picture subtrees on every scheduled pass.
-    if (route === displayedRoute && cards === lastCards && revision === lastRevision) return;
+    const fullAudit = route !== displayedRoute || Date.now() - lastFullAuditAt >= 12000;
+    if (!fullAudit && route === displayedRoute && cards === lastCards && revision === lastRevision) return;
+    if (route !== displayedRoute) cardControls = new WeakMap();
+    if (fullAudit) lastFullAuditAt = Date.now();
     displayedRoute = route;
     lastCards = cards;
     lastRevision = revision;
@@ -207,7 +216,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         if (UUID.test(button.dataset.dsReportId || "")) updateButton(button, button.dataset.dsReportId);
       }
     });
+    let reused = 0, inspected = 0;
     for (const {card, anchor} of cards) {
+      const prior = card && cardControls.get(card);
+      if (!fullAudit && prior && !DS.state.listingDirtyCards?.has(card) && card.isConnected && anchor === prior.anchor && anchor?.isConnected &&
+          anchor.href === prior.href && card.contains(prior.host) && prior.host.contains(prior.image) &&
+          (!prior.imageLink || (prior.host.contains(prior.imageLink) && prior.imageLink.href === prior.imageHref)) &&
+          prior.button.parentElement === prior.host && prior.button.dataset.dsReportId === prior.id &&
+          prior.host.classList.contains("ds-report-link-image-host") && card.dataset.dsReportCard === "1") {
+        reused++;
+        continue;
+      }
+      inspected++;
       // collectCards already excludes chat-message and navigation links.
       // Accept the differing native image wrappers on Home, Recommendations and public creator listings.
       if (!card?.isConnected || card.closest?.("nav, [role='navigation'], [data-testid='ChatMessageItem']")) continue;
@@ -218,7 +238,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (!host) continue;
       const imageLink = host.querySelector?.("a[href*='/chat/'], a[href*='/chatbot/']");
       if (imageLink && botIdFromLink(imageLink) && botIdFromLink(imageLink) !== id) continue;
-      card.dataset.dsReportCard = "1";
+      if (card.dataset.dsReportCard !== "1") card.dataset.dsReportCard = "1";
       // A recycled card may have moved its image. Remove old detached-from-
       // picture controls rather than keeping an icon over another bot.
       for (const old of card.querySelectorAll?.(BUTTON) || []) if (old.parentElement !== host) old.remove();
@@ -232,7 +252,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         host.appendChild(button);
       }
       updateButton(button, id);
+      const image = host.querySelector('img');
+      if (image && anchor && link === anchor) cardControls.set(card,{anchor,href:anchor.href,host,image,button,id,imageLink,imageHref:imageLink?.href});
+      else cardControls.delete(card);
     }
+    const perf = DS.state.runtimePerformance ||= {};
+    perf.reportLinkCardReuses = Number(perf.reportLinkCardReuses || 0) + reused;
+    perf.reportLinkCardInspections = Number(perf.reportLinkCardInspections || 0) + inspected;
   };
   // A single listener stays installed while QoL is active, without retaining
   // card references. Page teardown releases every DOM card automatically.

@@ -255,7 +255,7 @@ function importCategoryEntries(parsed) {
     !source.contextKeeperData && !source.chatSceneNotes && !source.storyDayTrackerData && !source.rpStateTrackerData && !source.chatNudges && !source.personas && !source.personaOrganization &&
     !source.oocTemplates && !source.generationProfiles && !source.smartFilterPresets && !source.smartFilterPinnedPresets &&
     !source.botEditorDraftHistory && !source.chatBookmarks && !source.recentlySeenBots && !source.creatorBotWatch &&
-    !source.chatbotLorebookLinks && !source.soundscapes && !source.tabCleanupSessions && !source.tabCleanupTopics &&
+    !source.lorebookEntryOrganization && !source.chatbotLorebookLinks && !source.soundscapes && !source.tabCleanupSessions && !source.tabCleanupTopics &&
     !source.tabCleanupEnrichment && !source.localChangeHistory && !source.localMedia && !source.accountSyncRules && !source.optionsLayoutProfiles && !source._qolBackup
   ));
   const add = (scope, label, count) => entries.push({ scope, label, count: Number(count) || 0 });
@@ -296,6 +296,9 @@ function importCategoryEntries(parsed) {
   if (source.botArchive && typeof source.botArchive === "object") add("botArchive", "Saved bot copies", Object.keys(normalizeBotArchive(source.botArchive).meta).length);
   if (source.lorebookStatus && typeof source.lorebookStatus === "object") add("lorebookStatus", "Lorebook Status / recovery history", Object.keys(normalizeLorebookStatusStore(source.lorebookStatus).meta).length);
   if (source.lorebookBackups && typeof source.lorebookBackups === "object") add("lorebookBackups", "Lorebook backups", Object.keys(normalizeLorebookBackups(source.lorebookBackups).meta).length);
+  if (source.lorebookEntryOrganization !== undefined) {
+    try { add("lorebookEntryOrganization", "Lorebook entry folders (local)", Object.keys(validateLorebookEntryOrganization(source.lorebookEntryOrganization)).length); } catch {}
+  }
   if (source.chatbotLorebookLinks && typeof source.chatbotLorebookLinks === "object") add("chatbotLorebookLinks", "Chatbot ↔ Lorebook links", Object.keys(source.chatbotLorebookLinks).length);
   if (Array.isArray(source.savedTextSnippets)) add("savedTextSnippets", "Saved snippets", source.savedTextSnippets.length);
   if (source.contextKeeperData && typeof source.contextKeeperData === "object") add("contextKeeperData", "Context Keeper chats", Object.keys(source.contextKeeperData).length);
@@ -335,8 +338,9 @@ function validateBackupObject(parsed) {
   const migration = migrateBackupPayload(parsed);
   const source = migration.payload;
   const entries = importCategoryEntries(source);
-  const known = new Set(["_qolBackup", "settings", "memoryVault", "openedChats", "openedChatMeta", "blockedBots", "quickDislikeHistory", "quickDislikeBulkState", "quickLessLikeHistory", "quickLessLikeBulkState", "notInterestedBots", "favoriteCreators", "followedCreators", "creatorBotWatch", "favoriteBots", "laterBots", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "chatbotLorebookLinks", "savedTextSnippets", "contextKeeperData", "chatSceneNotes", "storyDayTrackerData", "rpStateTrackerData", "chatNudges", "personas", "personaOrganization", "oocTemplates", "generationProfiles", "smartFilterPresets", "smartFilterPinnedPresets", "botEditorDraftHistory", "chatBookmarks", "recentlySeenBots", "soundscapes", "tabCleanupSessions", "tabCleanupTopics", "tabCleanupEnrichment", "localChangeHistory", "localMedia", "accountSyncRules", "optionsLayoutProfiles"]);
+  const known = new Set(["_qolBackup", "settings", "memoryVault", "openedChats", "openedChatMeta", "blockedBots", "quickDislikeHistory", "quickDislikeBulkState", "quickLessLikeHistory", "quickLessLikeBulkState", "notInterestedBots", "favoriteCreators", "followedCreators", "creatorBotWatch", "favoriteBots", "laterBots", "botOrganization", "chatOrganization", "characterQolProfiles", "botAvailability", "botArchive", "lorebookStatus", "lorebookBackups", "lorebookEntryOrganization", "chatbotLorebookLinks", "savedTextSnippets", "contextKeeperData", "chatSceneNotes", "storyDayTrackerData", "rpStateTrackerData", "chatNudges", "personas", "personaOrganization", "oocTemplates", "generationProfiles", "smartFilterPresets", "smartFilterPinnedPresets", "botEditorDraftHistory", "chatBookmarks", "recentlySeenBots", "soundscapes", "tabCleanupSessions", "tabCleanupTopics", "tabCleanupEnrichment", "localChangeHistory", "localMedia", "accountSyncRules", "optionsLayoutProfiles"]);
   const warnings = Object.keys(source).filter(key => !known.has(key)).map(key => `Unknown top-level field: ${key}`);
+  if(source.lorebookEntryOrganization!==undefined){try{validateLorebookEntryOrganization(source.lorebookEntryOrganization);}catch{warnings.push("Invalid Lorebook entry folders will not be imported.");}}
   if (source.optionsLayoutProfiles!==undefined&&!window.dsqOptionsLayoutBackup?.valid(source.optionsLayoutProfiles)) warnings.push("Options layout profiles are invalid or unsupported and will not be imported.");
   const meta = source._qolBackup && typeof source._qolBackup === "object" ? source._qolBackup : null;
   if (!meta) warnings.push("Legacy backup: no QoL backup metadata found (still importable after preview). ");
@@ -521,6 +525,7 @@ async function importSettings() {
       CHAT_BOOKMARKS_KEY,
       RECENTLY_SEEN_BOTS_KEY,
       CREATOR_BOT_WATCH_KEY,
+      "dsLorebookEntryOrganizationV1",
       CHATBOT_LOREBOOK_LINKS_KEY,
       SOUNDSCAPES_KEY,
       SOUNDSCAPE_AUDIO_KEY,
@@ -569,6 +574,7 @@ async function importSettings() {
         !parsed.chatBookmarks &&
         !parsed.recentlySeenBots &&
         !parsed.creatorBotWatch &&
+        !parsed.lorebookEntryOrganization &&
         !parsed.chatbotLorebookLinks &&
         !parsed.soundscapes &&
         !parsed.tabCleanupSessions &&
@@ -752,6 +758,12 @@ async function importSettings() {
         : mergeLorebookBackups(current[LOREBOOK_BACKUPS_KEY], parsed.lorebookBackups);
     }
 
+    if (hasImportScope("lorebookEntryOrganization") && parsed.lorebookEntryOrganization !== undefined) {
+      const incoming=validateLorebookEntryOrganization(parsed.lorebookEntryOrganization);
+      const existing=validateLorebookEntryOrganization(current.dsLorebookEntryOrganizationV1);
+      // Preserve unrelated books/accounts even on Replace; imported books replace their own organization only.
+      payload.dsLorebookEntryOrganizationV1=validateLorebookEntryOrganization({...existing,...incoming});
+    }
     if (hasImportScope("chatbotLorebookLinks") && parsed.chatbotLorebookLinks && typeof parsed.chatbotLorebookLinks === "object") {
       const existing = current[CHATBOT_LOREBOOK_LINKS_KEY] && typeof current[CHATBOT_LOREBOOK_LINKS_KEY] === "object" ? current[CHATBOT_LOREBOOK_LINKS_KEY] : {};
       payload[CHATBOT_LOREBOOK_LINKS_KEY] = mode === "replace" ? parsed.chatbotLorebookLinks : { ...existing, ...parsed.chatbotLorebookLinks };

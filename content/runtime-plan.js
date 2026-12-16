@@ -139,6 +139,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.runtimePlanAllows = function runtimePlanAllows(plan, group) {
     if (!group || group === "core" || group === "global") return true;
+    if (group === "creationEditorContext") return (!!plan?.botEditor && DS.runtimePlanAllows(plan,"creator")) || (!!plan?.lorebookEditor && DS.runtimePlanAllows(plan,"lorebook"));
+    if (group === "creatorFollowContext") return DS.runtimePlanAllows(plan,"listings") || DS.runtimePlanAllows(plan,"profiles");
     if (bits[group] && Number.isFinite(plan?.bundleMask)) return !!(plan.bundleMask & bits[group]);
     return !!plan?.[group];
   };
