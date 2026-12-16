@@ -54,6 +54,9 @@ function botManagerCardElement(entry, kind, membership = null) {
         className: "bot-manager-creator",
         text: `Dislike: ${quickDislikeHistoryLabel(dislikeHandled)}${when}`
       }));
+    } else if (quickDislikeHistoryState?.bots?.[entry.id]?.status === "dislike-event-pending") {
+      main.appendChild(makeElement("div", {className:"bot-manager-creator",
+        text:"Dislike: unconfirmed — verification only on retry"}));
     }
     if (lessLikeHandled) {
       const when = lessLikeHandled.handledAt ? ` · ${new Date(lessLikeHandled.handledAt).toLocaleString()}` : "";

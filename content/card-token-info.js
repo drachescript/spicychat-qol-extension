@@ -1875,18 +1875,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return result;
   }
 
-  function editorControlValue(holder, selectors = []) {
-    if (!(holder instanceof Element)) return "";
-    for (const selector of selectors) {
-      const control = holder.querySelector(selector);
-      if (!control) continue;
-      const value = "value" in control ? control.value : control.textContent;
-      return cleanText(value || "");
-    }
-    const control = holder.querySelector("textarea,input[type='text'],input:not([type]),select");
-    return cleanText(control ? (("value" in control ? control.value : control.textContent) || "") : "");
-  }
-
   function parseOwnerEditor(html, botId = "") {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
@@ -1906,31 +1894,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       return null;
     };
-    const greetingHolder = holder(["greeting", "first_message", "firstMessage"]);
-    const descriptionHolder = holder(["title", "description", "short_description"]);
-    const personalityHolder = holder(["persona", "personality", "definition"]);
-    const scenarioHolder = holder(["scenario", "context"]);
-    const examplesHolder = holder(["dialogue", "example_dialogue", "exampleDialogues"]);
     const tagsHolder = holder(["tags"]);
-
-    const direct = (selectors = []) => {
-      for (const selector of selectors) {
-        const control = doc.querySelector(selector);
-        if (!control) continue;
-        return cleanText((("value" in control ? control.value : control.textContent) || ""));
-      }
-      return "";
-    };
-
+    // Use the same exact identity resolver as live bot backups. If the module
+    // is unavailable, keep SSR controls unknown and use the existing API /
+    // embedded-data evidence instead of guessing from an arbitrary textarea.
+    const resolved = DS.resolveOwnBotTextFields?.(doc);
+    const read = key => cleanText(resolved?.fields.get(key)?.value || "");
     const controlFields = {
-      greeting: greetingHolder ? editorControlValue(greetingHolder, ["textarea[name='greeting']", "textarea", "input[name='greeting']"]) : direct(["textarea[name='greeting']", "textarea[name='first_message']"]),
-      // SpicyChat currently calls the short public description "Title" in the
-      // editor, which is the same field the existing audit/API path labels as
-      // Description.
-      description: descriptionHolder ? editorControlValue(descriptionHolder, ["textarea[name='title']", "input[name='title']", "textarea[name='description']", "input[name='description']"]) : direct(["textarea[name='title']", "input[name='title']", "textarea[name='description']", "input[name='description']"]),
-      personality: personalityHolder ? editorControlValue(personalityHolder, ["textarea[name='persona']", "textarea[name='personality']", "textarea[name='definition']", "textarea"]) : direct(["textarea[name='persona']", "textarea[name='personality']", "textarea[name='definition']"]),
-      scenario: scenarioHolder ? editorControlValue(scenarioHolder, ["textarea[name='scenario']", "textarea"]) : direct(["textarea[name='scenario']"]),
-      examples: examplesHolder ? editorControlValue(examplesHolder, ["textarea[name='dialogue']", "textarea[name='example_dialogue']", "textarea[name='exampleDialogues']", "textarea"]) : direct(["textarea[name='dialogue']", "textarea[name='example_dialogue']", "textarea[name='exampleDialogues']"])
+      greeting: read("greeting"),
+      description: read("title") || read("description"),
+      personality: read("personality"),
+      scenario: read("scenario"),
+      examples: read("exampleDialogues")
     };
 
     // The owner editor can return blank SSR controls before React hydrates
@@ -1954,7 +1929,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     return {
       ...fields,
-      lorebookState: auditEditorLorebookState(doc, botId, !!(controlFields.greeting && controlFields.personality && direct(["input[name='name']"]))),
+      lorebookState: auditEditorLorebookState(doc, botId, !!(controlFields.greeting && controlFields.personality && read("name"))),
       tags: [...new Set(tags)],
       verified: {
         // Non-empty data is positive evidence. A blank SSR control is unknown,

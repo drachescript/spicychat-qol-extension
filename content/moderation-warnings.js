@@ -2,10 +2,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 (() => {
   "use strict";
 
-  // Community-reported moderation triggers from the SpicyChat Discord thread.
+  // Unverified community wording reports; not a guardrail trigger list.
   // Advisory only: the thread itself contains inconsistent reports and false positives.
-  // Follow-up posts specifically contradicted plain number words and "class" as standalone
-  // triggers, while "minor" was demonstrated as the actual cause in that Lorebook example.
+  // Earlier reports disagree about standalone words. On 2026-12-11 SpicyChat staff
+  // clarified that CNC and consent are not themselves chat guardrail triggers.
   // Bypass/loophole instructions from the thread are intentionally not represented here.
   const GROUPS = {
     "Underage": [
@@ -281,7 +281,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const groups = [...new Set(matches.map(match => match.group))];
     const groupLine = document.createElement("span");
     groupLine.className = "ds-moderation-warning-groups";
-    groupLine.textContent = `Reported categories: ${groups.join(" · ")}`;
+    groupLine.textContent = `Local review categories: ${groups.join(" · ")}`;
     warning.appendChild(groupLine);
   }
 
@@ -306,14 +306,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     warning.setAttribute("role", "status");
 
     const title = document.createElement("strong");
-    title.textContent = `This wording might trigger moderation (${uniqueCount})`;
+    title.textContent = `Local wording review (${uniqueCount})`;
     warning.appendChild(title);
     appendTermSummary(warning, matches);
 
     const note = document.createElement("small");
     note.textContent = settingsMode() === "balanced"
-      ? "Community-reported warning only. Balanced mode ignores very broad standalone words unless they appear in a stronger context; SpicyChat moderation can still depend on surrounding text."
-      : "Community-reported warning only. All reported terms mode is intentionally broad and can produce false positives; SpicyChat moderation can depend on context.";
+      ? "Unverified community reports and any custom terms, not a moderation diagnosis. Balanced mode is a local review heuristic. Chat guardrails and creator moderation are distinct; this cannot predict either."
+      : "Unverified community reports and any custom terms, not confirmed triggers. This local review cannot predict chat guardrails or creator moderation.";
     warning.appendChild(note);
 
     host.replaceChildren(warning);
@@ -349,7 +349,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         text.insertAdjacentElement("afterend", warning);
       }
       const visible = words.slice(0, 5);
-      warning.textContent = `⚠ Might trigger moderation: ${visible.join(", ")}${words.length > visible.length ? ` +${words.length - visible.length}` : ""}`;
+      warning.textContent = `⚠ Wording review: ${visible.join(", ")}${words.length > visible.length ? ` +${words.length - visible.length}` : ""}`;
       warning.title = `${words.join(", ")}\nCommunity-reported warning only. ${settingsMode() === "balanced" ? "Balanced mode suppresses broad standalone terms." : "All reported terms mode is intentionally broad."}`;
       active.add(warning);
     }

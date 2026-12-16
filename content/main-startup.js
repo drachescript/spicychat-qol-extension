@@ -1,7 +1,9 @@
 // Start after core scheduler, diagnostics, and split runtime modules are registered.
 if (!window.__DSQ_TAB_GATE__?.paused) {
   const DS = window.DragonScriptQoL;
-  if (typeof DS?.startMainRuntime === "function") {
+  if (DS?.isQuickDislikeJobDocument?.()) {
+    DS.markRuntimeStartup?.("worker");
+  } else if (typeof DS?.startMainRuntime === "function") {
     Promise.resolve(DS.startMainRuntime()).catch(error => {
       // State is recorded by main.js; avoid an unhandled startup rejection.
       console.error("[DragonScript QoL] Main startup failed", String(error?.name || "Error"));

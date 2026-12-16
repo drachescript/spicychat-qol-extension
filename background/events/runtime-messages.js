@@ -172,7 +172,7 @@ function dsqMergeMessageMetadata(cache, input) {
     if(prior.conflictingModel===true||raw.conflictingModel===true)next.conflictingModel=true;
     for(const k of numeric){const v=raw[k];if(typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100000000)next[k]=v;else if(typeof prior[k]==="number")next[k]=prior[k];}
     const settings={};for(const k of settingsKeys){const v=raw.settings?.[k], p=prior.settings?.[k];if(typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=1000000)settings[k]=v;else if(typeof p==="number"&&Number.isFinite(p))settings[k]=p;}
-    if(Object.keys(settings).length)next.settings=settings;
+    if(Object.keys(settings).length){next.settings=settings;const source=raw.settingsProvenance||prior.settingsProvenance;if(["native-request","native-response"].includes(source))next.settingsProvenance=source;}
     const prev=raw.previousId||prior.previousId;if(DS_REPORT_UUID.test(String(prev||"")))next.previousId=prev.toLowerCase();
     next.continued=raw.continued===true||prior.continued===true;next.isAlternative=raw.isAlternative===true||prior.isAlternative===true;
     const unchanged=old&&Object.keys(next).every(k=>k==="updatedAt"||JSON.stringify(next[k])===JSON.stringify(old[k]))&&Object.keys(old).every(k=>k==="updatedAt"||Object.hasOwn(next,k));
@@ -193,7 +193,23 @@ function dsqMergeMessageMetadata(cache, input) {
   const ordinary=entries.filter(([,v])=>!(v?.role==="bot"&&hasEvidence(v)));
   return {records:Object.fromEntries([...useful.slice(0,12000),...ordinary.slice(0,3000)]),accepted,modelBearing:useful.slice(0,12000).filter(([,v])=>models.some(k=>!!v[k])).length,evicted:Math.max(0,useful.length-12000)+Math.max(0,ordinary.length-3000)};
 }
+function dsqToolkitVisibleEvidence(message,sender,respond){
+  (async()=>{
+    const url=new URL(sender.url||sender.tab?.url||'');const parts=url.pathname.replace(/^\/[a-z]{2}\//i,'/').split('/').filter(Boolean);
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||parts.length!==3||parts[0]!=='chat'||!DS_REPORT_UUID.test(parts[1])||!DS_REPORT_UUID.test(parts[2])||/dsQol|ds-research-export|dsQuick/i.test(url.search)||!dsqBackgroundHasFeature('generation-metadata'))throw Error('Invalid Toolkit hint source');
+    const rows=message.rows;if(!Array.isArray(rows)||!rows.length||rows.length>64)throw Error('Invalid Toolkit hint batch');
+    const scope=rows[0]?.accountScope;if(!/^[a-f0-9]{64}$/.test(scope||''))throw Error('Invalid account scope');
+    const label=v=>typeof v==='string'&&v.split(/\s*→\s*/).length<=2&&v.split(/\s*→\s*/).every(x=>/^[a-z0-9][a-z0-9 ._:/+()\-]{0,159}$/i.test(x)&&!/^unknown(?: model)?$|^n\/a$|^null$|^undefined$/i.test(x));
+    if(rows.some(v=>!DS_REPORT_UUID.test(v?.id||'')||v.conversationId!==parts[2].toLowerCase()||v.accountScope!==scope||v.role!=='bot'||!Number.isSafeInteger(v.createdAt)||v.createdAt<946684800000||v.createdAt>Date.now()+60000||!label(v.toolkitModel)))throw Error('Invalid Toolkit message version');
+    const settings=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:showGenerationMetadata','dsSettingV1:showGenerationModel','dsSettingV1:saiToolkitCompatibility']);
+    if((settings['dsSettingV1:enabled']??settings.settings?.enabled)===false||(settings['dsSettingV1:saiToolkitCompatibility']??settings.settings?.saiToolkitCompatibility)===false||!['showGenerationMetadata','showGenerationModel'].some(k=>(settings['dsSettingV1:'+k]??settings.settings?.[k])===true))throw Error('Model compatibility display disabled');
+    // Copy only the Toolkit hint, never a claimed actual model or settings.
+    const result=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({id:v.id.toLowerCase(),conversationId:v.conversationId,createdAt:v.createdAt,toolkitModel:v.toolkitModel,modelResponseObserved:false,evidenceOrigin:"toolkit-hint"})));
+    return {ok:true,retained:result.retained};
+  })().then(respond,()=>respond({ok:false}));return true;
+}
 function dsqMessageMetadataPatch(message,sender,respond){
+  if(message?.toolkitVisible===true)return dsqToolkitVisibleEvidence(message,sender,respond);
   let permitted=false;try{const u=new URL(sender.url||sender.tab?.url||"");permitted=sender.id===chrome.runtime.id&&sender.frameId===0&&u.protocol==="https:"&&["spicychat.ai","www.spicychat.ai"].includes(u.hostname)&&!/(?:dsQol|ds-research-export|dsQuick)/i.test(u.search);}catch{}
   if(!permitted||!Array.isArray(message.rows)||!message.rows.length||message.rows.length>200){respond({ok:false,error:"Invalid metadata patch"});return false;}
   const queuedAt=performance.now();
@@ -201,7 +217,7 @@ function dsqMessageMetadataPatch(message,sender,respond){
   const phases={submitted:message.rows.length,queueWaitMs:0,cacheReadMs:0,ledgerMs:0,mergeMs:0,cacheWriteMs:0,cacheWrites:0,ledgerCandidates:0,ledgerAdded:0,ledgerUpdated:0};
   const job=dsqMessageMetaWrites.catch(()=>{}).then(async()=>{
     started=performance.now(); phases.queueWaitMs=Math.round(started-queuedAt);
-    const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","nativeMemoryQualityProbe"];
+    const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","contextWarningShowMeter","nativeMemoryQualityProbe"];
     let phaseAt=performance.now();
     const state=await dsReportStorageCall("get",[DSQ_MESSAGE_META_KEY,"settings","dsSettingV1:enabled",...keys.map(k=>"dsSettingV1:"+k)]);
     phases.cacheReadMs=Math.round(performance.now()-phaseAt);
@@ -211,22 +227,71 @@ function dsqMessageMetadataPatch(message,sender,respond){
     // Only approved native response rows are eligible here.
     const groups=new Map();for(const v of message.rows){if(v?.role!=='bot'||v.modelResponseObserved!==true||!(/^[a-f0-9]{64}$/).test(v.accountScope||'')||!DSQYourStatsStorage.modelFieldsPresent(v))continue;const a=groups.get(v.accountScope)||[];a.push(v);groups.set(v.accountScope,a);}
     phaseAt=performance.now();
-    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows);ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
+    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({...v,observations:undefined,evidenceOrigin:"local-native"})));ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
     phases.ledgerMs=Math.round(performance.now()-phaseAt);
     phaseAt=performance.now();
     const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
     phases.mergeMs=Math.round(performance.now()-phaseAt);
     if(result.accepted||result.evicted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
     const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
-    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
+    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,ledgerAck:{schemaVersion:1,committed:ledgerSaved,requested:phases.ledgerCandidates,complete:!ledgerError&&ledgerSaved===phases.ledgerCandidates},modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });
   dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }
 
+// Account-scoped Favorites scan staging. The existing favoriteBots store
+// remains the canonical projection for settings, backup and sync consumers.
+let dsqFavoriteJournalDbPromise;
+function dsqFavoriteJournalDb(){
+  if(!dsqFavoriteJournalDbPromise)dsqFavoriteJournalDbPromise=new Promise((resolve,reject)=>{
+    const r=indexedDB.open('dragon-spicychat-qol-favorite-scan-v1',1);
+    r.onupgradeneeded=()=>{const store=r.result.createObjectStore('rows',{keyPath:['scope','scan','id']});store.createIndex('scope','scope');};
+    r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>{db.close();dsqFavoriteJournalDbPromise=null;};resolve(db);};r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Favorites journal database blocked'));
+  }).catch(e=>{dsqFavoriteJournalDbPromise=null;throw e;});
+  return dsqFavoriteJournalDbPromise;
+}
+function dsqFavoriteJournalMessage(message,sender,respond){
+  (async()=>{
+    const url=new URL(sender.url||sender.tab?.url||'');const scope=String(message.scope||''),scan=String(message.scan||'');
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||!/^\/(?:[a-z]{2}\/)?favorite-bots\/?$/i.test(url.pathname)||/dsQol|ds-research-export|dsQuick/i.test(url.search)||!/^[a-f0-9]{64}$/.test(scope)||!dsqBackgroundHasFeature('favorite-bots'))throw Error('Favorites journal not available on this route');
+    const settings=await dsReportStorageCall('get',['settings','dsSettingV1:enabled']);if((settings['dsSettingV1:enabled']??settings.settings?.enabled)===false)throw Error('QoL disabled');
+    const db=await dsqFavoriteJournalDb();
+    const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    const txDone=tx=>{const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Favorites journal transaction failed'));});done.catch(()=>{});return done;};
+    const op=message.action;
+    if(op==='ready'){const tx=db.transaction('rows','readonly'),done=txDone(tx);const count=await req(tx.objectStore('rows').index('scope').count(scope));await done;return {ok:true,count};}
+    if(op==='append'){
+      if(!DS_REPORT_UUID.test(scan)||!Array.isArray(message.rows)||!message.rows.length||message.rows.length>300)throw Error('Invalid Favorites journal batch');
+      const rows=message.rows.map(raw=>{
+        if(!DS_REPORT_UUID.test(raw?.id||'')||!Number.isSafeInteger(raw.observationAt)||raw.observationAt<946684800000||raw.observationAt>Date.now()+60000)throw Error('Invalid Favorites journal observation');
+        const id=raw.id.toLowerCase(),clip=(v,n)=>typeof v==='string'?v.slice(0,n):'';
+        const meta={id,name:clip(raw.name,240),creator:clip(raw.creator,240),description:clip(raw.description,2000),image:clip(raw.image,2000),tags:Array.isArray(raw.tags)?[...new Set(raw.tags.filter(v=>typeof v==='string'&&v.length<=120))].slice(0,45):[],chatUrl:'https://spicychat.ai/chat/'+id,profileUrl:'https://spicychat.ai/chatbot/'+id,cardMetaCaptured:true,observationAt:raw.observationAt};
+        return {scope,scan,id,meta};
+      });
+      const tx=db.transaction('rows','readwrite'),done=txDone(tx),store=tx.objectStore('rows');
+      // Hard bound protects against repeated abandoned scans. Never discard a
+      // recoverable record automatically; callers fall back to legacy writes.
+      if(await req(store.index('scope').count(scope))+rows.length>100000){await done;throw Error('Recover previous Favorites checkpoints first');}
+      for(const row of rows)store.put(row);await done;return {ok:true,count:rows.length};
+    }
+    if(op==='read'){
+      const after=message.after;if(after!=null&&(!Array.isArray(after)||after.length!==2||after.some(v=>!DS_REPORT_UUID.test(v))))throw Error('Invalid Favorites journal cursor');
+      const tx=db.transaction('rows','readonly'),done=txDone(tx);
+      const range=IDBKeyRange.bound(after?[scope,...after]:[scope],[scope,'\uffff'],!!after,false);
+      const rows=await req(tx.objectStore('rows').getAll(range,501));await done;
+      const page=rows.slice(0,500),last=page.at(-1);return {ok:true,rows:page.map(r=>({scan:r.scan,meta:r.meta})),next:rows.length>500?[last.scan,last.id]:null};
+    }
+    if(op==='clear'){
+      if(!DS_REPORT_UUID.test(scan))throw Error('Invalid Favorites scan ID');
+      const tx=db.transaction('rows','readwrite'),done=txDone(tx);tx.objectStore('rows').delete(IDBKeyRange.bound([scope,scan],[scope,scan,'\uffff']));await done;return {ok:true};
+    }
+    throw Error('Unknown Favorites journal operation');
+  })().then(respond,e=>respond({ok:false,error:String(e?.message||e||'Favorites journal unavailable').slice(0,200)}));return true;
+}
 function dsqExactModelLookup(message,sender,respond){
   (async()=>{
     const u=new URL(sender.url||sender.tab?.url||'');const parts=u.pathname.replace(/^\/[a-z]{2}\//i,'/').split('/').filter(Boolean);const id=String(message.conversationId||'').toLowerCase();
-    if(sender.id!==chrome.runtime.id||sender.frameId!==0||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||parts.length!==3||parts[0]!=='chat'||!DS_REPORT_UUID.test(parts[1])||parts[2].toLowerCase()!==id||!DS_REPORT_UUID.test(id)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!/^[a-f0-9]{64}$/.test(message.accountScope||'')||!Array.isArray(message.refs)||message.refs.length>200||!dsqBackgroundMessageAllowed('DS_CHAT_EXPORT_CHECKPOINT'))return {ok:false};
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||parts.length!==3||parts[0]!=='chat'||!DS_REPORT_UUID.test(parts[1])||parts[2].toLowerCase()!==id||!DS_REPORT_UUID.test(id)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!/^[a-f0-9]{64}$/.test(message.accountScope||'')||!Array.isArray(message.refs)||message.refs.length>200||!(dsqBackgroundHasFeature('generation-metadata')||dsqBackgroundMessageAllowed('DS_CHAT_EXPORT_CHECKPOINT')))return {ok:false};
     const state=await dsReportStorageCall('get',['settings','dsSettingV1:enabled']);if((state['dsSettingV1:enabled']??state.settings?.enabled)===false)return {ok:false};
     const scopes=[message.accountScope];if(/^[a-f0-9]{64}$/.test(message.importedScope||'')&&message.importedScope!==message.accountScope)scopes.push(message.importedScope);
     const results=await Promise.all(scopes.map(scope=>DSQYourStatsStorage.lookupModelEvidence(scope,id,message.refs)));
@@ -322,6 +387,93 @@ async function dsqStartupPriority(sender) {
   const delayMs=dsqStartupPriorityDelay(await dsqStartupTabSnapshot,sender.tab.id);
   return delayMs===null?{ok:false}:{ok:true,delayMs};
 }
+// Full Favorites coverage snapshots: desktop extension-origin IndexedDB.
+// The old local-storage snapshot remains a recovery copy. Stage bounded chunks,
+// verify the ordered membership, then publish a single transactional pointer.
+let dsqCoverageDbPromise;
+function dsqCoverageDb(){
+  if(!dsqCoverageDbPromise)dsqCoverageDbPromise=new Promise((resolve,reject)=>{
+    const r=indexedDB.open('dragon-spicychat-qol-favorites-coverage-v1',1);
+    r.onupgradeneeded=()=>{r.result.createObjectStore('state');r.result.createObjectStore('chunks',{keyPath:['generation','part']});};
+    r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>{db.close();dsqCoverageDbPromise=null;};resolve(db);};
+    r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Favorites coverage database blocked'));
+  }).catch(e=>{dsqCoverageDbPromise=null;throw e;});
+  return dsqCoverageDbPromise;
+}
+const DSQ_COVERAGE_LIMIT=300000,DSQ_COVERAGE_CHUNK=80;
+function dsqCoverageIds(index){
+  if(!index||index.version!==2||!Array.isArray(index.ids)||!Array.isArray(index.localRecoveredIds)||index.ids.length+index.localRecoveredIds.length>DSQ_COVERAGE_LIMIT*2)throw Error('Invalid Favorites coverage index');
+  if([...index.ids,...index.localRecoveredIds].some(id=>typeof id!=='string'||!DS_REPORT_UUID.test(id)||id!==id.toLowerCase()))throw Error('Invalid Favorites coverage ID');
+  if(new Set(index.ids).size!==index.ids.length||new Set(index.localRecoveredIds).size!==index.localRecoveredIds.length)throw Error('Duplicate Favorites coverage ID');
+  const ids=[...new Set([...index.ids,...index.localRecoveredIds])];
+  if(ids.length>DSQ_COVERAGE_LIMIT||!Number.isFinite(index.checkedAt)||index.checkedAt<=0||index.metaChunks!==Math.ceil(ids.length/DSQ_COVERAGE_CHUNK))throw Error('Invalid Favorites coverage size');
+  if(index.accountKey&&!/^[a-f0-9]{64}$/.test(index.accountKey))throw Error('Invalid Favorites account scope');
+  return ids;
+}
+function dsqCoverageChunk(row){
+  if(!row||!Number.isSafeInteger(row.part)||row.part<0||row.part>=Math.ceil(DSQ_COVERAGE_LIMIT/DSQ_COVERAGE_CHUNK)||!Array.isArray(row.ids)||!row.ids.length||row.ids.length>DSQ_COVERAGE_CHUNK||!row.meta||typeof row.meta!=='object'||Array.isArray(row.meta))throw Error('Invalid Favorites metadata chunk');
+  if(new Set(row.ids).size!==row.ids.length||row.ids.some(id=>typeof id!=='string'||!DS_REPORT_UUID.test(id)||id!==id.toLowerCase()||!Object.hasOwn(row.meta,id)||!row.meta[id]||typeof row.meta[id]!=='object'||Array.isArray(row.meta[id]))||Object.keys(row.meta).length!==row.ids.length||JSON.stringify(row).length>4*1024*1024)throw Error('Invalid Favorites metadata rows');
+  return {part:row.part,ids:row.ids,meta:row.meta};
+}
+function dsqFavoritesCoverageMessage(message,sender,respond){
+  (async()=>{
+    const url=new URL(sender.url||sender.tab?.url||'');
+    if(sender.id!==chrome.runtime.id||sender.frameId!==0||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?favorite-bots\/?$/i.test(url.pathname)||/dsQol|ds-research-export|dsQuick/i.test(url.search)||!dsqBackgroundHasFeature('favorites-recovery'))throw Error('Favorites coverage unavailable on this route');
+    const settings=await dsReportStorageCall('get',['settings','dsSettingV1:enabled']);if((settings['dsSettingV1:enabled']??settings.settings?.enabled)===false&&message.action!=='abort')throw Error('QoL disabled');
+    const db=await dsqCoverageDb(),op=message.action,generation=message.generation,expected=message.expected??null;
+    const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    if(op!=='read'&&!DS_REPORT_UUID.test(generation||''))throw Error('Invalid Favorites snapshot generation');
+    if(expected!==null&&!DS_REPORT_UUID.test(expected))throw Error('Invalid Favorites base generation');
+    const write=['stage','commit','abort'].includes(op);
+    const tx=db.transaction(['state','chunks'],write?'readwrite':'readonly'),state=tx.objectStore('state'),chunks=tx.objectStore('chunks');
+    const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('Favorites snapshot transaction failed'));});done.catch(()=>{});
+    const range=id=>IDBKeyRange.bound([id],[id,Number.MAX_SAFE_INTEGER]);
+    try{
+      const active=await req(state.get('active'))||null;
+      if(op==='read'){await done;return {ok:true,snapshot:active};}
+      if(op==='chunks'){
+        if(active?.generation!==generation||!Number.isSafeInteger(message.start)||message.start<0||!Number.isSafeInteger(message.count)||message.count<1||message.count>8||message.start+message.count>active.index.metaChunks)throw Error('Favorites snapshot changed or invalid read');
+        const rows=await req(chunks.getAll(IDBKeyRange.bound([generation,message.start],[generation,message.start+message.count-1])));
+        if(rows.length!==message.count)throw Error('Favorites snapshot metadata is incomplete');
+        await done;return {ok:true,rows:rows.map(({generation:_,...row})=>row)};
+      }
+      if(op==='abort'){
+        if(active?.generation!==generation&&active?.previous!==generation){chunks.delete(range(generation));const stages=(await req(state.get('stages'))||[]).filter(s=>s.generation!==generation);state.put(stages,'stages');}
+        await done;return {ok:true};
+      }
+      if((active?.generation??null)!==expected||generation===active?.generation||generation===active?.previous)throw Error('Favorites snapshot changed in another tab');
+      if(op==='stage'){
+        if(!Array.isArray(message.rows)||!message.rows.length||message.rows.length>8)throw Error('Invalid Favorites staging batch');
+        const rows=message.rows.map(dsqCoverageChunk);if(new Set(rows.map(r=>r.part)).size!==rows.length)throw Error('Duplicate chunk');
+        const now=Date.now(),stages=[];
+        for(const s of await req(state.get('stages'))||[]){
+          if(s.generation===generation||s.generation===active?.generation||s.generation===active?.previous)continue;
+          // Reclaim only abandoned staging data, never a committed snapshot.
+          if(now-s.at>86400000)chunks.delete(range(s.generation));else stages.push(s);
+        }
+        if(stages.length>=8)throw Error('Too many incomplete Favorites saves; retry after pending saves finish.');
+        stages.push({generation,at:now});state.put(stages,'stages');
+        for(const row of rows)chunks.put({...row,generation});
+        await done;return {ok:true,count:rows.length};
+      }
+      if(op==='commit'){
+        const index=message.index,ids=dsqCoverageIds(index);
+        if(active&&Number(active.index.checkedAt)>index.checkedAt)throw Error('Newer Favorites snapshot exists');
+        if(await req(chunks.count(range(generation)))!==index.metaChunks)throw Error('Incomplete Favorites staging');
+        // Verify using a cursor instead of materializing all metadata twice.
+        let pos=0,part=0;
+        await new Promise((resolve,reject)=>{const r=chunks.openCursor(range(generation));r.onerror=()=>reject(r.error);r.onsuccess=()=>{const c=r.result;if(!c){resolve();return;}const row=c.value;if(row.part!==part++||row.ids.length!==Math.min(DSQ_COVERAGE_CHUNK,ids.length-pos)||row.ids.some((id,i)=>id!==ids[pos+i])){reject(Error('Favorites staged membership does not match index'));return;}pos+=row.ids.length;c.continue();};});
+        if(pos!==ids.length)throw Error('Incomplete Favorites staged membership');
+        // Retain one previous committed generation. Never clear the legacy copy.
+        if(active?.previous)chunks.delete(range(active.previous));
+        state.put((await req(state.get('stages'))||[]).filter(s=>s.generation!==generation),'stages');
+        state.put({generation,previous:active?.generation||null,index},'active');
+        await done;return {ok:true,generation};
+      }
+      throw Error('Unknown Favorites coverage operation');
+    }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+  })().then(respond,e=>respond({ok:false,error:String(e?.message||'Favorites coverage unavailable').slice(0,200)}));return true;
+}
 function registerQolBackgroundRuntimeMessages() {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if(message?.type==="DSQ_STARTUP_PRIORITY") {
@@ -330,6 +482,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "DSQ_NATIVE_MEMORY_FOLDERS") return dsqMemoryFolders(message,sender,sendResponse);
   if (message?.type === "DSQ_BETA_CAPABILITY_OBSERVATION") return dsqBetaCapabilityMessage(message,sender,sendResponse);
   if (message?.type === "DSQ_MESSAGE_METADATA_LOOKUP") return dsqExactModelLookup(message,sender,sendResponse);
+  if (message?.type === "DSQ_FAVORITES_COVERAGE") return dsqFavoritesCoverageMessage(message,sender,sendResponse);
+  if (message?.type === "DSQ_FAVORITES_SCAN_JOURNAL") return dsqFavoriteJournalMessage(message,sender,sendResponse);
   if (message?.type === "DSQ_MESSAGE_METADATA_PATCH") return dsqMessageMetadataPatch(message,sender,sendResponse);
   if (message?.type === "DSQ_COMMUNITY_FEEDBACK") return DSQCommunityFeedback.message(message,sender,sendResponse);
   if (["DS_SCT_MANAGED_STATUS","DS_SCT_MANAGED_EXPECTED_ACCOUNT","DS_SCT_MANAGED_CONNECT","DS_SCT_MANAGED_VALIDATE","DS_SCT_MANAGED_AUTO","DS_SCT_MANAGED_CONTEXT","DS_SCT_MANAGED_WORKER","DS_SCT_MANAGED_DISCONNECT"].includes(message?.type)) return dsqSctManagedMessage(message,sender,sendResponse);
@@ -337,6 +491,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!dsqBackgroundMessageAllowed(message?.type)) {
     sendResponse({ ok: false, error: "This feature is not installed in this build." });
     return false;
+  }
+  if (message?.type === "DSQ_PERSONA_USAGE") {
+    (async()=>{
+      let u;try{u=new URL(sender?.url||'');}catch{return {ok:false};}
+      const scope=message.observedScope, key=message.accountKey;
+      if(sender.id!==chrome.runtime.id||sender.frameId!==0||!sender.tab||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!/^\/(?:[a-z]{2}\/)?(?:personas\/?$|(?:chat|story)\/)/i.test(u.pathname)||!/^[a-f0-9]{64}$/.test(scope||'')||(key!==null&&!/^[a-f0-9]{64}$/.test(key||''))||!globalThis.DSQYourStatsStorage)return {ok:false};
+      const data=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:enablePersonaOrganizer','dsqNativePersonaHistoryV1']);
+      if((data['dsSettingV1:enabled']??data.settings?.enabled)===false||(data['dsSettingV1:enablePersonaOrganizer']??data.settings?.enablePersonaOrganizer)!==true)return {ok:false};
+      const aggregator=DSQYourStatsStorage.createPersonaUsageSummary(data.dsqNativePersonaHistoryV1?.accounts?.[scope]);
+      let store;try{
+        if(key){store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});let after=null;do{const page=await store.page({after,limit:16});for(const row of page.rows)aggregator.consume(row);after=page.next;}while(after);}
+        return {ok:true,...aggregator.finish(),savedHistoryRead:!!key};
+      }finally{store?.close();}
+    })().then(sendResponse,()=>sendResponse({ok:false,error:'Saved Persona usage unavailable'}));return true;
   }
   if (message?.type === "DSQ_PERSONA_LAST") {
     (async()=>{let u;try{u=new URL(sender?.url||sender?.tab?.url||'');}catch{return {ok:false};}const id=String(message.botId||'').toLowerCase();if(sender.id!==chrome.runtime.id||u.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(u.hostname)||/dsQol|ds-research-export|dsQuick/i.test(u.search)||!dsqOpenedUUID.test(id)||!new RegExp('^/(?:[a-z]{2}/)?(?:chat|chatbot)/'+id+'/?$','i').test(u.pathname)||! /^[a-f0-9]{64}$/.test(message.accountKey||''))return {ok:false};const stored=await dsReportStorageCall('get',['settings','dsSettingV1:enabled','dsSettingV1:enableAutoPersonaAssignment','dsSettingV1:rememberLastPersonaPerBot']);if((stored['dsSettingV1:enabled']??stored.settings?.enabled)===false||(stored['dsSettingV1:enableAutoPersonaAssignment']??stored.settings?.enableAutoPersonaAssignment)!==true||(stored['dsSettingV1:rememberLastPersonaPerBot']??stored.settings?.rememberLastPersonaPerBot)!==true||!globalThis.DSQYourStatsStorage)return {ok:false};const store=await DSQYourStatsStorage.open({enabled:true,accountKey:message.accountKey});try{return {ok:true,persona:(await store.latestPersona(id))?.persona||null};}finally{store.close();}})().then(sendResponse,()=>sendResponse({ok:false}));return true;
@@ -351,7 +519,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const ownedMessageHandler = dsqBackgroundFeatureMessageHandlers[String(message?.type || "")];
   if (ownedMessageHandler) return ownedMessageHandler(message, sender, sendResponse);
   if (message?.type === "DS_CHAT_EXPORT_CHECKPOINT") {
-    dsqChatExportCheckpoint(message, sender).then(sendResponse, error => sendResponse({ok:false,error:String(error?.message || error)}));
+    dsqChatExportCheckpoint(message, sender).then(sendResponse, error => sendResponse({ok:false,error:String(error?.message || error),...(error?.code==='checkpoint-route-mismatch'?{code:error.code}:{})}));
     return true;
   }
   if (["DS_SUPPORT_HISTORY_APPEND", "DS_SUPPORT_HISTORY_GET", "DS_SUPPORT_HISTORY_CLEAR"].includes(message?.type)) {
@@ -381,7 +549,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           title:String(x.title||'').slice(0,1200),
           creator:String(x.creator_username||'').slice(0,150),
           description:String(x.description||x.tagline||x.short_description||x.shortDescription||'').slice(0,1800),
-          tags:Array.isArray(x.tags)?x.tags.filter(z=>typeof z==='string').slice(0,45):[],
+          tags:[...new Set((Array.isArray(x.tags)?x.tags:typeof x.tags==='string'?x.tags.split(/[,\n]/):[]).map(z=>typeof z==='string'?z:z?.name||z?.label||z?.tag||z?.title||'').filter(z=>typeof z==='string').map(z=>z.trim()).filter(z=>z&&z.length<=120))].slice(0,45),
           image:String(x.avatar_url||'').slice(0,1000),visibility:String(x.visibility||'').slice(0,60),
           isNSFW:x.is_nsfw===true}) );
       return {ok:true,bots};
@@ -950,7 +1118,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if (settings.lowMemoryProtectionEnabled) scheduleLowMemoryProtectionScan(350);
       sendResponse({ ok: true });
-    })();
+    })().catch(error => {
+      dsqBackgroundTaskFailed("activity-message", error);
+      try { sendResponse({ ok: false, error: "Activity update unavailable" }); } catch {}
+    });
     return true;
   }
 

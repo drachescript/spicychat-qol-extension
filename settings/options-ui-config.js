@@ -262,7 +262,7 @@ const SETTINGS_NO_DIRECT_CONTROL_KEYS = new Set([
   "showListingRefillButton", "quickPanelCustomX", "quickPanelCustomY",
   "showBlockCurrentBotButton", "quickDislikeIdleEnabled", "chatListSearchMode",
   "autoLoadAllOpenedChats", "deepImportMaxPages", "chatExportLoadPreviousMessages",
-  "chatExportHistoryMode", "oocTemplates", "replyInstructionBotOverrides",
+  "oocTemplates", "replyInstructionBotOverrides",
   "chatBubblePreserveActionColors", "hideSidebarSocialLinks", "hideSidebarFooterLinks",
   "hideSidebarAppDownload", "enableMainFooterManagement", "hideMainFooterEntirely",
   "hideMainFooterCompany", "hideMainFooterResources", "hideMainFooterCommunity",

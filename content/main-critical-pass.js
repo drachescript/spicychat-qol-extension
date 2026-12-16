@@ -26,9 +26,52 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.diagCriticalOperationId = passToken?.id || "";
     laneState.criticalRunning = true;
     const routeGuard = DS.makeRouteWorkGuard();
-    const runStep = routeGuard.wrap(baseRunStep);
-    const runFeatureStep = routeGuard.wrap(baseRunFeatureStep);
-    const runRoutedFeatureStep = routeGuard.wrap(baseRunRoutedFeatureStep);
+    let optionalChatSliceAt = 0;
+    const mobile = !!(DS.getRuntimeEnvironment?.()?.android || DS.getAndroidEnvironment?.()?.android);
+    const optionalMobileStep = (name, minGap) => {
+      if (!mobile && runtimeProfile() !== "maximum" && runtimeProfile() !== "aggressive") return true;
+      const s = DS.state;
+      const times = s.androidOptionalChatStepTimes ||= {};
+      const trigger = String(s.lastRunTrigger || "");
+      const epoch = `${location.pathname}|${s.routeWorkEpoch || 0}`;
+      const header = document.querySelector('[data-testid="ChatTopBarSlot"], [data-chat-chrome="header"]');
+      const composer = document.querySelector('[data-testid="ChatV2MessageBox"]');
+      const row = times[name];
+      const now = Date.now();
+      const urgent = trigger === "android-optional-settle" || /route|settings|repair|startup|visible|manual|wake/i.test(trigger) || (!mobile && /storage|menu|later|persona|composer|header/i.test(trigger));
+      const pressure = Number(s.runtimePerformance?.autoPressureLongTask10s || 0) > 500 || now < Number(s.androidRendererQuietUntil || 0);
+      if (!urgent && row?.epoch === epoch && row.settings === s.settings && row.header === header && row.composer === composer && (mobile || row.revision === s.domRevision) && now - row.at < (pressure ? minGap * 2 : minGap)) {
+        // Defer at most until the next allowed pass; no recurring idle poll.
+        if (!s.androidOptionalChatSettleTimer) {
+          const delay=Math.max(100, (pressure ? minGap*2 : minGap) - (now-row.at));
+          s.androidOptionalChatSettleTimer=setTimeout(()=>{s.androidOptionalChatSettleTimer=0;if(DS.isSingleChatPage?.()&&`${location.pathname}|${s.routeWorkEpoch||0}`===epoch&&!DS.isQolPausedForTab?.()) DS.scheduleRun?.({priority:"critical",source:"android-optional-settle"});},delay);
+        }
+        const p = runtimeCounters(); if (mobile) p.androidOptionalChatStepSkips = (p.androidOptionalChatStepSkips || 0) + 1;
+        else p.desktopOptionalChatStepSkips = (p.desktopOptionalChatStepSkips || 0) + 1;
+        return false;
+      }
+      times[name] = { epoch, settings:s.settings, header, composer, revision:s.domRevision, at: now }; return true;
+    };
+    const yieldOptional = () => {
+      if (!optionalChatSliceAt || document.hidden) return null;
+      const busy = Date.now() < (DS.optionalChatQuietDeadline?.() || 0);
+      if (performance.now() - optionalChatSliceAt < (busy ? 6 : 12)) return null;
+      const started = performance.now();
+      return new Promise(resolve => setTimeout(resolve, 0)).then(() => {
+        routeGuard.check();
+        const p = runtimeCounters();
+        p.criticalOptionalYields = Number(p.criticalOptionalYields || 0) + 1;
+        p.criticalOptionalYieldWaitMs = Number(p.criticalOptionalYieldWaitMs || 0) + Math.round(performance.now() - started);
+        optionalChatSliceAt = performance.now();
+      });
+    };
+    const sliced = fn => routeGuard.wrap((...args) => {
+      const wait = optionalChatSliceAt && yieldOptional();
+      return wait ? wait.then(() => fn(...args)) : fn(...args);
+    });
+    const runStep = sliced(baseRunStep);
+    const runFeatureStep = sliced(baseRunFeatureStep);
+    const runRoutedFeatureStep = sliced(baseRunRoutedFeatureStep);
 
 
     try {
@@ -71,6 +114,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // call its DS methods. Cached imports cost nothing on subsequent passes.
       await DS.prepareOptionalModules?.(settings);
       routeGuard.check();
+      DS.syncLocalLorebookRecall?.();
+      DS.syncReplyInstructionRuntime?.();
+      DS.syncPersonaOrganizerResources?.();
+      DS.syncMobileBotOrganizerResources?.();
       if (DS.syncNativeEditorAttachmentPicker?.()) return;
       if(settings.creatorToolsIntegrationEnabled || document.getElementById("ds-sct-integration")) DS.applyCreatorToolsIntegration?.();
 
@@ -151,6 +198,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Normal profile handles these roots immediately; release queued refs.
         if (DS.state.messageDirtyQueue) DS.state.messageDirtyQueue.length = 0;
         DS.state.messageLaneRoots = laneRoots;
+        DS.applyPersonaMessageLinks?.(laneRoots);
         const counters = runtimeCounters();
         counters.messageLaneDirtyRoots = Number(counters.messageLaneDirtyRoots || 0) + laneRoots.length;
         counters.lastMessageLaneDirtyRoots = laneRoots.length;
@@ -165,7 +213,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       if (!listing) {
-        await runRoutedFeatureStep(plan, "profiles", "creator follow buttons", () => !!settings.showFollowCreatorButtons || !!document.querySelector(".ds-creator-follow-button"), () => DS.updateCreatorFollowButtons?.());
+        await runRoutedFeatureStep(plan, "creatorFollowContext", "creator follow buttons", () => !!settings.showFollowCreatorButtons || !!document.querySelector(".ds-creator-follow-button"), () => DS.updateCreatorFollowButtons?.());
       }
 
       // Save & Stay / Save & Chat also needs to run just after SpicyChat
@@ -217,11 +265,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         DS.refreshMessageEnhancerConfig?.(settings);
         await runFeatureStep("previously chatted recording", !!settings.enablePreviouslyChattedIndicator, () => DS.applyPreviouslyChattedIndicator?.());
-        await runFeatureStep("chat top bar", chatTopBarWanted(settings) || !!DS.state.chatTopBarWasActive, () => DS.applyChatTopBarTools?.());
-        await runFeatureStep("chat backgrounds", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => { if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh(); else if (DS.applyChatBackgrounds) return DS.applyChatBackgrounds(); });
+        if (optionalMobileStep("chat top bar", 2200)) await runFeatureStep("chat top bar", chatTopBarWanted(settings) || !!DS.state.chatTopBarWasActive, () => DS.applyChatTopBarTools?.());
+        const picturesWanted = !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary);
+        await runFeatureStep("chat backgrounds", picturesWanted || !!DS.state.chatBackgroundsWasActive, () => {
+          if (!picturesWanted && DS.hasCustomPictures?.() === false) return DS.removeChatBackgrounds?.();
+          if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh(); else return DS.applyChatBackgrounds?.();
+        });
         await runFeatureStep("rulebook diagnostics", !!settings.enableRulebookDiagnostics || !!document.getElementById("ds-rulebook-diagnostics"), () => DS.applyRulebookDiagnostics?.());
         await runFeatureStep("chat background button placement", !!(settings.enableChatBackgrounds || settings.enableCustomCharacterPictures || settings.enableCustomPersonaPictures || settings.enableCustomPictureLibrary) || !!DS.state.chatBackgroundsWasActive, () => DS.applyChatBackgroundControlPlacement?.());
-        await runFeatureStep("chat UI", chatUiWanted(settings) || !!DS.state.chatUiCleanupWasActive, () => DS.applyChatUiCleanup?.());
+        if (optionalMobileStep("chat UI", 1800)) await runFeatureStep("chat UI", chatUiWanted(settings) || !!DS.state.chatUiCleanupWasActive, () => DS.applyChatUiCleanup?.());
         if (settings.enableMessageBookmarks || DS.state.chatBookmarksWasActive) await runStep("chat bookmarks", () => DS.applyChatBookmarks?.());
         if (settings.enableChatContinuationAssistant || DS.state.chatContinuationWasActive) await runStep("chat continuation", () => DS.applyChatContinuationAssistant?.());
         if (settings.showChatSearch || DS.state.chatSearchWasActive) await runStep("chat search", () => DS.applyChatSearch?.());
@@ -234,7 +286,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (settings.enableContinueQueue || document.getElementById("ds-qol-continue-queue")) DS.applyContinueQueue?.();
         await runStep("auto images", () => DS.applyAutoImage?.());
         await runFeatureStep("composer", composerWanted(settings) || !!DS.state.composerControlWasActive, () => DS.applyComposerControl?.());
-        await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
+        if (optionalMobileStep("mobile chat layout", 2400)) await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
+        optionalChatSliceAt = performance.now();
         if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || settings.enableRpStateTracker || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());
         if (settings.enableChatSceneNotes || document.querySelector(".ds-qol-scene-notes-button")) await runStep("chat scene notes", () => DS.applyChatSceneNotes?.());
         if (settings.showFormattingToolbar || DS.state.formattingToolbarWasActive) await runStep("formatting toolbar", () => DS.applyFormattingToolbar?.());
@@ -323,8 +376,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (plan.botEditor || plan.lorebookEditor) {
         const snippetWanted = anySetting(settings, ["botEditorShowCharButton", "botEditorShowUserButton", "botEditorShowContinueButton", "botEditorShowNoControlButton", "botEditorShowCustomSnippets", "botEditorAutoOpenAdvanced"]);
         const bulkInputWanted = anySetting(settings, ["lorebookBulkKeywordPaste", "lorebookExpandEntryEditor", "botTagBulkPaste"]);
-        await runFeatureStep("bot editor snippets", snippetWanted || !!document.querySelector("[data-ds-bot-editor-snippet]"), () => DS.applyBotEditorSnippetTools?.());
-        await runFeatureStep("creation bulk input tools", bulkInputWanted || !!document.querySelector("[data-ds-creation-bulk-input]"), () => DS.applyCreationBulkInputTools?.());
+        await runRoutedFeatureStep(plan, "creationEditorContext", "bot editor snippets", snippetWanted || !!document.querySelector("[data-ds-bot-editor-snippet]"), () => DS.applyBotEditorSnippetTools?.());
+        await runRoutedFeatureStep(plan, "creationEditorContext", "creation bulk input tools", bulkInputWanted || !!document.querySelector(".ds-creation-bulk-tools,.ds-lorebook-content-expanded,.ds-lorebook-entry-dialog-expanded"), () => DS.applyCreationBulkInputTools?.());
       } else {
         runtimeCounters().routeFeatureGroupSkips = Number(runtimeCounters().routeFeatureGroupSkips || 0) + 1;
       }
@@ -337,8 +390,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       await runFeatureStep("chat lorebook manager", !!settings.enableChatLorebookManager, () => DS.applyChatLorebookManager?.());
       await runFeatureStep("private lorebook bridge", !!settings.enablePrivateLorebookBridge || !!document.getElementById("ds-private-lorebook-bridge-launch"), () => DS.applyPrivateLorebookBridge?.());
-      const lorebookWorkflowWanted = anySetting(settings, ["lorebookDefaultEntriesTab", "lorebookRememberEntrySort", "lorebookProtectEntryDrafts", "lorebookEditShortcuts", "lorebookEntryManager"]);
-      await runRoutedFeatureStep(plan, "lorebook", "lorebook workflow tools", () => lorebookWorkflowWanted || !!document.getElementById("ds-lorebook-manager-toolbar") || !!document.querySelector(".ds-lb-draft-banner,.ds-lb-edit-page-shortcut,[data-ds-edit-lorebook-menu]"), () => DS.applyLorebookWorkflowTools?.());
+      const lorebookWorkflowWanted = anySetting(settings, ["lorebookDefaultEntriesTab", "lorebookRememberEntrySort", "lorebookProtectEntryDrafts", "lorebookEditShortcuts", "lorebookEntryManager", "lorebookEntryOrganizer"]);
+      await runRoutedFeatureStep(plan, "lorebook", "lorebook workflow tools", () => lorebookWorkflowWanted || !!document.getElementById("ds-lorebook-entry-organizer") || !!document.getElementById("ds-lorebook-manager-toolbar") || !!document.querySelector(".ds-lb-draft-banner,.ds-lb-edit-page-shortcut,[data-ds-edit-lorebook-menu]"), () => DS.applyLorebookWorkflowTools?.());
       await runRoutedFeatureStep(plan, "botEditor", "bot editor local memory", () => !!botEditorRoute() && (!!settings.enableCreationAudit || !!settings.rememberBotImagePrompt || !!DS.state.botEditorLocalMemoryWasActive), () => DS.applyBotEditorLocalMemory?.());
       await runRoutedFeatureStep(plan, "botEditor", "bot editor backup", () => (!!settings.botBackupToolsEnabled && botEditorRoute()) || !!DS.state.botBackupWasActive || !!document.getElementById("ds-bot-backup-tools"), () => DS.applyBotBackupTools?.());
       await runRoutedFeatureStep(plan, "botEditor", "creator backup field restore", () => !!botEditorRoute() || !!document.getElementById("ds-qol-field-restore-banner"), () => DS.applyCreatorWorkspaceRestore?.());

@@ -96,6 +96,14 @@ async function removeActiveQuickDislikeJob(jobId) {
   return true;
 }
 
+// Existing quick-dislike job IDs may contain a bot UUID prefix. Emit only
+// the per-job timestamp/random suffix of known formats, never that prefix.
+function quickDislikeDiagnosticCorrelation(jobId) {
+  const id=String(jobId||'');
+  const q=/^qd-[0-9a-f-]{12}-([a-z0-9]{6,16})-([a-z0-9]{1,12})$/i.exec(id);
+  const n=/^native-(\d{10,16})-([a-z0-9]{1,12})$/i.exec(id);
+  return q?'qd-'+q[1]+'-'+q[2]:n?'native-'+n[1]+'-'+n[2]:'';
+}
 async function recordHelperLifecycle(event, detail = {}) {
   const name = String(event || "unknown").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "unknown";
   const stored = await storageGet([HELPER_LIFECYCLE_DIAG_KEY]);
@@ -107,9 +115,17 @@ async function recordHelperLifecycle(event, detail = {}) {
   diag.counts[name] = Number(diag.counts[name] || 0) + 1;
   diag.lastEvent = name;
   diag.lastAt = Date.now();
-  diag.lastDetail = Object.fromEntries(Object.entries(detail || {}).slice(0, 12).map(([key, value]) => [String(key).slice(0, 60), typeof value === "number" || typeof value === "boolean" ? value : String(value ?? "").slice(0, 180)]));
+  const isDislike=/dislike/i.test(name);
+  const safeDetail={...detail};
+  if(isDislike){
+    const correlation=quickDislikeDiagnosticCorrelation(detail?.jobId);
+    delete safeDetail.botId;delete safeDetail.botName;delete safeDetail.jobId;delete safeDetail.runId;
+    if(correlation)safeDetail.helperJobCorrelation=correlation;
+  }
+  diag.lastDetail = Object.fromEntries(Object.entries(safeDetail).slice(0, isDislike ? 16 : 12).map(([key, value]) => [String(key).slice(0, 60), typeof value === "number" || typeof value === "boolean" ? value : String(value ?? "").slice(0, 180)]));
   await storageSet({ [HELPER_LIFECYCLE_DIAG_KEY]: diag });
   const workerFeature = /bot-status/i.test(name) ? "bot-status" : /less-like|recommendation/i.test(name) ? "less-like" : /dislike/i.test(name) ? "quick-dislike" : /listing/i.test(name) ? "listing-refill" : /persona/i.test(name) ? "persona-refresh" : "helper";
+  // Content protocol retains terminal markers without changing emission cadence.
   qolBackgroundTrace("worker", workerFeature, { action: name, ...diag.lastDetail }, { critical: /lost|timeout|restart|error|closed-unexpected/i.test(name) });
   return diag;
 }
@@ -196,8 +212,40 @@ async function dsqCheckDestructiveTabOperation(tabId) {
   return { ok: true };
 }
 
-async function tabsDiscard(tabId) {
-  const permission = await dsqCheckDestructiveTabOperation(tabId);
+// Automatic cleanup revalidates the current tab and durable protection together.
+// Explicit helper shutdown still uses the original mutation guard.
+async function dsqCheckAutomaticTabOperation(tabId,{discard=false,allowActive=false,expectedTab=null,keeperTab=null,activityChecked=false}={}) {
+  const [ids,current,keeper]=await Promise.all([dsqReadProtectedConversations(),tabsGet(tabId),keeperTab ? tabsGet(keeperTab.id) : null]);
+  if(ids===null)return {ok:false,protected:true,protectionReason:"preferences-unavailable",error:"Protected conversation preferences unavailable"};
+  if(!current||(!current.url&&!current.pendingUrl))return {ok:false,protected:true,error:"Tab identity unavailable"};
+  // Reject changed URLs, pending navigations and recent browser activity.
+  // A scan's tab ID alone is not sufficient authorization to clean up a tab.
+  const sameSnapshot = (actual, expected) => !!actual && Number(actual.id) === Number(expected.id) &&
+    (actual.url || "") === (expected.url || "") && (actual.pendingUrl || "") === (expected.pendingUrl || "") &&
+    (actual.active === expected.active) && (actual.discarded === expected.discarded) &&
+    (!Number.isFinite(expected.lastAccessed) || (Number.isFinite(actual.lastAccessed) && actual.lastAccessed <= expected.lastAccessed));
+  if ((expectedTab && !sameSnapshot(current, expectedTab)) || (keeperTab && !sameSnapshot(keeper, keeperTab)) ||
+      (current.pendingUrl && current.pendingUrl !== current.url) || (keeper?.pendingUrl && keeper.pendingUrl !== keeper.url)) return {ok:false,protected:true,protectionReason:"tab-changed",error:"Tab changed since cleanup scan"};
+  if(dsqProtectedConversationMatches(current,ids))return {ok:false,protected:true,protectionReason:"conversation",error:"Protected conversation"};
+  if((current.active&&!allowActive)||current.pinned||current.audible||(discard&&current.autoDiscardable===false)||
+    (typeof isDedicatedWorkerTab==="function"&&isDedicatedWorkerTab(current))||dsqReadWorkProtected(current)||
+    (typeof dsqChatExportTabProtected==="function"&&dsqChatExportTabProtected(current))||
+    (typeof dsqLorebookImportTabProtected==="function"&&dsqLorebookImportTabProtected(current)))return {ok:false,protected:true,protectionReason:"work-or-tab-state",error:"Current tab state prevents automatic cleanup"};
+  // Probe loaded saved chats only, immediately before existing automatic cleanup.
+  // A missing runtime response is not permission to discard or close a live chat.
+  if(!activityChecked&&!current.discarded&&typeof dsqProtectedConversationFromUrl==='function'&&dsqProtectedConversationFromUrl(current.url)){
+    const evidence=await tabsSendMessageWithTimeout(tabId,{type:"DSQ_CLEANUP_ACTIVITY_CHECK"},1200);
+    if(!evidence?.ok||evidence.url!==current.url||!evidence.ready||evidence.protectedWork!==false||evidence.draft!==false){
+      const reason=evidence?.ok&&evidence.url===current.url&&evidence.protectedWork===true?"observed-chat-work":evidence?.ok&&evidence.url===current.url&&evidence.draft===true?"unsent-draft":"activity-unconfirmed";
+      return {ok:false,protected:true,protectionReason:reason,error:"Live chat activity or draft safety unconfirmed"};
+    }
+    // Re-read durable protection and tab identity after the asynchronous probe.
+    return dsqCheckAutomaticTabOperation(tabId,{discard,allowActive,expectedTab:expectedTab||current,keeperTab,activityChecked:true});
+  }
+  return {ok:true};
+}
+async function tabsDiscard(tabId,{allowActive=false,expectedTab=null}={}) {
+  const permission = await dsqCheckAutomaticTabOperation(tabId,{discard:true,allowActive,expectedTab});
   if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs.discard !== "function") {
@@ -231,8 +279,8 @@ async function tabsReload(tabId, reloadProperties = {}) {
   });
 }
 
-async function tabsRemove(tabId) {
-  const permission = await dsqCheckDestructiveTabOperation(tabId);
+async function tabsRemove(tabId,{automatic=false,allowActive=false,expectedTab=null,keeperTab=null}={}) {
+  const permission = automatic ? await dsqCheckAutomaticTabOperation(tabId,{allowActive,expectedTab,keeperTab}) : await dsqCheckDestructiveTabOperation(tabId);
   if (!permission.ok) return permission;
   return new Promise(resolve => {
     chrome.tabs.remove(tabId, () => {
@@ -533,6 +581,10 @@ function dsqCleanupDiagnostics(feature) {
     let reason = 'other';
     if (forcedReason) reason = forcedReason;
     else if (result?.protectionReason === 'preferences-unavailable' || ids === null) { reason = 'preferencesUnavailableSkipped'; preferencesAvailable = false; }
+    else if (result?.protectionReason === 'tab-changed') reason = 'tabChangedSkipped';
+    else if (result?.protectionReason === 'activity-unconfirmed') reason = 'activityUnconfirmedSkipped';
+    else if (result?.protectionReason === 'unsent-draft') reason = 'unsentDraftSkipped';
+    else if (result?.protectionReason === 'observed-chat-work') reason = 'observedChatWorkSkipped';
     else if (tab.pinned) reason = 'pinnedSkipped';
     else if (result?.protectionReason === 'conversation' || (ids instanceof Set && dsqProtectedConversationMatches(tab,ids))) reason = 'conversationProtectedSkipped';
     else if ((typeof isDedicatedWorkerTab === "function" && isDedicatedWorkerTab(tab)) || dsqReadWorkProtected(tab) || (typeof dsqChatExportTabProtected === "function" && dsqChatExportTabProtected(tab)) || (typeof dsqLorebookImportTabProtected === "function" && dsqLorebookImportTabProtected(tab))) reason = 'workProtectedSkipped';
@@ -547,7 +599,8 @@ function dsqCleanupDiagnostics(feature) {
       event:'scan-summary', checked:size(checked), eligible:size(eligible), cleaned:size(cleaned),
       discarded:size(discarded), closed:size(closed), protected:size(skips), failed:size(failed),
       pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
-      workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'),
+      workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'), tabChangedSkipped:count('tabChangedSkipped'),
+      activityUnconfirmedSkipped:count('activityUnconfirmedSkipped'), unsentDraftSkipped:count('unsentDraftSkipped'), observedChatWorkSkipped:count('observedChatWorkSkipped'),
       preferencesAvailable, durationMs:Math.max(0,Date.now()-started), outcome:inventoryAvailable===false?"inventory-unavailable":outcome
     },{critical:true}); } catch {}
   }
@@ -622,7 +675,7 @@ async function runDuplicateTabScan(options = {}) {
       const current=await tabsGet(tab.id);
       if(!current || current.pinned || isDedicatedWorkerTab(current) || dsqReadWorkProtected(current) || dsqProtectedConversationMatches(current, protectedIds)) {summary.protected += 1;diag.skip(current || tab,protectedIds);continue;}
       diag.eligible.add(tab.id);
-      const result = await tabsRemove(tab.id);
+      const result = await tabsRemove(tab.id,{automatic:true,allowActive:true,expectedTab:tab,keeperTab:keeper});
       if (result.ok) {
         summary.closed += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
         await removeAutoAfkActivity(tab.id);
@@ -721,6 +774,7 @@ async function runPersonaRenderedSnapshotWorker(message, sender) {
             if (!await sourceCurrent() || !matches(finalTab) || finalTab.active || finalTab.cookieStoreId !== sender.tab.cookieStoreId || !!finalTab.incognito !== !!sender.tab.incognito) return {ok:false,status:"source-changed"};
             // Keep observed editor state even when it disagrees with the list.
             // Mark unresolved/unstable evidence incomplete, rather than guessing.
+            persona.editorObservation = {schemaVersion:1, kind:"rendered-editor", personaId:id, hydrated:formStable, stableForMs:now-formSince};
             for (const kind of ["lorebook", "rulebook"]) {
               const state = states[kind];
               persona[`${kind}Attachment`] = {...state.value,

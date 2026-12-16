@@ -98,7 +98,7 @@ function renderModerationTermManager() {
   const customCount = entries.filter(item => item.custom).length;
   const ignoredCount = new Set(entries.filter(item => ignored.has(item.word.toLowerCase())).map(item => item.word.toLowerCase())).size;
   const summary = $("moderationTermSummary");
-  if (summary) summary.textContent = `${entries.length} known term${entries.length === 1 ? "" : "s"} · ${customCount} custom · ${ignoredCount} ignored locally · showing ${filtered.length}`;
+  if (summary) summary.textContent = `${entries.length} advisory term${entries.length === 1 ? "" : "s"} · ${customCount} custom · ${ignoredCount} ignored locally · showing ${filtered.length}`;
 
   if (!filtered.length) {
     host.replaceChildren(makeElement("div", { className: "bot-manager-empty", text: "No warning terms match these filters." }));
@@ -111,7 +111,7 @@ function renderModerationTermManager() {
     main.appendChild(makeElement("div", { className: "moderation-term-word", text: item.word }));
     const meta = makeElement("div", { className: "moderation-term-meta" });
     meta.appendChild(makeElement("span", { text: item.group }));
-    meta.appendChild(makeElement("span", { text: item.custom ? "Custom" : "Community" }));
+    meta.appendChild(makeElement("span", { text: item.custom ? "Custom (local)" : "Community report (unverified)" }));
     if (item.contextual) meta.appendChild(makeElement("span", { text: "Context-sensitive in Balanced" }));
     if (isIgnored) meta.appendChild(makeElement("span", { text: "Ignored locally" }));
     main.appendChild(meta);

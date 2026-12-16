@@ -54,7 +54,8 @@
     ],
     "chat-ui": [
       "composer-cleanup",
-      "enter-key-behavior"
+      "enter-key-behavior",
+      "chat-keyboard-shortcuts"
     ],
     "creator-favorites": [
       "favorite-creators"
@@ -150,6 +151,9 @@
     ],
     "wiki-lorebook-importer": [
       "wiki-lorebook-import"
+    ],
+    "favorites-recovery": [
+      "favorites-collection-manager"
     ]
   },
   "overrides": {
@@ -294,11 +298,15 @@
       ],
       "native": "Requires accessible native Persona editors. No bypass of Persona limits or automatic attachment restore.",
       "limitations": [
-        "Export is not automatic native restoration. Persona Organizer supplies the live editor reader; the Organizer interface need not be enabled."
+        "Export is not automatic native restoration. The independent shared Persona reader is included; Persona Organizer and automatic assignment are not required."
+      ],
+      "related": [
+        "persona-organizer",
+        "personas"
       ]
     },
     "persona-organizer": {
-      "description": "Save and organize local Persona copies with folders, favorites, notes and refresh tools. Supplies the current-editor reader used by Full Persona Backup.",
+      "description": "Save and organize local Persona copies with display names, titles, notes, folders, favorites, search and refresh tools. Uses the shared native Persona reader independently of Persona Backup or automatic assignment.",
       "goals": [
         "restore a persona",
         "persona library"
@@ -308,7 +316,7 @@
         "personas"
       ],
       "limitations": [
-        "Current-editor refresh uses native Persona background messages; the Personas module must be installed. Native account limits still apply."
+        "Native account limits still apply; editor observations may be incomplete."
       ]
     },
     "previously-chatted-indicator": {

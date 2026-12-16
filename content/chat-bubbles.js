@@ -96,7 +96,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = document.documentElement;
     const ai = clamp(settings.chatBubbleAiOpacity, 30, 100, 100);
     const user = clamp(settings.chatBubbleUserOpacity, 30, 100, 100);
-    if (!nativeScope || toolkitColors || (ai === 100 && user === 100)) {
+    if (!nativeScope || ((ai === 100 || toolkitColors.ai) && (user === 100 || toolkitColors.user))) {
       root.removeAttribute(nativeOpacityAttr);
       nativeOpacitySignature = ""; nativeOpacityColors = null; nativeOpacityScope = null;
       return;
@@ -107,7 +107,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Scope/theme and native class/inline appearance changes invalidate the sample.
     // Do not include QoL root variables or take a style reading on every message.
     const signature = JSON.stringify([location.pathname, root.classList.contains("dark"),
-      nativeScope.getAttribute("style"), nativeScope.className,
+      nativeScope.getAttribute("style"), nativeScope.className, toolkitColors.ai, toolkitColors.user,
       ...[bot, me].map(el => el ? [el.className, el.getAttribute("style")] : null)]);
     if (nativeOpacityScope !== nativeScope || nativeOpacitySignature !== signature || !nativeOpacityColors) {
       root.removeAttribute(nativeOpacityAttr);
@@ -125,7 +125,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const sides = [];
     for (const [side, value] of [["ai", ai], ["user", user]]) {
       const color = nativeOpacityColors[side];
-      if (value < 100 && color) {
+      if (!toolkitColors[side] && value < 100 && color) {
         root.style.setProperty(`--ds-native-bubble-${side}-color`, color);
         root.style.setProperty(`--ds-native-bubble-${side}-alpha`, `${value}%`);
         sides.push(side);
@@ -174,9 +174,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const nativeScope = settings.chatBubblePreferNativeColors !== false && document.querySelector('[data-testid="ChatAppearanceScope"][data-chat-appearance-vars="true"]');
     const nativeColors = !!nativeScope;
-    const toolkitColors = DS.shouldDeferToSaiToolkit?.("customMessageColors");
+    const toolkitColors = {ai: !!DS.shouldDeferToSaiToolkit?.("botMessageColors"), user: !!DS.shouldDeferToSaiToolkit?.("userMessageColors")};
     const toolkitEdges = DS.shouldDeferToSaiToolkit?.("squareMessageEdges");
-    DS.setAttributeIfChanged?.(root, "data-ds-sai-bubble-colors", (toolkitColors || nativeColors) ? "1" : "0");
+    root.removeAttribute("data-ds-sai-bubble-colors");
+    const owned = ["ai", "user"].filter(side => nativeColors || toolkitColors[side]);
+    DS.setAttributeIfChanged?.(root, "data-ds-bubble-color-owners", owned.join(" "));
     DS.setAttributeIfChanged?.(root, ROOT_ATTR, "1");
     applyNativeOpacity(settings, nativeScope, toolkitColors);
     DS.setAttributeIfChanged?.(root, AI_SHAPE_ATTR, toolkitEdges ? "native" : normalizedShape(settings.chatBubbleAiShape));
@@ -194,7 +196,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function cleanup() {
     const root = document.documentElement;
     [
-      ROOT_ATTR, "data-ds-sai-bubble-colors", AI_SHAPE_ATTR, USER_SHAPE_ATTR,
+      ROOT_ATTR, "data-ds-sai-bubble-colors", "data-ds-bubble-color-owners", AI_SHAPE_ATTR, USER_SHAPE_ATTR,
       AI_TEXT_MODE_ATTR, USER_TEXT_MODE_ATTR,
       AI_ACTION_MODE_ATTR, USER_ACTION_MODE_ATTR,
       AI_DIALOGUE_MODE_ATTR, USER_DIALOGUE_MODE_ATTR,

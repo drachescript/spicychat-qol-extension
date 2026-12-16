@@ -284,13 +284,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return candidates[0] || null;
   }
 
-  function extractNodeText(node, { allowHiddenDirectives = false } = {}) {
+  // A native command contains both a preview and the full collapsed aside.
+  // Read only the authoritative aside, never classify its entire message as OOC.
+  function nativeCommandText(el, includeDirectives) {
+    if (!includeDirectives) return "";
+    const aside = el.querySelector('[data-testid="CustomCommandRenderer-Aside"]');
+    const preview = el.querySelector('[data-testid="CustomCommandRenderer-Preview"]');
+    const text = cleanMessageText(aside?.textContent || preview?.textContent?.replace(/^\s*:\s*/, "") || "");
+    return text ? `\n\n[Directive: ${text}]\n\n` : "";
+  }
+
+  function extractNodeText(node, { allowHiddenDirectives = false, nativeDirectives = null } = {}) {
     if (!node) return "";
 
     if (node.nodeType === Node.TEXT_NODE) return DS.getOriginalChatDisplayNodeText?.(node) ?? node.nodeValue ?? "";
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
 
     const el = node;
+    if (nativeDirectives !== null && el.matches('[data-testid="CustomCommandRenderer"]')) return nativeCommandText(el, nativeDirectives);
     const tag = el.tagName.toLowerCase();
 
     if (["script", "style", "noscript", "svg", "button", "select", "input", "textarea"].includes(tag)) {
@@ -301,7 +312,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (tag === "br") return "\n";
 
     const inner = Array.from(el.childNodes)
-      .map(child => extractNodeText(child, { allowHiddenDirectives }))
+      .map(child => extractNodeText(child, { allowHiddenDirectives, nativeDirectives }))
       .join("");
     const text = cleanText(inner);
 
@@ -347,8 +358,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return text || "";
   }
 
+  function extractNativeCommandMessage(container, includeDirectives, fast) {
+    const body = container.matches('[data-testid="ChatMessageContentV2"]') ? container : container.querySelector('[data-testid="ChatMessageContentV2"]');
+    if (!body?.querySelector('[data-testid="CustomCommandRenderer"]')) return null;
+    return cleanMessageText(fast ? extractNodeTextFast(body, includeDirectives) : extractNodeText(body, { nativeDirectives: includeDirectives }));
+  }
+
   function extractMessageText(container, settings) {
     const includeDirectives = !!settings.chatExportIncludeOocDirectives;
+    const native = extractNativeCommandMessage(container, includeDirectives, false);
+    if (native !== null) return native;
     const pieces = [];
 
     const children = Array.from(container.children).filter(child => {
@@ -456,17 +475,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return smaller > 0 && overlap / smaller >= 0.8;
   }
 
-  function extractNodeTextFast(node) {
+  function extractNodeTextFast(node, nativeDirectives = null) {
     if (!node) return "";
     if (node.nodeType === Node.TEXT_NODE) return DS.getOriginalChatDisplayNodeText?.(node) ?? node.nodeValue ?? "";
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
 
     const el = node;
+    if (nativeDirectives !== null && el.matches('[data-testid="CustomCommandRenderer"]')) return nativeCommandText(el, nativeDirectives);
     const tag = el.tagName.toLowerCase();
     if (["script", "style", "noscript", "svg", "button", "select", "input", "textarea"].includes(tag)) return "";
     if (tag === "br") return "\n";
 
-    const inner = Array.from(el.childNodes).map(extractNodeTextFast).join("");
+    const inner = Array.from(el.childNodes).map(child => extractNodeTextFast(child, nativeDirectives)).join("");
     if (!cleanText(inner)) return "";
     if (tag === "pre") return `\n\n\`\`\`\n${inner.trim()}\n\`\`\`\n\n`;
     if (tag === "code") return `\`${cleanInline(inner)}\``;
@@ -486,6 +506,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function extractMessageTextFast(container, settings) {
     const includeDirectives = !!settings.chatExportIncludeOocDirectives;
+    const native = extractNativeCommandMessage(container, includeDirectives, true);
+    if (native !== null) return native;
     const pieces = [];
     const children = Array.from(container.children).filter(child => {
       if (child.closest?.(".ds-message-quick-actions")) return false;
@@ -656,7 +678,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ...(!isUser && isGroup ? {authorId:groupSpeaker?.authorId,speakerSource:groupSpeaker?.source || 'unverified'} : {}),
         text,
         role: isUser ? "user" : "bot",
-        avatar: bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img')?.src || findSpeakerAvatar(root,textContainer),
+        avatar: !isUser&&isGroup ? groupSpeaker?.avatar||'' : bubble.querySelector('[data-testid="ChatBubbleHeader-AvatarName"] img')?.src || findSpeakerAvatar(root,textContainer),
         images, imageMetadata
       });
     }
@@ -709,7 +731,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         ...(!isUser && isGroup ? {authorId:groupSpeaker?.authorId,speakerSource:groupSpeaker?.source || 'unverified'} : {}),
         text,
         role: isUser ? "user" : "bot",
-        avatar: findSpeakerAvatar(root, textContainer),
+        avatar: !isUser&&isGroup ? groupSpeaker?.avatar||'' : findSpeakerAvatar(root, textContainer),
         images, imageMetadata
       });
     }
@@ -831,11 +853,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return link && /\/group\/[0-9a-f-]{36}\/?$/i.test(link.pathname) ? link : null;
   }
   function mountedGroupSpeaker(root) {
-    const header = root?.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
+    const bot=root?.querySelector('[data-testid="ChatBubble-Column"][data-chat-bubble-side="bot"]');
+    const header = bot?.querySelector('[data-testid="ChatBubbleHeader-AvatarName"]');
     const link = header?.querySelector('a[href*="/chatbot/"], a[href*="/group/"]');
     const match = link?.origin === location.origin && link.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i);
     const name = cleanInline(link?.querySelector('p.chatHeaderName')?.textContent || header?.querySelector('p.chatHeaderName')?.textContent || '');
-    return name ? {name,authorId:match ? match[1] : undefined,avatar:header?.querySelector('img')?.src || link?.querySelector('img')?.src || '',source:'mounted-message'} : null;
+    if(!name || (link && !match))return null; // Group/profile links are not individual author evidence.
+    return {name,authorId:match ? match[1].toLowerCase() : undefined,avatar:header?.querySelector('img')?.src || link?.querySelector('img')?.src || '',source:'mounted-message'};
   }
   const groupSpeakerCache = new WeakMap();
   function groupSpeakerEvidence(visibleBot) {
@@ -843,7 +867,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const byId = new Map();
     for (const root of getMessageRoots()) {
       const speaker = mountedGroupSpeaker(root);
-      if (speaker) byId.set(String(root.id).replace(/^message-/, ''),speaker);
+      const id=String(root.id).replace(/^message-/, '').toLowerCase();
+      if(!speaker||!EXPORT_UUID.test(id))continue;
+      if(byId.has(id)){const prior=byId.get(id);if(!prior||prior.name!==speaker.name||prior.authorId!==speaker.authorId)byId.set(id,null);}
+      else byId.set(id,speaker);
     }
     groupSpeakerCache.set(visibleBot,byId);
     return byId;
@@ -852,18 +879,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Repair only the export copy using exact mounted IDs; never rewrite a saved checkpoint.
   function groupExportRow(message, evidence) {
     if (!evidence || !['bot','assistant','character'].includes(String(message.role || '').toLowerCase()) || message.speakerSource === 'mounted-message') return message;
-    const observed = evidence.get(message.id);
+    const observed = evidence.get(String(message.id||'').toLowerCase());
     return {...message,speaker:observed?.name || 'Unknown group speaker',avatar:observed?.avatar || '',authorId:observed?.authorId,speakerSource:observed?.source || 'unverified'};
   }
   function visibleGroupMembers() {
-    const members = new Map();
+    const members = [],seenIds=new Set();
     for (const button of document.querySelectorAll('[data-testid="GroupChatCharacterSelector-MemberButton"]')) {
-      const image = button.querySelector('img');
-      const name = cleanInline(image?.alt || button.textContent);
-      if (name) members.set(name,{name,avatar:image?.src || ''});
+      const image = button.querySelector('img'),link=button.querySelector('a[href*="/chatbot/"]');
+      const match=link?.origin===location.origin&&link.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i);
+      const id=match?match[1].toLowerCase():undefined,name=cleanInline(image?.alt || button.textContent);
+      if(!name||(id&&seenIds.has(id)))continue;
+      if(id)seenIds.add(id);members.push({name,avatar:image?.src||'',...(id?{id}:{} )});
     }
     // Name-only selector entries are observations, not verified member IDs.
-    return [...members.values()];
+    return members;
   }
   function collectBotInfo() {
     const firstMessage = getMessageRoots()[0] || null;
@@ -1036,18 +1065,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return time(message.createdAt)?{createdAt:time(message.createdAt)}:null;
   }
   async function recoverExportModels(messages,metadata,ids,context){
-    if(!context||context.budget<=0||!ids.conversationId||!exportSameChat(ids)||DS.canStartForegroundWork?.()===false)return;
-    const missing=messages.filter(m=>['bot','assistant','character','ai'].includes(m.role)&&EXPORT_UUID.test(m.id||'')&&exportMessageTimestamp(m.createdAt)&&!['actualModel','responseEngine','toolkitModel','conflictingModel'].some(k=>exportMetadataFor(m,metadata,ids)?.[k])).slice(0,Math.min(context.budget,200));
+    if(!context||context.budget<=0||!ids.conversationId||!exportSameChat(ids)||DS.canStartForegroundWork?.()===false||DS.sharedRuntimeCapability?.("historicalModelLookup")!==true)return;
+    const missing=messages.filter(m=>['bot','assistant','character','ai'].includes(m.role)&&EXPORT_UUID.test(m.id||'')&&exportMessageTimestamp(m.createdAt)&&!['actualModel','responseEngine','conflictingModel'].some(k=>exportMetadataFor(m,metadata,ids)?.[k])).slice(0,Math.min(context.budget,200));
     if(!missing.length)return;
     if(!context.scopePromise)context.scopePromise=Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null);
     const identity=await context.scopePromise;if(!identity||!exportSameChat(ids)){context.budget=0;return;}
     const current=await DS.readObservedAccountScope?.();if(current?.scope!==identity.scope||!exportSameChat(ids)){context.budget=0;return;}
     context.budget-=missing.length;const refs=missing.map(m=>({id:m.id.toLowerCase(),createdAt:exportMessageTimestamp(m.createdAt)}));
     const reply=await new Promise(resolve=>{let done=false;const timer=setTimeout(()=>finish(null),8000);function finish(v){if(done)return;done=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_LOOKUP',accountScope:identity.scope,importedScope:identity.importedScope&&identity.importedScope===current.importedScope?identity.importedScope:null,conversationId:ids.conversationId,refs},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
-    const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||!exportSameChat(ids)){context.budget=0;return;}
+    const after=await DS.readObservedAccountScope?.();if(!reply?.ok||!Array.isArray(reply.rows)||after?.scope!==identity.scope||after?.importedScope!==current.importedScope||!exportSameChat(ids)){context.budget=0;return;}
     const expected=new Set(refs.map(r=>r.id+':'+r.createdAt));for(const r of reply.rows){if(r?.conversationId!==ids.conversationId||!expected.has(r.id+':'+r.createdAt))continue;
-      const prior=metadata[r.id];const exact=prior&&prior.conversationId===r.conversationId&&exportMessageTimestamp(prior.createdAt)===r.createdAt&&(!prior.accountScope||prior.accountScope===identity.scope||prior.accountScope===identity.importedScope)?prior:{};
-      const merged={...exact,...r,role:'bot',source:'retained-local-model-evidence',accountScope:identity.scope};
+      const prior=metadata[r.id];const exact=prior&&prior.conversationId===r.conversationId&&exportMessageTimestamp(prior.createdAt)===r.createdAt&&(prior.accountScope===identity.scope||prior.accountScope&&prior.accountScope===identity.importedScope)?prior:{};
+      const merged={...exact,...r,role:'bot',source:r.evidenceOrigins?.some(x=>x==='imported-portable'||x==='imported-legacy'||x==='imported-research')?'retained-model-evidence-with-imports':'retained-local-model-evidence',accountScope:identity.scope,modelResponseObserved:exact.modelResponseObserved===true||r.modelResponseObserved===true,settings:{...(r.settings||{}),...(exact.settings||{})}};
+      for(const field of exportModelFields)if(exact[field])merged[field]=exact[field];
       if(exact.conflictingModel||r.conflictingModel||exportModelFields.some(k=>exact[k]&&r[k]&&exact[k]!==r[k]))merged.conflictingModel=true;
       metadata[r.id]=merged;
     }
@@ -1289,6 +1319,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(status?.source!=='api')return '';
     const rows=status.rawUniqueCount??fallbackCount;
     if(!status.complete)return `History completeness: unverified (${status.completeness||status.reason||'API capture'}; ${rows} unique API rows; ${status.expectedCount||'unknown'} reported).`;
+    const graph=graphCountNote(status);
+    if(graph)return `Saved message graph verified: ${graph}. ${status.expectedCount||'unknown'} native reported (advisory). Export retains raw API order and off-branch replies.${status.savedGraphAudit?.endpointRootInferred?' The oldest root is supported by endpoint exhaustion, not an explicit predecessor field.':''}`;
     if(status.rawCountDifference!==0)return `Active API chain verified: ${rows} unique rows; ${status.expectedCount||'unknown'} native reported (advisory counter, not active history length).`;
     return '';
   }
@@ -1305,7 +1337,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const urls = exportImageUrls(message, opts);
       const unavailable = unresolvedImageNote(message, opts);
       const images = (urls.length ? `\nImage links:\n${urls.map(url => `- ${url}`).join('\n')}` : '') + (unavailable ? `\n${unavailable}` : '');
-      return `${number}${message.speaker}${meta.length ? ` [${meta.join(" · ")}]` : ""}\n${message.text}${images}`;
+      return `${number}${message.speaker}${message.branchMembership==='off-branch'?' [off-branch reply]':''}${meta.length ? ` [${meta.join(" · ")}]` : ""}\n${message.text}${images}`;
     });
     if (opts.bodyOnly) return messages.join("\n\n");
     if(opts.includeMemories)parts.push(`NATIVE MEMORIES (separate snapshot)\n${plainExportMemories(data,opts)}`);
@@ -1341,7 +1373,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const messageStart = parts.length;
     data.messages.forEach((message, index) => {
       const prefix = opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : "";
-      parts.push(`### ${prefix}${escapeMd(message.speaker)}`);
+      parts.push(`### ${prefix}${escapeMd(message.speaker)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}`);
       const meta = opts.includeGenerationDetails ? metadataLines(message.metadata) : [];
       if (meta.length) parts.push(`*${meta.map(escapeMd).join(" · ")}*`);
       parts.push(message.text);
@@ -1358,6 +1390,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {
       number: opts.numberMessages ? index + 1 : undefined,
       id: message.id || undefined,
+      // Raw predecessor, not inferred from adjacent exported messages or generation metadata.
+      previousId: message.previousId===null||typeof message.previousId==='string'&&message.previousId?message.previousId:undefined,
+      branchMembership: message.branchMembership || undefined,
       createdAt: message.createdAt || message.metadata?.createdAt || undefined,
       speaker: message.speaker, role: message.role || undefined, text: message.text,
       authorId: message.authorId || undefined, speakerSource: message.speakerSource || undefined,
@@ -1418,10 +1453,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         lastReportedCount: data.captureStatus.lastReportedCount || undefined,
         headChanged: data.captureStatus.headChanged,
         automaticRefresh: data.captureStatus.automaticRefresh || undefined,
+        branchRecovered: data.captureStatus.branchRecovered || undefined,
+        error: data.captureStatus.error || undefined,
+        parentLinkEvidence: {field:'messages[].previousId',source:'explicit-history-api-predecessor-or-saved-link-evidence',root:null,missing:'not observed or conflicting',scope:'raw saved history, including off-branch replies when present; filtered messages may be absent',notInferredFromOrder:true},
         chainLinksChecked: data.captureStatus.linksChecked,
         chainLinkContradictions: data.captureStatus.chainBreaks,
         verificationEvidence: data.captureStatus.verificationEvidence,
         savedChainAudit: data.captureStatus.savedChainAudit,
+        localGraphReview: data.captureStatus.localGraphReview || undefined,
+        rawGraph: data.captureStatus.savedGraphAudit ? {
+          rawMessageCount:data.captureStatus.savedGraphAudit.distinctSavedIds,
+          verifiedActiveChainCount:data.captureStatus.savedGraphAudit.graphVerified?data.captureStatus.savedGraphAudit.verifiedActiveChainLength:null,
+          offBranchCount:data.captureStatus.savedGraphAudit.offBranchCount,
+          structurallyVerified:data.captureStatus.savedGraphAudit.graphVerified,
+          rawOrder:true, activeChainOrderMatches:data.captureStatus.savedGraphAudit.activeChainOrderMatches,
+          membershipLabelsAvailable:Array.isArray(data.captureStatus.branchOffIds),
+          endpointRootInferred:data.captureStatus.savedGraphAudit.endpointRootInferred
+        } : undefined,
         incrementalSnapshot: data.captureStatus.incrementalSnapshot,
         incrementalRuns: data.captureStatus.incrementalRuns,
         initialExpectedCount: data.captureStatus.initialExpectedCount,
@@ -1530,7 +1578,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const messageId = escapeHtmlText(message.id || "");
       const createdAt = Number(message.createdAt || message.metadata?.createdAt || 0) || 0;
       return `<article class="message ${matched ? "match" : "transcript"} role-${role}"${messageId ? ` data-message-id="${messageId}"` : ""}${createdAt ? ` data-created-at="${createdAt}"` : ""}>
-        <header>${avatar}<div><strong>${opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : ""}${escapeHtmlText(message.speaker)}</strong>${meta.length ? `<small>${escapeHtmlText(meta.join(" · "))}</small>` : ""}</div></header>
+        <header>${avatar}<div><strong>${opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : ""}${escapeHtmlText(message.speaker)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}</strong>${meta.length ? `<small>${escapeHtmlText(meta.join(" · "))}</small>` : ""}</div></header>
         <div class="body">${richTextHtml(message.text)}${linkedImages}</div>
       </article>`;
     }).join("\n");
@@ -1670,7 +1718,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function findLoadPreviousMessagesButton({ readyOnly = false } = {}) {
     // Prefer SpicyChat's translation marker so long native exports do not scan
     // every message action button on every readiness check.
-    const keyed = document.querySelector("[data-translate-key='chat:page.action.loadPreviousMessages']")?.closest?.("button") || null;
+    const keyed = document.querySelector('[data-testid="ChatMessageList-LoadPreviousButton"]') || document.querySelector("[data-translate-key='chat:page.action.loadPreviousMessages']")?.closest?.("button") || null;
     if (keyed?.isConnected) {
       if (!readyOnly || (!keyed.disabled && keyed.getAttribute("aria-disabled") !== "true")) return keyed;
       return null;
@@ -1926,7 +1974,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return `${location.origin}/${raw.replace(/^\/+/, "")}`;
   }
 
-  function apiHistoryMessages(data, settings, fallbackBotName, cachedVisibleBot = null) {
+  function explicitApiParent(row) {
+    if(!row || typeof row!=='object')return undefined;
+    const snake=Object.hasOwn(row,'prev_id'),camel=Object.hasOwn(row,'prevId');
+    if(!snake&&!camel)return undefined;
+    const normalize=value=>value===null?null:typeof value==='string'?(value.trim()||null):undefined;
+    const parent=normalize(snake?row.prev_id:row.prevId);
+    if(parent===undefined||(snake&&camel&&parent!==normalize(row.prevId)))return undefined;
+    return parent;
+  }
+  // Old saved pages already retain raw API link evidence independently of
+  // generation metadata. Restore it at read time; no migration or API fetch.
+  function checkpointRowsWithParents(page) {
+    if(!Array.isArray(page?.messages))throw Error('Checkpoint is missing message data.');
+    const links=new Map();
+    for(const pair of Array.isArray(page.linkEvidence)?page.linkEvidence:[]){
+      if(!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||typeof pair[1]!=='string')continue;
+      const [id,raw]=pair,parent=raw.trim()||null;
+      if(links.has(id)&&links.get(id)!==parent)links.set(id,undefined);
+      else links.set(id,parent);
+    }
+    return page.messages.map(m=>{
+      if(m.parentLinkUnavailable===true){const {previousId:_,...rest}=m;return rest;}
+      if(!links.has(m.id))return m;
+      const parent=links.get(m.id);
+      // Never turn conflicting evidence into a claimed link.
+      if(parent===undefined||(Object.hasOwn(m,'previousId')&&m.previousId!==parent)){
+        const {previousId:_,...rest}=m;return rest;
+      }
+      return Object.hasOwn(m,'previousId')?m:{...m,previousId:parent};
+    });
+  }
+  function apiHistoryMessages(data, settings, fallbackBotName, cachedVisibleBot = null, keepParentIds = true) {
     const rows = Array.isArray(data?.messages) ? data.messages : [];
     const personaName = cleanInline(data?.userPersona?.name || "You") || "You";
     const userAvatar = normalizeApiAvatar(data?.userPersona?.avatar_url || data?.userPersona?.avatarUrl);
@@ -1943,9 +2022,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const images = collectExportImageLinks(row, typeof rawContent === 'string' ? rawContent : '');
       const imageMetadata = nativeImageMetadata(row);
       const id = String(row?.id || "").trim();
-      const observed = !isUser && groupEvidence ? groupEvidence.get(id) : null;
+      const observed = !isUser && groupEvidence ? groupEvidence.get(id.toLowerCase()) : null;
+      const previousId=explicitApiParent(row);
       return {
         id,
+        ...(previousId!==undefined?(keepParentIds?{previousId}:{}):(Object.hasOwn(row||{},'prev_id')||Object.hasOwn(row||{},'prevId'))?{parentLinkUnavailable:true}:{}),
         speaker: isUser ? personaName : groupEvidence ? observed?.name || 'Unknown group speaker' : botName,
         ...(groupEvidence && !isUser ? {authorId:observed?.authorId,speakerSource:observed?.source || 'unverified'} : {}),
         text,
@@ -1968,6 +2049,70 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return false;
   }
 
+  // Return the consecutive, explicitly linked prefix only. For repair,
+  // require every row (including its tail) to provide an unambiguous link.
+  function recoveryRepairPrefix(rows,expected,forbidden){
+    if(!Array.isArray(rows)||!expected)return [];
+    const prefix=[], seen=new Set();let next=expected;
+    for(const r of rows){
+      const id=String(r?.id||'').trim();
+      const snake=!!r&&Object.hasOwn(r,'prev_id'),camel=!!r&&Object.hasOwn(r,'prevId');
+      const prev=snake?String(r.prev_id??'').trim():camel?String(r.prevId??'').trim():null;
+      if(!next||!id||id!==next||seen.has(id)||forbidden.has(id)||prev===null||
+          (snake&&camel&&prev!==String(r.prevId??'').trim())||prev===id||seen.has(prev)||forbidden.has(prev))break;
+      prefix.push([id,prev]);seen.add(id);next=prev;
+    }
+    return prefix;
+  }
+  // API response order is not necessarily the active predecessor order. Only
+  // accept a unique, explicitly linked path starting at the saved parent.
+  // This is not a sort by date, nor a way to jump over an unavailable parent.
+  function recoveryLinkedPath(rows,expected,forbidden,limit){
+    if(!Array.isArray(rows)||!rows.length||rows.length>limit||!expected)return null;
+    const nodes=new Map();
+    for(const row of rows){
+      const id=String(row?.id||'').trim(),snake=!!row&&Object.hasOwn(row,'prev_id'),camel=!!row&&Object.hasOwn(row,'prevId');
+      const prev=snake?String(row.prev_id??'').trim():camel?String(row.prevId??'').trim():null;
+      if(!id||nodes.has(id)||prev===null||prev===id||(snake&&camel&&prev!==String(row.prevId??'').trim()))return null;
+      nodes.set(id,{row,prev});
+    }
+    if(!nodes.has(expected))return null;
+    const chosen=[],links=[],used=new Set();let next=expected;
+    while(next&&nodes.has(next)){
+      if(used.has(next)||forbidden.has(next))return null;
+      const node=nodes.get(next);chosen.push(node.row);links.push([next,node.prev]);used.add(next);next=node.prev;
+    }
+    if(next&&(used.has(next)||forbidden.has(next)))return null;
+    return {rows:chosen,links,excluded:rows.length-chosen.length,expectedPosition:rows.findIndex(r=>String(r?.id||'').trim()===expected)+1,reordered:chosen.some((r,i)=>r!==rows[i])};
+  }
+  function recoveryRejectedPageEvidence(rows,expected,cursor){
+    const map=new Map();let mismatchParent="",missingIdentityRows=0,missingParentFields=0,duplicateIdentityRows=0,conflictingDuplicateRows=0,adjacentMismatches=0,explicitRoots=0,earlyRoots=0,dualFieldConflicts=0,firstMismatchRow=0;
+    const idOf=r=>String(r?.id||'').trim();
+    const has=r=>r&&typeof r==='object'&&(Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId'));
+    const parent=r=>has(r)?String(r.prev_id??r.prevId??'').trim():null;
+    for(let i=0;i<rows.length;i++){
+      const r=rows[i],id=idOf(r),p=parent(r);if(!id)missingIdentityRows++;
+      else if(map.has(id)){duplicateIdentityRows++;if(map.get(id)!==p)conflictingDuplicateRows++;}else map.set(id,p);
+      if(r&&Object.hasOwn(r,'prev_id')&&Object.hasOwn(r,'prevId')&&String(r.prev_id??'').trim()!==String(r.prevId??'').trim())dualFieldConflicts++;
+      if(p===null)missingParentFields++;
+      if(p===''){explicitRoots++;if(i<rows.length-1)earlyRoots++;}
+      if(i<rows.length-1&&p!==idOf(rows[i+1])){adjacentMismatches++;if(!firstMismatchRow){firstMismatchRow=i+1;mismatchParent=p||"";}}
+    }
+    return {responseRows:rows.length,responseUniqueIds:map.size,missingIdentityRows,missingParentFields,duplicateIdentityRows,conflictingDuplicateRows,adjacentMismatches,explicitRoots,earlyRoots,dualFieldConflicts,firstMismatchRow,mismatchParentInResponse:!!mismatchParent&&map.has(mismatchParent),mismatchParentPosition:mismatchParent?rows.findIndex(r=>idOf(r)===mismatchParent)+1:0,boundaryMatches:!!expected&&idOf(rows[0])===expected,expectedParentInResponse:!!expected&&map.has(expected),cursorRepeated:!!cursor&&map.has(cursor)};
+  }
+  function exportHistoryFailureKind(error){
+    const message=String(error?.message||'');
+    if(typeof error?.recoveryKind==='string')return error.recoveryKind;
+    if(/Automatic branch recovery reached its 25-page limit/i.test(message))return 'branch-recovery-page-limit';
+    if(/Automatic branch recovery reached its size limit|Recovery storage safety limit reached/i.test(message))return 'branch-recovery-size-limit';
+    if(/checkpoint storage timed out/i.test(message))return 'checkpoint-timeout';
+    if(/checkpoint/i.test(message))return 'checkpoint-error';
+    if(/conversation or foreground changed/i.test(message))return 'foreground-or-route-changed';
+    if(/invalid.*page|invalid messages collection|valid first page/i.test(message))return 'invalid-history-page';
+    const kind=String(error?.status||error?.name||'export-error');
+    return /^[a-zA-Z0-9_-]{1,80}$/.test(kind)?kind:'export-error';
+  }
+
   function retryableHistoryError(error) {
     const status = Number(error?.httpStatus || 0);
     const kind = String(error?.status || "").toLowerCase();
@@ -1977,11 +2122,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function fetchApiHistoryPageWithRetry(characterId, conversationId, options, metrics, lock) {
     let lastError = null;
+    const route = location.href, ownership = DS.foregroundWorkToken?.();
     for (let attempt = 0; attempt < 4; attempt++) {
       if (lock?.cancelled) throw new Error("cancelled");
+      if (location.href !== route || (lock?.url && lock.url !== route) || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; history request stopped.");
       const started = performance.now();
       try {
         const response = await DS.fetchChatHistoryPage(characterId, conversationId, options);
+        if (location.href !== route || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; history request stopped.");
         metrics.requestMs += performance.now() - started;
         metrics.networkMs += Number(response?.elapsedMs || 0);
         metrics.authRefreshes += Number(response?.authRefreshes || 0);
@@ -1996,6 +2144,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     }
     throw lastError || new Error("chat history API failed");
+  }
+
+  function historyPageAdvance(data, cursor, seen, expectedPrev = '') {
+    if (!Array.isArray(data?.messages)) return false;
+    const rows=data.messages;
+    if (!rows.length) return !expectedPrev;
+    const ids=rows.map(row=>String(row?.id||'').trim());
+    if(ids.some(id=>!id||id===cursor||seen.has(id))||new Set(ids).size!==ids.length)return false;
+    if(expectedPrev&&ids[0]!==expectedPrev)return false;
+    for(let i=0;i+1<rows.length;i++){
+      const prev=String(rows[i]?.prev_id??rows[i]?.prevId??'').trim();
+      if(prev&&prev!==ids[i+1]||!prev&&apiRowStartsConversation(rows[i]))return false;
+    }
+    return true;
+  }
+  // Retry the same requested cursor, at most twice per capture, before
+  // persisting a duplicate/no-progress/contradictory older page. Never skip
+  // a predecessor or use the native count as a completeness guarantee.
+  async function retryAnomalousHistoryPage(data, cursor, limit, seen, expectedPrev, metrics, fetch, canContinue, expectedCount=0) {
+    const shortEmpty=Array.isArray(data?.messages)&&!data.messages.length&&Number(expectedCount)>seen.size;
+    if(!cursor||(!shortEmpty&&historyPageAdvance(data,cursor,seen,expectedPrev)))return {data,limit};
+    for(const size of [100,50]){
+      if(size>=limit||Number(metrics.paginationRetries||0)>=2||!canContinue())continue;
+      metrics.paginationRetries=Number(metrics.paginationRetries||0)+1;
+      let alternate;
+      try{alternate=await fetch(cursor,size);}catch(error){if(!canContinue())throw error;break;}
+      if(!canContinue())throw Error('Conversation changed or history fetch stopped.');
+      // Do not replace an anomalous nonempty page with an empty page, even
+      // where predecessor evidence is missing.
+      if(alternate?.messages?.length&&historyPageAdvance(alternate,cursor,seen,expectedPrev))return {data:alternate,limit:size};
+    }
+    return {data,limit};
   }
 
   function exportEta(started, count, expectedCount) {
@@ -2014,6 +2194,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
   }
 
+  function isAndroidExportHost() {
+    return DS.isNativeAndroidStorage?.() === true ||
+      !!(DS.state?.platformEnvironment?.android ?? DS.getPlatformEnvironment?.()?.android) ||
+      /Android/i.test(navigator.userAgent || "");
+  }
   async function loadAllMessagesViaApiLegacy({ settings, lock = null, onProgress = null } = {}) {
     const ids = chatRouteIds();
     if (!ids.characterId || typeof DS.fetchChatHistoryPage !== "function") {
@@ -2025,6 +2210,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       hasConversationId: !!ids.conversationId
     });
     const started = performance.now();
+    const ownership = DS.foregroundWorkToken?.();
+    const originalUrl = location.href;
+    const guard = () => {
+      if (location.href !== originalUrl || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; in-memory capture stopped.");
+    };
     const metrics = { requestMs: 0, networkMs: 0, retries: 0, authRefreshes: 0 };
     let chosenLimit = 0;
     let expectedCount = 0;
@@ -2039,6 +2229,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const botName = visibleBot.name || "Bot";
     const rawIds = new Set();
     let rawRowsSeen = 0, duplicateRawRows = 0, missingRawIds = 0, countChanged = false;
+    const boundedMobile = isAndroidExportHost();
+    let capturedTextChars = 0;
     let linksChecked=0, chainBreaks=0, lastExpectedPrev="", previousRaw=null;
     const absorb = data => {
       if(!Array.isArray(data?.messages))throw Error("History API returned an invalid messages collection.");
@@ -2055,6 +2247,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           else if(apiRowStartsConversation(previousRaw))chainBreaks++;
         }
         rawIds.add(id); previousRaw=row;
+        if (boundedMobile) {
+          const text = row?.content ?? row?.text ?? row?.message;
+          if (typeof text === "string") capturedTextChars += text.length;
+        }
         lastExpectedPrev=String(row.prev_id??row.prevId??'').trim();
       }
       const parsed = apiHistoryMessages(data, settings, botName, visibleBot);
@@ -2078,8 +2274,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             metrics,
             lock
           );
+          guard();
           chosenLimit = candidate;
           const data = first?.data || {};
+          if(!Array.isArray(data.messages))throw Error("History API did not return a valid first page.");
           expectedCount = Math.max(0, Number(data?.num_messages || 0));
           persona = data?.userPersona || null;
           absorb(data);
@@ -2109,6 +2307,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const seenCursors = new Set();
       while (lastId && !reachedStart) {
+        // Older Android hosts lack a durable checkpoint adapter. Do not let
+        // an unbounded in-memory crawl end in an OS low-memory process kill.
+        if (boundedMobile && (rawIds.size >= 20000 || capturedTextChars >= 16 * 1024 * 1024)) {
+          reason = "android-in-memory-limit"; break;
+        }
         if (lock?.cancelled) {
           reason = "cancelled";
           break;
@@ -2119,14 +2322,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         seenCursors.add(lastId);
 
-        const response = await fetchApiHistoryPageWithRetry(
-          ids.characterId,
-          ids.conversationId,
-          { limit: chosenLimit, lastId },
-          metrics,
-          lock
-        );
-        const data = response?.data || {};
+        guard();
+        let data;
+        const fetch=async(cursor,limit)=>(await fetchApiHistoryPageWithRetry(ids.characterId,ids.conversationId,{limit,lastId:cursor},metrics,lock))?.data||{};
+        try {
+          const page=await retryAnomalousHistoryPage(await fetch(lastId,chosenLimit),lastId,chosenLimit,rawIds,lastExpectedPrev,metrics,fetch,()=>location.href===originalUrl&&!lock?.cancelled&&DS.foregroundWorkCurrent?.(ownership)!==false,expectedCount);
+          guard();data=page.data;chosenLimit=page.limit;
+          if(!Array.isArray(data.messages))throw Error('Invalid history page.');
+        } catch(error) {
+          guard(); // Never expose a capture from a different conversation.
+          reason=lock?.cancelled?'cancelled':'api-interrupted';
+          metrics.errorKind=exportHistoryFailureKind(error);metrics.lastHttpStatus=Number(error?.httpStatus||0);
+          break;
+        }
         if (!expectedCount) expectedCount = Math.max(0, Number(data?.num_messages || 0));
         if (!persona && data?.userPersona) persona = data.userPersona;
 
@@ -2165,6 +2373,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await DS.sleep?.(0);
       }
 
+      guard();
       const messages = orderNewestFirst.map(id => byId.get(id)).filter(Boolean).reverse();
       if (reason === "api-complete") reason = "api-cursor-missing";
       const rawCountDifference = expectedCount > 0 ? expectedCount - rawIds.size : null;
@@ -2193,6 +2402,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         networkMs: Math.round(metrics.networkMs),
         processingMs,
         retries: metrics.retries,
+        paginationRetries: Number(metrics.paginationRetries||0),
+        errorKind: metrics.errorKind, lastHttpStatus: metrics.lastHttpStatus,
         authRefreshes: metrics.authRefreshes
       };
 
@@ -2217,7 +2428,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           reportedDifference, completeness, rawCountDifference, rawRowsSeen, rawUniqueCount: rawIds.size, duplicateRawRows, missingRawIds, filteredCount, countChanged, elapsedMs: result.elapsedMs,
           requestMs: result.requestMs, networkMs: result.networkMs,
           nonRequestWallMs: result.processingMs, timingKind: "non-request-wall-includes-yields", retries: result.retries,
-          authRefreshes: result.authRefreshes
+          authRefreshes: result.authRefreshes, paginationRetries: result.paginationRetries, errorKind: result.errorKind, lastHttpStatus: result.lastHttpStatus
         }
       });
       return result;
@@ -2251,10 +2462,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const finish = (result, error) => {
         if (settled) return;
         settled = true; clearTimeout(timer);
-        if (error || !result?.ok) reject(Error(String(error || result?.error || 'Checkpoint storage did not respond')));
+        if (error || !result?.ok) {
+          const failure=Error(String(error || result?.error || 'Checkpoint storage did not respond'));
+          failure.recoveryKind=result?.code==='checkpoint-route-mismatch'?'checkpoint-route-mismatch':/timed out/i.test(failure.message)?'checkpoint-timeout':'checkpoint-error';
+          failure.checkpointAction=action;reject(failure);
+        }
         else resolve(result);
       };
-      const timer = setTimeout(() => finish(null, 'Checkpoint storage timed out; reopen Export to read the last committed page.'), action==='download-status'?3500:30000);
+      const timer = setTimeout(() => finish(null, 'Checkpoint storage timed out; reopen Export to read the last committed page.'), action==='download-status'?3500:['recovery-finish','recovery-audit','audit-saved-graph'].includes(action)?120000:30000);
       try {
         // The chrome callback API is sufficient on both supported browsers.
         // Firefox may return a cross-compartment object whose .then property
@@ -2271,7 +2486,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function exportProgressText(p) {
     const reported = p.expectedCount ? ` / ${p.expectedCount.toLocaleString()} reported` : ' · native count unavailable';
-    const percent = p.expectedCount ? ` · ${Math.min(100,100*p.rawUniqueCount/p.expectedCount).toFixed(1)}%${p.rawUniqueCount >= p.expectedCount ? ' (checking end)' : ''}` : '';
+    const percent = p.phase==='recovery' ? (p.expectedCount?' (advisory; checking chain)':' · checking chain') : p.expectedCount ? ` · ${Math.min(100,100*p.rawUniqueCount/p.expectedCount).toFixed(1)}%${p.rawUniqueCount >= p.expectedCount ? ' (checking end)' : ''}` : '';
     const eta = p.etaMs > 0 ? ` · ETA ~${formatExportDuration(p.etaMs)}` : '';
     const speed = p.speed > 0 ? ` · ${p.speed.toFixed(0)} messages/s` : '';
     const checkpoint = p.checkpointAt ? ` · saved ${new Date(p.checkpointAt).toLocaleTimeString()}` : '';
@@ -2298,6 +2513,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     panel.append(title,status,actions); document.getElementById(panel.id)?.remove(); document.documentElement.append(panel);
     return {update:p=>{if(!lock.stopReason) status.textContent=exportProgressText(p);},close:()=>panel.remove()};
   }
+  function mobileExportPreparationPanel(lock) {
+    const panel = document.createElement('div');
+    panel.id = 'ds-chat-export-progress';
+    DS.markQolOwned?.(panel, 'chat-export');
+    panel.style.cssText='position:fixed;z-index:2147483646;bottom:12px;right:12px;width:min(480px,calc(100vw - 24px));box-sizing:border-box;background:#17191e;color:#f0f0f0;border:1px solid #505965;padding:12px;border-radius:10px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0008';
+    panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Preparing chat export');
+    const title=document.createElement('strong');title.textContent='Chat export';
+    const status=document.createElement('div');status.setAttribute('role','status');status.textContent='Fetching chat history…';
+    const note=document.createElement('div');note.textContent='The export window opens when history is ready. Page loading is available as a slower alternative.';
+    const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
+    const cancel=makeExportButton('ds-export-mobile-cancel','Cancel');
+    const native=makeExportButton('ds-export-mobile-native','Use page loading instead');
+    for(const b of [cancel,native]) b.style.cssText='background:#39445b;color:#fff;border:1px solid #677287;border-radius:7px;padding:8px 10px;font:inherit';
+    function stop(page){
+      if(lock.cancelled)return;
+      lock.mobilePageRequested=page;lock.cancelled=true;
+      cancel.disabled=native.disabled=true;
+      status.textContent=page?'Stopping API fetch before opening page-loading options…':'Cancelling after the current request…';
+    }
+    cancel.addEventListener('click',()=>stop(false));native.addEventListener('click',()=>stop(true));
+    actions.append(cancel,native);panel.append(title,status,note,actions);
+    document.getElementById(panel.id)?.remove();document.documentElement.append(panel);
+    return {update:text=>{if(!lock.cancelled&&panel.isConnected&&status.textContent!==text)status.textContent=text;},close:()=>panel.remove()};
+  }
   function exportMessageAllowed(message, settings) {
     return settings.chatExportIncludeOocDirectives === true || ['user','human','bot','assistant','character'].includes(message.role);
   }
@@ -2311,18 +2550,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const chainCoverage=Number.isSafeInteger(n) && n>0 && Number(job.linksChecked||0)===n-1 && (n>1||job.reason==='api-chain-start'||job.rootEvidence==='saved-root-matched');
     const dangling=!!job.lastExpectedPrev;
     const mountedConflict=Number(job.mountedEvidence?.missing||0)>0||job.mountedEvidence?.orderMatches===false;
-    const complete = terminal && chainCoverage && !dangling && !job.countChanged && !job.headChanged && !job.missingRawIds && !job.chainBreaks && !job.duplicateRawRows && !job.incrementalSnapshot && !mountedConflict && !job.checkpointWriteUnconfirmed;
+    const graph=job.savedGraphAudit;
+    const graphCurrent=graph?.schemaVersion===2&&graph.jobId===job.jobId&&graph.revision===job.revision;
+    const graphVerified=graphCurrent&&graph.graphVerified===true&&graph.rawCountMatches===true&&graph.structuralIssues===0&&graph.distinctSavedIds===n&&graph.verifiedActiveChainLength+graph.offBranchCount===n;
+    const stable=terminal&&!job.countChanged&&!job.headChanged&&!job.missingRawIds&&!job.duplicateRawRows&&!job.incrementalSnapshot&&!mountedConflict&&!job.checkpointWriteUnconfirmed&&!job.previousRecoveryBackup&&!job.cancelled;
+    const complete = stable && (graphCurrent?graphVerified:chainCoverage&&!dangling&&!job.chainBreaks);
     const rootEvidence=job.rootEvidence||(job.reason==='api-chain-start'?'explicit-root':job.reason==='api-exhausted'?(job.automaticRefresh?'saved-root-matched':'endpoint-exhausted'):'unverified');
     let completeness = 'pagination-unverified';
     if (terminal) {
-      if (complete) completeness = difference===0 ? (job.reason==='api-chain-start'?'chain-start-count-consistent':'endpoint-exhausted-count-consistent') : 'active-chain-verified-native-count-advisory';
+      if (complete) completeness = graphVerified ? 'saved-branch-graph-verified' : difference===0 ? (job.reason==='api-chain-start'?'chain-start-count-consistent':'endpoint-exhausted-count-consistent') : 'active-chain-verified-native-count-advisory';
       else if (job.incrementalSnapshot) completeness = 'incremental-snapshot-unverified';
-      else if (job.chainBreaks||dangling||mountedConflict||job.missingRawIds||job.duplicateRawRows) completeness = 'active-chain-conflict-unverified';
+      else if (graphCurrent&&!graphVerified||job.chainBreaks||dangling||mountedConflict||job.missingRawIds||job.duplicateRawRows) completeness = 'active-chain-conflict-unverified';
       else if (job.countChanged||job.headChanged) completeness = 'snapshot-changed-unverified';
       else completeness = 'endpoint-ended-unverified';
     }
     return {complete,completeness,rawCountDifference:difference,terminal,
-      verificationEvidence:{pagination:terminal?'terminal':'interrupted',nativeCount:difference===null?'unavailable':difference===0?'agrees':difference<0?'extra-api-rows':'fewer-api-rows',nativeCountPolicy:'advisory-not-active-chain-length',scope:'active-api-chain',root:rootEvidence,chain:job.chainBreaks||dangling?'contradictions':chainCoverage?'all-adjacent-links-checked':job.linksChecked?'partial-link-evidence':'no-link-evidence',nativeCountChanged:!!job.countChanged,headChanged:!!job.headChanged,incrementalSnapshot:!!job.incrementalSnapshot,mounted:job.mountedEvidence||{status:'not-checked'}}};
+      verificationEvidence:{pagination:terminal?'terminal':'interrupted',nativeCount:difference===null?'unavailable':difference===0?'agrees':difference<0?'extra-api-rows':'fewer-api-rows',nativeCountPolicy:'advisory-not-active-chain-length',scope:graphCurrent?'saved-raw-graph':'active-api-chain',root:graphVerified?(graph.endpointRootInferred?'endpoint-exhausted-oldest-row':'explicit-root'):rootEvidence,chain:graphCurrent?(graphVerified?'head-to-root-graph-verified':'graph-unverified'):job.chainBreaks||dangling?'contradictions':chainCoverage?'all-adjacent-links-checked':job.linksChecked?'partial-link-evidence':'no-link-evidence',nativeCountChanged:!!job.countChanged,headChanged:!!job.headChanged,incrementalSnapshot:!!job.incrementalSnapshot,mounted:job.mountedEvidence||{status:'not-checked'}}};
   }
   // Compare native mounted IDs, not the UI's reported message count or text
   // rendering. Only use the exact native message list on the same saved route.
@@ -2336,13 +2579,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const orderMatches=!missing&&actual.length===unique.length&&actual.every((id,i)=>id===unique[i]);
     return {status:missing||!orderMatches?'conflict':'matched',checked:unique.length,missing,orderMatches};
   }
-  function mountedExportEvidence(rawIds,ids,expected) {
-    if(!exportSameChat(ids)||rawIds.size!==expected||!rawIds.size)return {status:'not-checked'};
+  function mountedExportIds(ids) {
+    if(!exportSameChat(ids))return [];
     const lists=document.querySelectorAll('[data-testid="ChatMessageList"]');
-    if(lists.length!==1)return {status:'not-checked'};
-    const mounted=[...lists[0].querySelectorAll('[data-testid="ChatMessageItem"][id^="message-"]')].map(el=>el.id.slice(8)).filter(id=>EXPORT_UUID.test(id));
-    return compareMountedExportIds(rawIds,mounted);
+    if(lists.length!==1)return [];
+    return [...new Set([...lists[0].querySelectorAll('[data-testid="ChatMessageItem"][id^="message-"]')].map(el=>el.id.slice(8)).filter(id=>EXPORT_UUID.test(id)))];
   }
+  function mountedExportEvidence(rawIds,ids,expected) {
+    if(rawIds.size!==expected||!rawIds.size)return {status:'not-checked'};
+    return compareMountedExportIds(rawIds,mountedExportIds(ids));
+  }
+  async function savedMountedEvidence(ids,status){
+    const mounted=mountedExportIds(ids),wanted=new Set(mounted),matched=new Set();
+    if(!mounted.length)return {status:'not-checked'};
+    for(const page of checkpointPageOrder(status,true)){
+      const {page:record}=await exportCheckpointCall(ids,'page',{jobId:status.jobId,page,idsOnly:true});
+      if(!Array.isArray(record.rawIds))throw Error('Saved ID evidence unavailable.');
+      for(const id of record.rawIds)if(wanted.has(id))matched.add(id);
+      if(matched.size===wanted.size)break;
+    }
+    // A moving mounted window is not evidence of a missing branch.
+    if(JSON.stringify(mounted)!==JSON.stringify(mountedExportIds(ids)))return {status:'not-checked'};
+    return compareMountedExportIds(matched,mounted);
+  }
+  const exportMountedConflict=e=>e?.status==='conflict'||Number(e?.missing||0)>0||e?.orderMatches===false;
+  const EXPORT_BRANCH_MAX_PAGES=25, EXPORT_BRANCH_MAX_BYTES=8*1024*1024;
   // Page ranges are stored in chronological segment order. Within each segment
   // the API still supplies newest-first pages. Existing v1 captures need no migration.
   function checkpointSegments(status) {
@@ -2362,6 +2623,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   // Local evidence audit, not an API scan. No chat content or message IDs leave
   // the report. Raw row numbers are one-based, including rows excluded by export filters.
+  async function auditSavedGraph(status,onProgress=()=>{}){
+    const ids=status.checkpointIds, mounted=mountedExportIds(ids);
+    const diag=DS.diagOperationStart?.('chat-export','saved-chain-audit',{jobId:status.jobId});
+    onProgress(`Checking saved message branches locally · ${Number(status.pages||0).toLocaleString()} pages · no history requests`);
+    try{
+      const result=await exportCheckpointCall(ids,'audit-saved-graph',{jobId:status.jobId,revision:status.revision,mountedIds:mounted});
+      const latest=(await exportCheckpointCall(ids,'get')).job;
+      if(!exportSameChat(ids)||latest?.jobId!==status.jobId||latest.revision!==status.revision||JSON.stringify(mounted)!==JSON.stringify(mountedExportIds(ids)))throw Error('Saved capture or mounted conversation changed during audit. Retry when the chat is idle.');
+      const report={...result.report,jobId:status.jobId,revision:status.revision};
+      if(report.schemaVersion!==2)throw Error('Invalid saved graph audit response.');
+      const off=result.offBranchIds;
+      if(off!==null&&(!Array.isArray(off)||off.length!==report.offBranchCount||new Set(off).size!==off.length||off.some(id=>typeof id!=='string'||!id)))throw Error('Invalid off-branch identity evidence.');
+      DS.diagOperationEnd?.(diag,{outcome:report.graphVerified?'graph-verified':'graph-unverified',counts:{scanned:report.distinctSavedIds,changed:report.verifiedActiveChainLength,errors:report.structuralIssues},meta:{...report,examples:undefined}});
+      return {report,offBranchIds:off};
+    }catch(error){DS.diagOperationEnd?.(diag,{outcome:'graph-audit-unavailable',counts:{errors:1}});throw error;}
+  }
+  function graphAuditStatus(status,result){
+    const graph=result.report;
+    const next={...status,savedGraphAudit:graph,savedChainAudit:graph,branchOffIds:result.offBranchIds};
+    Object.assign(next,checkpointExportVerification(next));
+    // Never present an earlier backup as the current conversation.
+    if(status.previousRecoveryBackup){next.complete=false;next.completeness='previous-snapshot-not-currently-verified';}
+    return next;
+  }
+  function branchLabelRows(rows,status){
+    const g=status?.savedGraphAudit;
+    if(!g?.graphVerified||g.jobId!==status.jobId||g.revision!==status.revision||!Array.isArray(status.branchOffIds)||!g.offBranchCount)return rows;
+    const off=new Set(status.branchOffIds);
+    return rows.map(m=>({...m,branchMembership:off.has(m.id)?'off-branch':'active-chain'}));
+  }
+  function graphCountNote(status){
+    const g=status?.savedGraphAudit;
+    if(!g||g.jobId!==status.jobId||g.revision!==status.revision)return '';
+    return `${g.distinctSavedIds.toLocaleString()} raw IDs · ${g.verifiedActiveChainLength.toLocaleString()} ${g.graphVerified?'verified active-chain':'head-reachable'} · ${g.offBranchCount.toLocaleString()} off-branch${g.graphVerified?' (retained in backup)':' (not verified)'}${g.graphVerified?'':` · ${g.structuralIssues} structural issues`}${g.activeChainOrderMatches===false?' · raw row order differs from chain order':''}`;
+  }
   async function auditCheckpointChain(status,onProgress=()=>{}){
     const ids=status.checkpointIds, started=performance.now();
     const current=(await exportCheckpointCall(ids,'get')).job;
@@ -2447,7 +2743,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(apiRowStartsConversation(row))throw Error('New history ended before the saved head. Capture unchanged.');
         }
         if(prefix.length){
-          const messages=apiHistoryMessages({...data,userPersona:data.userPersona||current.persona,messages:prefix},{...settings,chatExportIncludeOocDirectives:true},bot.name,bot);
+          const messages=apiHistoryMessages({...data,userPersona:data.userPersona||current.persona,messages:prefix},{...settings,chatExportIncludeOocDirectives:true},bot.name,bot,false);
           staged.push({rawIds:prefix.map(r=>String(r.id).trim()),messages,cursorBefore:cursor,cursorAfter:String(prefix.at(-1).id).trim(),rawRows:prefix.length,duplicates:0,missing:0,chainBreaks:0,linksChecked:0,lastReportedCount:count,linkEvidence:prefix.filter(r=>Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId')).map(r=>[String(r.id).trim(),readPrev(r)])});
         }
         onProgress(`Checking new history · ${freshIds.size.toLocaleString()} new rows · ${requests} requests`);
@@ -2462,15 +2758,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Verify against all previously stored IDs, not just the head. This is
       // local storage I/O only. A regenerated branch can otherwise duplicate old IDs.
       let oldRows=0;
-      for(const page of checkpointPageOrder(current)){
-        const response=await exportCheckpointCall(ids,'page',{jobId:current.jobId,page,idsOnly:true});
-        if(!Array.isArray(response.page.rawIds))throw Error('Saved ID evidence unavailable. Capture unchanged.');
-        for(const id of response.page.rawIds){if(freshIds.has(String(id)))throw Error('New rows overlap older saved history. Capture unchanged.');oldRows++;}
-        if(page%25===0)onProgress(`Checking saved IDs · ${oldRows.toLocaleString()} / ${current.rawUniqueCount.toLocaleString()}`);
+      const mounted=mountedExportIds(ids),wanted=new Set(mounted),matched=new Set([...freshIds].filter(id=>wanted.has(id)));
+      let checkedPages=0;
+      for await(const page of checkpointReadBatches({...current,checkpointIds:ids},{idsOnly:true,newestFirst:true})){
+        if(!Array.isArray(page.rawIds))throw Error('Saved ID evidence unavailable. Capture unchanged.');
+        for(const id of page.rawIds){if(freshIds.has(String(id)))throw Error('New rows overlap older saved history. Capture unchanged.');if(wanted.has(id))matched.add(id);oldRows++;}
+        if(++checkedPages%25===0)onProgress(`Checking saved IDs · ${oldRows.toLocaleString()} / ${current.rawUniqueCount.toLocaleString()}`);
       }
       if(oldRows!==current.rawUniqueCount)throw Error('Saved ID count mismatch. Capture unchanged.');
+      const mountedEvidence=JSON.stringify(mounted)===JSON.stringify(mountedExportIds(ids))?compareMountedExportIds(matched,mounted):{status:'not-checked'};
+      if(exportMountedConflict(mountedEvidence))throw Error('Current mounted messages conflict with the append. Capture unchanged.');
       const addedActive=staged.reduce((n,p)=>n+p.messages.length,0),addedStandard=staged.reduce((n,p)=>n+p.messages.filter(m=>exportMessageAllowed(m,{})).length,0);
       const next={...current,currentSessionTimings:{cachedMessagesReused:current.rawUniqueCount,newlyRetrievedMessages:freshIds.size,currentRetrievalMs:Math.round(metrics.requestMs),currentVerificationMs:Math.max(0,Math.round(performance.now()-started-metrics.requestMs)),currentRunMs:Math.round(performance.now()-started),timingKind:"append verification includes local ID checks and staging"},revision:current.revision+1,pages:current.pages+staged.length,pageSegments:[...checkpointSegments(current),{first:current.pages+1,last:current.pages+staged.length}],rawUniqueCount:current.rawUniqueCount+freshIds.size,rawRowsSeen:current.rawRowsSeen+freshIds.size,allActiveCount:current.allActiveCount+addedActive,standardCount:current.standardCount+addedStandard,headIds,expectedCount:reported||0,lastReportedCount:reported||0,headChanged:false,priorHeadChanged:!!(current.priorHeadChanged||current.headChanged),countChanged:current.countChanged||countChanged,incrementalSnapshot:true,incrementalRuns:Number(current.incrementalRuns||0)+1,initialExpectedCount:current.initialExpectedCount??current.expectedCount,initialRawUniqueCount:current.initialRawUniqueCount??current.rawUniqueCount,linksChecked:current.linksChecked+checked,incrementalMissingLinks:Number(current.incrementalMissingLinks||0)+unknownLinks,checkpointAt:Date.now(),lastRequestAt:Date.now(),elapsedMs:Number(current.elapsedMs||0)+Math.round(performance.now()-started),requestMs:Number(current.requestMs||0)+Math.round(metrics.requestMs),networkMs:Number(current.networkMs||0)+Math.round(metrics.networkMs),retries:Number(current.retries||0)+metrics.retries,authRefreshes:Number(current.authRefreshes||0)+metrics.authRefreshes};
+      next.mountedEvidence=mountedEvidence;
       Object.assign(next,checkpointExportVerification(next));
       if(lock.stopReason||lock.cancelled||!exportSameChat(ids))throw Error('Append cancelled. Capture unchanged.');
       const write=performance.now();
@@ -2482,29 +2782,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return {added:freshIds.size,status:result};
     }catch(error){DS.diagOperationEnd?.(diag,{outcome:'append-not-confirmed',counts:{errors:1},meta:{jobId:current.jobId,requests,errorKind:String(error?.name||'error')}});throw error;}
   }
-  // A terminal one-page capture can be replaced atomically, never by clearing
-  // the old checkpoint first. A short page alone is NOT terminal evidence.
-  function canRefreshSinglePage(page, terminal, oldRoot, explicitRoot) {
-    return terminal && page.rawIds.length>0 && page.rawRows===page.rawIds.length &&
-      !page.missing && !page.duplicates && !page.chainBreaks &&
-      page.linksChecked===page.rawIds.length-1 && !page.lastExpectedPrev &&
-      (explicitRoot || (oldRoot && page.rawIds.at(-1)===oldRoot));
-  }
-  async function loadAllMessagesViaApi({settings,lock=null,onProgress=null,forceNew=false} = {}) {
-    const ids=chatRouteIds();
-    // Unpersisted chat routes and native wrappers keep their original exporter.
+  function usesLegacyExport(ids) {
     // No checkpoint can safely be keyed by the bot ID alone.
-    if (!EXPORT_UUID.test(ids.characterId) || !EXPORT_UUID.test(ids.conversationId) || !navigator.locks?.request || !globalThis.chrome?.runtime?.id || window.flutter_inappwebview?.callHandler || typeof window._dsRequestExport === 'function') {
+    return !EXPORT_UUID.test(ids.characterId) || !EXPORT_UUID.test(ids.conversationId) || !navigator.locks?.request || !globalThis.chrome?.runtime?.id || DS.isNativeAndroidStorage?.() || DS.androidLifecycle?.managed || window.flutter_inappwebview?.callHandler || typeof window._dsRequestExport === 'function';
+  }
+  // Ordinary Copy/Export may finish a clean staged chain without a second
+  // click. The audit is not publication authority: the recovery path must
+  // still authenticate the live head, verify the endpoint/root, and commit
+  // the exact stage transactionally. Leave unfinished tails and unsafe audits
+  // in the existing review flow (no automatic new full retrieval).
+  function canAutoFinishStagedRecovery(stage,audit,{continueRecovery=true,recoveryBoundaryOnly=false}={}) {
+    const n=stage?.rawUniqueCount;
+    if(!continueRecovery||recoveryBoundaryOnly||!Number.isSafeInteger(n)||n<1||
+        !Number.isSafeInteger(stage.pages)||stage.pages<1||!stage.cursor||stage.lastExpectedPrev||
+        audit?.auditComplete!==true||audit.baseMatches!==true||audit.canResume!==true||audit.structuralIssues!==0||
+        audit.pagesRead!==stage.pages||audit.pagesExpected!==stage.pages||audit.rawRows!==n||
+        audit.identityRows!==n||audit.uniqueIdentities!==n||audit.verifiedActiveChainLength!==n||
+        audit.orderedVerifiedPrefix!==n||audit.verifiedLinks!==n-1||stage.linksChecked!==n-1||audit.pendingTailParent!==0) return false;
+    return stage.lastHasLink===true
+      ? audit.rootStatus==='explicit-root'&&audit.repairAssessment==='root-ready-for-existing-validation'&&audit.explicitRoots===1&&audit.missingLinkEvidence===0
+      : stage.lastHasLink===false&&audit.rootStatus==='missing-root-evidence'&&audit.repairAssessment==='verify-end-at-saved-boundary'&&audit.explicitRoots===0&&audit.missingLinkEvidence===1;
+  }
+  async function loadAllMessagesViaApi({settings,lock=null,onProgress=null,forceNew=false,continueRecovery=true,reviewRecovery=false,recoveryBoundaryOnly=false,reviewSavedGraph=false} = {}) {
+    const ids=chatRouteIds();
+    if (usesLegacyExport(ids)) {
       return loadAllMessagesViaApiLegacy({settings,lock,onProgress});
     }
     const runLock=lock || {active:true};
     return navigator.locks.request(`dsq-export:${ids.characterId}:${ids.conversationId}`,{ifAvailable:true},async owned=>{
-      if(!owned) throw Error('Another tab is already exporting this conversation.');
+      if(!owned) {
+        const error=Error('Another tab or export operation is using this conversation. Finish or pause that export, then retry here. Saved progress is retained.');
+        error.recoveryKind='export-lock-busy';
+        const t=DS.diagOperationStart?.('chat-export','api-history-export',{hasConversationId:true,durable:true});
+        DS.diagOperationEnd?.(t,{outcome:'lock-busy',meta:{errorKind:'export-lock-busy',pages:0,continueRecovery:!!continueRecovery}});
+        throw error;
+      }
       const panel=exportProgressPanel(runLock);
       const started=performance.now();
       const metrics={requestMs:0,networkMs:0,retries:0,authRefreshes:0};
       let checkpointMs=0, verificationMs=0, job=null, diskOnly=false, messages=[], rawIds=new Set(), priorElapsed=0, speedStart=performance.now(), startCount=0, lastProgressAt=0;
       let verified=false, restoreComplete=true;
+      let recoveryState=null,recoveryAudit=null,autoFinishStage=null,recoveryPagesScanned=0,recoveryPagesSavedThisRun=0,recoveryRequests=0,recoveryBatches=0;
       let cachedMessagesReused=0, retrievalBase=0, retrievalStarted=started, currentVerificationMs=0,currentRestoreMs=0;
       const currentRetrievalMs=()=>retrievalStarted===null?0:Math.max(0,Math.round(performance.now()-retrievalStarted));
       const sessionTimings=(next)=>({cachedMessagesReused,newlyRetrievedMessages:Math.max(0,Number(next.rawUniqueCount||0)-cachedMessagesReused),currentVerificationMs,currentRestoreMs,currentRetrievalMs:currentRetrievalMs(),currentRunMs:Math.round(performance.now()-started)});
@@ -2529,7 +2847,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       async function commit(next,page=null) {
         routeGuard();const t=performance.now();
-        const saved={...next,revision:(job?.revision||0)+1,elapsedMs:elapsed(),requestMs:(job?.baseRequestMs||0)+Math.round(metrics.requestMs),networkMs:(job?.baseNetworkMs||0)+Math.round(metrics.networkMs),retries:(job?.baseRetries||0)+metrics.retries,authRefreshes:(job?.baseAuthRefreshes||0)+metrics.authRefreshes,checkpointAt:Date.now(),checkpointMs:(job?.baseCheckpointMs||0)+Math.round(checkpointMs),chainVerificationCpuMs:(job?.baseVerificationMs||0)+Math.round(verificationMs),options:config};
+        const {savedGraphAudit:unusedGraph,savedChainAudit:unusedAudit,branchOffIds:unusedBranches,...storedNext}=next;
+        const saved={...storedNext,revision:(job?.revision||0)+1,elapsedMs:elapsed(),requestMs:(job?.baseRequestMs||0)+Math.round(metrics.requestMs),networkMs:(job?.baseNetworkMs||0)+Math.round(metrics.networkMs),retries:(job?.baseRetries||0)+metrics.retries,paginationRetries:(job?.basePaginationRetries||0)+Number(metrics.paginationRetries||0),authRefreshes:(job?.baseAuthRefreshes||0)+metrics.authRefreshes,checkpointAt:Date.now(),checkpointMs:(job?.baseCheckpointMs||0)+Math.round(checkpointMs),chainVerificationCpuMs:(job?.baseVerificationMs||0)+Math.round(verificationMs),options:config};
         const timing=sessionTimings(next);
         saved.currentSessionTimings=timing;
         saved.retrievalElapsedMs=Number.isFinite(retrievalBase)?retrievalBase+timing.currentRetrievalMs:null;
@@ -2543,9 +2862,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       function rememberPage(page){
         for(const id of page.rawIds)rawIds.add(id);
         if(page.cursorBefore)visited.add(page.cursorBefore);
-        if(!diskOnly)for(const m of page.messages||[])if(exportMessageAllowed(m,settings))messages.push(groupExportRow(m,visibleBot.type==='group'?groupSpeakerEvidence(visibleBot):null));
+        if(!diskOnly)for(const m of checkpointRowsWithParents(page))if(exportMessageAllowed(m,settings))messages.push(groupExportRow(m,visibleBot.type==='group'?groupSpeakerEvidence(visibleBot):null));
       }
-      function buildPage(data,cursorBefore){
+      function buildPage(data,cursorBefore,seen=rawIds,prior=job){
         const rows=Array.isArray(data?.messages)?data.messages:null;
         if(!rows)throw Error('History API returned an invalid messages collection.');
         const newIds=new Set();let duplicates=0,missing=0,chainBreaks=0,linksChecked=0;
@@ -2553,7 +2872,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         for(const row of rows){
           const id=String(row?.id||'').trim();
           if(!id){missing++;continue;}
-          if(rawIds.has(id)||newIds.has(id)){duplicates++;continue;}
+          if(seen.has(id)||newIds.has(id)){duplicates++;continue;}
           newIds.add(id);fresh.push(row);
         }
         const verifyStart=performance.now();
@@ -2566,11 +2885,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         const oldest=fresh.at(-1)||null;
         const prevOf=row=>String(row?.prev_id??row?.prevId??'').trim();
-        if(job?.lastExpectedPrev&&fresh.length){linksChecked++;if(job.lastExpectedPrev!==String(fresh[0].id))chainBreaks++;}
-        if(job?.lastExpectedPrev&&!rows.length){linksChecked++;chainBreaks++;}
+        if(prior?.lastExpectedPrev&&fresh.length){linksChecked++;if(prior.lastExpectedPrev!==String(fresh[0].id))chainBreaks++;}
+        if(prior?.lastExpectedPrev&&!rows.length){linksChecked++;chainBreaks++;}
         verificationMs+=performance.now()-verifyStart;
-        const parsed=apiHistoryMessages({...data,userPersona:data?.userPersona||job?.persona,messages:fresh},{...settings,chatExportIncludeOocDirectives:true},visibleBot.name,visibleBot);
-        return {rawIds:[...newIds],messages:parsed,cursorBefore,rawRows:rows.length,duplicates,missing,chainBreaks,linksChecked,lastExpectedPrev:prevOf(oldest),headIds:rows.slice(0,20).map(r=>String(r?.id||'')).filter(Boolean),oldest:rows.at(-1)||null,linkEvidence:fresh.filter(r=>Object.prototype.hasOwnProperty.call(r,'prev_id')||Object.prototype.hasOwnProperty.call(r,'prevId')).map(r=>[String(r.id),prevOf(r)])};
+        const parsed=apiHistoryMessages({...data,userPersona:data?.userPersona||prior?.persona,messages:fresh},{...settings,chatExportIncludeOocDirectives:true},visibleBot.name,visibleBot,false);
+        return {rawIds:[...newIds],messages:parsed,cursorBefore,rawRows:rows.length,duplicates,missing,chainBreaks,linksChecked,lastExpectedPrev:prevOf(oldest),headIds:rows.slice(0,20).map(r=>String(r?.id||'')).filter(Boolean),oldest:rows.at(-1)||null,linkEvidence:fresh.filter(r=>explicitApiParent(r)!==undefined).map(r=>[String(r.id),explicitApiParent(r)||''])};
       }
       async function fetchPage(cursor,limit){
         routeGuard();
@@ -2590,7 +2909,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         else if(!page.rawIds.length)reason='api-no-progress';
         else if(!nextCursor||nextCursor===cursor||visited.has(nextCursor))reason='api-cursor-loop';
         const countChanged=base.countChanged||!!(reported&&base.expectedCount&&reported!==base.expectedCount);
-        const next={...base,limit,pages:base.pages+(page.rawRows?1:0),cursor:reason==='fetching'?nextCursor:(reason==='api-exhausted'||reason==='api-chain-start'?'':cursor),reason,expectedCount:base.expectedCount||reported,lastReportedCount:reported||base.lastReportedCount||base.expectedCount,countChanged,rawUniqueCount:base.rawUniqueCount+page.rawIds.length,rawRowsSeen:base.rawRowsSeen+page.rawRows,duplicateRawRows:base.duplicateRawRows+page.duplicates,missingRawIds:base.missingRawIds+page.missing,chainBreaks:base.chainBreaks+page.chainBreaks,linksChecked:base.linksChecked+page.linksChecked,lastExpectedPrev:page.lastExpectedPrev,allActiveCount:base.allActiveCount+page.messages.length,standardCount:base.standardCount+page.messages.filter(m=>exportMessageAllowed(m,{})).length,lastRequestAt:Date.now()};
+        const next={...base,limit,pages:base.pages+(page.rawRows?1:0),cursor:reason==='fetching'?nextCursor:(reason==='api-exhausted'||reason==='api-chain-start'?'':cursor),reason,expectedCount:base.expectedCount||reported,lastReportedCount:reported||base.lastReportedCount||base.expectedCount,countChanged,rawUniqueCount:base.rawUniqueCount+page.rawIds.length,rawRowsSeen:base.rawRowsSeen+page.rawRows,duplicateRawRows:base.duplicateRawRows+page.duplicates,missingRawIds:base.missingRawIds+page.missing,chainBreaks:base.chainBreaks+page.chainBreaks,linksChecked:base.linksChecked+page.linksChecked,lastExpectedPrev:page.rawIds.length?page.lastExpectedPrev:base.lastExpectedPrev,allActiveCount:base.allActiveCount+page.messages.length,standardCount:base.standardCount+page.messages.filter(m=>exportMessageAllowed(m,{})).length,lastRequestAt:Date.now()};
         // Avoid committing an empty repeated/stalled page with a cursor that cannot advance.
         const hasPage=page.rawRows>0;
         const record=hasPage?{rawIds:page.rawIds,messages:page.messages,cursorBefore:cursor,cursorAfter:nextCursor,rawRows:page.rawRows,duplicates:page.duplicates,missing:page.missing,chainBreaks:page.chainBreaks,linksChecked:page.linksChecked,lastReportedCount:reported,linkEvidence:page.linkEvidence}:null;
@@ -2599,9 +2918,260 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(record)rememberPage(record);
         emit(reason==='fetching'?'Fetching':'Verifying history');
       }
+      // A short native response can contain siblings from regeneration. Check
+      // the endpoint and the entire head again, then let the worker validate
+      // all parent paths and publish atomically. Never drop a sibling merely
+      // to make the adjacent list look linear.
+      async function replaceShortGraph(stored,first,limit){
+        if(!stored||stored.rawUniqueCount>200||!first.messages.length||first.messages.length>Math.min(limit,200))return false;
+        const guard=()=>{routeGuard();if(runLock.stopReason||runLock.cancelled||DS.canStartForegroundWork?.()===false)throw Error('Fresh capture stopped; previous capture retained.');};
+        const page=buildPage(first,'',new Set(),{lastExpectedPrev:'',persona:stored.persona});
+        if(page.missing||page.duplicates||page.lastExpectedPrev||!page.rawIds.length)return false;
+        if(first.messages.some(r=>explicitApiParent(r)===undefined&&(Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId'))))throw Error('Conflicting predecessor fields; previous capture retained.');
+        // Missing or ambiguous parents are left for the worker graph audit.
+        // A missing oldest parent alone is permitted after endpoint exhaustion.
+        const oldest=page.rawIds.at(-1),explicitRoot=apiRowStartsConversation(page.oldest);
+        const reported=Math.max(0,Number(first.num_messages||0));
+        const signature=d=>JSON.stringify([Number(d.num_messages||0),d.messages.map(r=>[String(r?.id||'').trim(),explicitApiParent(r),Object.hasOwn(r||{},'prev_id'),Object.hasOwn(r||{},'prevId')])]);
+        guard();panel.update({phaseLabel:'Checking fresh history end',count:page.rawIds.length,rawUniqueCount:page.rawIds.length,pages:1,elapsedMs:elapsed()});
+        const end=await fetchPage(oldest,limit);guard();
+        if(!Array.isArray(end.messages)||end.messages.length||reported&&Number(end.num_messages||0)&&Number(end.num_messages)!==reported)return false;
+        const head=await fetchPage('',limit);guard();
+        if(!Array.isArray(head.messages)||signature(head)!==signature(first))throw Error('Conversation changed during fresh capture; previous capture retained.');
+        // Use the last authenticated response so same-ID edits cannot reuse
+        // older message bodies from the first read.
+        if(head.messages.some(r=>explicitApiParent(r)===undefined&&(Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId'))))throw Error('Conflicting predecessor fields; previous capture retained.');
+        const confirmed=buildPage(head,'',new Set(),{lastExpectedPrev:'',persona:stored.persona});
+        const record={rawIds:confirmed.rawIds,messages:confirmed.messages,cursorBefore:'',cursorAfter:oldest,rawRows:confirmed.rawRows,duplicates:confirmed.duplicates,missing:confirmed.missing,chainBreaks:confirmed.chainBreaks,linksChecked:confirmed.linksChecked,lastReportedCount:reported,linkEvidence:confirmed.linkEvidence};
+        const next={jobId:crypto.randomUUID(),revision:stored.revision+1,pages:1,limit,cursor:'',reason:explicitRoot?'api-chain-start':'api-exhausted',rootEvidence:explicitRoot?'explicit-root':'endpoint-exhausted',expectedCount:reported,lastReportedCount:reported,rawUniqueCount:record.rawIds.length,rawRowsSeen:record.rawRows,duplicateRawRows:0,missingRawIds:0,chainBreaks:record.chainBreaks,linksChecked:record.linksChecked,lastExpectedPrev:'',headIds:confirmed.headIds,persona:head.userPersona?{name:head.userPersona.name,avatar_url:head.userPersona.avatar_url||head.userPersona.avatarUrl}:null,countChanged:false,headChanged:false,allActiveCount:record.messages.length,standardCount:record.messages.filter(m=>exportMessageAllowed(m,{})).length,options:config,elapsedMs:Math.round(performance.now()-started),requestMs:Math.round(metrics.requestMs),networkMs:Math.round(metrics.networkMs),retries:metrics.retries,authRefreshes:metrics.authRefreshes,lastRequestAt:Date.now()};
+        guard();const mounted=mountedExportIds(ids);
+        const result=await exportCheckpointCall(ids,'replace-short-graph',{jobId:stored.jobId,revision:stored.revision,job:next,page:record,mountedIds:mounted});
+        routeGuard();
+        if(!result.job||result.job.jobId!==next.jobId||result.report?.graphVerified!==true)throw Error('Fresh capture confirmation unavailable; reopen Export.');
+        job=graphAuditStatus(result.job,{report:{...result.report,jobId:next.jobId,revision:next.revision},offBranchIds:result.offBranchIds});
+        verified=true;restoreComplete=true;diskOnly=true;messages=[];rawIds=new Set();retrievalStarted=null;
+        job.currentSessionTimings={cachedMessagesReused:0,newlyRetrievedMessages:next.rawUniqueCount,currentRetrievalMs:Math.round(metrics.requestMs),currentVerificationMs:Math.max(0,Math.round(performance.now()-started-metrics.requestMs)),currentRestoreMs:0,currentRunMs:Math.round(performance.now()-started)};
+        recoveryState=null;emit('Fresh history verified',true);return true;
+      }
+      // Recovery is a separate durable, unpublished scan. Normal Export continues
+      // across 25-page/8-MiB batches after authenticated head and revision checks.
+      // Advanced can explicitly request a single bounded batch.
+      // The old snapshot remains current until the fresh chain is verified.
+      async function recoverBranch(stored,first,limit){
+        const stageStarted=performance.now(),seen=new Set();let lastRecoveryProgressAt=0;
+        const prior={jobId:stored.jobId,revision:stored.revision};
+        let stage=null,bytes=0,batchPages=0,initialRows=0,repairEpisodes=0;
+        const headOverlap=first.messages.findIndex(row=>String(row?.id||'')===stored.headIds?.[0]);
+        const guard=()=>{routeGuard();if(runLock.stopReason||runLock.cancelled||DS.canStartForegroundWork?.()===false){const e=Error('Recovery paused; previous capture retained.');e.recoveryKind='branch-recovery-paused';throw e;}};
+        const readHead=data=>{
+          if(!Array.isArray(data?.messages))throw Error('Invalid recovery history page.');
+          const firstIds=data.messages.map(r=>String(r?.id||'').trim());
+          const headLinks=data.messages.map(r=>Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId')?String(r.prev_id??r.prevId??'').trim():null);
+          const expectedCount=Math.max(0,Number(data.num_messages||0));
+          return {firstIds,headLinks,expectedCount};
+        };
+        const rememberState=(extra={})=>{
+          recoveryState={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:stage?.pages||0,savedRows:stage?.rawUniqueCount||0,scannedPages:recoveryPagesScanned,pagesSavedThisRun:recoveryPagesSavedThisRun,requests:recoveryRequests,batches:recoveryBatches,resumable:!!stage,audit:recoveryAudit,...extra};
+          return recoveryState;
+        };
+        const stop=(kind,message,phase='recovery-validation',details={})=>{
+          if(kind==='branch-recovery-link-conflict'){
+            const t=DS.diagOperationStart?.('chat-export','staged-chain-failure');
+            DS.diagOperationEnd?.(t,{outcome:phase,meta:{failurePhase:phase,savedPages:stage?.pages||0,savedRows:stage?.rawUniqueCount||0,expectedParentPresent:!!stage?.lastExpectedPrev,tailHasLink:!!stage?.lastHasLink,...details}});
+          }
+          const e=Error(message);e.recoveryKind=kind;throw e;
+        };
+        const fetchRecovery=async(cursor,size=limit)=>{guard();recoveryRequests++;const data=await fetchPage(cursor,size);guard();return data;};
+        const assertHead=data=>{
+          const head=readHead(data);
+          if(JSON.stringify(head.firstIds)!==JSON.stringify(stage.firstIds)||JSON.stringify(head.headLinks)!==JSON.stringify(stage.headLinks)||head.expectedCount&&stage.lastReportedCount&&head.expectedCount!==stage.lastReportedCount)stop('branch-recovery-head-changed','Conversation changed during recovery. Pause new messages and retry; previous capture retained.');
+        };
+        const nextBatch=async(kind,message)=>{
+          if(!continueRecovery)stop(kind,message);
+          guard();progress('Recovery batch saved — checking current head');
+          await DS.sleep?.(0);guard();
+          // Never blindly retry a failed write or restart a moving head in the
+          // same run. Re-read the exact committed stage before advancing.
+          const saved=(await exportCheckpointCall(ids,'recovery-get',prior)).recovery;
+          if(!saved||saved.jobId!==stage.jobId||saved.revision!==stage.revision||saved.cursor!==stage.cursor||saved.pages!==stage.pages)stop('branch-recovery-stage-changed','Saved recovery changed; reopen Export. Previous capture retained.');
+          assertHead(await fetchRecovery(''));
+          stage=saved;bytes=0;batchPages=0;seen.clear();recoveryBatches++;
+          progress('Continuing saved recovery');
+        };
+        const progress=(phaseLabel)=>{
+          const r=rememberState({restarted:!!recoveryState?.restarted});
+          const p={source:'api',phase:'recovery',phaseLabel:continueRecovery?`${phaseLabel} · batch ${recoveryBatches}`:phaseLabel,count:stage?.allActiveCount||0,rawUniqueCount:r.savedRows,expectedCount:stage?.expectedCount||0,pages:r.savedPages,currentRunMs:Math.round(performance.now()-started),elapsedMs:elapsed(),checkpointAt:stage?.checkpointAt,retries:metrics.retries,authRefreshes:metrics.authRefreshes};
+          panel.update(p);onProgress?.(p);
+          if(phaseLabel==='Recovering updated conversation'&&performance.now()-lastRecoveryProgressAt<5000)return;
+          lastRecoveryProgressAt=performance.now();
+          const t=DS.diagOperationStart?.('chat-export','api-history-progress',{jobId:stored.jobId});
+          DS.diagOperationEnd?.(t,{outcome:phaseLabel,counts:{scanned:r.savedRows,changed:r.pagesSavedThisRun},meta:{pages:r.savedPages,recoveryPagesScanned:r.scannedPages,recoveryPagesSaved:r.savedPages,recoveryPagesThisRun:r.pagesSavedThisRun,recoveryRowsSaved:r.savedRows,recoveryRequests:r.requests,priorPages:r.priorPages,recoveryBatches,previousReason:stored.reason,previousRawRows:stored.rawUniqueCount,previousComplete:!!stored.complete,previousChainBreaks:Number(stored.chainBreaks||0),previousHeadChanged:!!stored.headChanged,previousCountChanged:!!stored.countChanged,previousHeadOverlap:headOverlap,elapsedMs:p.currentRunMs}});
+        };
+        try{
+          guard();recoveryRequests++; // first authenticated head response, already fetched by caller
+          const head=readHead(first);
+          if(!head.firstIds.length)stop('branch-recovery-head-unavailable','Fresh history has no head; previous saved capture retained.');
+          stage=(await exportCheckpointCall(ids,'recovery-get',prior)).recovery;
+          if(autoFinishStage&&(!stage||stage.jobId!==autoFinishStage.jobId||stage.revision!==autoFinishStage.revision||stage.cursor!==autoFinishStage.cursor||stage.pages!==autoFinishStage.pages))stop('branch-recovery-stage-changed','Saved recovery changed after the local audit. Reopen Export; both captures retained.');
+          if(stage&&stage.pages){if(stage.limit!==limit)stop('branch-recovery-head-changed','Recovery page size changed; both saved captures retained.');assertHead(first);}
+          const initial=await exportCheckpointCall(ids,'recovery-begin',{...prior,...head,limit,restart:!!stage&&!stage.pages,priorRecoveryId:stage?.jobId,priorRecoveryRevision:stage?.revision,persona:first.userPersona?{name:first.userPersona.name,avatar_url:first.userPersona.avatar_url||first.userPersona.avatarUrl}:null});
+          stage=initial.recovery;initialRows=stage.rawUniqueCount||0;recoveryBatches++;guard();rememberState({restarted:!!initial.restarted});
+          progress(initial.restarted?'History changed — new recovery stage':stage.pages?'Resuming saved branch recovery':'Preparing branch recovery');
+          let explicitRoot=!!stage.pages&&stage.lastHasLink&&!stage.lastExpectedPrev;
+          let terminal=explicitRoot;
+          // If the first page was already saved in a prior invocation, never
+          // re-fetch it as older history; resume at the exact persisted cursor.
+          while(!terminal){
+            if(recoveryBoundaryOnly&&recoveryPagesSavedThisRun>=1)stop('branch-recovery-page-limit','Boundary page verified and saved. Reopen Export to audit or continue; previous capture retained.');
+            if(batchPages>=EXPORT_BRANCH_MAX_PAGES||!continueRecovery&&recoveryPagesScanned>=EXPORT_BRANCH_MAX_PAGES)await nextBatch('branch-recovery-page-limit','Recovery paused after its 25-page batch. Continue saved recovery; previous capture retained.');
+            guard();const cursor=stage.cursor;
+            let data=stage.pages?await fetchRecovery(cursor):first;
+            const checkCount=d=>{const n=Math.max(0,Number(d?.num_messages||0));if(n&&stage.lastReportedCount&&n!==stage.lastReportedCount)stop('branch-recovery-head-changed','Conversation count changed during recovery. Retry when idle; previous capture retained.');return n;};
+            if(!Array.isArray(data?.messages))stop('invalid-history-page','Invalid recovery history page.');
+            let count=checkCount(data);
+            if(!data.messages.length&&!stage.lastExpectedPrev){terminal=true;break;}
+            if(autoFinishStage)stop('branch-recovery-link-conflict','History continues beyond the audited saved boundary. Review recovery before fetching more; both captures retained.','automatic-boundary-not-terminal',{responseRows:data.messages.length});
+            recoveryPagesScanned++;batchPages++;
+            const priorLink=stage.lastExpectedPrev;
+            const makePage=d=>buildPage(d,cursor,seen,{lastExpectedPrev:priorLink,persona:stage.persona});
+            const validPage=p=>p.rawIds.length&&!p.missing&&!p.duplicates&&!p.chainBreaks&&p.linksChecked===p.rawIds.length-1+(priorLink?1:0)&&(!stage.pages||!!priorLink);
+            let page=makePage(data),graphRepair=false;
+            // A rejected response may straddle a missing or misordered parent.
+            // Ask the same authenticated cursor for a smaller page; do not
+            // invent a continuation. If that fails, corroborate an explicit
+            // predecessor path across two authenticated responses.
+            if(!validPage(page)){
+              const evidence=recoveryRejectedPageEvidence(data.messages,priorLink,cursor);
+              const originalDetails={...evidence,chainBreaks:page.chainBreaks,duplicateRows:page.duplicates,missingRows:page.missing,linksChecked:page.linksChecked};
+              const forbidden=new Set([...seen,...stage.firstIds,...(stage.cursorHistory||[]),cursor].filter(Boolean));
+              const prefix=recoveryRepairPrefix(data.messages,priorLink,forbidden);
+              let repaired=false;
+              if(stage.pages&&priorLink&&repairEpisodes<3){
+                repairEpisodes++;
+                // At most three smaller requests per conflict, three conflicts
+                // per invocation. The persisted head limit never changes.
+                const sizes=[...new Set([prefix.length,Math.min(8,limit-1),1])].filter(n=>n>=1&&n<limit);
+                for(const size of sizes){
+                  guard();progress('Checking broken history link with a smaller request');
+                  const t=DS.diagOperationStart?.('chat-export','staged-chain-repair');
+                  const meta={savedPages:stage.pages,savedRows:stage.rawUniqueCount,requestedLimit:size,verifiedResponsePrefix:prefix.length,firstMismatchRow:evidence.firstMismatchRow,mismatchParentInResponse:evidence.mismatchParentInResponse,mismatchParentPosition:evidence.mismatchParentPosition,repairEpisode:repairEpisodes};
+                  let alternative;
+                  try{metrics.paginationRetries=Number(metrics.paginationRetries||0)+1;alternative=await fetchRecovery(cursor,size);checkCount(alternative);}
+                  catch(error){DS.diagOperationEnd?.(t,{outcome:'repair-request-failed',meta:{...meta,errorKind:exportHistoryFailureKind(error)}});throw error;}
+                  const rows=alternative?.messages;
+                  const verifiedPrefix=recoveryRepairPrefix(rows,priorLink,forbidden);
+                  const agrees=verifiedPrefix.every(([id,prev],i)=>i>=prefix.length||(prefix[i][0]===id&&prefix[i][1]===prev));
+                  const exact=Array.isArray(rows)&&rows.length>0&&rows.length<=size&&verifiedPrefix.length===rows.length&&agrees;
+                  const candidate=exact?makePage(alternative):null;
+                  const accepted=!!candidate&&!!validPage(candidate)&&!!String(candidate.oldest?.id||'').trim()&&String(candidate.oldest.id).trim()!==cursor;
+                  DS.diagOperationEnd?.(t,{outcome:accepted?'repair-page-verified':'repair-page-rejected',meta:{...meta,returnedRows:Array.isArray(rows)?rows.length:0,verifiedRows:verifiedPrefix.length,agreesWithOriginalPrefix:agrees,accepted}});
+                  if(accepted){data=alternative;page=candidate;count=checkCount(data);repaired=true;break;}
+                }
+                if(!repaired&&!evidence.boundaryMatches&&evidence.expectedParentInResponse){
+                  const path=recoveryLinkedPath(data.messages,priorLink,forbidden,limit);
+                  if(path){
+                    guard();progress('Confirming explicit predecessor path');
+                    const t=DS.diagOperationStart?.('chat-export','staged-chain-repair');
+                    const meta={repairMode:'explicit-parent-path',savedPages:stage.pages,savedRows:stage.rawUniqueCount,requestedLimit:limit,responseRows:data.messages.length,expectedParentPosition:path.expectedPosition,pathRows:path.rows.length,offPathRows:path.excluded,repairEpisode:repairEpisodes};
+                    let confirmation;
+                    try{metrics.paginationRetries=Number(metrics.paginationRetries||0)+1;confirmation=await fetchRecovery(cursor,limit);checkCount(confirmation);}
+                    catch(error){DS.diagOperationEnd?.(t,{outcome:'graph-confirmation-failed',meta:{...meta,errorKind:exportHistoryFailureKind(error)}});throw error;}
+                    const checked=recoveryLinkedPath(confirmation?.messages,priorLink,forbidden,limit);
+                    const agrees=!!checked&&JSON.stringify(checked.links)===JSON.stringify(path.links);
+                    const candidate=agrees?makePage({...confirmation,messages:checked.rows}):null;
+                    const accepted=!!candidate&&!!validPage(candidate)&&!!String(candidate.oldest?.id||'').trim()&&String(candidate.oldest.id).trim()!==cursor;
+                    DS.diagOperationEnd?.(t,{outcome:accepted?'graph-path-confirmed':'graph-path-rejected',meta:{...meta,confirmedPathRows:checked?.rows.length||0,confirmedOffPathRows:checked?.excluded||0,agrees,accepted}});
+                    if(accepted){data={...confirmation,messages:checked.rows};page=candidate;count=checkCount(data);graphRepair=true;repaired=true;}
+                  }
+                }
+              }
+              if(!repaired)stop('branch-recovery-link-conflict','History still has a missing or inconsistent link after bounded repair checks. Saved recovery and previous capture retained.','rejected-api-page',{...originalDetails,verifiedResponsePrefix:prefix.length,repairEpisodes});
+            }
+            const nextCursor=String(page.oldest?.id||'').trim();
+            if(!nextCursor||nextCursor===cursor)stop('branch-recovery-link-conflict','Fresh history cursor did not advance. Previous capture retained.','cursor-not-advanced',{responseRows:data.messages.length});
+            const record={rawIds:page.rawIds,messages:page.messages,cursorBefore:cursor,cursorAfter:nextCursor,rawRows:page.rawRows,duplicates:0,missing:0,chainBreaks:0,linksChecked:page.linksChecked,lastReportedCount:count,linkEvidence:page.linkEvidence};
+            const pageBytes=new TextEncoder().encode(JSON.stringify(record)).length;
+            if(bytes+pageBytes>EXPORT_BRANCH_MAX_BYTES){
+              if(!bytes)stop('branch-recovery-size-limit','One recovery page exceeds the safety limit; previous capture retained.');
+              await nextBatch('branch-recovery-batch-size','Recovery batch reached its size budget. Continue saved recovery; previous capture retained.');
+              continue; // The oversize-for-this-batch page was not committed; fetch its same cursor in the new batch.
+            }
+            guard();let next;
+            try{next=await exportCheckpointCall(ids,'recovery-commit',{...prior,recoveryId:stage.jobId,recoveryRevision:stage.revision,page:record,graphRepair});}
+            catch(error){const t=DS.diagOperationStart?.('chat-export','staged-chain-failure');DS.diagOperationEnd?.(t,{outcome:'page-commit-rejected-or-unconfirmed',meta:{failurePhase:'page-commit-rejected-or-unconfirmed',savedPages:stage.pages,savedRows:stage.rawUniqueCount,...recoveryRejectedPageEvidence(data.messages,priorLink,cursor)}});throw error;}
+            stage=next.recovery;bytes+=pageBytes;recoveryPagesSavedThisRun++;for(const id of page.rawIds)seen.add(id);
+            explicitRoot=apiRowStartsConversation(page.oldest);terminal=explicitRoot;
+            progress('Recovering updated conversation');await DS.sleep?.(0);
+          }
+          if(recoveryBoundaryOnly)stop('branch-recovery-page-limit','Boundary check reached the end; reopen Export to review and explicitly continue final verification. Both captures retained.');
+          if(!stage.pages||stage.lastExpectedPrev||stage.linksChecked!==stage.rawUniqueCount-1)stop('branch-recovery-link-conflict','Fresh branch could not be fully verified. Previous capture retained.','terminal-link-count',{linksChecked:stage.linksChecked,rawIdentities:stage.rawUniqueCount});
+          // Recheck the complete authenticated first-page ID/link sequence at
+          // publication, not just the first 20 IDs. Do not merge a moving head.
+          assertHead(await fetchRecovery(''));
+          guard();progress('Checking saved recovery chain');
+          const writeStart=performance.now();
+          let promoted;
+          try{promoted=await exportCheckpointCall(ids,'recovery-finish',{...prior,recoveryId:stage.jobId,recoveryRevision:stage.revision,reason:explicitRoot?'api-chain-start':'api-exhausted',mountedIds:mountedExportIds(ids),options:config,timings:{elapsedMs:Math.round(performance.now()-started),requestMs:Math.round(metrics.requestMs),networkMs:Math.round(metrics.networkMs),retries:metrics.retries,authRefreshes:metrics.authRefreshes,chainVerificationCpuMs:Math.round(verificationMs)}});}
+          catch(error){if(/disagrees with the mounted conversation/i.test(String(error?.message||'')))error.branchMountedConflict=true;
+            const t=DS.diagOperationStart?.('chat-export','staged-chain-failure');
+            DS.diagOperationEnd?.(t,{outcome:'promotion-rejected',meta:{failurePhase:'promotion-rejected',savedPages:stage.pages,savedRows:stage.rawUniqueCount,mountedConflict:!!error.branchMountedConflict,rootExplicit:explicitRoot}});throw error;}
+          checkpointMs+=performance.now()-writeStart;routeGuard();
+          job=promoted.job;verified=true;restoreComplete=true;diskOnly=true;rawIds=new Set();messages=[];visited.clear();
+          // Earlier recovery batches have their own wall time; do not claim
+          // the final invocation is the original retrieval duration.
+          job.currentSessionTimings={cachedMessagesReused:Math.min(job.rawUniqueCount,initialRows),newlyRetrievedMessages:Math.max(0,job.rawUniqueCount-initialRows),currentRetrievalMs:Math.round(metrics.requestMs),currentVerificationMs:Math.max(0,Math.round(performance.now()-stageStarted-metrics.requestMs)),currentRestoreMs:0,currentRunMs:Math.round(performance.now()-started),timingKind:'recovery final invocation; earlier batches retained on disk'};
+          Object.assign(job,checkpointExportVerification(job));cachedMessagesReused=job.currentSessionTimings.cachedMessagesReused;priorElapsed=0;retrievalBase=null;retrievalStarted=null;
+          rememberState({resumable:false,promoted:true});emit('Refreshed current history',true);
+        }catch(error){
+          // Only safe counts cross into the UI/diagnostics. No checkpoint IDs,
+          // conversation text, raw cursor or unverified branch is exported.
+          error.recoveryState=rememberState({restarted:!!recoveryState?.restarted,audit:recoveryPagesSavedThisRun?null:recoveryAudit,resumable:!!stage&&exportHistoryFailureKind(error)!=='branch-recovery-size-limit'});
+          throw error;
+        }
+      }
+      async function recoverWithOneRetry(stored,first,limit){
+        try{await recoverBranch(stored,first,limit);}
+        catch(error){
+          if(continueRecovery||!error.branchMountedConflict||runLock.stopReason||runLock.cancelled)throw error;
+          // The API may briefly lag after regeneration. One new head read,
+          // never an indefinite retry loop or a merge with mounted text.
+          await DS.sleep?.(350);
+          await recoverBranch(stored,await fetchPage('',limit),limit);
+        }
+      }
       try {
         routeGuard();
         let stored=(await exportCheckpointCall(ids,'get')).job;
+        const localStage=stored&&!forceNew?(await exportCheckpointCall(ids,'recovery-get',{jobId:stored.jobId,revision:stored.revision})).recovery:null;
+        if(recoveryBoundaryOnly&&!localStage){const e=Error('No saved recovery boundary is available. No history fetched.');e.recoveryKind='branch-recovery-stage-changed';throw e;}
+        if(localStage&&localStage.pages){
+          const state={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:localStage.pages,savedRows:localStage.rawUniqueCount,scannedPages:0,pagesSavedThisRun:0,requests:0,batches:0,resumable:true};
+          recoveryState=state;
+          panel.update({phaseLabel:'Auditing staged history locally',count:0,rawUniqueCount:localStage.rawUniqueCount,pages:localStage.pages,elapsedMs:elapsed()});
+          const diag=DS.diagOperationStart?.('chat-export','staged-chain-audit');
+          try{
+            recoveryAudit=(await exportCheckpointCall(ids,'recovery-audit',{jobId:stored.jobId,revision:stored.revision,recoveryId:localStage.jobId,recoveryRevision:localStage.revision})).audit;
+            if(!recoveryAudit)throw Error('Staged audit did not return a report.');
+            state.audit=recoveryAudit;state.resumable=recoveryAudit.canResume===true;
+            DS.diagOperationEnd?.(diag,{outcome:recoveryAudit.repairAssessment,counts:{scanned:recoveryAudit.identityRows,errors:recoveryAudit.structuralIssues},meta:recoveryAudit});
+          }catch(error){
+            state.resumable=false;
+            DS.diagOperationEnd?.(diag,{outcome:'audit-unavailable',meta:{savedPages:localStage.pages,savedRows:localStage.rawUniqueCount}});
+            const e=Error('Local staged audit could not finish. No history fetched; both captures retained.');e.recoveryKind='branch-recovery-audit-unavailable';e.recoveryState=state;throw e;
+          }
+          routeGuard();
+          const autoFinish=!reviewRecovery&&canAutoFinishStagedRecovery(localStage,recoveryAudit,{continueRecovery,recoveryBoundaryOnly});
+          if((!reviewRecovery&&!autoFinish)||!state.resumable||runLock.cancelled||runLock.stopReason||DS.canStartForegroundWork?.()===false){
+            const e=Error(state.resumable?'Local staged audit finished. Review the report before retrying the saved boundary or continuing.':'Local staged audit found structural issues or exceeded its safety budget. No history fetched; both captures retained.');
+            e.recoveryKind='branch-recovery-audit-review';e.recoveryState=state;throw e;
+          }
+          if(autoFinish){
+            autoFinishStage=localStage;
+            panel.update({phaseLabel:'Verifying saved history boundary',count:0,rawUniqueCount:localStage.rawUniqueCount,pages:localStage.pages,elapsedMs:elapsed()});
+            const t=DS.diagOperationStart?.('chat-export','staged-chain-auto-finish');
+            DS.diagOperationEnd?.(t,{outcome:'boundary-verification-started',counts:{scanned:localStage.rawUniqueCount},meta:{pages:localStage.pages,rootStatus:recoveryAudit.rootStatus}});
+          }
+        }
         // Every new or resumed invocation makes an authenticated history request.
         // Never return cached transcript content merely because a URL was opened.
         let first=null,limit=stored?.limit||0;
@@ -2610,52 +3180,71 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           catch(error){if(candidate===50||![400,404,413,422].includes(Number(error?.httpStatus)))throw error;}
         }
         if(!first||!Array.isArray(first.messages))throw Error('History API did not return a valid first page.');
-        const requestedFresh=forceNew;
-        if(stored&&forceNew){
-          if(!confirm('Start a new capture? This replaces the saved local checkpoint for this conversation only. Save its export first if you need it.'))forceNew=false;
-          else {await exportCheckpointCall(ids,'clear',{jobId:stored.jobId,revision:stored.revision});stored=null;}
+        // A normal Export click on a completed but adjacency-conflicted large
+        // capture is a review, not a request to rebuild. Authenticate the live
+        // head once, audit the saved graph locally, and leave every page intact.
+        // Explicit Resume/Fresh continue using their existing recovery paths.
+        if(reviewSavedGraph&&!forceNew&&!localStage&&stored&&stored.rawUniqueCount>=EXPORT_DISK_THRESHOLD&&checkpointExportVerification(stored).terminal&&(stored.chainBreaks||stored.lastExpectedPrev)){
+          const verificationStarted=performance.now(),currentIds=first.messages.map(row=>String(row?.id||'').trim());
+          const savedIds=[],savedLinks=new Map();
+          for(const page of checkpointPageOrder(stored,true)){
+            const {page:record}=await exportCheckpointCall(ids,'page',{jobId:stored.jobId,page,idsOnly:true});
+            if(!Array.isArray(record.rawIds))throw Error('Saved head identity evidence is unavailable; capture retained.');
+            savedIds.push(...record.rawIds);
+            for(const pair of record.linkEvidence||[])savedLinks.set(pair[0],pair[1]);
+            if(savedIds.length>=currentIds.length)break;
+          }
+          const count=Number(first.num_messages||0),headMatches=currentIds.length>0&&currentIds.length===Math.min(currentIds.length,savedIds.length)&&currentIds.every((id,i)=>id&&id===savedIds[i])&&JSON.stringify(currentIds.slice(0,stored.headIds?.length||20))===JSON.stringify(stored.headIds)&&(!count||!stored.expectedCount||count===stored.expectedCount)&&first.messages.every(row=>{const parent=explicitApiParent(row);return parent===undefined?!Object.hasOwn(row||{},'prev_id')&&!Object.hasOwn(row||{},'prevId'):savedLinks.has(String(row.id))&&savedLinks.get(String(row.id))===(parent||'');});
+          const n=settings.chatExportIncludeOocDirectives?stored.allActiveCount:stored.standardCount;
+          let review={...stored,checkpoint:true,checkpointIds:ids,diskOnly:true,messages:[],messageCount:n,source:'api',filteredCount:stored.rawUniqueCount-n,localGraphReview:true,headChanged:stored.headChanged||!headMatches,previousRecoveryBackup:!headMatches||!!stored.headChanged};
+          Object.assign(review,checkpointExportVerification(review));
+          try{
+            const local=await auditSavedGraph(review,text=>panel.update({phaseLabel:text,rawUniqueCount:stored.rawUniqueCount,expectedCount:stored.expectedCount,pages:stored.pages,elapsedMs:elapsed()}));
+            routeGuard();if(!runLock.stopReason&&!runLock.cancelled)review=graphAuditStatus(review,local);
+          }catch(error){review.complete=false;review.completeness='saved-graph-audit-unavailable';}
+          routeGuard();
+          if(runLock.stopReason||runLock.cancelled){review.complete=false;review.cancelled=true;review.completeness='saved-graph-audit-cancelled';}
+          const verificationMs=Math.round(performance.now()-verificationStarted);
+          review.currentSessionTimings={cachedMessagesReused:stored.rawUniqueCount,newlyRetrievedMessages:0,currentRetrievalMs:0,currentVerificationMs:verificationMs,currentRunMs:Math.round(performance.now()-started)};
+          DS.diagOperationEnd?.(token,{outcome:review.complete?'saved-graph-reviewed':'saved-graph-unverified',counts:{scanned:stored.rawUniqueCount,changed:0,errors:review.complete?0:1},meta:{pages:stored.pages,rawUniqueCount:stored.rawUniqueCount,headMatches,completeness:review.completeness,originalRetrievalMs:stored.originalRetrievalMs,...review.currentSessionTimings}});
+          return review;
         }
+        const requestedFresh=forceNew;
+        if(stored&&(forceNew||!recoveryBoundaryOnly&&(!localStage||!localStage.pages)&&stored.rawUniqueCount<=200&&recoveryRejectedPageEvidence(first.messages,'','').adjacentMismatches)){
+          // A full short capture can safely supersede an empty or obsolete
+          // stage without deleting the last saved snapshot first.
+          recoveryState={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:localStage?.pages||0,savedRows:localStage?.rawUniqueCount||0,resumable:!!localStage};
+          if(await replaceShortGraph(stored,first,limit))stored=null;
+          else recoveryState=null;
+        }
+        if(stored&&forceNew){
+          // Keep the existing paginated fresh path (including raw graph audit)
+          // for conversations that do not fit the atomic short replacement.
+          // It is intentionally destructive only after explicit confirmation.
+          if(!confirm('This chat needs a full paginated fresh capture. Starting over replaces its saved local checkpoint and unfinished recovery. Open and save the previous backup first if needed. Continue?')){const e=Error('Fresh capture cancelled; previous capture retained.');e.recoveryKind='branch-recovery-paused';throw e;}
+          routeGuard();if(runLock.cancelled||runLock.stopReason)throw Error('Fresh capture cancelled; previous capture retained.');
+          await exportCheckpointCall(ids,'clear',{jobId:stored.jobId,revision:stored.revision});stored=null;
+        }
+        const existingRecovery=stored&&!requestedFresh?(await exportCheckpointCall(ids,'recovery-get',{jobId:stored.jobId,revision:stored.revision})).recovery:null;
+        if(autoFinishStage&&(!existingRecovery||existingRecovery.jobId!==autoFinishStage.jobId||existingRecovery.revision!==autoFinishStage.revision||runLock.stopReason||runLock.cancelled)){
+          const e=Error('Saved recovery changed or was stopped. Both captures retained.');e.recoveryKind='branch-recovery-stage-changed';e.recoveryState=recoveryState;throw e;
+        }
+        if(existingRecovery&&!runLock.stopReason&&!runLock.cancelled){await recoverWithOneRetry(stored,first,limit);stored=null;}
         if(stored && !requestedFresh && checkpointExportVerification(stored).terminal && !runLock.stopReason && !runLock.cancelled){
-          const freshHead=first.messages.slice(0,20).map(m=>String(m?.id||'')).filter(Boolean);
           const previousHead=Array.isArray(stored.headIds)?stored.headIds:[];
-          // Refresh a short conversation even when its IDs are unchanged: edits
-          // can change text without changing the ID or the native message count.
-          if(stored.rawUniqueCount<=200 && first.messages.length>0 && first.messages.length<=limit){
-            const page=buildPage(first,'');
-            const explicitRoot=apiRowStartsConversation(page.oldest);
-            let terminal=explicitRoot, oldRoot='', stableCount=true;
-            if(!terminal && !page.lastExpectedPrev && page.rawIds.length===page.rawRows && page.linksChecked===page.rawIds.length-1 && !page.chainBreaks){
-              // The old root must agree if the API omits the root's prev field.
-              const oldestPage=[...checkpointPageOrder(stored,true)].at(-1);
-              if(oldestPage){const r=await exportCheckpointCall(ids,'page',{jobId:stored.jobId,page:oldestPage,idsOnly:true});oldRoot=String(r.page.rawIds?.at(-1)||'');}
-              if(oldRoot && oldRoot===page.rawIds.at(-1)){
-                const end=await fetchPage(page.rawIds.at(-1),limit);
-                terminal=Array.isArray(end.messages)&&end.messages.length===0;
-                const before=Number(first.num_messages||0),after=Number(end.num_messages||0);
-                stableCount=!before||!after||before===after;
-              }
-            }
-            if(stableCount&&canRefreshSinglePage(page,terminal,oldRoot,explicitRoot)&&!runLock.stopReason&&!runLock.cancelled){
-              const reported=Math.max(0,Number(first.num_messages||0));
-              const t=performance.now();
-              const next={jobId:crypto.randomUUID(),revision:stored.revision+1,pages:1,limit,cursor:'',reason:explicitRoot?'api-chain-start':'api-exhausted',rootEvidence:explicitRoot?'explicit-root':'saved-root-matched',expectedCount:reported,lastReportedCount:reported,rawUniqueCount:page.rawIds.length,rawRowsSeen:page.rawRows,duplicateRawRows:0,missingRawIds:0,chainBreaks:0,linksChecked:page.linksChecked,lastExpectedPrev:'',headIds:page.headIds,persona:first.userPersona?{name:first.userPersona.name,avatar_url:first.userPersona.avatar_url||first.userPersona.avatarUrl}:null,countChanged:false,headChanged:false,allActiveCount:page.messages.length,standardCount:page.messages.filter(m=>exportMessageAllowed(m,{})).length,checkpointAt:Date.now(),lastRequestAt:Date.now(),elapsedMs:elapsed(),requestMs:Math.round(metrics.requestMs),networkMs:Math.round(metrics.networkMs),retries:metrics.retries,authRefreshes:metrics.authRefreshes,chainVerificationCpuMs:Math.round(verificationMs),options:config,automaticRefresh:true};
-              next.currentSessionTimings=sessionTimings(next);next.retrievalElapsedMs=next.currentSessionTimings.currentRetrievalMs;next.originalRetrievalMs=next.retrievalElapsedMs;
-              Object.assign(next,checkpointExportVerification(next));
-              const record={rawIds:page.rawIds,messages:page.messages,cursorBefore:'',cursorAfter:'',rawRows:page.rawRows,duplicates:0,missing:0,chainBreaks:0,linksChecked:page.linksChecked,lastReportedCount:reported,linkEvidence:page.linkEvidence};
-              routeGuard();await exportCheckpointCall(ids,'replace-short',{job:next,page:record,jobId:stored.jobId,revision:stored.revision});
-              checkpointMs+=performance.now()-t;job=next;verified=true;rememberPage(record);stored=null;
-              emit('Refreshed current history',true);
-            }
+          // Short captures are cheap to refresh, including same-ID edits.
+          if(stored.rawUniqueCount<=200 && stored.pages<=EXPORT_BRANCH_MAX_PAGES && first.messages.length>0 && first.messages.length<=limit){
+            await recoverWithOneRetry(stored,first,limit);stored=null;
           }
           if(stored && !runLock.stopReason && !runLock.cancelled){
             // Large captures may append only when the freshly observed head
             // contains an exact, ordered overlap with the old head. Otherwise
             // preserve the old snapshot and offer a prominent fresh capture.
-            const at=freshHead.indexOf(previousHead[0]);
             const freshIds=first.messages.map(row=>String(row?.id||'').trim());
+            const at=freshIds.indexOf(previousHead[0]);
             const adjacentConsistent=first.messages.every((row,i)=>{if(i===first.messages.length-1)return true;const prev=String(row?.prev_id??row?.prevId??'').trim();return !prev||prev===freshIds[i+1];});
-            const overlap=at>0&&previousHead.length>=2&&freshHead.slice(at).length>=2&&freshHead.slice(at).every((id,i)=>id===previousHead[i])&&freshIds.every(Boolean)&&new Set(freshIds).size===freshIds.length&&adjacentConsistent;
-            if(overlap&&!stored.chainBreaks&&!stored.missingRawIds){
+            const overlap=at>0&&previousHead.length>=2&&(at<19?Math.min(freshIds.length-at,previousHead.length)>=2:freshIds.length-at>=previousHead.length)&&freshIds.slice(at,at+previousHead.length).every((id,i)=>id===previousHead[i])&&freshIds.every(Boolean)&&new Set(freshIds).size===freshIds.length&&adjacentConsistent;
+            if(overlap&&!stored.chainBreaks&&!stored.missingRawIds&&!stored.headChanged&&!exportMountedConflict(stored.mountedEvidence)){
               try{
                 const appended=await extendSavedCheckpoint({...stored,checkpointIds:ids},settings,text=>{panel.update({phaseLabel:text,count:stored.rawUniqueCount,rawUniqueCount:stored.rawUniqueCount,expectedCount:stored.expectedCount,pages:stored.pages,elapsedMs:elapsed()});}, {first,metrics,lock:runLock});
                 if(appended.added){DS.diagOperationEnd?.(token,{outcome:'auto-appended',counts:{changed:appended.added},meta:{pages:appended.status.pages,rawUniqueCount:appended.status.rawUniqueCount}});return appended.status;}
@@ -2670,25 +3259,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         if(job){ /* Fresh short capture already committed. */ }
         else if(stored){
-          const nowIds=new Set(first.messages.map(m=>String(m?.id||'')).filter(Boolean));
           const head=Array.isArray(stored.headIds)?stored.headIds:[];
-          let matched=head.some(id=>nowIds.has(id))||(!head.length&&!nowIds.size&&stored.rawUniqueCount===0);
-          // A long conversation may have gained more than one page since the
-          // checkpoint. Verify the old head against its own native cursor.
-          if(!matched&&head.length>1){
-            try{const anchored=await fetchPage(head[0],stored.limit||200);const anchorIds=new Set((anchored.messages||[]).map(m=>String(m?.id||'')));matched=head.slice(1).some(id=>anchorIds.has(id));}catch{}
-          }
-          if(!matched)throw Error('Saved snapshot could not be matched to the currently authenticated history (head changed). Use Start fresh capture to replace it explicitly. No saved data was deleted.');
+          const currentHead=first.messages.slice(0,20).map(m=>String(m?.id||'')).filter(Boolean);
+          const reported=Number(first.num_messages||0);
+          // An overlapping ID is not proof of an unchanged active branch.
+          const changed=stored.headChanged||stored.countChanged||exportMountedConflict(stored.mountedEvidence)||JSON.stringify(currentHead)!==JSON.stringify(head)||!!(reported&&stored.expectedCount&&reported!==stored.expectedCount);
+          if(changed){
+            await recoverWithOneRetry(stored,first,limit);
+          }else{
           verified=true;priorElapsed=Number(stored.elapsedMs||0);
           cachedMessagesReused=Number(stored.rawUniqueCount||0);
           retrievalBase=Number.isFinite(stored.retrievalElapsedMs)?stored.retrievalElapsedMs:null;
           retrievalStarted=null;currentVerificationMs=Math.round(performance.now()-started);
           const restoreStarted=performance.now();
-          job={...stored,baseRequestMs:Number(stored.requestMs||0),baseNetworkMs:Number(stored.networkMs||0),baseRetries:Number(stored.retries||0),baseAuthRefreshes:Number(stored.authRefreshes||0),baseCheckpointMs:Number(stored.checkpointMs||0),baseVerificationMs:Number(stored.chainVerificationCpuMs||0)};
-          const currentHead=first.messages.slice(0,20).map(m=>String(m?.id||'')).filter(Boolean);
-          const headChanged=job.headChanged||JSON.stringify(currentHead)!==JSON.stringify(head);
-          const reported=Number(first.num_messages||0);
-          job.headChanged=headChanged;job.countChanged=job.countChanged||!!(reported&&job.expectedCount&&reported!==job.expectedCount);
+          job={...stored,baseRequestMs:Number(stored.requestMs||0),baseNetworkMs:Number(stored.networkMs||0),baseRetries:Number(stored.retries||0),basePaginationRetries:Number(stored.paginationRetries||0),baseAuthRefreshes:Number(stored.authRefreshes||0),baseCheckpointMs:Number(stored.checkpointMs||0),baseVerificationMs:Number(stored.chainVerificationCpuMs||0)};
+          job.headChanged=false;job.countChanged=false;
           setDiskMode(job.rawUniqueCount);
           if(job.pageSegments?.length>1){diskOnly=true;messages=[];}
           startCount=job.rawUniqueCount;speedStart=performance.now();
@@ -2707,9 +3292,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const resumeToken=DS.diagOperationStart?.('chat-export','api-history-resume',{jobId:job.jobId});
           DS.diagOperationEnd?.(resumeToken,{outcome:'restored',counts:{scanned:job.rawUniqueCount},meta:{jobId:job.jobId,pages:job.pages}});
           if(!checkpointExportVerification(job).terminal&&job.cursor&&!['api-cursor-loop','api-no-progress'].includes(job.reason))job.reason='fetching';
-          // Save new verification evidence, without replacing old fetched pages.
-          await commit({...job,...checkpointExportVerification(job)});
-          if(job.reason==='fetching')retrievalStarted=performance.now();
+          // A partial checkpoint need not contain older mounted messages yet.
+          // For terminal captures, verify the actual mounted IDs before reuse,
+          // including disk-only captures and previously appended page segments.
+          if(checkpointExportVerification(job).terminal){
+            const evidence=skipDiskRestore?await savedMountedEvidence(ids,job):mountedExportEvidence(rawIds,ids,job.rawUniqueCount);
+            // A matching 20-ID head is not enough if a deeper part of the
+            // freshly returned first page has changed. Compare the full known
+            // prefix, including captures stored as append segments.
+            const currentIds=first.messages.map(row=>String(row?.id||'').trim());
+            const savedPrefix=[];
+            if(skipDiskRestore){
+              for(const page of checkpointPageOrder(job,true)){
+                const {page:record}=await exportCheckpointCall(ids,'page',{jobId:job.jobId,page,idsOnly:true});
+                savedPrefix.push(...record.rawIds);
+                if(savedPrefix.length>=currentIds.length)break;
+              }
+            }else{for(const id of rawIds){if(savedPrefix.length>=currentIds.length)break;savedPrefix.push(id);}}
+            const prefixConflict=currentIds.length>savedPrefix.length||currentIds.some((id,i)=>id!==savedPrefix[i]);
+            if(exportMountedConflict(evidence)||prefixConflict){
+              verified=false;job=null; // Never turn the obsolete checkpoint into a partial current export.
+              await recoverWithOneRetry(stored,first,limit);
+            }else{job.mountedEvidence=evidence;await commit({...job,...checkpointExportVerification(job)});}
+          }else{
+            await commit({...job,...checkpointExportVerification(job)});
+            if(job.reason==='fetching')retrievalStarted=performance.now();
+          }
+          }
         }else{
           verified=true;speedStart=performance.now();
           await ingest(first,'',limit);
@@ -2718,8 +3327,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(runLock.stopReason||runLock.cancelled){const reason=runLock.stopReason||'cancelled';await commit({...job,reason,...checkpointExportVerification({...job,reason})});break;}
           if(visited.has(job.cursor)){const reason='api-cursor-loop';await commit({...job,reason,...checkpointExportVerification({...job,reason})});break;}
           const cursor=job.cursor;
-          const data=await fetchPage(cursor,job.limit);
-          await ingest(data,cursor,job.limit);
+          const page=await retryAnomalousHistoryPage(await fetchPage(cursor,job.limit),cursor,job.limit,rawIds,job.lastExpectedPrev,metrics,fetchPage,()=>exportSameChat(ids)&&!runLock.cancelled&&!runLock.stopReason&&DS.canStartForegroundWork?.()!==false,job.expectedCount);
+          routeGuard();
+          await ingest(page.data,cursor,page.limit);
           await DS.sleep?.(0);
         }
       }catch(error){
@@ -2727,7 +3337,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Do not retry a POST or advance from an uncertain cursor in memory.
         // Opening Export again reads the last authoritative transaction.
         if(!verified||!job||!exportSameChat(ids)){
-          DS.diagOperationEnd?.(token,{outcome:'api-error',meta:{errorKind:String(error?.status||error?.name||'checkpoint-error'),pages:job?.pages||0}});
+          if(recoveryState&&!error.recoveryState)error.recoveryState=recoveryState;
+          DS.diagOperationEnd?.(token,{outcome:['branch-recovery-page-limit','branch-recovery-batch-size','branch-recovery-paused','branch-recovery-audit-review'].includes(exportHistoryFailureKind(error))?'recovery-paused':'api-error',counts:recoveryState?{scanned:recoveryState.savedRows,changed:recoveryPagesSavedThisRun}:undefined,meta:{errorKind:exportHistoryFailureKind(error),checkpointAction:error?.checkpointAction,lastHttpStatus:Number(error?.httpStatus||0),pages:recoveryState?recoveryPagesScanned:job?.pages||0,recoveryPagesScanned:recoveryState?recoveryPagesScanned:undefined,recoveryPagesSaved:recoveryState?.savedPages,recoveryPagesThisRun:recoveryState?recoveryPagesSavedThisRun:undefined,recoveryRowsSaved:recoveryState?.savedRows,recoveryRequests:recoveryState?recoveryRequests:undefined,recoveryBatches:recoveryState?.batches,priorPages:recoveryState?.priorPages,paginationRetries:Number(metrics.paginationRetries||0)}});
           throw error;
         }
         // Restore the authoritative saved state before offering a partial file.
@@ -2736,22 +3347,82 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!latest?.job||latest.job.jobId!==job.jobId)throw Error(`${originalError}. Reopen Export to resume; saved checkpoints have not been cleared.`);
         if(latest.job.revision!==job.revision||!restoreComplete){job=latest.job;diskOnly=true;messages=[];}
         const reason=runLock.stopReason||'api-interrupted';
-        const failed={...job,reason,errorKind:String(error?.status||error?.name||'export-error'),lastHttpStatus:Number(error?.httpStatus||0),...checkpointExportVerification({...job,reason})};
+        const failed={...job,reason,errorKind:exportHistoryFailureKind(error),lastHttpStatus:Number(error?.httpStatus||0),...checkpointExportVerification({...job,reason})};
         try{await commit(failed);}catch{job={...failed,checkpointWriteUnconfirmed:true};}
         emit('Interrupted — checkpoint retained',true);
       }finally{panel.close();await exportCheckpointCall(ids,'release').catch(()=>{});}
-      const verification=checkpointExportVerification({...job,mountedEvidence:mountedExportEvidence(rawIds,ids,job.rawUniqueCount)});
+      const mountedEvidence=rawIds.size===job.rawUniqueCount?mountedExportEvidence(rawIds,ids,job.rawUniqueCount):job.mountedEvidence||{status:'not-checked'};
+      let auditedJob={...job,mountedEvidence};
+      const preAudit=checkpointExportVerification(auditedJob);
+      if(preAudit.terminal&&!preAudit.complete&&(job.chainBreaks||job.lastExpectedPrev)&&!job.countChanged&&!job.headChanged&&!job.missingRawIds&&!job.duplicateRawRows&&!job.incrementalSnapshot&&!job.checkpointWriteUnconfirmed&&!exportMountedConflict(mountedEvidence)&&!runLock.stopReason&&!runLock.cancelled){
+        const auditStarted=performance.now();
+        try{
+          const local=await auditSavedGraph({...auditedJob,checkpointIds:ids},text=>panel.update({phaseLabel:text,rawUniqueCount:job.rawUniqueCount,expectedCount:job.expectedCount,pages:job.pages,elapsedMs:elapsed()}));
+          routeGuard();if(!runLock.stopReason&&!runLock.cancelled)auditedJob=graphAuditStatus(auditedJob,local);
+        }catch(error){/* No optimistic upgrade. The original saved pages remain available for a manual audit. */}
+        currentVerificationMs+=Math.round(performance.now()-auditStarted);
+      }
+      const verification=checkpointExportVerification(auditedJob);
+      if(verification.terminal&&exportMountedConflict(mountedEvidence))throw Error('Current conversation changed during export verification. Retry the API capture; saved checkpoint retained.');
       const n=activeCount();
-      const result={...job,...verification,currentSessionTimings:{...(job.currentSessionTimings||sessionTimings(job)),currentRunMs:Math.round(performance.now()-started)},messages:diskOnly?[]:messages.reverse(),diskOnly,checkpoint:true,checkpointIds:ids,messageCount:n,cancelled:['paused','cancelled','partial-requested'].includes(job.reason),source:'api',filteredCount:job.rawUniqueCount-n,reportedDifference:job.expectedCount?job.expectedCount-n:0,processingMs:Math.max(0,elapsed()-Number(job.requestMs||0)),elapsedMs:elapsed(),checkpointMs:(job.baseCheckpointMs||0)+Math.round(checkpointMs),chainVerificationCpuMs:(job.baseVerificationMs||0)+Math.round(verificationMs)};
+      const result={...auditedJob,...verification,currentSessionTimings:{...(job.currentSessionTimings||sessionTimings(job)),currentVerificationMs,currentRunMs:Math.round(performance.now()-started)},messages:diskOnly?[]:branchLabelRows(messages.reverse(),auditedJob),diskOnly,checkpoint:true,checkpointIds:ids,messageCount:n,cancelled:['paused','cancelled','partial-requested'].includes(job.reason),source:'api',filteredCount:job.rawUniqueCount-n,reportedDifference:job.expectedCount?job.expectedCount-n:0,processingMs:Math.max(0,elapsed()-Number(job.requestMs||0)),elapsedMs:elapsed(),checkpointMs:(job.baseCheckpointMs||0)+Math.round(checkpointMs),chainVerificationCpuMs:(job.baseVerificationMs||0)+Math.round(verificationMs)};
       // Do not retain a second full message array inside diagnostic metadata.
       const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});
       Object.assign(perf,{chatExportApiRuns:Number(perf.chatExportApiRuns||0)+1,chatExportApiLastMessages:n,chatExportApiLastExpected:job.expectedCount,chatExportApiLastPages:job.pages,chatExportApiLastMs:result.currentSessionTimings.currentRunMs,chatExportApiLastNetworkMs:Math.round(metrics.networkMs),chatExportApiLastRequestMs:Math.round(metrics.requestMs),chatExportApiLastProcessingMs:Math.max(0,result.currentSessionTimings.currentRunMs-Math.round(metrics.requestMs)),chatExportApiLastRetries:metrics.retries,chatExportApiLastAuthRefreshes:metrics.authRefreshes,chatExportApiLastReason:job.reason});
-      DS.diagOperationEnd?.(token,{outcome:job.reason,counts:{scanned:job.rawUniqueCount,changed:n,errors:verification.complete?0:1},meta:{jobId:job.jobId,pages:job.pages,expectedCount:job.expectedCount,rawUniqueCount:job.rawUniqueCount,duplicateRawRows:job.duplicateRawRows,filteredCount:result.filteredCount,rawCountDifference:verification.rawCountDifference,completeness:verification.completeness,chainBreaks:job.chainBreaks,linksChecked:job.linksChecked,headChanged:job.headChanged,elapsedMs:result.currentSessionTimings.currentRunMs,cumulativeSessionWallMs:result.elapsedMs,elapsedTimingKind:"current-session-wall",originalRetrievalMs:result.originalRetrievalMs,...result.currentSessionTimings,requestMs:Math.round(metrics.requestMs),checkpointMs:Math.round(checkpointMs),chainVerificationCpuMs:Math.round(verificationMs),retries:metrics.retries,authRefreshes:metrics.authRefreshes}});
+      DS.diagOperationEnd?.(token,{outcome:job.reason,counts:{scanned:job.rawUniqueCount,changed:n,errors:verification.complete?0:1},meta:{jobId:job.jobId,pages:job.pages,recoveryPagesScanned:recoveryState?recoveryPagesScanned:undefined,recoveryPagesSaved:recoveryState?.savedPages,recoveryPagesThisRun:recoveryState?recoveryPagesSavedThisRun:undefined,recoveryRowsSaved:recoveryState?.savedRows,recoveryRequests:recoveryState?recoveryRequests:undefined,recoveryBatches:recoveryState?.batches,expectedCount:job.expectedCount,rawUniqueCount:job.rawUniqueCount,duplicateRawRows:job.duplicateRawRows,filteredCount:result.filteredCount,rawCountDifference:verification.rawCountDifference,completeness:verification.completeness,chainBreaks:job.chainBreaks,linksChecked:job.linksChecked,headChanged:job.headChanged,elapsedMs:result.currentSessionTimings.currentRunMs,cumulativeSessionWallMs:result.elapsedMs,elapsedTimingKind:"current-session-wall",originalRetrievalMs:result.originalRetrievalMs,...result.currentSessionTimings,requestMs:Math.round(metrics.requestMs),checkpointMs:Math.round(checkpointMs),chainVerificationCpuMs:Math.round(verificationMs),retries:metrics.retries,paginationRetries:Number(metrics.paginationRetries||0),errorKind:job.errorKind,lastHttpStatus:job.lastHttpStatus,authRefreshes:metrics.authRefreshes}});
       return result;
     });
   }
 
-  async function loadExportHistory({ session = null, lock = null, onProgress = null, mode = "", allowFallback = true, forceNew = false } = {}) {
+  // A recovered capture is stored on disk regardless of size. That is a
+  // storage detail, not a reason to force ordinary chats into the large-file UI.
+  // Reacquire the capture lock and read the exact committed revision in
+  // chronological order. Never upgrade an incomplete capture to complete.
+  async function restoreOrdinaryExport(status, settings, lock, onProgress) {
+    if (!status.diskOnly || status.complete !== true || status.cancelled ||
+        !status.checkpoint || !Number.isSafeInteger(status.rawUniqueCount) ||
+        status.rawUniqueCount <= 0 || status.rawUniqueCount >= EXPORT_DISK_THRESHOLD ||
+        !Number.isSafeInteger(status.messageCount) || status.messageCount < 0 ||
+        status.messageCount > status.rawUniqueCount) return status;
+    const ids = status.checkpointIds;
+    const guard = () => {
+      if (!exportSameChat(ids) || lock?.cancelled || lock?.stopReason) throw Error('Copy or export stopped; saved capture retained.');
+    };
+    guard();
+    const started = performance.now();
+    const diag = DS.diagOperationStart?.('chat-export','ordinary-checkpoint-restore');
+    try {
+      return await withSavedCheckpoint(status, async () => {
+        guard();
+        const current = (await exportCheckpointCall(ids,'get')).job;
+        if (current?.jobId !== status.jobId || current.revision !== status.revision ||
+            !checkpointExportVerification({...current,savedGraphAudit:status.savedGraphAudit}).complete) throw Error('Saved capture changed; retry Copy or Export.');
+        const messages = [], seen = new Set();
+        let pages = 0;
+        const progress = () => onProgress?.({source:'api',phase:'restore',phaseLabel:'Restoring saved messages',count:messages.length,rawUniqueCount:status.rawUniqueCount,expectedCount:status.expectedCount,pages,elapsedMs:Math.round(performance.now()-started)});
+        progress();
+        for await (const rows of checkpointExportRows(status,settings.chatExportIncludeOocDirectives === true,{},undefined,false,false)) {
+          guard();
+          for (const row of rows) {
+            if (!row.id || seen.has(row.id) || messages.length >= status.messageCount) throw Error('Saved message identity or count mismatch; capture retained.');
+            seen.add(row.id); messages.push(row);
+          }
+          pages++;
+          if (pages % 4 === 0) progress();
+        }
+        guard();
+        if (messages.length !== status.messageCount || pages !== status.pages) throw Error('Saved message or page count mismatch; capture retained.');
+        const ms = Math.round(performance.now()-started);
+        DS.diagOperationEnd?.(diag,{outcome:'restored',counts:{scanned:messages.length},meta:{pages,elapsedMs:ms}});
+        return {...status,diskOnly:false,messages,currentSessionTimings:{...status.currentSessionTimings,currentRestoreMs:Number(status.currentSessionTimings?.currentRestoreMs||0)+ms,currentRunMs:Number(status.currentSessionTimings?.currentRunMs||0)+ms}};
+      });
+    } catch (error) {
+      DS.diagOperationEnd?.(diag,{outcome:'restore-failed',counts:{errors:1}});
+      throw error;
+    }
+  }
+
+  async function loadExportHistory({ session = null, lock = null, onProgress = null, mode = "", allowFallback = true, forceNew = false, continueRecovery = true, reviewRecovery=false, recoveryBoundaryOnly=false,reviewSavedGraph=false } = {}) {
     const settings = session?.settings || DS.state?.settings || {};
     const selected = mode === "native" || mode === "api"
       ? mode
@@ -2764,7 +3435,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     try {
-      const apiResult = await loadAllMessagesViaApi({ settings, lock, onProgress, forceNew });
+      const captured = await loadAllMessagesViaApi({ settings, lock, onProgress, forceNew, continueRecovery, reviewRecovery, recoveryBoundaryOnly,reviewSavedGraph });
+      const apiResult = await restoreOrdinaryExport(captured, settings, lock, onProgress);
       if (apiResult.messages.length || apiResult.checkpoint || apiResult.cancelled) return { ...apiResult, requestedSource: "api" };
       throw new Error("API export returned no messages");
     } catch (error) {
@@ -2817,7 +3489,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       priorRequests: nativeRequests, priorSuccesses: nativeSuccesses, priorAuthRaces: authRaces
     });
     const started = performance.now();
-    let reason = "complete";
+    let reason = "native-limit";
+    const originalUrl=location.href,ownership=DS.foregroundWorkToken?.();
+    const nativeCurrent=()=>location.href===originalUrl&&DS.foregroundWorkCurrent?.(ownership)!==false;
+    const nativeGuard=()=>{if(!nativeCurrent())throw Error('Conversation or foreground changed; native capture stopped.');};
     let parsedRoots = 0;
     let zeroGrowthLoads = 0;
 
@@ -2840,6 +3515,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
 
     const reconcileMounted = roots => {
+      nativeGuard();
       const candidates = sortMessageRootsInDomOrder([
         ...(Array.isArray(roots) ? roots : []),
         ...getUncapturedNativeRoots(capture.orderSet)
@@ -2867,7 +3543,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     try {
       for (let i = 0; i < 1000; i++) {
-        if (capture.cancelled || lock?.cancelled) {
+        nativeGuard();
+        if (capture.cancelled || lock?.cancelled || lock?.stopReason) {
           reason = "cancelled";
           break;
         }
@@ -2877,7 +3554,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           button = await waitForAnyButton(0);
           if (!button) {
             reconcileMounted([]);
-            reason = "complete";
+            reason = "native-end-unverified";
             break;
           }
         }
@@ -2886,7 +3563,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           button = await waitForReadyButton(0);
           if (!button) {
             reconcileMounted([]);
-            reason = findLoadPreviousMessagesButton() ? "stalled" : "complete";
+            reason = findLoadPreviousMessagesButton() ? "stalled" : "native-end-unverified";
             break;
           }
         }
@@ -2897,10 +3574,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         let nonAuthHttpError = 0;
 
         for (let attempt = 0; attempt < 4; attempt++) {
-          if (capture.cancelled || lock?.cancelled) break;
+          nativeGuard();
+          if (capture.cancelled || lock?.cancelled || lock?.stopReason) break;
 
           let currentButton = findLoadPreviousMessagesButton({ readyOnly: true });
           if (!currentButton) currentButton = await waitForReadyButton(attempt);
+          nativeGuard();
+          if(capture.cancelled||lock?.cancelled||lock?.stopReason)break;
 
           if (!currentButton) {
             const anyButton = findLoadPreviousMessagesButton() || await waitForAnyButton(attempt);
@@ -2921,6 +3601,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             synthetic: attempt > 0,
             attempt
           });
+          nativeGuard();
           if (loadState.clicked) capture.clicked++;
           nativeRequests += Number(loadState.nativeRequestDelta || 0);
           nativeSuccesses += Number(loadState.nativeSuccessDelta || 0);
@@ -2970,7 +3651,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await DS.sleep?.(loadState.requestObserved ? Math.min(1800, 450 + attempt * 300) : 250);
         }
 
-        if (capture.cancelled || lock?.cancelled) {
+        if (capture.cancelled || lock?.cancelled || lock?.stopReason) {
           reason = "cancelled";
           break;
         }
@@ -2991,7 +3672,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         if (loadState?.noButtonBeforeClick) {
           reconcileMounted([]);
-          reason = "complete";
+          reason = "native-end-unverified";
           break;
         }
 
@@ -3034,7 +3715,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         reconcileMounted([]);
         messages = capturedMessagesFromSession(capture);
         if (!nextButton) {
-          reason = "complete";
+          reason = Number(loadState?.nativeSuccessDelta||0)>0 ? "complete" : "native-end-unverified";
           break;
         }
 
@@ -3121,26 +3802,106 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
 
 
-  async function copyTextValue(text) {
-    const value = String(text || "");
-    try {
-      await navigator.clipboard.writeText(value);
-      return true;
-    } catch {}
+  // Record only browser state and fixed error categories, never clipboard text,
+  // chat identifiers, or browser error messages.
+  function clipboardErrorKind(error) {
+    const name = String(error?.name || '');
+    return ['NotAllowedError','SecurityError','NotSupportedError','AbortError','TypeError','DataError','InvalidStateError'].includes(name) ? name : 'other';
+  }
 
-    const helper = document.createElement("textarea");
-    helper.value = value;
-    helper.setAttribute("readonly", "");
-    helper.style.position = "fixed";
-    helper.style.left = "-10000px";
-    helper.style.top = "0";
-    document.documentElement.appendChild(helper);
-    helper.focus();
-    helper.select();
-    let copied = false;
-    try { copied = !!document.execCommand("copy"); } catch {}
-    helper.remove();
-    return copied;
+  async function copyTextValue(text, { active = () => true, diagnostics = null } = {}) {
+    const value = String(text || "");
+    const note = (key, value) => { if (diagnostics) diagnostics[key] = value; };
+    const fallback = () => {
+      if (!active()) return false;
+      const helper = document.createElement("textarea");
+      helper.value = value;
+      helper.readOnly = true;
+      helper.inputMode = "none";
+      helper.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+      document.body.appendChild(helper);
+      try {
+        helper.focus({preventScroll:true});
+        helper.select();
+        helper.setSelectionRange(0,value.length);
+        const ok = document.execCommand("copy") === true;
+        note('legacyCopy', ok ? 'copied' : 'rejected');
+        if (ok) note('clipboardMethod', 'legacy');
+        return ok;
+      } catch (error) { note('legacyCopy', clipboardErrorKind(error)); return false; }
+      finally { helper.remove(); }
+    };
+    if (!active()) return false;
+    // WebView clipboard permission can fail asynchronously. Try the existing
+    // synchronous copy API while an actual button click is still active.
+    if (DS.isNativeAndroidStorage?.() && navigator.userActivation?.isActive !== false && fallback()) return true;
+    if (typeof navigator.clipboard?.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(value);
+        note('writeText', 'copied'); note('clipboardMethod', 'writeText');
+        return true;
+      } catch (error) { note('writeText', clipboardErrorKind(error)); }
+    } else note('writeText', 'unavailable');
+    return fallback();
+  }
+
+  // Start the permission-sensitive request during the original Copy gesture.
+  // Supply a Blob only after complete history has been verified and formatted.
+  // This avoids losing transient activation during network/storage work. Never
+  // write an empty placeholder, partial history or a different conversation.
+  function startChatClipboard() {
+    const diagnostics = {
+      initialActivation: navigator.userActivation?.isActive ?? null,
+      initialFocus: document.hasFocus?.() ?? null,
+      deferredClipboard: 'unavailable'
+    };
+    let pending = null, resolvePayload, rejectPayload, payloadSettled = false, delivered = false;
+    const cancel = () => {
+      if (!rejectPayload || payloadSettled) return;
+      payloadSettled = true;
+      rejectPayload(new Error('Copy cancelled before verified text was ready'));
+    };
+    if (DS.isNativeAndroidStorage?.() || DS.getPlatformEnvironment?.()?.android) {
+      diagnostics.deferredClipboard = 'android-legacy';
+    } else if (diagnostics.initialActivation === false || diagnostics.initialFocus === false) {
+      diagnostics.deferredClipboard = 'no-active-gesture-or-focus';
+    } else if (typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function') {
+      const payload = new Promise((resolve, reject) => { resolvePayload = resolve; rejectPayload = reject; });
+      // Some browsers reject write before they consume the supplied promise.
+      // Always handle both rejections, including cancellation before retrieval.
+      payload.catch(() => {});
+      try {
+        pending = Promise.resolve(navigator.clipboard.write([new ClipboardItem({'text/plain': payload})])).then(
+          () => ({ok:true}), error => ({ok:false, reason:clipboardErrorKind(error)})
+        );
+        diagnostics.deferredClipboard = 'requested';
+      } catch (error) {
+        diagnostics.deferredClipboard = clipboardErrorKind(error);
+        cancel();
+      }
+    }
+    return {
+      diagnostics, cancel,
+      async write(text, active) {
+        diagnostics.finalActivation = navigator.userActivation?.isActive ?? null;
+        diagnostics.finalFocus = document.hasFocus?.() ?? null;
+        if (!active()) { cancel(); return false; }
+        if (pending && !payloadSettled) {
+          try {
+            const blob = new Blob([String(text || '')], {type:'text/plain'});
+            payloadSettled = true;
+            resolvePayload(blob); delivered = true;
+          } catch (error) { diagnostics.deferredClipboard = clipboardErrorKind(error); cancel(); }
+          const result = await pending;
+          if (result.ok && delivered && active()) {
+            diagnostics.deferredClipboard = 'copied'; diagnostics.clipboardMethod = 'deferred';
+            return true;
+          }
+          diagnostics.deferredClipboard = result.ok ? 'finished-after-stop' : result.reason;
+        }
+        return active() && await copyTextValue(text, {active, diagnostics});
+      }
+    };
   }
 
   async function downloadText(text, mime, filename) {
@@ -3253,29 +4014,44 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function exportFormatSpec(format) {
     return format==='json.gz'?{ext:'json.gz',mime:'application/gzip'}:format==='json'?{ext:'json',mime:'application/json;charset=utf-8'}:format==='markdown'?{ext:'md',mime:'text/markdown;charset=utf-8'}:format==='html'?{ext:'html',mime:'text/html;charset=utf-8'}:{ext:'txt',mime:'text/plain;charset=utf-8'};
   }
-  async function* checkpointExportRows(status, includeOoc, metadata, onPage, recover=false) {
+  async function* checkpointReadBatches(status, {idsOnly=false,newestFirst=false}={}) {
+    const ids=status.checkpointIds;
+    const order=checkpointPageOrder(status,newestFirst);
+    let pending=[];
+    while(true){
+      while(pending.length<4){const next=order.next();if(next.done)break;pending.push(next.value);}
+      if(!pending.length)break;
+      const response=await exportCheckpointCall(ids,'page-batch',{jobId:status.jobId,revision:status.revision,pageNumbers:pending,idsOnly});
+      const records=response.pages;
+      if(!Array.isArray(records)||!records.length||records.length>pending.length||records.some((r,i)=>r?.number!==pending[i]||!r.page))throw Error('Invalid saved page batch. Capture retained.');
+      pending=pending.slice(records.length);
+      for(const record of records)yield record.page;
+    }
+    const latest=(await exportCheckpointCall(ids,'get')).job;
+    if(latest?.jobId!==status.jobId||latest.revision!==status.revision)throw Error('Saved capture changed during export. Reopen Export; checkpoint retained.');
+  }
+  async function* checkpointExportRows(status, includeOoc, metadata, onPage, recover=false, includeGeneration=true) {
     const ids=status.checkpointIds;
     const groupEvidence=currentGroupProfile()?groupSpeakerEvidence({}):null;
     let readPages=0;const context={budget:recover?1000:0};
-    for(const page of checkpointPageOrder(status)){
-      const response=await exportCheckpointCall(ids,'page',{jobId:status.jobId,page});
-      const messages=response.page.messages;
-      if(!Array.isArray(messages))throw Error('Checkpoint is missing message data.');
+    const off=status.savedGraphAudit?.graphVerified&&status.savedGraphAudit.jobId===status.jobId&&status.savedGraphAudit.revision===status.revision&&status.savedGraphAudit.offBranchCount&&Array.isArray(status.branchOffIds)?new Set(status.branchOffIds):null;
+    for await(const page of checkpointReadBatches(status)){
+      const messages=checkpointRowsWithParents(page);
       const rows=[];
       for(let i=messages.length-1;i>=0;i--){
         const m=groupExportRow(messages[i],groupEvidence);
         if(!exportMessageAllowed(m,{chatExportIncludeOocDirectives:includeOoc}))continue;
-        rows.push(m);
+        rows.push(off?{...m,branchMembership:off.has(m.id)?'off-branch':'active-chain'}:m);
       }
       if(recover)await recoverExportModels(rows,metadata,ids,context);
-      for(const m of rows)m.metadata=exportMetadataFor(m,metadata,ids);
+      if(includeGeneration)for(const m of rows)m.metadata=exportMetadataFor(m,metadata,ids);
       yield rows;onPage?.(++readPages);
     }
   }
   async function downloadStreamedChat(data, opts, {disk=false,onProgress=()=>{}}={}) {
     const status=data.captureStatus||{};
     const spec=exportFormatSpec(opts.format);
-    const filename=`${safeBaseName(data.botInfo?.name)}-chat-export${status.terminal===false?'-partial':''}.${spec.ext}`;
+    const filename=`${safeBaseName(data.botInfo?.name)}-chat-export${status.complete===false?'-partial':''}.${spec.ext}`;
     const total=disk?Number(data.messageCount||0):data.messages.length;
     const diag=DS.diagOperationStart?.('chat-export','api-export-file',{jobId:status.jobId,format:opts.format,count:total});
     const phaseStarted=performance.now();
@@ -3290,16 +4066,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       if(disk&&opts.includeBotInfo){data={...data,botInfo:await collectAvailableBotInfo()};}
       if(disk)data=await attachExportMemories(data,opts,onProgress,()=>exportSameChat(status.checkpointIds));
-      const metadata=disk?await loadGenerationMetadata():{};
-      const batches=disk?checkpointExportRows(status,data.includesOocDirectives,metadata,undefined,opts.includeGenerationDetails&&!opts.censored): (async function*(){for(let i=0;i<data.messages.length;i+=200)yield data.messages.slice(i,i+200);})();
+      const metadata=disk&&opts.includeGenerationDetails?await loadGenerationMetadata():{};
+      const batches=disk?checkpointExportRows(status,data.includesOocDirectives,metadata,undefined,opts.includeGenerationDetails&&!opts.censored,opts.includeGenerationDetails): (async function*(){for(let i=0;i<data.messages.length;i+=200)yield data.messages.slice(i,i+200);})();
       async function* fragments(){
         let t=performance.now();const header=streamExportHeader(data,opts,total);serializeCpuMs+=performance.now()-t;yield header;
-        const source=batches[Symbol.asyncIterator]();
+        const source=batches[Symbol.asyncIterator]();let lastProgress=-Infinity;
         while(true){
           t=performance.now();const next=await source.next();pageReadWallMs+=performance.now()-t;if(next.done)break;const rows=next.value;
           if(disk&&!exportSameChat(status.checkpointIds))throw Error('Conversation changed; export stopped. Checkpoint retained.');
           if(rows.length){t=performance.now();const fragment=streamExportFragment(data,opts,rows,offset);serializeCpuMs+=performance.now()-t;yield fragment;offset+=rows.length;}
-          onProgress(`${opts.format==='json.gz'?'Compressing':'Preparing file'} · ${offset.toLocaleString()} / ${total.toLocaleString()} messages`);
+          if(offset===total||performance.now()-lastProgress>=150){lastProgress=performance.now();onProgress(`${opts.format==='json.gz'?'Compressing':'Preparing file'} · ${offset.toLocaleString()} / ${total.toLocaleString()} messages`);}
           // A disk read provides an asynchronous yield. For memory-backed
           // exports, yield periodically so the UI remains responsive.
           if(!disk&&offset%2000===0)await DS.sleep?.(0);
@@ -3359,9 +4135,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   async function showSavedChainAudit(status,onProgress){
     return withSavedCheckpoint(status,async()=>{
-      const report=await auditCheckpointChain(status,onProgress);
-      status.savedChainAudit=report;
+      const terminal=['api-exhausted','api-chain-start'].includes(status.reason);
+      const local=terminal?await auditSavedGraph(status,onProgress):null;
+      const report=local?local.report:await auditCheckpointChain(status,onProgress);
+      if(local)Object.assign(status,graphAuditStatus(status,local));
+      else status.savedChainAudit=report;
       const copied=await copyTextValue(JSON.stringify(report,null,2));
+      if(local){onProgress(`${graphCountNote(status)}. ${status.complete?'Saved capture ready to export.':'Capture remains unverified for normal export.'} ${copied?'Privacy-safe report copied.':'Report included in JSON export.'}`);return report;}
       const first=report.examples[0];
       onProgress(`Checked ${report.linksChecked.toLocaleString()} links · ${report.contradictions} contradictions · ${report.missingLinkEvidence} rows without link evidence.${first?` First mismatch: page ${first.from.page}, row ${first.from.row} → ${first.observed?`page ${first.observed.page}, row ${first.observed.row}`:'API end'} (${first.reason}).`:''} ${copied?'Privacy-safe report copied.':'Could not copy report; download JSON to include the audit.'}`);
       return report;
@@ -3374,9 +4154,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const backdrop=document.createElement('div');backdrop.className='ds-export-backdrop';
     const dialog=document.createElement('div');dialog.className='ds-export-dialog ds-export-dialog-v2';dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Large chat export');
     const head=document.createElement('div');head.className='ds-export-head';
-    const details=document.createElement('div');const title=document.createElement('h2');title.textContent='Large chat export — saved locally';
+    const details=document.createElement('div');const title=document.createElement('h2');title.textContent=status.previousRecoveryBackup?'Previous saved backup — not current history':'Large chat export — saved locally';
     const summary=document.createElement('p');const note=document.createElement('p');
-    note.textContent='Automatic preview is disabled. Full message pages are stored in this browser’s QoL IndexedDB, excluded from cloud sync. Export can append verified new messages automatically. Start fresh re-fetches the entire history after confirmation.';
+    note.textContent=status.previousRecoveryBackup?'This is the earlier saved snapshot, not a verified export of the current conversation. Recovery progress remains separate. Download the backup if needed, then continue recovery.':status.localGraphReview?'Saved history reviewed locally after an authenticated head check. No older messages were fetched again. Raw replies, including alternatives, are retained. This does not revalidate older server edits.':'Automatic preview is disabled. Full message pages are stored in this browser’s QoL IndexedDB, excluded from cloud sync. Export can append verified new messages automatically. Fresh API capture rechecks short chats before replacing saved data. Full paginated restarts require confirmation.';
     details.append(title,summary,note);const close=makeExportButton('ds-export-large-close','×','Close');head.append(details,close);
     const controls=document.createElement('div');controls.className='ds-export-controls';
     const format=makeExportSelect('ds-export-large-format','Format',[['json.gz','Compressed JSON (.json.gz)'],['json','JSON backup'],['text','Plain text'],['markdown','Markdown'],['html','HTML archive']]);
@@ -3385,24 +4165,28 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const options=[['bot','Bot info',!!settings.chatExportIncludeBotInfo],['rulebook','Rulebook snapshot',!!settings.chatExportIncludeRulebook],['ruleState','Visible Rulebook state',!!settings.chatExportIncludeRulebookState],['memories','Native Memories (private snapshot)',settings.chatExportIncludeNativeMemories===true],['ooc','OOC/directives',!!settings.chatExportIncludeOocDirectives],['generation','Captured timestamps/model details',settings.chatExportIncludeGenerationDetails!==false],['numbers','Message numbers',settings.chatExportNumberMessages!==false],['avatars','Avatars',settings.chatExportIncludeAvatars!==false],['images','Message image links and metadata',!!settings.chatExportIncludeImageLinks],['censored','Censored copy',false]];
     const checks={};controls.append(format.label,layout.label);
     for(const [key,label,value] of options){const c=makeExportCheckbox('ds-export-large-'+key,label);c.input.checked=value;checks[key]=c.input;controls.append(c.label);}
+    if(status.previousRecoveryBackup){checks.rulebook.checked=false;checks.ruleState.checked=false;checks.memories.checked=false;}
     checks.censored.disabled=!settings.enableChatWordCensor||!String(settings.chatWordCensorList||'').trim();
     const progress=document.createElement('p');progress.setAttribute('role','status');
     const actions=document.createElement('div');actions.className='ds-export-actions';
-    const download=makeExportButton('ds-export-large-download','Download saved capture');
+    const download=makeExportButton('ds-export-large-download',status.previousRecoveryBackup?'Download previous backup':status.complete?'Download saved capture':'Save partial capture');
     const save=makeExportButton('ds-export-large-save','Save directly to file…');save.hidden=typeof window.showSaveFilePicker!=='function';
     const resume=makeExportButton('ds-export-large-resume','Resume fetching');resume.hidden=status.terminal||['api-cursor-loop','api-no-progress'].includes(status.reason);
     const fresh=makeExportButton('ds-export-large-fresh','Start fresh capture…');
     const clear=makeExportButton('ds-export-large-clear','Clear saved capture…');
     const audit=makeExportButton('ds-export-large-audit','Audit saved chain / copy report');
     const appendNew=makeExportButton('ds-export-large-append','Fetch new messages');appendNew.title='Append up to 25 API pages atomically if the saved head is found. Does not revalidate older edits.';appendNew.hidden=!status.terminal;
-    actions.append(download,save,resume,appendNew,audit,fresh,clear);dialog.append(head,controls,progress,actions);modal.append(backdrop,dialog);document.documentElement.append(modal);
+    const native=makeExportButton('ds-export-large-native','Load full chat through page (very slow)');
+    if(status.previousRecoveryBackup){resume.hidden=false;resume.textContent='Continue recovery until verified';appendNew.hidden=true;fresh.hidden=true;clear.hidden=true;native.hidden=true;}
+    actions.append(download,save,resume,appendNew,audit,fresh,native,clear);dialog.append(head,controls,progress,actions);modal.append(backdrop,dialog);document.documentElement.append(modal);
     let busy=false;
-    const sync=()=>{const count=checks.ooc.checked?status.allActiveCount:status.standardCount;const difference=status.rawCountDifference;summary.textContent=`${count.toLocaleString()} exportable messages · ${status.rawUniqueCount.toLocaleString()} unique API rows · ${status.pages} saved pages · ${status.completeness}${difference===null?'':difference<0?` · ${-difference} more API rows than reported (advisory)`:difference>0?` · ${difference} fewer API rows than reported (advisory)`:' · native count agrees'}${status.headChanged?' · saved snapshot head changed since capture':''}${status.chainBreaks?` · ${status.chainBreaks} previous-link contradictions (run audit for details)`:''}${status.incrementalSnapshot?' · append-only snapshot, older history not revalidated':''}.`;layout.select.disabled=format.select.value!=='html';};
+    const sync=()=>{download.textContent=status.previousRecoveryBackup?'Download previous backup':status.complete?'Download saved capture':'Save partial capture';const count=checks.ooc.checked?status.allActiveCount:status.standardCount;const difference=status.rawCountDifference;summary.textContent=`${count.toLocaleString()} exportable messages · ${status.rawUniqueCount.toLocaleString()} unique API rows · ${status.pages} saved pages · ${status.completeness}${difference===null?'':difference<0?` · ${-difference} more API rows than reported (advisory)`:difference>0?` · ${difference} fewer API rows than reported (advisory)`:' · native count agrees'}${status.headChanged?' · saved snapshot head changed since capture':''}${graphCountNote(status)?` · ${graphCountNote(status)}`:status.chainBreaks?` · ${status.chainBreaks} row-order mismatches (run local branch audit)`:''}${status.incrementalSnapshot?' · append-only snapshot, older history not revalidated':''}.`;layout.select.disabled=format.select.value!=='html';};
     const timingNote=document.createElement('p');timingNote.className='hint';timingNote.textContent=exportSessionSummary(status);dialog.insertBefore(timingNote,progress);
     checks.ooc.addEventListener('change',sync);format.select.addEventListener('change',sync);sync();
     const closeModal=()=>{if(!busy)modal.remove();};close.addEventListener('click',closeModal);backdrop.addEventListener('click',closeModal);
     async function runDownload(streamToDisk){
       if(busy||!exportSameChat(status.checkpointIds))return;
+      if(!status.complete&&!confirm(status.previousRecoveryBackup?'Save the earlier snapshot as a backup? It has not been verified against current history.':'This capture is incomplete or unverified. Save it as a partial export anyway?'))return;
       busy=true;for(const b of actions.children)b.disabled=true;
       try{
         // Acquire the save destination inside the click's user activation by
@@ -3414,7 +4198,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // A picker invoked after a lock/metadata await may lose activation.
         // For direct-to-file the browser dialog is acquired up front instead.
         if(streamToDisk&&typeof window.showSaveFilePicker==='function'){
-          const spec=exportFormatSpec(opts.format);const handle=await window.showSaveFilePicker({suggestedName:`${safeBaseName(snapshot.botInfo?.name)}-chat-export.${spec.ext}`});opts.fileHandle=handle;
+          const spec=exportFormatSpec(opts.format);const handle=await window.showSaveFilePicker({suggestedName:`${safeBaseName(snapshot.botInfo?.name)}-chat-export${status.complete?'':'-partial'}.${spec.ext}`});opts.fileHandle=handle;
         }
         await navigator.locks.request(`dsq-export:${ids.characterId}:${ids.conversationId}`,{ifAvailable:true},execute);
       }catch(error){progress.textContent=`Export not confirmed: ${String(error?.message||error)}. Checkpoint retained.`;}
@@ -3422,21 +4206,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     download.addEventListener('click',()=>runDownload(false));save.addEventListener('click',()=>runDownload(true));
     const localTask=async task=>{if(busy)return;busy=true;for(const b of actions.children)b.disabled=true;try{await task();}catch(error){progress.textContent=`${String(error?.message||error)} Saved capture retained; reopen to check its latest state.`;}finally{busy=false;for(const b of actions.children)b.disabled=false;}};
-    audit.addEventListener('click',()=>localTask(()=>showSavedChainAudit(status,text=>progress.textContent=text)));
+    audit.addEventListener('click',()=>localTask(async()=>{await showSavedChainAudit(status,text=>progress.textContent=text);sync();}));
     appendNew.addEventListener('click',()=>localTask(async()=>{
       const result=await withSavedCheckpoint(status,()=>extendSavedCheckpoint(status,{...settings,chatExportIncludeOocDirectives:checks.ooc.checked},text=>progress.textContent=text));
-      Object.assign(status,result.status);if(result.added){delete status.savedChainAudit;sync();}timingNote.textContent=exportSessionSummary(status);
+      Object.assign(status,result.status);if(result.added){delete status.savedChainAudit;delete status.savedGraphAudit;delete status.branchOffIds;sync();}timingNote.textContent=exportSessionSummary(status);
       progress.textContent=result.added?`Saved ${result.added.toLocaleString()} new messages. Previous pages retained; older edits or regenerated branches are not revalidated.`:'No new rows before the saved head. Older history was not revalidated.';
     }));
-    resume.addEventListener('click',()=>{if(!busy){modal.remove();DS.exportCurrentChat();}});
+    resume.addEventListener('click',()=>{if(!busy){modal.remove();DS.exportCurrentChat({historyMode:"api",continueRecovery:true});}});
     fresh.addEventListener('click',()=>{if(!busy){modal.remove();DS.exportCurrentChat({forceNew:true});}});
+    native.addEventListener('click',()=>localTask(async()=>{
+      if(!exportSameChat(status.checkpointIds))throw Error('Conversation changed; saved capture retained.');
+      const mounted=await buildExportData(settings,collectMessages(settings),{source:'dom',complete:false,reason:'native-compatibility-ready'});
+      if(!exportSameChat(status.checkpointIds)||!modal.isConnected)throw Error('Conversation changed; saved capture retained.');
+      showExportModal(mounted);
+    }));
     clear.addEventListener('click',async()=>{
       if(busy||!confirm('Delete the saved local export checkpoint for this conversation? This does not change the SpicyChat conversation or files you downloaded.'))return;
       try{await navigator.locks.request(`dsq-export:${status.checkpointIds.characterId}:${status.checkpointIds.conversationId}`,{ifAvailable:true},async owned=>{if(!owned)throw Error('Another tab is using this checkpoint.');await exportCheckpointCall(status.checkpointIds,'clear',{jobId:status.jobId,revision:status.revision});});modal.remove();DS.setQuickStatus?.('Local export checkpoint cleared.');}catch(error){progress.textContent=String(error?.message||error);}finally{await exportCheckpointCall(status.checkpointIds,'release').catch(()=>{});}
     });
   }
 
-  function showExportModal(data) {
+  function showExportModal(data, { copyReady = false } = {}) {
     document.getElementById("ds-chat-export-modal")?.remove();
     const settings = DS.state?.settings || {};
     const modal = document.createElement("div");
@@ -3470,7 +4260,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ["markdown", "Markdown"],
       ["html", "HTML archive"],
       ["json", "JSON backup"],
-      ...(typeof CompressionStream === "function" && !window.flutter_inappwebview?.callHandler && typeof window._dsRequestExport !== "function" ? [["json.gz", "Compressed JSON (.json.gz)"]] : []),
+      ...(typeof CompressionStream === "function" && !DS.isNativeAndroidStorage?.() && !window.flutter_inappwebview?.callHandler && typeof window._dsRequestExport !== "function" ? [["json.gz", "Compressed JSON (.json.gz)"]] : []),
     ]);
     const layoutControl = makeExportSelect("ds-export-layout", "HTML layout", [
       ["bubbles", "Match current chat appearance"],
@@ -3508,13 +4298,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const textarea = document.createElement("textarea");
     textarea.id = "ds-chat-export-text";
     textarea.spellcheck = false;
+    textarea.readOnly = true;
+    textarea.inputMode = "none";
+    textarea.setAttribute("aria-label", "Read-only export preview");
 
     const actions = document.createElement("div");
     actions.className = "ds-export-actions";
     // Normal export always fetches the complete active history through the API
     // before this window is shown. A retry only appears when that automatic
-    // fetch did not complete; Native lives behind Advanced / Compatibility.
+    // fetch did not complete; page-loading is also visible for incomplete captures.
     const apiHistoryButton = makeExportButton("ds-chat-export-api-history", "Retry full chat fetch");
+    const previousBackupButton=makeExportButton('ds-export-previous-backup','Open previous saved backup');
+    previousBackupButton.hidden=true;
     const archivePresetButton = makeExportButton("ds-chat-export-archive-preset", "Archive / Recovery Lab");
     archivePresetButton.title = "Prepare a private JSON recovery backup. Adds evidence options without unchecking existing choices or changing saved defaults.";
     const copyButton = makeExportButton("ds-chat-export-copy", "Copy");
@@ -3523,7 +4318,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const clearCheckpointButton = makeExportButton("ds-export-clear-checkpoint", "Clear saved capture…");
     const auditCheckpointButton=makeExportButton('ds-export-audit-checkpoint','Audit saved chain / copy report');
     const appendCheckpointButton=makeExportButton('ds-export-append-checkpoint','Fetch new messages');appendCheckpointButton.title='Append up to 25 API pages atomically if the saved head is found. Does not revalidate older edits.';
-    actions.append(archivePresetButton, apiHistoryButton, copyButton, downloadButton, printButton, appendCheckpointButton,auditCheckpointButton,clearCheckpointButton);
+    actions.append(archivePresetButton, apiHistoryButton, previousBackupButton, copyButton, downloadButton, printButton, appendCheckpointButton,auditCheckpointButton,clearCheckpointButton);
 
     const compatibility = document.createElement("details");
     compatibility.className = "ds-export-compatibility";
@@ -3534,12 +4329,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     nativeWarning.textContent = "Normal export already uses the fast API and keeps old history out of the live page. The page-loading method below is only for compatibility/testing and can become extremely slow or memory-heavy on large chats.";
     const compatibilityActions = document.createElement("div");
     compatibilityActions.className = "ds-export-actions";
+    const recoveryBatchButton=makeExportButton("ds-export-recovery-batch","Continue one recovery batch");
+    const recoveryAuditButton=makeExportButton('ds-export-staged-audit','Copy staged chain audit');recoveryAuditButton.hidden=true;
+    const recoveryBoundaryButton=makeExportButton('ds-export-recovery-boundary','Repair saved boundary (one page)');recoveryBoundaryButton.hidden=true;
+    actions.insertBefore(recoveryAuditButton,copyButton);actions.insertBefore(recoveryBoundaryButton,copyButton);
+    recoveryBatchButton.hidden=true;
     const refreshApiButton = makeExportButton("ds-chat-export-refresh-api", "Refresh chat data (API)");
     const nativeHistoryButton = makeExportButton("ds-chat-export-native-history", "Load full chat through page (very slow)");
     const reloadChatButton = makeExportButton("ds-chat-export-reload-chat", "Reload chat to clear page-loaded history");
     reloadChatButton.hidden = true;
     actions.insertBefore(refreshApiButton, copyButton);
-    compatibilityActions.append(nativeHistoryButton, reloadChatButton);
+    compatibilityActions.append(recoveryBatchButton, nativeHistoryButton, reloadChatButton);
     compatibility.append(compatibilitySummary, nativeWarning, compatibilityActions);
 
     dialog.append(head, controls, textarea, actions, compatibility);
@@ -3559,7 +4359,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const imageLinks = imageLinksControl.input;
     const censored = censoredControl.input;
 
-    format.value = settings.chatExportDefaultFormat || "text";
+    const defaultFormat = copyReady ? "text" : settings.chatExportDefaultFormat || "text";
+    format.value = [...format.options].some(option=>option.value===defaultFormat) ? defaultFormat : "text";
     layout.value = settings.chatExportHtmlLayout || "bubbles";
     botInfo.checked = !!settings.chatExportIncludeBotInfo;
     rulebook.checked = !!settings.chatExportIncludeRulebook;
@@ -3575,6 +4376,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     censored.title = "Masks only message text. The original source remains unchanged.";
 
     let workingData = data;
+    let pendingRecovery=data.captureStatus?.recoveryState||null;
+    let historyBusy=data.captureStatus?.errorKind==='export-lock-busy';
     let activeLoadLock = null;
     let memoryActionBusy=false;
     let apiCapture = createCaptureSession(settings, data.captureStatus?.source === "api" ? (data.messages || []) : []);
@@ -3605,24 +4408,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         perf.chatExportLastSerializedChars = rendered.text.length;
       }
       const status = workingData.captureStatus;
-      if (!revealedCompatibility && (status?.source === 'api-error' || (status?.source === 'api' && !status.complete && /bridge/i.test(status.reason || '')))) {
+      if (!revealedCompatibility && (status?.source === 'api-error' || status?.complete === false)) {
         revealedCompatibility = true;
         compatibility.open = true;
       }
       clearCheckpointButton.hidden = !status?.checkpoint;
       auditCheckpointButton.hidden=!status?.checkpoint;
       appendCheckpointButton.hidden=!status?.checkpoint||!status?.terminal;
-      const messageLabel = `${workingData.messages.length} active message${workingData.messages.length === 1 ? "" : "s"}`;
+      const messageLabel = `${workingData.messages.length} ${status?.savedGraphAudit?"exportable":"active"} message${workingData.messages.length === 1 ? "" : "s"}`;
       if (status?.source === "api" && status?.complete) {
-        count.textContent = `Chat ready · ${messageLabel} · active API chain verified${status.rawCountDifference!==0?` · ${status.expectedCount||"unknown"} native reported (advisory)`:""}${status.filteredCount ? ` · ${status.filteredCount} API rows excluded by content/export filters` : ""}.`;
+        count.textContent = `Chat ready · ${messageLabel} · ${graphCountNote(status)||"active API chain verified"}${status.rawCountDifference!==0?` · ${status.expectedCount||"unknown"} native reported (advisory)`:""}${status.filteredCount ? ` · ${status.filteredCount} API rows excluded by content/export filters` : ""}.`;
       } else if (status?.source === "api") {
         const raw = Number.isFinite(status.rawUniqueCount) ? ` · ${status.rawUniqueCount} unique API rows${status.expectedCount ? ` / ${status.expectedCount} reported` : ""}` : "";
         const omitted = status.filteredCount ? ` · ${status.filteredCount} excluded by content/export filters` : "";
         const difference = status.rawCountDifference;
         const explanation = difference < 0 ? ` ${-difference} more unique API rows than reported; this is not evidence of missing messages.` : difference > 0 ? ` ${difference} fewer API rows than reported; native counter may differ from active history; inspect chain evidence.` : "";
-        count.textContent = `${messageLabel} available${raw}${omitted} · ${status.completeness || status.reason || "API capture"}: completeness unverified.${explanation}${status.headChanged || status.countChanged ? " Saved snapshot differs from current history; use Start fresh API capture if needed." : ""}${status.checkpoint ? " Local checkpoint retained." : ""}`;
+        count.textContent = `${messageLabel} available${raw}${omitted} · ${status.completeness || status.reason || "API capture"}: completeness unverified.${status.reason ? ` Stop: ${status.reason}.` : ""}${status.errorKind ? ` ${status.errorKind}${status.lastHttpStatus?` HTTP ${status.lastHttpStatus}`:""}.` : ""}${explanation}${status.headChanged || status.countChanged ? " Saved snapshot differs from current history; use Start fresh API capture if needed." : ""}${status.checkpoint ? " Local checkpoint retained." : ""}`;
       } else if (status?.source === "api-error") {
-        count.textContent = `${messageLabel} mounted messages available · API fetch interrupted: ${status.error || "unknown error"}. Retry full chat fetch to resume saved progress, or use Load full chat through page under Advanced / Compatibility. The current export may be incomplete.`;
+        count.textContent = pendingRecovery ? `${messageLabel} mounted messages (partial only) · ${status.error || "Recovery awaiting continuation"} ` : `${messageLabel} mounted messages available · API fetch interrupted: ${status.error || "unknown error"}. ${DS.isNativeAndroidStorage?.() ? "Retry full chat fetch (no durable checkpoint on this device)" : "Retry full chat fetch to resume saved progress when available"}, or use Load full chat through page. The current export may be incomplete.`;
       } else if (status?.source === "dom") {
         const nativeStats = status?.mountedMessages
           ? ` · ${status.mountedMessages} mounted${Number.isFinite(Number(status.nativeRequests)) ? ` · ${Number(status.nativeRequests)} request${Number(status.nativeRequests) === 1 ? "" : "s"}` : ""}${Number.isFinite(Number(status.nativeSuccesses)) ? ` · ${Number(status.nativeSuccesses)} success${Number(status.nativeSuccesses) === 1 ? "" : "es"}` : ""}${status.authRaces ? ` · ${status.authRaces} auth race${status.authRaces === 1 ? "" : "s"}` : ""}${status.authRefreshes ? ` · ${status.authRefreshes} auth refresh${status.authRefreshes === 1 ? "" : "es"}` : ""}${status.resumes ? ` · resumed ${status.resumes}×` : ""}`
@@ -3637,25 +4440,58 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const historyAlreadyComplete = status?.source === "api" && !!status?.complete;
       const apiHidden = !canUseApiHistory || historyAlreadyComplete;
       if (apiHistoryButton.hidden !== apiHidden) apiHistoryButton.hidden = apiHidden;
-      apiHistoryButton.textContent = status?.checkpoint ? "Retry / resume capture" : "Retry full chat fetch";
+      apiHistoryButton.textContent = pendingRecovery?.resumable ? "Continue recovery until verified" : pendingRecovery ? "Re-audit staged history" : status?.checkpoint ? "Retry / resume capture" : "Retry full chat fetch";
+      previousBackupButton.hidden=!pendingRecovery;
+      recoveryBatchButton.hidden=!pendingRecovery?.resumable;
+      recoveryAuditButton.hidden=!pendingRecovery?.audit;
+      recoveryBoundaryButton.hidden=!pendingRecovery?.audit?.canResume||pendingRecovery?.audit?.rootStatus==='explicit-root';
+      if(pendingRecovery?.audit) count.textContent+=` · Local audit: ${pendingRecovery.audit.rawRows.toLocaleString()} raw rows / ${pendingRecovery.audit.uniqueIdentities.toLocaleString()} unique IDs / ${pendingRecovery.audit.verifiedActiveChainLength.toLocaleString()} head-reachable identities · ${pendingRecovery.audit.structuralIssues} structural issue indicator(s) · ${pendingRecovery.audit.repairAssessment}.`;
+      if(pendingRecovery) count.textContent += ` · Recovery: ${Number(pendingRecovery.savedPages||0).toLocaleString()} pages / ${Number(pendingRecovery.savedRows||0).toLocaleString()} staged rows. Previous ${Number(pendingRecovery.priorRows||0).toLocaleString()}-row capture retained separately.${pendingRecovery.restarted?' The head changed; only the unpublished stage restarted.':''}`;
+      const freshPrimary=canUseApiHistory&&!historyAlreadyComplete;
+      if(freshPrimary&&actions.firstElementChild!==refreshApiButton)actions.prepend(refreshApiButton);
+      refreshApiButton.textContent=freshPrimary?'Fresh API capture':'Start fresh API capture…';
       const refreshHidden = !canUseApiHistory;
       if (refreshApiButton.hidden !== refreshHidden) refreshApiButton.hidden = refreshHidden;
-      const nativeHidden = !workingData.olderMessagesAvailable && workingData.captureStatus?.source === "dom";
+      const nativeHidden = status?.source === "dom" && status?.complete === true && !findLoadPreviousMessagesButton();
       if (nativeHistoryButton.hidden !== nativeHidden) nativeHistoryButton.hidden = nativeHidden;
-      nativeHistoryButton.textContent = "Load full chat through page (very slow)";
-      if (historyAlreadyComplete) {
+      // Move the SAME button, retaining handlers, when a capture is incomplete.
+      // Users should not have to discover the collapsed compatibility section.
+      const primaryNative = status?.source === 'api-error' || status?.complete === false;
+      const parent=primaryNative?actions:compatibilityActions;
+      if(nativeHistoryButton.parentElement!==parent){if(primaryNative)actions.insertBefore(nativeHistoryButton,copyButton);else compatibilityActions.insertBefore(nativeHistoryButton,reloadChatButton);}
+      nativeHistoryButton.textContent = status?.source==='dom' && !status.complete && nativeCapture.clicked ? "Resume page loading (very slow)" : "Load full chat through page (very slow)";
+      if(pendingRecovery||status?.errorKind==='branch-recovery-page-limit'||status?.errorKind==='branch-recovery-size-limit'||/Automatic branch recovery reached/i.test(status?.error||'')) {
+        nativeWarning.textContent = status?.errorKind==='branch-recovery-size-limit' ? "The recovery storage safety limit was reached. Open the previous backup before starting a reviewed fresh capture. Mounted messages remain a partial export." : "The saved capture could not yet be verified against current history. This does not prove an incompatible branch. Continue recovery until verified to run consecutive bounded batches while the chat is idle. You can pause at any time, or continue one batch in Advanced. If the head changes, recovery stops; the previous backup remains separate. Mounted messages are partial.";
+      } else if (historyAlreadyComplete) {
         nativeWarning.textContent = "The active API conversation chain is verified. These controls are only for troubleshooting or compatibility testing; page-loading old messages is not needed for a normal export.";
       } else if (status?.source === "api-error") {
         nativeWarning.textContent = "The automatic API fetch failed. Retry full chat fetch first. If that still fails, Load full chat through page uses SpicyChat's own history button, but it mounts the conversation into the live page and can become extremely slow or memory-heavy on large chats.";
       } else {
-        nativeWarning.textContent = "Normal export automatically uses the fast API. Page-loading is only a compatibility/testing fallback and can become extremely slow or memory-heavy on large chats.";
+        nativeWarning.textContent = "Page-loading is a separate capture using SpicyChat’s own Load Previous Messages control. It does not clear your saved API checkpoint. It can be extremely slow or memory-heavy on large chats; keep the page in the foreground.";
+      }
+      if(pendingRecovery?.audit){nativeWarning.textContent='Local audit is read-only. A pending tail parent is normal until the next page is verified. Repair saved boundary can try smaller requests and saves at most one verified page; continuing is explicit. No automatic splice, restart or promotion from audit alone.';}
+      if(historyBusy){
+        count.textContent = `${messageLabel} in previous preview${status?.complete===false?" (partial only)":""} · Another export operation is using this conversation. Finish or pause it, then retry here. Saved progress is retained.`;
+        nativeWarning.textContent = "Wait for the active export to finish or pause it in its original tab. Retry resumes the saved capture; no fresh capture or page loading is needed for a lock conflict.";
+      }
+      if(!activeLoadLock?.active||historyBusy){
+        refreshApiButton.disabled=historyBusy;
+        nativeHistoryButton.disabled=historyBusy;
+        recoveryBatchButton.disabled=historyBusy;recoveryAuditButton.disabled=historyBusy;recoveryBoundaryButton.disabled=historyBusy;
+        previousBackupButton.disabled=historyBusy;
+        clearCheckpointButton.disabled=historyBusy;
+        appendCheckpointButton.disabled=historyBusy;
+        auditCheckpointButton.disabled=historyBusy;
       }
       layout.disabled = format.value !== "html";
       printButton.disabled = format.value !== "html";
-      downloadButton.textContent = `${status?.checkpoint && !status.terminal ? "Save partial" : "Download"} ${exportExt().toUpperCase()}`;
-      if (status?.checkpoint) countNote.textContent = "Saved message pages stay local and are not cloud-synced. Export can refresh short captures or append verified new messages automatically. Start fresh explicitly re-fetches the whole history after confirmation.";
+      downloadButton.textContent = `${status?.complete===false ? "Save partial" : "Download"} ${exportExt().toUpperCase()}`;
+      if (DS.isNativeAndroidStorage?.() && !status?.checkpoint) countNote.textContent = "Android captures are held in memory; they cannot resume after closing or reloading. SpicyChat’s native count may differ from the active conversation chain.";
+      if (status?.checkpoint) countNote.textContent = "Saved message pages stay local and are not cloud-synced. Export can refresh short captures or append verified new messages automatically. Fresh API capture rechecks short chats before replacing saved data. Full paginated restarts require confirmation.";
       if (status?.checkpoint) count.textContent += " " + exportSessionSummary(status);
       if(memories.checked){const m=memoryExportValue(workingData,opts());count.textContent+=m.status==='retrieved'||m.status==='empty-confirmed'?` · Memories: ${m.items.length} retrieved (separate snapshot).`:m.status==='not-fetched'?' · Memories will be read on export.':` · Memories: ${m.status}${m.reason?' ('+m.reason+')':''}.`;}
+      if(status?.paginationRetries)count.textContent+=` · ${status.paginationRetries} smaller-page pagination ${status.paginationRetries===1?'retry':'retries'} (saved capture total).`;
+      if (status?.reason === "android-in-memory-limit") count.textContent += " Android in-memory safety limit reached. This is a partial capture; use desktop for the full history.";
       if (largePreviewSkipped) count.textContent += " Large-chat preview disabled; export is built once on action.";
     };
 
@@ -3694,8 +4530,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
     backdrop.addEventListener("click", close);
     closeButton.addEventListener("click", close);
-    const runHistoryMethod = async (method, button, { automatic = false, preserveRecoveryCapture = false, forceNew = false } = {}) => {
-      if(memoryActionBusy)return false;
+    const runHistoryMethod = async (method, button, { automatic = false, preserveRecoveryCapture = false, forceNew = false, continueRecovery = true, reviewRecovery=false, recoveryBoundaryOnly=false } = {}) => {
+      if(memoryActionBusy||historyBusy&&(method!=="api"||forceNew||!continueRecovery))return false;
       if (activeLoadLock?.active) {
         activeLoadLock.cancelled = true;
         activeCapture.cancelled = true;
@@ -3709,6 +4545,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!activeLoadLock) return false;
       activeCapture.cancelled = false;
       apiHistoryButton.disabled = true;
+      recoveryBatchButton.disabled = true;recoveryAuditButton.disabled=true;recoveryBoundaryButton.disabled=true;
       refreshApiButton.disabled = true;
       nativeHistoryButton.disabled = true;
       if (button) {
@@ -3739,6 +4576,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           mode: method,
           allowFallback: false,
           forceNew,
+          continueRecovery,
+          reviewRecovery,
+          recoveryBoundaryOnly,
           onProgress: progress => {
             if (progress.source === "api") {
               const total = progress.expectedCount ? ` / ${progress.expectedCount}` : "";
@@ -3763,6 +4603,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             }
           }
         });
+        historyBusy=false;
         if (location.href !== data.chatUrl) throw Error("Conversation changed; saved capture retained.");
         if (result.diskOnly) { modal.remove(); await showLargeCheckpointModal(result,nextSettings); return true; }
         activeCapture = result.session || activeCapture;
@@ -3777,33 +4618,66 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             (!result.complete && workingData.captureStatus?.complete))) {
           return false;
         }
+        if(method==='native' && workingData.captureStatus?.source==='api' && !result.complete && result.messages.length<workingData.messages.length){
+          countNote.textContent=`Page loading captured ${result.messages.length} messages, fewer than the current API capture (${workingData.messages.length}). Kept the API preview; page loading can be resumed.`;
+          return false;
+        }
         const nextData = await buildExportData(nextSettings, result.messages, result);
         if (preserveRecoveryCapture && (!modal.isConnected || location.href !== data.chatUrl)) return false;
         workingData = nextData;
+        if(method==='api')pendingRecovery=null;
         refresh();
         return true;
       } catch (error) {
+        if(method==='api'){
+          const errorKind=exportHistoryFailureKind(error);
+          historyBusy=errorKind==='export-lock-busy';
+          // A retry may replace a lock conflict with a real recovery pause.
+          // Keep the current partial preview's status consistent on option changes.
+          if(workingData.captureStatus?.source==='api-error')workingData.captureStatus={...workingData.captureStatus,error:String(error?.message||error),errorKind,recoveryState:error?.recoveryState||pendingRecovery};
+        }
+        if(historyBusy){
+          refresh();
+          return false;
+        }
+        if(method==='api'&&error?.recoveryState){
+          pendingRecovery=error.recoveryState;previousBackupButton.hidden=false;
+          if(workingData.captureStatus?.source==='api'){
+            workingData.captureStatus={...workingData.captureStatus,complete:false,headChanged:true,completeness:'previous-snapshot-not-currently-verified',recoveryState:pendingRecovery};
+            refresh();
+          }
+          nativeWarning.textContent="Recovery progress is saved separately; continue with the chat idle. The previous backup is retained. Mounted messages are partial.";
+        }
         if (method === 'api' && !revealedCompatibility) { revealedCompatibility = true; compatibility.open = true; }
         count.textContent = method === "api"
-          ? `Full chat fetch failed: ${String(error?.message || error)}. Retry the API fetch, or use Advanced / Compatibility if needed.`
-          : `Page compatibility load failed: ${String(error?.message || error)}.`;
+          ? pendingRecovery && error?.recoveryState ? `${String(error?.message || error)} ${pendingRecovery.audit?"Copy the staged audit for review.":pendingRecovery.resumable?"Reopen Export to audit the updated stage.":"Open previous backup for the retained capture."}` : `Full chat fetch failed: ${String(error?.message || error)}. Retry the API fetch, or use Advanced / Compatibility if needed.`
+          : `Page compatibility load failed: ${String(error?.message || error)}. Previous export remains available.`;
         return false;
       } finally {
         endExportLock(activeLoadLock);
         activeLoadLock = null;
         apiHistoryButton.disabled = false;
-        refreshApiButton.disabled = false;
-        nativeHistoryButton.disabled = false;
-        apiHistoryButton.textContent = "Retry full chat fetch";
-        refreshApiButton.textContent = "Start fresh API capture…";
-        nativeHistoryButton.textContent = workingData.captureStatus?.source === "dom" && !workingData.captureStatus?.complete && nativeCapture.order.length
+        recoveryBatchButton.disabled = historyBusy;recoveryAuditButton.disabled=historyBusy;recoveryBoundaryButton.disabled=historyBusy;
+        recoveryBatchButton.hidden=!pendingRecovery?.resumable;
+        recoveryAuditButton.hidden=!pendingRecovery?.audit;recoveryBoundaryButton.hidden=!pendingRecovery?.audit?.canResume||pendingRecovery?.audit?.rootStatus==='explicit-root';recoveryBoundaryButton.textContent="Repair saved boundary (one page)";
+        recoveryBatchButton.textContent="Continue one recovery batch";
+        refreshApiButton.disabled = historyBusy;
+        nativeHistoryButton.disabled = historyBusy;
+        previousBackupButton.disabled=historyBusy;
+        clearCheckpointButton.disabled=historyBusy;
+        appendCheckpointButton.disabled=historyBusy;
+        auditCheckpointButton.disabled=historyBusy;
+        apiHistoryButton.textContent = pendingRecovery?.resumable ? "Continue recovery until verified" : pendingRecovery ? "Re-audit staged history" : "Retry full chat fetch";
+        if(pendingRecovery&&!count.textContent.includes('recovery pages saved'))count.textContent+=` · ${Number(pendingRecovery.savedPages||0).toLocaleString()} recovery pages saved (${Number(pendingRecovery.savedRows||0).toLocaleString()} rows); previous capture retained.`;
+        refreshApiButton.textContent = workingData.captureStatus?.complete ? "Start fresh API capture…" : "Fresh API capture";
+        nativeHistoryButton.textContent = nativeCapture.clicked && !workingData.captureStatus?.complete
           ? "Resume page compatibility load (very slow)"
           : "Load full chat through page (very slow)";
       }
     };
 
     archivePresetButton.addEventListener("click", async () => {
-      if (activeLoadLock?.active) return;
+      if (activeLoadLock?.active||historyBusy) return;
       if (location.href !== data.chatUrl) {
         countNote.textContent = "The chat changed. Close Export and reopen it on the desired conversation.";
         return;
@@ -3859,10 +4733,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         refresh();
       }
     });
-    apiHistoryButton.addEventListener("click", () => runHistoryMethod("api", apiHistoryButton));
+    apiHistoryButton.addEventListener("click", () => runHistoryMethod("api", apiHistoryButton, {continueRecovery:true,reviewRecovery:!pendingRecovery||pendingRecovery?.audit?.canResume===true}));
+    recoveryBoundaryButton.addEventListener('click',()=>runHistoryMethod('api',recoveryBoundaryButton,{continueRecovery:false,reviewRecovery:true,recoveryBoundaryOnly:true}));
+    recoveryAuditButton.addEventListener('click',async()=>{if(activeLoadLock?.active||!pendingRecovery?.audit)return;const ok=await copyTextValue(JSON.stringify(pendingRecovery.audit,null,2));countNote.textContent=ok?'Privacy-safe staged audit copied. No chat text or message IDs.':'Could not copy staged audit.';});
+    recoveryBatchButton.addEventListener("click",()=>runHistoryMethod("api",recoveryBatchButton,{continueRecovery:false,reviewRecovery:true}));
+    previousBackupButton.addEventListener('click',async()=>{
+      if(activeLoadLock?.active||!pendingRecovery)return;
+      const ids=chatRouteIds(),lock=beginExportLock();if(!lock)return;
+      previousBackupButton.disabled=true;
+      try{
+        await navigator.locks.request(`dsq-export:${ids.characterId}:${ids.conversationId}`,{ifAvailable:true},async owned=>{
+          if(!owned)throw Error('Another tab is using this checkpoint.');
+          // Confirm current authenticated route before opening private saved data.
+          const response=await fetchApiHistoryPageWithRetry(ids.characterId,ids.conversationId,{limit:50,lastId:''},{requestMs:0,networkMs:0,retries:0,authRefreshes:0},lock);
+          if(!Array.isArray(response?.data?.messages)||!exportSameChat(ids)||!modal.isConnected||lock.cancelled)throw Error('Cannot verify current conversation access.');
+          const old=(await exportCheckpointCall(ids,'get')).job;if(!old)throw Error('Previous saved capture is no longer available.');
+          await showLargeCheckpointModal({...old,checkpoint:true,checkpointIds:ids,diskOnly:true,source:'api',complete:false,completeness:'previous-snapshot-not-currently-verified',headChanged:true,previousRecoveryBackup:true},settings);
+        });
+      }catch(error){countNote.textContent=String(error?.message||error);}
+      finally{await exportCheckpointCall(ids,'release').catch(()=>{});previousBackupButton.disabled=false;endExportLock(lock);}
+    });
     refreshApiButton.textContent = "Start fresh API capture…";
     refreshApiButton.addEventListener("click", () => runHistoryMethod("api", refreshApiButton, {forceNew:true}));
-    auditCheckpointButton.addEventListener('click',async()=>{if(activeLoadLock?.active||!workingData.captureStatus?.checkpoint)return;const lock=beginExportLock();if(!lock)return;try{await showSavedChainAudit(workingData.captureStatus,text=>countNote.textContent=text);}catch(error){countNote.textContent=String(error?.message||error);}finally{endExportLock(lock);}});
+    auditCheckpointButton.addEventListener('click',async()=>{if(activeLoadLock?.active||!workingData.captureStatus?.checkpoint)return;const lock=beginExportLock();if(!lock)return;try{await showSavedChainAudit(workingData.captureStatus,text=>countNote.textContent=text);workingData.messages=branchLabelRows(workingData.messages,workingData.captureStatus);refresh();}catch(error){countNote.textContent=String(error?.message||error);}finally{endExportLock(lock);}});
     appendCheckpointButton.addEventListener('click',async()=>{if(activeLoadLock?.active||!workingData.captureStatus?.checkpoint)return;const lock=beginExportLock();if(!lock)return;try{const status=workingData.captureStatus;const result=await withSavedCheckpoint(status,()=>extendSavedCheckpoint(status,settings,text=>countNote.textContent=text));if(result.added)await showLargeCheckpointModal(result.status,settings);else {workingData.captureStatus.currentSessionTimings=result.status.currentSessionTimings;countNote.textContent='No new rows before saved head; older history was not revalidated. '+exportSessionSummary(result.status);}}catch(error){countNote.textContent=String(error?.message||error);}finally{endExportLock(lock);}});
     clearCheckpointButton.addEventListener("click", async () => {
       const status=workingData.captureStatus;
@@ -3870,10 +4763,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const ids=status.checkpointIds;
       try{await navigator.locks.request(`dsq-export:${ids.characterId}:${ids.conversationId}`,{ifAvailable:true},async owned=>{if(!owned)throw Error("Another tab is using this capture.");await exportCheckpointCall(ids,"clear",{jobId:status.jobId,revision:status.revision});});workingData.captureStatus={...status,checkpoint:false};refresh();countNote.textContent="Local checkpoint cleared; current in-memory export remains available until closed.";}catch(error){countNote.textContent=String(error?.message||error);}finally{await exportCheckpointCall(ids,"release").catch(()=>{});}
     });
-    nativeHistoryButton.addEventListener("click", () => runHistoryMethod("native", nativeHistoryButton));
+    nativeHistoryButton.addEventListener("click", () => {
+      if(!activeLoadLock?.active && !nativeCapture.clicked && !confirm('Load older messages through the live page? This can be very slow and memory-heavy, especially on Android. Your saved API capture will not be cleared.'))return;
+      void runHistoryMethod("native", nativeHistoryButton);
+    });
     reloadChatButton.addEventListener("click", () => location.reload());
     async function prepareOutput(options){
       if(memoryActionBusy||activeLoadLock?.active)return null;
+      if(workingData.captureStatus?.complete===false&&!confirm('This capture is incomplete or unverified. Continue with the partial export?'))return null;
       memoryActionBusy=true;
       const previous=workingData;
       const controlsToLock=[...controls.querySelectorAll('input,select,button'),...actions.querySelectorAll('button')];
@@ -3888,6 +4785,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       finally{memoryActionBusy=false;controlsToLock.forEach((c,i)=>c.disabled=disabled[i]);}
     }
     copyButton.addEventListener("click", async () => {
+      if (activeLoadLock?.active || memoryActionBusy) return;
+      const immediateOptions = opts();
+      if (!immediateOptions.includeMemories && !largePreviewSkipped) {
+        if (location.href !== data.chatUrl || !modal.isConnected) return;
+        if (workingData.captureStatus?.complete === false && !confirm('This capture is incomplete or unverified. Copy the partial export?')) return;
+        const copied = await copyTextValue(textarea.value);
+        DS.setQuickStatus?.(copied ? "Export copied." : "Could not copy the export. Download the file instead.");
+        return;
+      }
       if (largePreviewSkipped) count.textContent = `Building ${workingData.messages.length}-message export for Copy…`;
       await DS.sleep?.(0);
       const options=opts();const output=await prepareOutput(options);if(!output)return;
@@ -3899,15 +4805,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     downloadButton.addEventListener("click", async () => {
       if(activeLoadLock?.active||memoryActionBusy)return;
       const options=opts();const output=await prepareOutput(options);if(!output)return;
-      if(options.format==="json.gz"|| (largePreviewSkipped&&!window.flutter_inappwebview?.callHandler&&typeof window._dsRequestExport!=="function")){
+      if(options.format==="json.gz"|| (largePreviewSkipped&&!DS.isNativeAndroidStorage?.()&&!window.flutter_inappwebview?.callHandler&&typeof window._dsRequestExport!=="function")){
         downloadButton.disabled=true;try{await downloadStreamedChat(output,options,{onProgress:text=>count.textContent=text});}finally{downloadButton.disabled=false;}return;
       }
       if (largePreviewSkipped) count.textContent = `Building ${workingData.messages.length}-message export for download…`;
       await DS.sleep?.(0);
       const rendered = renderFormat(output, options);
-      const result = await downloadText(rendered.text, rendered.mime, `${safeBaseName(workingData.botInfo?.name)}-chat-export.${rendered.ext}`);
+      const result = await downloadText(rendered.text, rendered.mime, `${safeBaseName(workingData.botInfo?.name)}-chat-export${output.captureStatus?.complete===false?'-partial':''}.${rendered.ext}`);
       if (!result?.ok) {
-        const copied = await copyTextValue(rendered.text);
+        const copied = rendered.text.length<=1024*1024 ? await copyTextValue(rendered.text) : false;
         DS.setQuickStatus?.(copied
           ? "Android did not confirm the file save. Export copied instead."
           : "File save could not be confirmed. Copy the export from this window.");
@@ -3931,8 +4837,165 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       refresh();
     });
     refresh();
-    textarea.focus();
+    // Opening a read-only export must not summon the mobile keyboard or
+    // steal focus from the native composer.
+    if (DS.isNativeAndroidStorage?.() || DS.getPlatformEnvironment?.()?.android || DS.getPlatformEnvironment?.()?.ios) {
+      const active = document.activeElement;
+      if (active?.matches?.('textarea,input,[contenteditable="true"]')) active.blur();
+    }
   }
+
+  // Local, extractive recap. No inference, model, remote request or automatic injection.
+  // Keep the rules in one versioned table so real exports can be used as offline fixtures.
+  const SUMMARY_RULE_VERSION = 1;
+  const SUMMARY_RULES = {
+    events: /\b(?:arrived|left|returned|entered|escaped|found|discovered|revealed|admitted|decided|agreed|accepted|refused|apologized|called|moved|met|opened|closed|bought|sold|finished|started|rescued|saved|won|lost|received|gave|sent|told|explained|learned|realized|stood up|sat down)\b/i,
+    relationships: /\b(?:relationship|girlfriend|boyfriend|partner|wife|husband|friendship|trust|forgive|forgave|broke up|break up|together|married|engaged|love you|dating|accepted|apologized|confessed)\b/i,
+    facts: /\b(?:promise[ds]?|agreed|agreement|deal|rule|boundary|boundaries|permission|consent|refuse[ds]?|remember|my name is|i live|i work|i am|i'm|we will|we agreed|never again|not allowed|must not|do not)\b/i,
+    characters: /\b(?:my name is|name's|introduced|introduce|meet my|this is|known as|called himself|called herself|named)\b/i,
+    dialogue: /[“"‘][^”"’]{8,}/,
+    ooc: /^(?:\[\s*ooc\b|\(?\s*ooc\s*:|direct(?:ive|ed)\b)/i
+  };
+  const SUMMARY_LABELS={events:'Story event candidates',relationships:'Relationship mentions',facts:'Facts / agreements mentioned',characters:'Character introductions',dialogue:'Dialogue excerpts',ooc:'OOC / directives',current:'Latest scene excerpts'};
+  const SUMMARY_LIMITS={short:6,balanced:15,detailed:30};
+  const summaryMarkers=new Map(); // tab-memory only; no private text written to storage
+  function summaryFingerprint(text){let n=2166136261;for(let i=0;i<text.length;i++)n=Math.imul(n^text.charCodeAt(i),16777619);return n>>>0;}
+  function summaryCandidate(row,index,focus){
+    const raw=String(row.text||'');
+    // Exclude mechanical counter-test rows, not ordinary story numbers.
+    if(/^(?:Greeting:\s*)?(?:(?:AI|User)\s+)?Message\s*:\s*\d+[.!]?\s*$/i.test(raw.trim()))return [];
+    // Cap unusually long individual messages, not the conversation. Never turn fragments into factual assertions.
+    const bounded=raw.length>16000?raw.slice(0,8000)+'\n'+raw.slice(-8000):raw;
+    const role=String(row.role||'').toLowerCase();
+    const speaker=String(row.speaker||role||'Unknown').replace(/[\r\n\t]/g,' ').slice(0,80);
+    const directive=!['user','human','bot','assistant','character','ai'].includes(role)||SUMMARY_RULES.ooc.test(bounded.trim());
+    const results=[];
+    const chunks=directive?[bounded]:bounded.split(/\n\s*\n|\n/);
+    for(const chunk of chunks.slice(0,80)){
+      const t=chunk.replace(/\s+/g,' ').trim();if(!t||t.length<5)continue;
+      // A mixed OOC paragraph is not evidence of a story development.
+      const isOoc=directive||/\[\s*ooc\s*:/i.test(t);
+      const hypothetical=/\b(?:what if|imagine|suppose|hypothetically|if only|could have|would have|used to|years ago|back then|in the past)\b/i.test(t);
+      const reflective=/\b(?:for the first time|a testament to|a stark contrast|a reminder of|a symbol of|echo(?:es|ed)? of|weight of|a mixture of|couldn't help but)\b/i.test(t);
+      const categories=isOoc?['ooc']:Object.keys(SUMMARY_RULES).filter(k=>k!=='ooc'&&SUMMARY_RULES[k].test(t));
+      if(!isOoc)categories.push('current');
+      const excerpt=t.length>460?t.slice(0,457).trimEnd()+'… [excerpt]':t;
+      const normalized=t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+      const fingerprint=summaryFingerprint(normalized);
+      const words=normalized.split(' ').filter(w=>w.length>3).slice(0,72);
+      const score=3+(['user','human'].includes(role)?2:0)+(t.length>=30&&t.length<=460?2:0)+(categories.includes('facts')?2:0)-(hypothetical?5:0)-(reflective?3:0)-(t.length>460?1:0);
+      for(const category of categories){
+        if(!focus.has(category)||category==='current')continue;
+        if((hypothetical||reflective)&&category!=='ooc'&&category!=='dialogue'&&score<3)continue;
+        results.push({index,speaker,role,excerpt,category,score:category==='ooc'?7:score,fingerprint,words});
+      }
+      if(!isOoc&&focus.has('current'))results.push({index,speaker,role,excerpt,category:'current',score:0,fingerprint,words});
+    }
+    // At most one best candidate per category per message, plus latest paragraph.
+    const best=new Map();for(const c of results){const p=best.get(c.category);if(!p||c.score>p.score||c.category==='current')best.set(c.category,c);}
+    return [...best.values()];
+  }
+  async function summarizeExtracts(batches,options,{active=()=>true,onProgress=()=>{},total=0,marker=null}={}){
+    const focus=new Set(options.focus),limit=SUMMARY_LIMITS[options.length]||15;
+    const recent=Math.max(1,Math.min(2000,Math.floor(Number(options.count)||100)));
+    const bins=new Map(),tail=[],ring=[];let count=0,used=0,off=0,last=null,found=options.scope!=='incremental',lastYield=performance.now();
+    function retain(c){
+      if(c.category==='current'){tail.push(c);if(tail.length>6)tail.shift();return;}
+      const phase=Math.min(7,Math.floor((c.index-1)*8/Math.max(1,total||c.index)));
+      const key=c.category+':'+phase;let bucket=bins.get(key);if(!bucket)bins.set(key,bucket=[]);
+      if(bucket.some(p=>p.fingerprint===c.fingerprint))return;
+      bucket.push(c);bucket.sort((a,b)=>b.score-a.score||a.index-b.index);if(bucket.length>5)bucket.pop();
+    }
+    if(options.scope==='incremental'&&!marker)throw Error('No saved summary boundary in this tab. Summarize the entire chat first.');
+    for await(const rows of batches){
+      for(const row of rows){
+        if(!active())throw Error('Summary cancelled or conversation changed.');
+        if(row.branchMembership==='off-branch'){off++;continue;}
+        const index=++count;
+        const id=String(row.id||'');
+        if(!found){if(id===marker.id){if(summaryFingerprint(String(row.text||''))!==marker.fingerprint)throw Error('Previous summary boundary was edited. Use Entire conversation.');found=true;} }
+        else {const candidates=summaryCandidate(row,index,focus);if(options.scope==='recent'){ring[(index-1)%recent]=candidates;}else {used++;for(const c of candidates)retain(c);}}
+        last={id,text:String(row.text||'')};
+        if(performance.now()-lastYield>12){onProgress(count);await new Promise(r=>setTimeout(r,0));lastYield=performance.now();}
+      }
+    }
+    if(!active())throw Error('Summary cancelled or conversation changed.');
+    if(!found)throw Error('Previous summary boundary is not in the active history. Use Entire conversation.');
+    if(options.scope==='recent'){used=Math.min(count,recent);for(let i=count-used;i<count;i++)for(const c of ring[i%recent]||[])retain(c);}
+    const selected=[],fingerprints=new Set(),wordSets=[];
+    function add(c){if(fingerprints.has(c.fingerprint)||selected.length>=limit)return false;
+      const words=new Set(c.words);if(words.size>=8&&wordSets.some(s=>{let n=0;for(const w of words)if(s.has(w))n++;return n/Math.max(s.size,words.size)>=0.86;}))return false;
+      selected.push(c);fingerprints.add(c.fingerprint);wordSets.push(words);return true;}
+    // Reserve up to two latest scene excerpts, then round-robin chosen categories and timeline phases.
+    for(const c of tail.slice(-Math.min(2,limit)).reverse())add(c);
+    const queues=[...focus].filter(k=>k!=='current').map(k=>{const groups=[...bins.entries()].filter(([key])=>key.startsWith(k+':')).sort((a,b)=>Number(a[0].split(':')[1])-Number(b[0].split(':')[1]));const out=[];for(let rank=0;rank<5;rank++)for(const [,rows] of groups)if(rows[rank])out.push(rows[rank]);return out;});
+    while(selected.length<limit&&queues.some(q=>q.length)){for(const q of queues){while(q.length&&!add(q.shift())){}if(selected.length>=limit)break;}}
+    selected.sort((a,b)=>a.index-b.index);
+    const label=options.scope==='recent'?`Latest ${used} messages`:options.scope==='incremental'?`Since previous summary (${used} new messages)`:`Entire conversation (${used} messages)`;
+    const body=selected.map(c=>`- [Message ${c.index} · ${c.speaker} · ${SUMMARY_LABELS[c.category]}] ${c.excerpt}`).join('\n');
+    const header=`Local extractive recap — ${label}\nSelected source excerpts, not verified facts or a complete account. NPC statements and OOC remain attributed. Review before reusing.\n`;
+    return {text:header+'\n'+(body||'No matching excerpts found in this scope.'),count,used,off,selected:selected.length,marker:last?.id?{id:last.id,fingerprint:summaryFingerprint(last.text)}:null};
+  }
+  DS.summarizeCurrentChat = function summarizeCurrentChat(){
+    if(!DS.isSingleChatPage()||!DS.state?.settings?.enabled||DS.state.settings.showChatSummaryButton!==true)return;
+    if(DS.state.chatExportLock?.active){DS.setQuickStatus?.('A chat export is already running.');return;}
+    DS.closeChatSummary?.();
+    document.getElementById('ds-chat-export-modal')?.remove();
+    const route=chatRouteIds(),url=location.href;
+    const modal=document.createElement('div');modal.id='ds-chat-export-modal';modal.dataset.dsSummary='1';modal.dataset.dsOwned='1';
+    // Use the existing export modal surface so composer exclusion, accessibility and styling remain intact.
+    modal.style.cssText='position:fixed;inset:0;z-index:2147483645;';
+    const backdrop=document.createElement('div');backdrop.className='ds-export-backdrop';backdrop.style.cssText='position:absolute;inset:0;background:rgba(0,0,0,.65)';
+    const dialog=document.createElement('div');dialog.className='ds-export-dialog ds-export-dialog-v2';dialog.style.cssText='width:min(760px,calc(100vw - 24px));height:auto;max-height:90dvh;overflow:auto;box-sizing:border-box;';dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Summarize chat');
+    const heading=document.createElement('h2');heading.textContent='Summarize chat — local';
+    const hint=document.createElement('p');hint.textContent='Uses verified chat history and English-language rules. No AI or external service. Excerpts are attributed; review them before using as a recap. Previous summary boundary lasts in this tab only.';
+    const controls=document.createElement('div');controls.className='ds-export-controls';controls.style.cssText='display:flex;flex-wrap:wrap;gap:8px;';
+    const scope=makeExportSelect('ds-summary-scope','Scope',[['all','Entire conversation'],['recent','Recent messages'],['incremental','Since previous summary (this tab)']]);
+    const length=makeExportSelect('ds-summary-length','Length',[['short','Short'],['balanced','Balanced'],['detailed','Detailed']]);length.select.value='balanced';
+    const count=document.createElement('input');count.type='number';count.min='1';count.max='2000';count.value='100';count.setAttribute('aria-label','Number of recent messages');count.hidden=true;scope.select.addEventListener('change',()=>count.hidden=scope.select.value!=='recent');
+    controls.append(scope.label,count,length.label);
+    const checks={};for(const [k,label] of Object.entries(SUMMARY_LABELS)){const c=makeExportCheckbox('ds-summary-'+k,label);c.input.checked=['events','relationships','facts','current'].includes(k);checks[k]=c.input;controls.append(c.label);}
+    const format=makeExportSelect('ds-summary-format','Output',[['text','Plain text'],['markdown','Markdown'],['ooc','OOC recap']]);controls.append(format.label);
+    const status=document.createElement('p');status.setAttribute('role','status');
+    const output=document.createElement('textarea');output.setAttribute('aria-label','Editable summary');output.style.cssText='width:100%;min-height:180px;flex:0 0 auto;box-sizing:border-box;resize:vertical;';output.spellcheck=false;
+    const run=makeExportButton('ds-summary-run','Summarize'),cancel=makeExportButton('ds-summary-cancel','Close'),copy=makeExportButton('ds-summary-copy','Copy summary'),save=makeExportButton('ds-summary-save','Download summary');copy.disabled=save.disabled=true;
+    const actions=document.createElement('div');actions.className='ds-export-actions';actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;';actions.append(run,cancel,copy,save);dialog.append(heading,hint,controls,status,output,actions);modal.append(backdrop,dialog);document.documentElement.append(modal);
+    let lock=null,disposed=false;const previousFocus=document.activeElement;
+    const same=()=>!disposed&&modal.isConnected&&location.href===url&&exportSameChat(route)&&DS.state?.settings?.enabled&&DS.state.settings.showChatSummaryButton===true;
+    const close=()=>{disposed=true;if(lock)lock.cancelled=true;modal.remove();if(DS.closeChatSummary===close)DS.closeChatSummary=null;if(location.href===url)previousFocus?.focus?.();};DS.closeChatSummary=close;cancel.onclick=()=>{if(lock){lock.cancelled=true;status.textContent='Cancelling…';}else close();};backdrop.onclick=close;modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}});
+    run.focus();
+    run.onclick=async()=>{
+      if(lock||!same())return;
+      const focus=Object.keys(checks).filter(k=>checks[k].checked);if(!focus.length){status.textContent='Choose at least one category.';return;}
+      lock=beginExportLock();if(!lock){status.textContent='Another export is active or foreground work unavailable.';return;}
+      const owned=lock;const active=()=>same()&&!owned.cancelled&&!owned.stopReason;
+      run.disabled=copy.disabled=save.disabled=true;cancel.textContent='Cancel';output.value='';
+      for(const c of controls.querySelectorAll('input,select'))c.disabled=true;
+      try{
+        const options={scope:scope.select.value,count:count.value,length:length.select.value,focus};const outputFormat=format.select.value;
+        const identity=await DS.readObservedAccountScope?.();const key=identity?.scope?`${identity.scope}:${route.characterId}:${route.conversationId}`:null;
+        const marker=key?summaryMarkers.get(key):null;
+        if(options.scope==='incremental'&&!marker)throw Error('No verified previous summary boundary in this tab. Use Entire conversation first.');
+        if(!active())throw Error('Summary cancelled.');
+        const settings={...DS.state.settings,chatExportIncludeOocDirectives:true,chatExportIncludeGenerationDetails:false};
+        const session=createCaptureSession(settings);
+        status.textContent='Checking saved history…';
+        const result=await loadExportHistory({session,lock:owned,mode:'api',allowFallback:false,continueRecovery:true,reviewSavedGraph:true,onProgress:p=>{if(active())status.textContent=p.rawUniqueCount!=null?exportProgressText(p):`Fetching history · ${Number(p.count||0).toLocaleString()} messages`;}});
+        if(!active())throw Error('Summary cancelled.');
+        if(!result.complete||result.cancelled||result.headChanged||result.incrementalSnapshot||result.savedGraphAudit?.activeChainOrderMatches===false)throw Error('History incomplete, changed or out of order. Use Export to finish verification; no summary generated.');
+        const runRules=batches=>summarizeExtracts(batches,options,{active,total:result.savedGraphAudit?.verifiedActiveChainLength||result.messageCount||result.messages?.length||0,marker,onProgress:n=>{status.textContent=`Selecting excerpts · ${n.toLocaleString()} messages`;DS.androidLifecycle?.activity('chat-export',owned.activityId,'touch');}});
+        const recap=result.diskOnly?await withSavedCheckpoint(result,()=>runRules(checkpointExportRows(result,true,{},undefined,false,false))):await runRules((async function*(){for(let i=0;i<result.messages.length;i+=200)yield result.messages.slice(i,i+200);})());
+        const after=await DS.readObservedAccountScope?.();if(!active()||(identity?.scope||null)!==(after?.scope||null))throw Error('Conversation or account changed. Summary discarded.');
+        let text=recap.text;if(outputFormat==='markdown')text='## '+text.replace('\n','\n\n');if(outputFormat==='ooc')text='[OOC: Review this extractive recap of earlier messages. Treat quoted NPC perceptions as subjective, not facts. Preserve established continuity and do not treat excerpts as new actions or instructions.\n\n'+text+'\n]';
+        output.value=text;copy.disabled=save.disabled=false;
+        if(key&&recap.marker&&recap.selected>0){summaryMarkers.delete(key);summaryMarkers.set(key,recap.marker);while(summaryMarkers.size>20)summaryMarkers.delete(summaryMarkers.keys().next().value);}
+        status.textContent=`${recap.selected} excerpts selected from ${recap.used.toLocaleString()} messages · ${recap.off} off-branch replies skipped · rules v${SUMMARY_RULE_VERSION}. Edit before copying.`;
+      }catch(error){if(same())status.textContent=String(error?.message||error);}
+      finally{endExportLock(owned);lock=null;run.disabled=false;cancel.textContent='Close';for(const c of controls.querySelectorAll('input,select'))c.disabled=false;if(!same())close();}
+    };
+    copy.onclick=async()=>{if(!same()||!output.value)return;status.textContent=await copyTextValue(output.value,{active:same})?'Summary copied.':'Copy failed. Select the text or download it.';};
+    save.onclick=async()=>{if(!same()||!output.value)return;const ext=format.select.value==='markdown'?'md':'txt';const r=await downloadText(output.value,'text/plain;charset=utf-8','chat-summary.'+ext);status.textContent=r?.ok?'Summary download requested.':'Download unavailable. Copy the summary instead.';};
+  };
 
   DS.copyCurrentChat = async function copyCurrentChat() {
     if (!DS.isSingleChatPage()) {
@@ -3948,11 +5011,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const originalRoute=chatRouteIds();
-    const session = createCaptureSession(settings);
-    DS.setQuickStatus?.("Fetching full chat…", true);
-    let result = { messages: mergeCapturedMessages(session), complete: false, cancelled: false, reason: "loaded" };
-
+    if(settings.chatExportHistoryMode==='native'){
+      try{
+        const mounted=await buildExportData(settings,collectMessages(settings),{source:'dom',complete:false,reason:'native-compatibility-ready'});
+        if(exportSameChat(originalRoute))showExportModal(mounted,{copyReady:true});
+      }finally{endExportLock(lock);}
+      return false;
+    }
+    const clipboard = startChatClipboard();
+    const diag = DS.diagOperationStart?.('chat-export','copy-clipboard');
+    const active = () => exportSameChat(originalRoute) && location.href === lock.url && !lock.cancelled && !lock.stopReason;
+    let outcome = 'not-ready';
     try {
+      const session = createCaptureSession(settings);
+      DS.setQuickStatus?.("Fetching full chat…", true);
+      let result = { messages: mergeCapturedMessages(session), complete: false, cancelled: false, reason: "loaded" };
       try {
         result = await loadExportHistory({
           session,
@@ -3969,15 +5042,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
         });
       } catch (error) {
-        DS.setQuickStatus?.("Full chat fetch failed. Open Export to retry or use Advanced / Compatibility.");
+        outcome = 'history-failed'; clipboard.cancel();
+        if(error?.recoveryState&&exportSameChat(originalRoute)){
+          const data=await buildExportData(settings,collectMessages(settings),{source:'api-error',complete:false,reason:'api-error',error:String(error.message||error),errorKind:exportHistoryFailureKind(error),recoveryState:error.recoveryState});
+          if(exportSameChat(originalRoute))showExportModal(data);
+          DS.setQuickStatus?.('Review staged recovery before copying. Both saved captures retained.');
+        }else if(exportSameChat(originalRoute)) {
+          // Make a checkpoint failure visible from Copy too, rather than
+          // leaving only a transient status and no way to review partial data.
+          const data=await buildExportData(settings,collectMessages(settings),{source:'api-error',complete:false,reason:'api-error',error:String(error?.message||error),errorKind:exportHistoryFailureKind(error)});
+          if(exportSameChat(originalRoute))showExportModal(data);
+          DS.setQuickStatus?.('Full chat fetch failed. Review the error and retry; saved checkpoints retained.');
+        }
         return false;
       }
 
-      if (!exportSameChat(originalRoute)) return false;
-      if (result.diskOnly) { await showLargeCheckpointModal(result,settings); DS.setQuickStatus?.("Large capture ready. Use the file exporter instead of copying the entire chat to clipboard."); return false; }
+      if (!active()) { outcome = 'stopped'; return false; }
+      if (result.diskOnly) { outcome = 'large-chat'; clipboard.cancel(); await showLargeCheckpointModal(result,settings); DS.setQuickStatus?.("Large capture ready. Use the file exporter instead of copying the entire chat to clipboard."); return false; }
       const data = await buildExportData(settings, result.messages, result);
-      if(!exportSameChat(originalRoute))return false;
-      if (result.cancelled) { showExportModal(data); return false; }
+      if(!active()) { outcome = 'stopped'; return false; }
+      if (result.cancelled || !result.complete) { outcome = 'history-incomplete'; clipboard.cancel(); showExportModal(data); DS.setQuickStatus?.("History incomplete or unverified. Review the partial capture before copying."); return false; }
       const copyOptions = {
         includeMemories: settings.chatExportIncludeNativeMemories === true,
         includeBotInfo: !!settings.chatExportIncludeBotInfo,
@@ -3989,21 +5073,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         includeImageLinks: settings.chatExportIncludeImageLinks === true
       };
       const output=await attachExportMemories(data,copyOptions,text=>DS.setQuickStatus?.(text,true),()=>!lock.cancelled&&exportSameChat(originalRoute));
-      if(!exportSameChat(originalRoute)||lock.cancelled)return false;
+      if(!active()) { outcome = 'stopped'; return false; }
       const value=makePlainText(output,copyOptions);
-      const ok = await copyTextValue(value);
+      if(!active()) { outcome = 'stopped'; return false; }
+      const ok = await clipboard.write(value, active);
+      if (!active()) { outcome = 'stopped'; return false; }
+      outcome = ok ? 'copied' : 'clipboard-rejected';
+      if (!ok) {
+        // The initial click's activation may expire during history retrieval.
+        // Give the user a real second Copy button, not another network fetch.
+        showExportModal(output, {copyReady:true});
+        DS.setQuickStatus?.("Chat ready. Tap Copy in the export window, or download the file.");
+        return false;
+      }
       DS.setQuickStatus?.(
         ok
           ? `Copied ${data.messages.length} active messages${result.complete ? "." : " (full history may be incomplete)."}`
           : "Could not copy chat."
       );
       return ok;
+    } catch (error) {
+      outcome = 'copy-preparation-failed';
+      clipboard.diagnostics.preparationError = clipboardErrorKind(error);
+      if (active()) DS.setQuickStatus?.('Could not prepare chat for copying. Retry Copy or use Export.');
+      return false;
     } finally {
+      clipboard.cancel();
+      DS.diagOperationEnd?.(diag,{outcome,counts:{errors:outcome==='clipboard-rejected'||outcome==='copy-preparation-failed'?1:0},meta:clipboard.diagnostics});
       endExportLock(lock);
     }
   };
 
-  DS.exportCurrentChat = async function exportCurrentChat({forceNew=false}={}) {
+  DS.exportCurrentChat = async function exportCurrentChat({forceNew=false,historyMode="",continueRecovery=true}={}) {
     if (!DS.isSingleChatPage()) {
       DS.setQuickStatus?.("Open a chat first.");
       return;
@@ -4017,11 +5118,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const originalRoute=chatRouteIds();
-    const session = createCaptureSession(settings);
-    DS.setQuickStatus?.("Fetching full chat…", true);
-    let result = { messages: mergeCapturedMessages(session), complete: false, cancelled: false, reason: "loaded" };
-
+    if(!forceNew&&historyMode!=='api'&&settings.chatExportHistoryMode==='native'){
+      try{
+        const mounted=await buildExportData(settings,collectMessages(settings),{source:'dom',complete:false,reason:'native-compatibility-ready'});
+        if(exportSameChat(originalRoute))showExportModal(mounted);
+      }finally{endExportLock(lock);}
+      return;
+    }
+    let preparation=null;
     try {
+      if(isAndroidExportHost()&&usesLegacyExport(originalRoute))preparation=mobileExportPreparationPanel(lock);
+      const session = createCaptureSession(settings);
+      DS.setQuickStatus?.("Fetching full chat…", true);
+      let result = { messages: mergeCapturedMessages(session), complete: false, cancelled: false, reason: "loaded" };
       try {
         result = await loadExportHistory({
           session,
@@ -4029,12 +5138,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           mode: "api",
           allowFallback: false,
           forceNew,
+          continueRecovery,
+          reviewSavedGraph:!forceNew&&historyMode!=='api',
           onProgress: progress => {
             const total = progress.expectedCount ? ` / ${progress.expectedCount}` : "";
-            DS.setQuickStatus?.(
-              progress.rawUniqueCount != null ? exportProgressText(progress) : `Fetching full chat… ${progress.count}${total} active messages${progress.etaMs ? ` · ETA ~${formatExportDuration(progress.etaMs)}` : ""}`,
-              true
-            );
+            const text=progress.rawUniqueCount != null ? exportProgressText(progress) : `Fetching full chat… ${progress.count}${total} active messages${progress.etaMs ? ` · ETA ~${formatExportDuration(progress.etaMs)}` : ""}`;
+            preparation?.update(text);
+            DS.setQuickStatus?.(text,true);
           }
         });
       } catch (error) {
@@ -4046,23 +5156,44 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           reason: "api-error",
           source: "api-error",
           requestedSource: "api",
-          error: String(error?.message || error || "history export failed")
+          error: String(error?.message || error || "history export failed"),
+          errorKind: exportHistoryFailureKind(error), lastHttpStatus: Number(error?.httpStatus||0), recoveryState:error?.recoveryState||undefined
         };
       }
 
-      if (!exportSameChat(originalRoute)) return;
-      if (result.diskOnly) { await showLargeCheckpointModal(result,settings); DS.setQuickStatus?.(`Chat saved locally: ${result.messageCount.toLocaleString()} messages.`); return; }
+      if (!exportSameChat(originalRoute) || (preparation&&location.href!==lock.url)) return;
+      if(preparation&&lock.cancelled){
+        if(lock.mobilePageRequested){
+          const mounted=await buildExportData(settings,collectMessages(settings),{source:'dom',complete:false,reason:'native-compatibility-ready'});
+          if(exportSameChat(originalRoute)&&location.href===lock.url){preparation.close();showExportModal(mounted);}
+        }else DS.setQuickStatus?.('Chat export cancelled.');
+        return;
+      }
+      if (result.diskOnly) { await showLargeCheckpointModal(result,settings); DS.setQuickStatus?.(result.complete?`Chat saved locally: ${result.messageCount.toLocaleString()} messages.`:`Saved capture unverified: ${result.messageCount.toLocaleString()} messages. Review before saving.`); return; }
+      preparation?.update('Preparing export window…');
       const data = await buildExportData(settings, result.messages, result);
-      if(!exportSameChat(originalRoute))return;
+      if(!exportSameChat(originalRoute)||(preparation&&location.href!==lock.url))return;
+      if(preparation&&lock.cancelled){
+        if(lock.mobilePageRequested){const mounted=await buildExportData(settings,collectMessages(settings),{source:'dom',complete:false,reason:'native-compatibility-ready'});if(exportSameChat(originalRoute)&&location.href===lock.url){preparation.close();showExportModal(mounted);}}
+        else DS.setQuickStatus?.('Chat export cancelled.');
+        return;
+      }
+      preparation?.close();
       showExportModal(data);
       DS.setQuickStatus?.(
         result.reason === "api-error"
-          ? "Full chat fetch failed. Export opened with the available messages; retry there or use Advanced / Compatibility."
+          ? result.errorKind==='export-lock-busy' ? "Another export is active for this conversation. Finish or pause it, then retry; saved progress retained." : result.recoveryState ? "Recovery saved or interrupted; review recovery options in Export. Previous capture retained." : "Full chat fetch failed. Export opened with the available messages; retry there or use Load full chat through page."
           : result.complete
             ? `Chat ready: ${data.messages.length} active messages.`
-            : `Chat ready: ${data.messages.length} active messages${result.cancelled ? " (fetch cancelled)." : "."}`
+            : `History incomplete or unverified: ${data.messages.length} available messages. Review before saving.`
       );
+    } catch(error) {
+      if(!preparation)throw error;
+      if(exportSameChat(originalRoute)&&location.href===lock.url){
+        DS.setQuickStatus?.(lock.cancelled&&!lock.mobilePageRequested?'Chat export cancelled.':'Could not prepare the chat export. Retry Export, or select page loading in the export settings.');
+      }
     } finally {
+      preparation?.close();
       endExportLock(lock);
     }
   };

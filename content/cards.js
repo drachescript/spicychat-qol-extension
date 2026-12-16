@@ -88,7 +88,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const testid = card?.getAttribute?.('data-testid') || '';
     const match = testid.match(/^Discover(Chatbot|Chat)CardView-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
     if (!match) return null;
-    const anchor = match[1].toLowerCase() === 'chat' ? card : card.querySelector(`:scope > a[data-testid="${testid}-Link"]`);
+    const links=match[1].toLowerCase()==='chat'?[card]:[...card.querySelectorAll(`a[data-testid="${testid}-Link"]`)];
+    const anchor=links.length===1?links[0]:null;
     if (!anchor) return null;
     try {
       const url = new URL(anchor.href, location.origin);
@@ -123,6 +124,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const canReuse = !!root && prev?.root === root && prev.url === url && !discoveryRootDirty && discoveryDirtyRows.size > 0;
     const rows = root ? Array.from(root.querySelectorAll(discoveryRowSelector)) : [];
+    // Cards outside the row-slot wrapper can mount during beta layout transitions.
+    // Restrict the fallback to the Discover root, never the entire document.
+    if(root && !rows.length && root.querySelector(discoverySelector))rows.push(root);
     const byRow = new Map(), cards = [], fresh = [];
     const oldByCard = new Map((prev?.url === url ? prev.cards : []).map(e => [e.card,e]));
     const seen = new Set(); let replacements = 0, reusedRows = 0;
@@ -467,7 +471,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const discoveryBot = card?.matches?.(discoveryBotSelector);
     const discoveryTags = discoveryBot ? card.querySelector(`[data-testid="${card.getAttribute('data-testid')}-Tags"]`) : null;
     const nativeTagLabels = discoveryBot
-      ? Array.from(discoveryTags?.children || []).filter(el => el.tagName === 'SPAN' && !el.hasAttribute('role')).map(el=>el.textContent || '')
+      ? Array.from(discoveryTags?.querySelectorAll('button,span') || []).filter(el=>!el.closest('[data-ds-owned="1"]') && (el.tagName==='BUTTON' || !el.hasAttribute('role')&&!el.closest('button')&&!el.querySelector('span,button'))).map(el=>el.getAttribute('aria-label')||el.textContent||'')
       : DS.qsa?.("[data-testid*='tag' i] button, [data-testid*='tag' i] span, a[href*='/tag/'], button[aria-label^='tag:' i]", card)
         .map(element => element.getAttribute?.("aria-label") || element.textContent || "") || [];
     if (discoveryBot) {
@@ -1280,25 +1284,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const displayNormalizationCache = new WeakMap();
   function normalizeCardDisplayElement(el, configurationKey) {
     if (!el || el.closest?.("button, input, textarea, select")) return;
+    // Native Home card names can be wrapped in React-owned spans/icons.
+    // Do not flatten their markup; the existing text-only description leaves
+    // and simple title links can still be normalized.
+    if(el.childElementCount>0)return;
 
     const current = String(el.textContent || "");
     const cached = displayNormalizationCache.get(el);
     if (cached?.key === configurationKey && cached.text === current) return;
-    const previousApplied = String(el.dataset.dsNormalizedApplied || "");
+    const previousApplied = el.dataset.dsNormalizedApplied;
     let source = el.dataset.dsNormalizedOriginal;
 
     // React may recycle the same card DOM node for a different bot. If the
     // visible text no longer equals the value QoL last applied, treat it as a
     // new source value instead of restoring stale text from the previous card.
-    if (source == null || (previousApplied && current !== previousApplied)) {
+    if (source == null || previousApplied == null || current !== previousApplied) {
       source = current;
     }
 
-    const normalized = normalizedDisplayText(source);
+    const candidate = normalizedDisplayText(source);
+    const normalized = source.trim() && !String(candidate||"").trim() ? source : candidate;
     if (normalized === source) {
+      if(current!==source && el.dataset.dsNormalizedOriginal!=null)el.textContent=source;
       delete el.dataset.dsNormalizedOriginal;
       delete el.dataset.dsNormalizedApplied;
-      displayNormalizationCache.set(el, { key: configurationKey, text: current });
+      displayNormalizationCache.set(el, { key: configurationKey, text: String(el.textContent || "") });
       return;
     }
 
@@ -1313,9 +1323,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function restoreCardDisplayElement(el) {
     if (!el || el.dataset.dsNormalizedOriginal == null) return;
-    const applied = String(el.dataset.dsNormalizedApplied || "");
-    if (!applied || String(el.textContent || "") === applied) {
-      el.textContent = el.dataset.dsNormalizedOriginal;
+    const applied = el.dataset.dsNormalizedApplied;
+    if (!el.childElementCount && (applied == null || String(el.textContent || "") === applied)) {
+      const original=el.dataset.dsNormalizedOriginal;
+      if(el.textContent!==original)el.textContent=original;
     }
     delete el.dataset.dsNormalizedOriginal;
     delete el.dataset.dsNormalizedApplied;
@@ -1753,7 +1764,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function cardHidingPassKey() {
     return [
       location.href,
-      Number(DS.state?.domRevision || 0),
       Number(DS.state?.cardFilterStateRevision || 0),
       DS.state?.settings?.hideHomeForYouCards && DS.shouldDeferToSaiToolkit?.("home-for-you") ? 1 : 0,
       Number(DS.state?.archiveThemeRevision || 0),
@@ -1971,6 +1981,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   let cardHidingInFlight = null;
   let cardHidingQueued = null;
+  let cardHidingRetryReason = "none";
   DS.releaseIdleListingCaches = function releaseIdleListingCaches() {
     if (!document.hidden || cardHidingInFlight || cardHidingQueued || DS.state.autoFillRunning ||
         DS.state.favoriteNativeScanActive || DS.state.listingRefillHelperRequestActive || DS.state.manualImportRunning) return null;
@@ -1989,8 +2000,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.listingDirtyNeedsFullPass = true;
     return {cards, rows};
   };
+  // Resolve a pending cooperative yield when the ordinary listing becomes
+  // hidden, rather than retaining the entire card snapshot until a throttled
+  // timer fires. Explicit/protected jobs keep their existing admission rules.
+  function cardFilterCanAbandon() {
+    const s=DS.state;
+    return s.settings.pauseQolInHiddenTabs===true && !DS.androidLifecycle?.managed && !DS.isQolWorkerTab?.() &&
+      !s.autoFillRunning && !s.favoriteNativeScanActive && !s.listingRefillHelperRequestActive && !s.manualImportRunning &&
+      !s.quickDislikeWorker && !s.quickLessLikeWorker && !s.recommendationWorker && !s.listingRefillWorker && !s.myCreationsAutoLoadRunning &&
+      !s.bulkChatHistoryLoadActive && !s.chatExportLock?.active && !s.lorebookImportActive && !s.lorebookNativeCaptureActive &&
+      !DS.adaptiveConversationProtectionObserved?.() && DS.getAdaptiveLifecycleEligibility?.()!=='protected-or-active-work';
+  }
+  function cardFilterShouldSuspend() {
+    return document.hidden && cardFilterCanAbandon();
+  }
+  function cardFilterYield(delay=0) {
+    return new Promise(resolve=>{
+      let timer, settled = false;
+      const finish=()=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',onVisibility);resolve();};
+      // A throttled background timer may not fire for a minute or more.
+      // Wake on returning to the page, even when hidden work was exempt.
+      const onVisibility=()=>{if(!document.hidden||cardFilterShouldSuspend()||!DS.canStartForegroundWork())finish();};
+      timer=setTimeout(finish,delay);
+      document.addEventListener('visibilitychange',onVisibility);
+      if(cardFilterShouldSuspend()||!DS.canStartForegroundWork())finish();
+      // scheduler.yield is a cooperative task boundary, not a microtask loop.
+      // Use only in visible documents and retain the timer fallback.
+      if(!delay&&!document.hidden&&typeof globalThis.scheduler?.yield==='function') {
+        try { globalThis.scheduler.yield().then(finish,()=>{}); } catch {}
+      }
+    });
+  }
   DS.applyCardHiding = function applyCardHiding(options = {}) {
-    if (!DS.canStartForegroundWork()) return;
+    if (!DS.canStartForegroundWork() || cardFilterShouldSuspend()) return;
     if (cardHidingInFlight) {
       cardHidingQueued = { ...options, force: !!(options.force || cardHidingQueued?.force) };
       const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
@@ -2002,14 +2044,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       do {
         cardHidingQueued = null;
         await applyCardHidingPass(next);
-        next = cardHidingQueued;
+        // Coalesce already requested passes after a genuine filter change.
+        // Keep input/paint yields and the immediate blocked-remount fast path.
+        if(cardHidingQueued&&cardHidingRetryReason==='filter-revision-changed'){
+          const start=performance.now();let revision=cardFilterKey();
+          for(let i=0;i<3;i++){
+            await cardFilterYield(100);
+            if(!DS.canStartForegroundWork()||cardFilterShouldSuspend()||!DS.state.settings.enabled||performance.now()-start>=350)break;
+            const current=cardFilterKey();if(current===revision)break;revision=current;
+          }
+        }
+        next = cardFilterShouldSuspend() || !DS.canStartForegroundWork() ? null : cardHidingQueued;
       } while (next);
     }).finally(() => { cardHidingInFlight = null; cardHidingQueued = null; });
     return cardHidingInFlight;
   };
   async function applyCardHidingPass(options = {}) {
-    if (!DS.canStartForegroundWork() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
+    cardHidingRetryReason="none";
+    if (!DS.canStartForegroundWork() || cardFilterShouldSuspend() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     const ownership = DS.foregroundWorkToken();
+    const stable = !options.force && DS.state.cardHidingHasFullPass === true &&
+      !DS.state.listingDirtyNeedsFullPass && !DS.state.listingDirtyCards?.size &&
+      DS.state.cardHidingLastPassKey === cardHidingPassKey() && !hasPendingLanguageUnhideVerification();
+    if (stable && Date.now() - Number(DS.state.cardHidingLastAuditAt || 0) < 12000) {
+      const p = DS.state.runtimePerformance ||= {}; p.cardHidingStablePassSkips = (p.cardHidingStablePassSkips || 0) + 1;
+      return;
+    }
+    DS.state.cardHidingLastAuditAt = Date.now();
     syncPublicPersonalityControl();
     syncDiscoveryFilterControl();
 
@@ -2029,7 +2090,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           DS.state.settings.normalizeFancyUnicode || DS.state.settings.normalizePunctuation ||
           DS.state.settings.normalizeInvisibleCharacters || DS.state.settings.normalizeDecorativeSymbols ||
           DS.state.settings.normalizeEmojis)) &&
-        !document.querySelector('[data-ds-normalized-original], [data-ds-hidden]')) {
+        !document.querySelector('[data-ds-normalized-original], [data-ds-reason^="card:"], [data-ds-reason="opened chat"], [data-ds-hidden-card], .ds-card-hidden, .ds-card-dimmed')) {
       const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
       perf.favoriteCardFilterBypasses = Number(perf.favoriteCardFilterBypasses || 0) + 1;
       return;
@@ -2038,10 +2099,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pendingLanguagePass = hasPendingLanguageUnhideVerification();
     const filterKey = cardFilterKey();
     const routeKey = location.href;
-    const passStale=()=>!DS.foregroundWorkCurrent(ownership) || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.() || routeKey !== location.href || filterKey !== cardFilterKey() || DS.isSingleChatPage?.() || DS.isBotProfilePage?.();
+    let cancelReason='none', staleYield=false;
+    const passStale=()=>{
+      cancelReason=!DS.foregroundWorkCurrent(ownership)?'foreground-changed':cardFilterShouldSuspend()||staleYield?'background-yield-stale':!DS.state.settings.enabled?'disabled':DS.isLaterFavoritesTabActive?.()||routeKey!==location.href||DS.isSingleChatPage?.()||DS.isBotProfilePage?.()?'route-changed':filterKey!==cardFilterKey()?'filter-revision-changed':'none';
+      return cancelReason!=='none';
+    };
     const dirty = DS.state.listingDirtyCards instanceof Set
       ? DS.state.listingDirtyCards
       : (DS.state.listingDirtyCards = new Set());
+    if(!options.force&&!pendingLanguagePass&&!dirty.size&&!DS.state.listingDirtyNeedsFullPass&&DS.state.cardHidingHasFullPass===true&&DS.state.cardHidingLastPassKey===passKey){
+      const perf=DS.state.runtimePerformance||(DS.state.runtimePerformance={});perf.cardHidingStablePassSkips=Number(perf.cardHidingStablePassSkips||0)+1;return;
+    }
     const canUseDirty =
       !options.force &&
       !DS.state.listingDirtyNeedsFullPass &&
@@ -2053,7 +2121,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let cards;
     if (canUseDirty) {
       // Other listing features share this cache after the dirty queue clears.
-      if (dirty.size) DS.collectCards();
+      if (dirty.size && DS.state.cardCacheRevision !== Number(DS.state.domRevision || 0)) DS.collectCards();
       cards = [...dirty]
         .filter(card => card?.isConnected)
         .map(card => isDiscovery() ? discoveryEntry(card) : ({
@@ -2084,19 +2152,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       parentOperationId: String(DS.state.diagCriticalOperationId || DS.state.diagSlowOperationId || '')
     }) : null;
     let traceYieldMs = 0, traceHidden = 0, traceProcessed = 0, traceSkipped = 0, traceOutcome = 'completed';
+    const languageBatch = DS.beginCardLanguageBatch?.();
     try {
     const normalizationStarted = cardTimingStart();
     const android = !!(DS.state.platformEnvironment?.android ?? DS.getPlatformEnvironment?.()?.android);
-    const sliceCards = android ? 4 : 8;
-    const sliceBudgetMs = android ? 5 : 8;
-    const chunkListing = cards.length >= (android ? 2 : 8);
+    const sliceCards = android ? 32 : 48;
+    const sliceBudgetMs = android ? 5 : 6;
+    const chunkListing = cards.length > 1;
+    const inputPending = () => { try { return !document.hidden && navigator.scheduling?.isInputPending?.() === true; } catch { return false; } };
     if (cardDisplayNormalizationEnabled() && chunkListing) {
       let sliceStarted = performance.now();
       for (let i = 0; i < cards.length; i++) {
-        if (i && (i % sliceCards === 0 || performance.now() - sliceStarted >= sliceBudgetMs)) {
+        if (i && (i % sliceCards === 0 || performance.now() - sliceStarted >= sliceBudgetMs || (i % 4 === 0 && inputPending()))) {
           const waitStarted = performance.now();
-          await new Promise(resolve => setTimeout(resolve, 0));
-          traceYieldMs += performance.now() - waitStarted;
+          await cardFilterYield();
+          const waitMs=performance.now()-waitStarted;
+          traceYieldMs += waitMs;
+          staleYield=waitMs>30000&&cardFilterCanAbandon();
           sliceStarted = performance.now();
           if (passStale()) {
             DS.state.cardHidingHasFullPass = false;
@@ -2117,6 +2189,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let filterYieldMs = 0;
 
     if (DS.isFavoriteBotsPage() && DS.state.settings.neverHideFavorites !== false && !DS.state.settings.publicPersonalityOnly) {
+      if(passStale()){DS.state.cardHidingHasFullPass=false;DS.state.listingDirtyNeedsFullPass=true;traceOutcome='cancelled';return;}
+      DS.state.cardHidingLastPassKey = passKey;
       DS.state.cardHidingLastFilterKey = filterKey;
       DS.state.cardHidingLastRouteKey = routeKey;
       DS.state.cardHidingHasFullPass = true;
@@ -2142,12 +2216,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const { card, anchor } of cards) {
       processed += 1;
       if (chunkLargeListing && processed > 1 &&
-          ((processed - 1) % sliceCards === 0 || performance.now() - lastCardYieldAt >= sliceBudgetMs)) {
+          ((processed - 1) % sliceCards === 0 || performance.now() - lastCardYieldAt >= sliceBudgetMs || ((processed - 1) % 4 === 0 && inputPending()))) {
         // Typical 48-card creator pages also benefit from short paint/input
         // breaks. Critical hide decisions still run before cosmetic passes.
         const yieldStarted = performance.now();
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await cardFilterYield();
         lastCardYieldAt = performance.now();
+        staleYield=lastCardYieldAt-yieldStarted>30000&&cardFilterCanAbandon();
         favoriteCreatorLookup = recommendationLookup = undefined;
         filterYieldMs += performance.now() - yieldStarted;
         traceYieldMs = normalizationYieldMs + filterYieldMs;
@@ -2213,7 +2288,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               if (!languageStillEnabled) {
                 delete card.dataset.dsLanguageAllowedPasses;
                 DS.unhideElement(target);
-              } else if (hasDescription) {
+              } else if (card.dataset.dsLanguageEvidenceState === "ambiguous" || card.dataset.dsLanguageEvidenceState === "unknown") {
+                delete card.dataset.dsLanguageAllowedPasses;
+                DS.unhideElement(target);
+              } else if (hasDescription || card.dataset.dsLanguageEvidenceState === "identified") {
                 const passes = Number(card.dataset.dsLanguageAllowedPasses || 0) + 1;
                 card.dataset.dsLanguageAllowedPasses = String(passes);
 
@@ -2273,7 +2351,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Cache only fully-settled passes. Language-hidden cards intentionally need
     // one follow-up confirmation before being unhidden, so leave that pass dirty.
     if (!hasPendingLanguageUnhideVerification()) {
-      DS.state.cardHidingLastPassKey = cardHidingPassKey();
+      DS.state.cardHidingLastPassKey = passKey;
       DS.state.cardHidingLastFilterKey = filterKey;
       DS.state.cardHidingLastRouteKey = routeKey;
       DS.state.cardHidingHasFullPass = true;
@@ -2290,12 +2368,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.diagError?.('card-filtering', 'hide-cards', error, { phase: 'filter-and-hide', parentOperationId: traceToken?.id || '' });
       throw error;
     } finally {
+      DS.endCardLanguageBatch?.(languageBatch, traceOutcome === 'completed' && !passStale());
+      if(traceOutcome==='cancelled')cardHidingRetryReason=cancelReason;
       if (traceToken) DS.diagOperationEnd?.(traceToken, {
         outcome: traceOutcome,
         counts: { scanned: cards.length, changed: traceHidden, skipped: traceSkipped,
           reused: canUseDirty ? cards.length : 0, errors: traceOutcome === 'failed' ? 1 : 0 },
         meta: { activeMs: Math.max(0, performance.now() - traceStartedAt - traceYieldMs),
-          yieldMs: traceYieldMs, fullPass: !canUseDirty, phase: 'filter-and-hide' }
+          yieldMs: traceYieldMs, timingKind: 'wall-minus-explicit-yield-not-cpu', fullPass: !canUseDirty, phase: 'filter-and-hide', cancelReason: traceOutcome==='cancelled'?cancelReason:'none' }
       });
     }
   };

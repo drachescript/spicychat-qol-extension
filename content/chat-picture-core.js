@@ -12,6 +12,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Keep portraits clearly visible without forcing the viewport-wide crop of cover.
   let mediaStore = { global:null, chats:{}, galleries:{}, suppressedChats:{}, avatarSizes:{}, avatarSideCopies:{}, viewModes:{}, portraits:{}, personaPictures:{}, pictureLibrary:[] };
   let mediaLoaded = false;
+  let savedMediaObserved = false;
+  const metric = name => { if (DS.state) { const p = DS.state.runtimePerformance ||= {}; p[name] = Number(p[name] || 0) + 1; } };
+  function invalidateStore() { mediaLoaded = false; mediaRevision++; readRetryAfter = 0; }
+  function validRawStore(raw) {
+    return !!raw && typeof raw === 'object' && !Array.isArray(raw) &&
+      ['chats','galleries','suppressedChats','avatarSizes','avatarSideCopies','viewModes','portraits','personaPictures'].every(key => raw[key] === undefined || (raw[key] && typeof raw[key] === 'object' && !Array.isArray(raw[key]))) &&
+      (raw.pictureLibrary === undefined || (Array.isArray(raw.pictureLibrary) && raw.pictureLibrary.length <= 30));
+  }
   let mediaLoadPromise = null;
   let mediaRevision = 0;
   let readRetryAfter = 0;
@@ -33,13 +41,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const dataUrl = String(item.dataUrl || "");
       const url = safeBackgroundUrl(item.url || "");
       const sourceUrl = safeBackgroundUrl(item.sourceUrl || url);
-      const sourceMode = item.sourceMode === "link" ? "link" : "local";
+      const sourceMode = item.sourceMode === "link" || (!item.sourceMode && !dataUrl.startsWith("data:image/") && url) ? "link" : "local";
       if (sourceMode === "link" ? !url : !dataUrl.startsWith("data:image/")) return null;
       return {
         ...(sourceMode === "local" ? { dataUrl } : { url }),
         ...(sourceUrl ? { sourceUrl } : {}), sourceMode,
         name: String(item.name || "Background image").slice(0, 180),
-        updatedAt: Number(item.updatedAt) || Date.now()
+        updatedAt: Number(item.updatedAt) || 0
       };
     };
     const chats = {};
@@ -102,14 +110,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // For a large saved picture library that is unsafe: a failed read must not
   // become a cached empty library or a subsequent destructive save.
   async function readMediaStore() {
+    const ownership = DS.foregroundWorkToken?.();
+    if (DS.canStartForegroundWork?.() === false) throw Error('Saved pictures require foreground access.');
     await DS.flushStorageWrites?.();
+    if (DS.foregroundWorkCurrent?.(ownership) === false) throw Error('Saved picture read interrupted.');
     return new Promise((resolve, reject) => {
       let settled = false;
       const finish = (error, result) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (error || !result || typeof result !== "object" || Array.isArray(result) || result.ok===false) reject(new Error("Could not read saved pictures. Try again."));
+        if (error || DS.foregroundWorkCurrent?.(ownership) === false || DS.androidLifecycle?.isRestriction?.(result) || !result || typeof result !== "object" || Array.isArray(result) || result.ok===false) reject(new Error("Could not read saved pictures. Try again."));
         else resolve(result[STORE_KEY]);
       };
       const timer = setTimeout(() => finish(true), 8000);
@@ -130,9 +141,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const raw = await readMediaStore();
       // A storage change or completed write received while reading is newer.
       if (revision === mediaRevision) {
+        if (raw !== undefined && !validRawStore(raw)) throw Error('Saved picture data invalid; previous cache retained.');
+        if (raw === undefined && savedMediaObserved) throw Error('Saved picture storage missing; previous cache retained.');
+        if (raw !== undefined) savedMediaObserved = true;
         mediaStore = cleanStore(raw);
         mediaLoaded = true;
       }
+      if (!mediaLoaded) throw Error('Saved picture read superseded; retry.');
       return mediaStore;
     })();
     try {
@@ -141,20 +156,42 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return result;
     } catch (error) {
       readFailures++;
+      metric('pictureStorageReadFailures');
       readRetryAfter = Date.now() + Math.min(30000, 500 * 2 ** Math.min(readFailures - 1, 6));
       throw error;
     } finally { mediaLoadPromise = null; }
   }
 
-  async function saveStore(next) {
-    if (!mediaLoaded) throw new Error("Saved pictures have not been loaded. Reopen Custom Pictures and try again.");
-    const normalized = cleanStore(next);
-    const ok = await DS.storageSet?.({ [STORE_KEY]: normalized });
-    if (!ok) throw new Error("Browser storage rejected the background image");
-    mediaRevision++;
-    mediaStore = normalized;
-    mediaLoaded = true;
-    return mediaStore;
+  const equal=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+  const mapFields=['chats','galleries','suppressedChats','avatarSizes','avatarSideCopies','viewModes','portraits','personaPictures'];
+  let mediaWrites=Promise.resolve();
+  function saveStore(next,base=mediaStore) {
+    if(!mediaLoaded)return Promise.reject(Error('Saved pictures have not been loaded. Reopen Custom Pictures and try again.'));
+    const proposed=cleanStore(next),changes=[];
+    for(const field of mapFields){
+      const old=base[field]||{},wanted=proposed[field]||{};
+      for(const key of new Set([...Object.keys(old),...Object.keys(wanted)]))if(!equal(old[key],wanted[key]))changes.push({field,key,old:old[key],value:wanted[key]});
+    }
+    for(const field of ['global','pictureLibrary'])if(!equal(base[field],proposed[field]))changes.push({field,old:base[field],value:proposed[field]});
+    if(!changes.length)return Promise.resolve(mediaStore);
+    const task=mediaWrites.catch(()=>{}).then(()=>{
+      const run=async()=>{
+        const fresh=await loadStore(true),merged={...fresh};
+        for(const field of mapFields)merged[field]={...(fresh[field]||{})};
+        for(const {field,key,old,value} of changes){
+          const current=key===undefined?fresh[field]:fresh[field]?.[key];
+          if(!equal(current,old)&&!equal(current,value))throw Error('This picture was changed in another tab. Reopen Custom Pictures and retry.');
+          if(key===undefined)merged[field]=value;
+          else if(value===undefined)delete merged[field][key];else merged[field][key]=value;
+        }
+        if(await DS.storageSet?.({[STORE_KEY]:merged},{immediate:true})!==true)throw Error('Browser storage rejected the picture update');
+        const checked=await readMediaStore();if(!validRawStore(checked))throw Error('Picture save could not be verified');
+        const verified=cleanStore(checked);
+        if(changes.some(({field,key,value})=>!equal(key===undefined?verified[field]:verified[field]?.[key],value)))throw Error('Picture changed during save. Reopen Custom Pictures.');
+        mediaRevision++;mediaStore=verified;mediaLoaded=true;savedMediaObserved=true;metric('pictureStorageVerifiedWrites');return mediaStore;
+      };
+      return navigator.locks?.request?navigator.locks.request('dsq-chat-picture-store-write-v1',run):run();
+    });mediaWrites=task;return task.catch(error => { metric('pictureStorageWriteFailures'); throw error; });
   }
 
   function chatKey() {
@@ -215,6 +252,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   const kit = Object.freeze({
     key: STORE_KEY, getStore: () => mediaStore, loadStore, saveStore,
+    hasReadyStore: () => mediaLoaded && !mediaLoadPromise,
+    invalidateStore,
     chatKey, safeBackgroundUrl, fileToDataUrl, choosePictureFile,
     pictureUrl: item => item?.dataUrl || item?.url || "",
     appendButton, registerTab, availableTabs,
@@ -227,14 +266,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.customPictureKit = kit;
   try {
     chrome.storage?.onChanged?.addListener((changes, areaName) => {
-      if (areaName !== "local" || !changes?.[STORE_KEY]) return;
-      if (changes[STORE_KEY].newValue===undefined || !changes[STORE_KEY].newValue || typeof changes[STORE_KEY].newValue!=='object' || Array.isArray(changes[STORE_KEY].newValue)) {mediaLoaded=false;mediaRevision++;return;}
-      mediaRevision++;
-      readFailures = 0; readRetryAfter = 0;
-      mediaStore = cleanStore(changes[STORE_KEY].newValue);
-      mediaLoaded = true;
-      DS.applyChatBackgrounds?.();
+      if ((areaName !== 'local' && !(DS.androidLifecycle?.managed && areaName == null)) || !changes?.[STORE_KEY]) return;
+      const raw = changes[STORE_KEY].newValue;
+      // Native bridges can send incomplete invalidations, including while the
+      // chat is suspended. Read once on foreground rather than trusting them.
+      if (DS.androidLifecycle?.managed || !validRawStore(raw)) invalidateStore();
+      else {
+        mediaRevision++;
+        readFailures = 0; readRetryAfter = 0;
+        mediaStore = cleanStore(raw);
+        mediaLoaded = true; savedMediaObserved = true;
+      }
+      if (DS.canStartForegroundWork?.() === false) return;
+      // Cross-tab updates are not explicit edits in this document. The same
+      // existing coalescer handles them after typing/scrolling settles.
+      if (DS.queueChatBackgroundRefresh) {
+        if (DS.isSingleChatPage?.() && availableTabs().length) DS.queueChatBackgroundRefresh();
+      } else DS.applyChatBackgrounds?.();
     });
   } catch {}
+  DS.androidLifecycle?.subscribe?.((next, previous, reason) => {
+    if (DS.canStartForegroundWork?.() === false || reason === 'account-change') invalidateStore();
+    // Main foreground restoration schedules the normal picture refresh; do
+    // not launch an additional large storage read from this listener.
+  });
 })();
 }

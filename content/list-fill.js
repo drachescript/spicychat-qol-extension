@@ -131,7 +131,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     refillFavoriteFrameLoad = null;
   }
 
+  function clearJoinedGrid(parent) {
+    if (!parent) return;
+    parent.removeAttribute("data-ds-refill-joined");
+    parent.style.removeProperty("--ds-refill-columns");
+    parent.style.removeProperty("--ds-refill-gap");
+    for (const child of parent.children) child.removeAttribute("data-ds-refill-native");
+  }
+  function syncJoinedGrid(nativeGrid, extra) {
+    const parent = nativeGrid?.parentElement;
+    if (!parent || extra?.parentElement !== parent || parent.children.length !== 2 ||
+        nativeGrid.nextElementSibling !== extra || !nativeGrid.style.gridTemplateColumns ||
+        parent.closest('[role="dialog"], [data-testid="DiscoverRowTrack-ScrollArea"]')) {
+      if (parent?.hasAttribute("data-ds-refill-joined")) clearJoinedGrid(parent);
+      return;
+    }
+    const cols=nativeGrid.style.gridTemplateColumns,gap=nativeGrid.style.gap||'12px';
+    if(parent.style.getPropertyValue('--ds-refill-columns')!==cols)parent.style.setProperty('--ds-refill-columns',cols);
+    if(parent.style.getPropertyValue('--ds-refill-gap')!==gap)parent.style.setProperty('--ds-refill-gap',gap);
+    if(nativeGrid.dataset.dsRefillNative!=='1')nativeGrid.dataset.dsRefillNative='1';
+    if(parent.dataset.dsRefillJoined!=='1')parent.dataset.dsRefillJoined='1';
+  }
   function removeExtraCards() {
+    document.querySelectorAll('[data-ds-refill-joined="1"]').forEach(clearJoinedGrid);
     document.querySelectorAll(`.${EXTRA_GRID_CLASS}`).forEach(grid => grid.remove());
     removeRefillFavoriteFrame();
   }
@@ -230,6 +252,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (DS.isSingleChatPage?.()) return false;
     if (DS.isChatListPage?.()) return false;
     if (DS.isBotProfilePage?.()) return false;
+    if (DS.isFullFavoritesActive?.() || DS.isLaterFavoritesTabActive?.() ||
+        document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]')) return false;
     if (DS.isFavoriteBotsPage?.() && DS.state.settings.neverHideFavorites !== false) return false;
     // Do not show Fill now on unrelated pages such as Persona/editor screens.
     // A real refill target needs an actual bot-card grid or listing pagination.
@@ -362,7 +386,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return keyOrder || String(left[1]).localeCompare(String(right[1]));
     });
 
-    return JSON.stringify(entries);
+    return JSON.stringify([url.origin, url.pathname, entries]);
   }
 
   function nativeTagRulesFromUrl(urlLike = location.href) {
@@ -532,7 +556,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     document.querySelectorAll(`.${EXTRA_GRID_CLASS}`).forEach(grid => {
-      if (!grid.querySelector(`[${EXTRA_CARD_ATTR}="1"]`)) grid.remove();
+      if (!grid.querySelector(`[${EXTRA_CARD_ATTR}="1"]`)) { clearJoinedGrid(grid.parentElement); grid.remove(); }
     });
 
     if (removed) {
@@ -563,6 +587,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function cardGridInDocument(doc = document) {
     const kind = listingKindForUrl(doc?.location?.href || location.href);
     const grids = [...doc.querySelectorAll("div.grid")]
+      .filter(grid => !grid.classList.contains(EXTRA_GRID_CLASS) && !grid.closest(`[${EXTRA_CARD_ATTR}="1"], [role="dialog"], #ds-favorites-later-panel, #ds-favorites-full-panel`))
       .map(grid => ({ grid, links: directListingLinksForGrid(grid, kind) }))
       .filter(entry => entry.links.length >= 3);
     grids.sort((a, b) => b.links.length - a.links.length);
@@ -570,15 +595,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function extraGrid() {
-    let grid = document.querySelector(`.${EXTRA_GRID_CLASS}`);
-    if (grid) return grid;
     const nativeGrid = cardGridInDocument(document);
     if (!nativeGrid) return null;
+    let grid = document.querySelector(`.${EXTRA_GRID_CLASS}`);
+    if (grid && grid.parentElement !== nativeGrid.parentElement) {
+      clearJoinedGrid(grid.parentElement); grid.remove(); grid = null;
+    }
+    if (grid) { syncJoinedGrid(nativeGrid, grid); return grid; }
     grid = document.createElement("div");
     grid.className = `${nativeGrid.className || "grid"} ${EXTRA_GRID_CLASS}`.trim();
     grid.style.cssText = nativeGrid.style.cssText;
     grid.dataset.dsAutofillSource = "pagination";
     nativeGrid.insertAdjacentElement("afterend", grid);
+    syncJoinedGrid(nativeGrid, grid);
     return grid;
   }
 
@@ -605,7 +634,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!listingIdFromLink(anchor, kind)) continue;
       const card = anchor.closest("div.relative.group.rounded-xl") || anchor.closest("div[class*='rounded-xl']");
       if (!card) continue;
-      const wrapper = card.parentElement && card.parentElement.parentElement === grid ? card.parentElement : card;
+      // Serialize the actual grid item, not just a nested card's content.
+      let wrapper = card;
+      while (wrapper.parentElement && wrapper.parentElement !== grid && grid.contains(wrapper.parentElement)) wrapper = wrapper.parentElement;
+      if (wrapper.parentElement !== grid) continue;
       if (seen.has(wrapper)) continue;
       seen.add(wrapper);
       out.push(wrapper);
@@ -1789,6 +1821,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.autoFillRejectedBotIds = new Set();
     DS.state.autoFillUrl = location.href;
     DS.state.autoFillClicks = 0;
+    DS.state.autoFillTargetReached = false;
     // The caller owns the running flag. Resetting it here allowed a route-state
     // refresh inside an active refill step to make a second refill look idle.
     DS.state.autoFillLastClickAt = 0;
@@ -1930,7 +1963,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const target = Math.max(1, Math.min(200, Number(settings.autoFillTargetCards || 50)));
     const maxClicks = Math.max(1, Math.min(30, Number(settings.autoFillMaxClicks || 8)));
     const visible = visibleCardCount();
-    if (!manual && visible >= target) return false;
+    if (!manual && visible >= target) { DS.state.autoFillTargetReached = true; return false; }
+    if (!manual && DS.state.autoFillTargetReached && visible < target) {
+      DS.state.autoFillTargetReached = false;
+      DS.state.autoFillClicks = 0;
+    }
 
     // Reuse unused candidates from recently rendered page 2/page 3/etc. before
     // applying the page-attempt limit, because a cache hit does not open or
@@ -1999,6 +2036,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (!manual && pauseForPoorYield()) return false;
         return appended > 0 || (DS.state.autoFillHelperHasNext !== false && !DS.state.autoFillReachedEnd);
       } catch (error) {
+        if (DS.state.autoFillUrl === location.href) DS.state.autoFillNextPage = nextPage;
         runStats().helperFailures += 1;
         runStats().lastError = error?.message || String(error);
         runStats().lastPage = Number(nextPage) || 0;
@@ -2017,6 +2055,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (LISTING_REFILL_WORKER) return;
     if (document.hidden && DS.state?.settings?.pauseQolInHiddenTabs !== false) return;
     removeDuplicateExtraCards();
+    const extra = document.querySelector(`.${EXTRA_GRID_CLASS}`), nativeGrid = extra ? cardGridInDocument(document) : null;
+    if (extra && nativeGrid && extra.parentElement === nativeGrid.parentElement) syncJoinedGrid(nativeGrid, extra);
+    else if (extra && (!nativeGrid || extra.parentElement !== nativeGrid.parentElement)) { clearJoinedGrid(extra.parentElement); extra.remove(); }
+    // React may replace the original grid without changing the route.
+    for (const parent of document.querySelectorAll('[data-ds-refill-joined="1"]')) {
+      if (parent.children.length !== 2 || !parent.querySelector(':scope > [data-ds-refill-native="1"] + .ds-autofill-extra-grid')) clearJoinedGrid(parent);
+    }
     rememberCurrentHomeDiscoveryUrl();
     ensureListingRefillButton();
     updateListingFilterStats();
@@ -2029,7 +2074,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const clicked = await runOneAutoFillStep({ manual: false });
       const target = Math.max(1, Math.min(200, Number(DS.state.settings.autoFillTargetCards || 50)));
       const maxClicks = Math.max(1, Math.min(30, Number(DS.state.settings.autoFillMaxClicks || 8)));
-      continuing = !!(clicked && !DS.state.autoFillStopRequested && visibleCardCount() < target && (DS.state.autoFillClicks || 0) < maxClicks);
+      const count = visibleCardCount();
+      if (count >= target) DS.state.autoFillTargetReached = true;
+      continuing = !!(clicked && !DS.state.autoFillStopRequested && count < target && (DS.state.autoFillClicks || 0) < maxClicks);
       if (continuing) {
         setTimeout(() => DS.applyListingAutoFill?.(), REFILL_AUTO_STEP_COOLDOWN_MS);
       } else {

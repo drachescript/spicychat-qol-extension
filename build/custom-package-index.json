@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.20",
+  "sourceVersion": "0.3.29",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -742,7 +742,11 @@
         "chatExportIncludeImageLinks",
         "chatExportDefaultFormat",
         "chatExportHtmlLayout",
-        "chatExportIncludeNativeMemories"
+        "chatExportIncludeNativeMemories",
+        "chatExportIncludeRulebookState",
+        "showChatCopyButton",
+        "showChatSummaryButton",
+        "chatExportHistoryMode"
       ],
       "fullyIndependent": false
     },
@@ -1088,7 +1092,11 @@
       "styles": [],
       "background": [],
       "helpers": [],
-      "settingsKeys": [],
+      "settingsKeys": [
+        "enableChatKeyboardShortcuts",
+        "chatKeyboardShortcuts",
+        "hideChatAdvancedMenu"
+      ],
       "fullyIndependent": false
     },
     {
@@ -1390,7 +1398,9 @@
       "id": "favorite-bots",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [],
+      "dependencies": [
+        "later-bots"
+      ],
       "runtime": "content/favorite-bots.js",
       "settings": [],
       "settingsStyles": [],
@@ -1415,7 +1425,8 @@
       "background": [],
       "helpers": [],
       "settingsKeys": [
-        "enableFavoritesRecovery"
+        "enableFavoritesRecovery",
+        "enableFavoritesCollectionManager"
       ],
       "fullyIndependent": false
     },
@@ -1500,7 +1511,13 @@
         "contextWarningShowMeter",
         "contextWarningThreshold",
         "contextWarningManualLimit",
-        "contextWarningBrowserNotifications"
+        "contextWarningBrowserNotifications",
+        "contextMeterDisplay",
+        "contextMeterPlacement",
+        "contextMeterDesktop",
+        "contextMeterMobile",
+        "contextMeterYellowThreshold",
+        "showMessageTokenEstimate"
       ],
       "fullyIndependent": false
     },
@@ -1774,7 +1791,8 @@
         "lorebookEditShortcuts",
         "lorebookEntryManager",
         "lorebookProtectEntryDrafts",
-        "lorebookRememberEntrySort"
+        "lorebookRememberEntrySort",
+        "lorebookEntryOrganizer"
       ],
       "fullyIndependent": false
     },
@@ -1915,7 +1933,11 @@
         "content/lorebook-moderation-review.js"
       ],
       "settingsKeys": [
-        "creatorModerationWarnings"
+        "creatorModerationWarnings",
+        "creatorModerationWarningsChatbots",
+        "creatorModerationWarningMode",
+        "creatorModerationWarningIgnoredTerms",
+        "creatorModerationWarningCustomTerms"
       ],
       "fullyIndependent": false
     },
@@ -2027,7 +2049,9 @@
       ],
       "helpers": [],
       "settingsKeys": [
-        "nativeMemoryQualityProbe"
+        "nativeMemoryQualityProbe",
+        "nativeMemoryProbeEveryReplies",
+        "showSavedMemoryIndicator"
       ],
       "fullyIndependent": false
     },
@@ -2120,25 +2144,25 @@
       "id": "persona-full-backup",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [
-        "persona-organizer"
-      ],
+      "dependencies": [],
       "runtime": "content/persona-full-backup.js",
       "settings": [],
       "settingsStyles": [],
       "styles": [],
       "background": [],
-      "helpers": [],
-      "settingsKeys": [],
+      "helpers": [
+        "content/persona-reader.js"
+      ],
+      "settingsKeys": [
+        "personaFullBackupEnabled"
+      ],
       "fullyIndependent": false
     },
     {
       "id": "persona-organizer",
       "defaultSelected": false,
       "defaultUpdatesEnabled": false,
-      "dependencies": [
-        "personas"
-      ],
+      "dependencies": [],
       "runtime": "content/persona-organizer.js",
       "settings": [],
       "settingsStyles": [],
@@ -2146,8 +2170,23 @@
         "content/styles/persona-manager.css"
       ],
       "background": [],
-      "helpers": [],
-      "settingsKeys": [],
+      "helpers": [
+        "content/persona-reader.js"
+      ],
+      "settingsKeys": [
+        "personaOrgDisplayNames",
+        "personaOrgTitles",
+        "personaOrgNotes",
+        "personaOrgSorting",
+        "personaOrgSearch",
+        "personaOrgFavorites",
+        "personaOrgFolders",
+        "personaOrgLibrary",
+        "personaOrgDuplicate",
+        "personaOrgProfileLinks",
+        "personaOrgChatNameMode",
+        "enablePersonaOrganizer"
+      ],
       "fullyIndependent": false
     },
     {
@@ -2186,7 +2225,8 @@
       "styles": [],
       "background": [],
       "helpers": [
-        "shared/persona-rules.js"
+        "shared/persona-rules.js",
+        "content/persona-reader.js"
       ],
       "settingsKeys": [
         "showPersonaLimitIndicator",

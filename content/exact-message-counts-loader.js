@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  const dislikeParams = new URLSearchParams(location.search || "");
+  const dislikeRoute = /^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+  if (dislikeParams.get("dsQuickDislike") === "1" && dislikeRoute &&
+      dislikeParams.get("dsQuickBotId")?.toLowerCase() === dislikeRoute[1].toLowerCase() &&
+      !!dislikeParams.get("dsQuickJobId")) return;
+
   // The dedicated owner-editor backup reads native hydrated controls only.
   // Do not start unrelated bridges or settings listeners on every editor load.
   if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&

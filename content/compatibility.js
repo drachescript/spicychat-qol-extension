@@ -8,10 +8,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const PRESENCE_KEY = "dsSaiToolkitPresence";
   const CAP_ATTR = "data-sai-toolkit-capabilities";
   const CAP_EVENT = "sai-toolkit-capabilities-changed";
-  // v1 publisher contract: {schemaVersion:1, toolkitVersion:"1.3.2",
+  // v1 publisher contract: {schemaVersion:1, version:"<Toolkit version>",
   // features:{generationStats:true,timestamps:false,...}}. Missing values
   // remain unknown. Only allowlisted feature booleans/enum states are retained.
-  const CAP_NAMES = ["generationStats", "timestamps", "messageIds", "generationProfiles", "hideForYou", "failedMessageRecovery", "sidebarLayout", "customMessageColors", "backgroundImage", "roundedProfileImages", "squareMessageEdges"];
+  const CAP_NAMES = ["generationStats", "timestamps", "messageIds", "generationProfiles", "hideForYou", "failedMessageRecovery", "sidebarLayout", "customMessageColors", "botMessageColors", "userMessageColors", "buttonHoverColors", "backgroundImage", "roundedProfileImages", "squareMessageEdges"];
   const aliases = {"generation-metadata":"generationStats", "generation-profiles":"generationProfiles", "home-for-you":"hideForYou", "failed-message-helper":"failedMessageRecovery"};
   let observer = null, detectionTimer = null, detectionDeadlineTimer = null;
   let detectionAttemptFinished = false, presenceSaved = false;
@@ -37,7 +37,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const value = Object.prototype.hasOwnProperty.call(features,key) ? features[key] : undefined;
         states[key] = value === true || value === "enabled" ? "enabled" : value === false || value === "disabled" ? "disabled" : "unknown";
       }
-      parsed = { version, states };
+      parsed = { version, states, individualColors: ["botMessageColors", "userMessageColors", "buttonHoverColors"].some(key => Object.prototype.hasOwnProperty.call(features,key)) };
     } catch {}
     return parsed;
   }
@@ -57,7 +57,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (name === "hideForYou" && document.querySelector('[data-hidden-by-script="true"] .relative.group.rounded-xl.bg-gray-3 .bg-purple-9')) return "enabled";
     if (name === "generationProfiles" && document.querySelector("#profile-controls:not([hidden]):not([aria-hidden='true'])")) return "enabled";
     if (name === "failedMessageRecovery") {
-      try { if (localStorage.getItem("sai_message_recovery_enabled") === "true") return "enabled"; } catch {}
+      if (document.querySelector(".sai-recover-btn")) return "enabled";
     }
     if (name === "sidebarLayout" && styleActive("sai-toolkit-sidebar-layout")) return "enabled";
     if (name === "roundedProfileImages" && styleActive("sai-toolkit-rounded-profile-images")) return "enabled";
@@ -96,10 +96,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const name = aliases[feature] || feature;
     if (!CAP_NAMES.includes(name)) return "unknown";
     const cap = capabilityData();
-    if (cap) return cap.states[name];
+    if (cap) {
+      if (!cap.individualColors && (name === "botMessageColors" || name === "userMessageColors")) return cap.states.customMessageColors;
+      return cap.states[name];
+    }
     const cached = featureCache.get(name);
     if (cached && Date.now() - cached.at < 300) return cached.value;
-    const value = DS.detectSaiToolkit({persist:false}) ? legacyStatus(name) : (lastRaw ? "unknown" : "absent");
+    const detected = DS.detectSaiToolkit({persist:false});
+    const legacyName = name === "botMessageColors" || name === "userMessageColors" ? "customMessageColors" : name;
+    const value = detected ? legacyStatus(legacyName) : (lastRaw ? "unknown" : "absent");
     featureCache.set(name, {value, at:Date.now()});
     return value;
   };
@@ -119,6 +124,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     return DS.getSaiToolkitFeatureStatus(name) === "enabled";
   };
+  // Toolkit may schedule a regeneration after the response has rendered. A
+  // short settle window reduces races without assuming its private settings.
+  DS.saiToolkitReplySettleMs = function(normalMs) {
+    return DS.state?.settings?.saiToolkitCompatibility !== false && DS.detectSaiToolkit({persist:false})
+      ? Math.max(normalMs, 2200) : normalMs;
+  };
   DS.getSaiToolkitCompatibilitySnapshot = function() {
     const cap = capabilityData();
     const detected = DS.detectSaiToolkit({persist:false});
@@ -132,7 +143,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       generationProfiles: chat && !!settings.enableGenerationProfiles,
       hideForYou: !!settings.hideHomeForYouCards,
       failedMessageRecovery: chat && !!settings.failedMessageHelper,
-      customMessageColors: chat && !!(settings.enableChatBubbleCustomization || settings.enableChatBackgrounds),
+      botMessageColors: chat && !!(settings.enableChatBubbleCustomization || settings.enableChatBackgrounds),
+      userMessageColors: chat && !!(settings.enableChatBubbleCustomization || settings.enableChatBackgrounds),
       backgroundImage: chat && !!settings.enableChatBackgrounds,
       squareMessageEdges: chat && !!settings.enableChatBubbleCustomization
     };

@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  const dislikeParams = new URLSearchParams(location.search || "");
+  const dislikeRoute = /^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+  if (dislikeParams.get("dsQuickDislike") === "1" && dislikeRoute &&
+      dislikeParams.get("dsQuickBotId")?.toLowerCase() === dislikeRoute[1].toLowerCase() &&
+      !!dislikeParams.get("dsQuickJobId")) return;
+
   // The dedicated owner-editor backup reads native hydrated controls only.
   // Do not start unrelated bridges or settings listeners on every editor load.
   if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&
@@ -167,7 +173,7 @@ if (!(() => { try {
       publicArchiveNeedsProfileBridge ||
       chatExportNeedsAuthBridge ||
       chatListImportNeedsAuthBridge ||
-      (isFavoritesRoute() && (!!settings.enableFavoritesRecovery || !!settings.passiveFavoritesIdBackup)) ||
+      (isFavoritesRoute() && (!!settings.enableFavoritesRecovery || !!settings.enableFavoritesCollectionManager || !!settings.passiveFavoritesIdBackup)) ||
       myCreationsBackupNeedsAuthBridge ||
       lorebookEditorNeedsAuthBridge ||
       isArchiveSetupRoute() ||
@@ -189,7 +195,7 @@ if (!(() => { try {
   }
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "passiveFavoritesIdBackup"];
+  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "enableFavoritesCollectionManager", "passiveFavoritesIdBackup"];
   const watchedSettings = {};
   const MANAGED_HEALTH_FLAG="dsSctNativeHealthEnabledV1";let managedNativeHealthEnabled=false;
   function managedNativeHealthPlatform(){try{return !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'')&&/^chrome-extension:\/\/[a-p]{32}\/$/.test(globalThis.chrome?.runtime?.getURL?.('')||'');}catch{return false;}}

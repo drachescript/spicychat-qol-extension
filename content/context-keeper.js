@@ -11,7 +11,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const BUTTON_CLASS = "ds-context-keep-button";
   const MAX_DETAIL = 1200;
   let activeRecall = { chatId: "", details: [], ready: false };
-  let recallReadPending = false;
+  let recallReadPending = false, recallRevision=0;
   // Expiry applies to QoL recaps/recall, never to SpicyChat native pins.
   // The total comes from a read-only API response, not mounted DOM counts.
   let countSnapshot = { chatId: '', total: 0, checkedAt: 0, pending: false };
@@ -27,19 +27,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const chatId = currentChatId();
     const route = location.pathname.match(/^\/chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})/i);
     const reader = DS.fetchChatHistoryPageShared || DS.fetchChatHistoryPage;
-    if (!route || typeof reader !== 'function' || document.hidden) return 0;
+    if (!route || typeof reader !== 'function' || document.hidden || !DS.state?.settings?.enableContextKeeper) return 0;
     if (countSnapshot.chatId !== chatId) countSnapshot = { chatId, total: 0, checkedAt: 0, pending: false };
     if (countSnapshot.pending || (!force && Date.now() - countSnapshot.checkedAt < 60000)) return countSnapshot.total;
-    countSnapshot.pending = true;
+    const snapshot=countSnapshot;
+    snapshot.pending = true;
     try {
       const result = await reader(route[1], route[2], { limit: 50 });
       const total = Math.max(0, Number((result?.data || {}).num_messages || 0));
-      if (chatId === currentChatId() && total) {
+      if (snapshot===countSnapshot && chatId === currentChatId() && total && DS.state?.settings?.enableContextKeeper) {
         countSnapshot.total = total;
         countSnapshot.checkedAt = Date.now();
       }
       return total;
-    } finally { countSnapshot.pending = false; }
+    } finally { snapshot.pending = false; }
   }
 
 
@@ -178,7 +179,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const readSnapshots = new WeakMap();
   async function readStore() {
     const id = currentChatId();
-    const result = await DS.storageGet?.([KEY]);
+    const result = await DS.storageGet?.([KEY],{strict:true});
+    if(!result||typeof result!=="object"||Array.isArray(result)|| (result[KEY]!==undefined&&(!result[KEY]||typeof result[KEY]!=="object"||Array.isArray(result[KEY]))))throw keeperError("storage-unavailable","Context Keeper storage is unavailable.");
     if (currentChatId() !== id) throw keeperError("conversation-changed", "Conversation changed while reading Context Keeper.");
     const original = result?.[KEY] && typeof result[KEY] === "object" ? result[KEY] : {};
     // Every normal Context Keeper operation edits the CURRENT conversation.
@@ -192,6 +194,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function rememberActive(store) {
     const id = currentChatId();
+    recallRevision++;
     activeRecall = { chatId: id, details: [...(store?.[id]?.details || [])], ready: true };
   }
 
@@ -199,11 +202,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const id = currentChatId();
     if (activeRecall.chatId === id && activeRecall.ready || recallReadPending) return;
     activeRecall = { chatId: id, details: [], ready: false };
-    recallReadPending = true;
+    recallReadPending = true;const revision=++recallRevision;
     // Only normalize the current conversation for passive recall. Normalizing
     // hundreds of unrelated chat histories is unnecessary for a read-only hint.
-    Promise.resolve(DS.storageGet?.([KEY])).then(data => {
-      if (currentChatId() !== id) return;
+    Promise.resolve(DS.storageGet?.([KEY],{strict:true})).then(data => {
+      if (revision!==recallRevision||currentChatId() !== id||!DS.state?.settings?.enabled||!DS.state?.settings?.enableContextKeeper) return;
+      if(!data||typeof data!=="object"||Array.isArray(data)|| (data[KEY]!==undefined&&(!data[KEY]||typeof data[KEY]!=="object"||Array.isArray(data[KEY]))))return;
       const entry = normalize({[id]:data?.[KEY]?.[id]})[id];
       activeRecall = { chatId:id, details:[...(entry?.details || [])], ready:true };
       if (activeRecall.details.some(d => d.expiresAtMessageCount > 0))
@@ -570,7 +574,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const store = await readStore();
       // Never attribute messages from the previous chat to a new route after
       // an asynchronous storage read or a React conversation switch.
-      if (!scanChatId || scanChatId !== currentChatId()) return;
+      if (!scanChatId || scanChatId !== currentChatId() || !DS.state?.settings?.enabled || !DS.state?.settings?.enableContextKeeper || DS.state?.settings?.contextKeeperAutoCapture!==true || messageRoots.some(root=>!root.isConnected)) return;
       const id = scanChatId;
       const entry = store[id] || { details: [], lastRecapAt: 0, lastRecapMessageCount: 0, lastAutoScanMessageCount: 0, lastAutoScanAt: 0 };
       const every = autoCaptureEvery();
@@ -1708,6 +1712,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const changed=changes[KEY];
     if (JSON.stringify(changed.oldValue?.[id] ?? null) === JSON.stringify(changed.newValue?.[id] ?? null)) return;
     const entry=normalize({[id]:changed.newValue?.[id]})[id];
+    recallRevision++;
     activeRecall={chatId:id,details:[...(entry?.details || [])],ready:true};
   };
   function syncContextKeeperListeners() {
@@ -1721,7 +1726,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       document.removeEventListener("visibilitychange", onMessageButtonsVisible, true);
       messageButtonListenersInstalled = false;
     }
-    const recallWanted = DS.state?.settings?.enabled === true && DS.state?.settings?.enableContextKeeper === true;
+    const recallWanted = DS.state?.settings?.enabled === true && DS.state?.settings?.enableContextKeeper === true && !!DS.isSingleChatPage?.();
     try {
       if (recallWanted && !recallListenerInstalled) {
         chrome.storage?.onChanged?.addListener(onRecallStorageChanged);
@@ -1758,7 +1763,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.ensureContextKeeperMessageButtonForRoot = ensureMessageButtonForRoot;
   DS.applyContextKeeper = function applyContextKeeper() {
     syncMessageButtonWatchdog();
-    if (DS.state?.settings?.enableContextKeeper) prepareRecall();
+    if (DS.state?.settings?.enabled && DS.state?.settings?.enableContextKeeper && DS.isSingleChatPage?.()) prepareRecall();
     ensureMessageButtons();
     scheduleAutomaticCapture();
   };
@@ -1780,13 +1785,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clearTimeout(keepNoticeTimer);
     keepNoticeTimer = 0;
     document.getElementById("ds-context-keep-notice")?.remove();
+    recallRevision++;
+    activeRecall={chatId:"",details:[],ready:false};
+    countSnapshot={chatId:"",total:0,checkedAt:0,pending:false};
+    clearTimeout(autoState.timer);autoState.timer=null;
     if (!DS.state.contextKeeperWasActive && !document.getElementById(MODAL_ID)) return;
     document.querySelectorAll(`.${BUTTON_CLASS}`).forEach(button => button.remove());
     document.querySelectorAll(`${MESSAGE_SELECTOR}[data-ds-context-keeper-ready]`).forEach(root => delete root.dataset.dsContextKeeperReady);
     document.getElementById(MODAL_ID)?.remove();
-    clearTimeout(autoState.timer);
-    autoState.timer = null;
-    activeRecall = { chatId: "", details: [], ready: false };
     DS.state.contextKeeperWasActive = false;
   };
   DS.normalizeContextKeeperData = normalize;

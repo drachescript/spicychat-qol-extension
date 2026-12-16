@@ -159,7 +159,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       root.__spicyChatQolAndroidWebView ||
       root.__spicyChatQolAndroidApp ||
       root.AndroidBridge ||
-      root.SpicyChatQoLAndroidBridge
+      root.SpicyChatQoLAndroidBridge || root.chrome?.runtime?.id === "spicychat-qol-android"
     );
     const android = explicitAndroid || /Android/i.test(ua);
     const webview = android && (

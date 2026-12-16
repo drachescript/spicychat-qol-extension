@@ -4,11 +4,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
 
-  DS.restoreChatUiReason = function restoreChatUiReason(reason) {
-    DS.qsa(`[data-ds-reason="${reason}"]`).forEach(el => {
-      DS.unhideElement(el);
-    });
-  };
+  function restoreChatUiReasons(reasons) {
+    if (!reasons.length) return;
+    DS.qsa(reasons.map(reason => `[data-ds-reason="${reason}"]`).join(",")).forEach(el => DS.unhideElement(el));
+  }
+  DS.restoreChatUiReason = reason => restoreChatUiReasons([reason]);
 
   const OOC_SHORTCUT_CLASS = "ds-chat-ooc-shortcut";
   const OOC_WRAPPER_CLASS = "ds-chat-ooc-shortcut-wrapper";
@@ -598,11 +598,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // The native Plus button is the advanced menu trigger. Keep its identity,
+  // handlers, keyboard behavior and popup anchor; only change its icon.
+  function reconcileChatPlusVisibility(compact, hidden) {
+    const root = document.documentElement;
+    const attr = "data-ds-compact-chat-plus";
+    // Undo only hides owned by the previous implementation, including wrappers.
+    DS.restoreChatUiReason("chat-ui:plus");
+    const hideAttr = "data-ds-hide-chat-advanced-menu";
+    if (hidden && root.getAttribute(hideAttr) !== "1") root.setAttribute(hideAttr, "1");
+    else if (!hidden && root.hasAttribute(hideAttr)) root.removeAttribute(hideAttr);
+    if ((!compact || hidden) && root.hasAttribute(attr)) root.removeAttribute(attr);
+    if (!compact && !hidden) return;
+    if (!document.getElementById("ds-chat-compact-plus-style")) {
+      const style = document.createElement("style");
+      style.id = "ds-chat-compact-plus-style";
+      style.textContent = `
+        html[data-ds-hide-chat-advanced-menu="1"] button[aria-label="Plus-button"][aria-haspopup="menu"] {
+          display: none !important;
+        }
+        html[data-ds-compact-chat-plus="1"] button[aria-label="Plus-button"][aria-haspopup="menu"] > svg.lucide-plus {
+          display: none !important;
+        }
+        html[data-ds-compact-chat-plus="1"] button[aria-label="Plus-button"][aria-haspopup="menu"]::after {
+          content: "⋯";
+          font-size: 22px;
+          line-height: 1;
+          font-weight: 700;
+          pointer-events: none;
+        }
+      `;
+      (document.head || root).appendChild(style);
+    }
+    if (compact && !hidden && root.getAttribute(attr) !== "1") root.setAttribute(attr, "1");
+  }
+
   DS.applyChatUiCleanup =
     function applyChatUiCleanup() {
       const { settings } = DS.state;
       const onChat = !!settings.enabled && DS.isSingleChatPage();
       applyNativeQuickFormattingVisibility(onChat, settings);
+      reconcileChatPlusVisibility(onChat && !!settings.hideChatPlusButton, onChat && !!settings.hideChatAdvancedMenu);
       installChatEnterBehavior();
       const stackedLayout = !!onChat && !!settings.stackChatMessages;
       if (stackedLayout) DS.setAttributeIfChanged?.(document.documentElement, "data-ds-chat-message-layout", "stacked");
@@ -612,6 +648,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const hasActiveCleanup = !!(
         settings.stackChatMessages ||
         settings.hideChatPlusButton ||
+        settings.hideChatAdvancedMenu ||
         settings.hideNativeChatQuickFormatting ||
         settings.hideChatImageButton ||
         settings.replaceChatImageWithOocButton ||
@@ -629,14 +666,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       if (!onChat || !hasActiveCleanup) {
         if (DS.state.chatUiCleanupWasActive) {
-          [
+          restoreChatUiReasons([
             "chat-ui:plus",
             "chat-ui:image",
             "chat-ui:image-tooltip",
             "chat-ui:unlock-custom-voices",
             "chat-ui:unlock-custom-voices-text",
             "chat-ui:voice"
-          ].forEach(reason => DS.restoreChatUiReason(reason));
+          ]);
           DS.removeEssentialOocShortcut?.();
           DS.state.oocShortcutMode = "off";
           DS.restoreSendMessageControl();
@@ -648,22 +685,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       DS.state.chatUiCleanupWasActive = true;
       DS.restoreSendMessageControl();
-
-      if (settings.hideChatPlusButton) {
-        DS.qsa(
-          'button[aria-label="Plus-button"]'
-        ).forEach(button => {
-          DS.hideSmallControlWrapper(
-            button,
-            "chat-ui:plus",
-            [".relative"]
-          );
-        });
-      } else {
-        DS.restoreChatUiReason(
-          "chat-ui:plus"
-        );
-      }
 
       const oocShortcutMode = settings.replaceChatImageWithOocButton ? "alongside" : "off";
       if (DS.state.oocShortcutMode !== oocShortcutMode) {
@@ -683,8 +704,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (buttons.length <= 1 && textboxes.length === 0) DS.hideElement(el, "chat-ui:image-tooltip");
         });
       } else {
-        DS.restoreChatUiReason("chat-ui:image");
-        DS.restoreChatUiReason("chat-ui:image-tooltip");
+        restoreChatUiReasons(["chat-ui:image", "chat-ui:image-tooltip"]);
       }
 
       if (settings.replaceChatImageWithOocButton) {
@@ -721,16 +741,60 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
         });
       } else {
-        DS.restoreChatUiReason(
-          "chat-ui:unlock-custom-voices"
-        );
-
-        DS.restoreChatUiReason(
-          "chat-ui:unlock-custom-voices-text"
-        );
+        restoreChatUiReasons(["chat-ui:unlock-custom-voices", "chat-ui:unlock-custom-voices-text"]);
       }
 
-      DS.restoreSendMessageControl();
+      // Only image/voice cleanup can newly hide an enclosing native control.
+      // The first recovery above already covered the unchanged composer.
+      if (settings.hideChatImageButton || settings.hideUnlockCustomVoices) DS.restoreSendMessageControl();
     };
 })();
 }
+
+if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
+  'use strict';
+  const DS=window.DragonScriptQoL;if(!DS||DS.state?.chatKeyboardListenerInstalled)return;
+  DS.state.chatKeyboardListenerInstalled=true;
+  const listSelector='[data-testid="ChatMessageList"]';
+  const stopSelector='button[aria-label*="stop generating" i],button[aria-label*="cancel generation" i],button[aria-label="Stop generation"]';
+  const selectors={previous:'button[data-testid="VersionSwitch-PreviousVersionButton"]',next:'button[data-testid="VersionSwitch-NextVersionButton"]',regenerate:'button[data-testid="ReplyActionRow-RegenerateButton"]',continue:'button[data-testid="ReplyActionRow-ContinueButton"]',image:'button[data-testid="ChatV2MessageBox-ImageGenerationButton"]',edit:'button[aria-label="Edit message"],button[data-testid="ChatMessageItem-EditButton"]',copy:'button[aria-label="Copy message"],button[data-testid="ChatMessageItem-CopyButton"]',top:'#ds-scroll-to-top',bottom:'#ds-scroll-to-bottom',ooc:'#ds-qol-insert-ooc'};
+  const visible=b=>!!(b?.isConnected&&b.getClientRects().length&&!b.closest('[hidden],[inert],[aria-hidden="true"]')&&getComputedStyle(b).visibility!=='hidden'&&getComputedStyle(b).display!=='none'&&getComputedStyle(b).pointerEvents!=='none');
+  const usable=b=>visible(b)&&!b.disabled&&!b.matches(':disabled,[aria-disabled="true"]')&&!b.closest('[aria-busy="true"]');
+  const one=(scope,selector,check=usable)=>{const found=[...scope.querySelectorAll(selector)].filter(check);return found.length===1?found[0]:null;};
+  let lastActionAt=0,lastRoute='',cachedRaw=null,bindings={};
+  document.addEventListener('keydown',e=>{
+    const s=DS.state?.settings;
+    if(!s?.enabled||s.enableChatKeyboardShortcuts!==true||!DS.isSingleChatPage?.()||DS.isQolPausedForTab?.()||DS.isQolWorkerTab?.()||document.hidden||e.defaultPrevented||!e.isTrusted||e.repeat||e.isComposing||e.keyCode===229)return;
+    const excluded='input,textarea,select,button,a,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="menu"],[role="listbox"],[role="combobox"],[role="dialog"]';
+    if(e.composedPath().some(n=>n instanceof Element&&n.matches(excluded))||document.activeElement?.closest(excluded)||DS.hasActiveMessageEditor?.()||window.getSelection()?.isCollapsed===false)return;
+    if([...document.querySelectorAll('[role="dialog"],[aria-modal="true"],[role="menu"],[role="listbox"],dialog[open]')].some(visible))return;
+    if(cachedRaw!==s.chatKeyboardShortcuts){cachedRaw=s.chatKeyboardShortcuts;try{const b=JSON.parse(cachedRaw||'{"previous":"ArrowLeft","next":"ArrowRight"}');bindings=b&&typeof b==='object'&&!Array.isArray(b)?b:{};}catch{bindings={};}}
+    const key=e.key.length===1?e.key.toUpperCase():e.key;
+    const chord=`${e.ctrlKey?'Ctrl+':''}${e.altKey?'Alt+':''}${e.shiftKey?'Shift+':''}${e.metaKey?'Meta+':''}${key}`;
+    if(/^[A-Z0-9]$/.test(chord))return;
+    const actions=Object.keys(selectors).concat('stop').filter(a=>bindings[a]===chord);if(actions.length!==1)return;const action=actions[0];
+    const route=location.pathname;if(route!==lastRoute){lastRoute=route;lastActionAt=0;}
+    if(Date.now()-lastActionAt<1200)return;
+    const lists=document.querySelectorAll(listSelector);if(lists.length!==1)return;
+    const item=lists[0].lastElementChild;if(!item?.matches('[data-testid="ChatMessageItem"]'))return;
+    const stop=one(document,stopSelector,visible);
+    if(action!=='stop'&&(stop||window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.()||DS.isContinueQueueRunning?.()||DS.isAutoImageJobRunning?.()||DS.state.bulkChatHistoryLoadActive||document.querySelector('[data-testid="ChatV2MessageBox"][aria-busy="true"]')||item.querySelector('[aria-busy="true"],textarea,[contenteditable="true"]')))return;
+    let button=null;
+    if(action==='stop')button=stop&&usable(stop)?stop:null;
+    else if(['image','top','bottom','ooc'].includes(action))button=one(document,selectors[action]);
+    else {
+      if(['previous','next','regenerate','continue','copy'].includes(action)&&!item.querySelector('[data-chat-side="bot"],[data-chat-bubble-side="bot"],[data-testid="ReplyActionRow"]'))return;
+      button=one(item,selectors[action]);
+      if(action==='next'&&!button){
+        // Only an explicitly disabled native Next button proves the final
+        // version. Missing/hidden controls never imply generation is allowed.
+        const next=one(item,selectors.next,visible);
+        const count=item.querySelector('[data-testid="VersionSwitch-VersionCount"]')?.textContent?.trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+        if(next&&count&&Number(count[1])>0&&Number(count[1])===Number(count[2])&&(next.disabled||next.matches('[aria-disabled="true"]')))button=one(item,selectors.regenerate);
+      }
+    }
+    if(!button||!usable(button)||route!==location.pathname)return;
+    e.preventDefault();e.stopPropagation();lastActionAt=Date.now();
+    DS.state.nativeActionQuietUntil=Math.max(Number(DS.state.nativeActionQuietUntil||0),Date.now()+1450);button.click();
+  },false);
+})();

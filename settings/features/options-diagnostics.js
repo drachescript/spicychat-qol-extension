@@ -20,7 +20,9 @@ function listingLongTaskReportLine(runtime, page) {
 
 function runtimeProbeStageLine(context) {
   const stage = String(context?.probe?.lightStartupStage || context?.pageDiagnostics?.runtimeStartup?.stage || "");
-  return stage && stage !== "unknown" ? `Lightweight runtime startup stage: ${stage} (an answered probe is separate from full snapshot availability).` : "";
+  const phase = context?.probe?.lightStartupFailedPhase || context?.pageDiagnostics?.runtimeStartup?.failedPhase;
+  const kind = context?.probe?.lightStartupErrorType || context?.pageDiagnostics?.runtimeStartup?.errorType;
+  return stage && stage !== "unknown" ? `Lightweight runtime startup stage: ${stage}${stage === "error" && (phase || kind) ? ` (${[phase,kind].filter(Boolean).join(" / ")})` : ""} (an answered probe is separate from full snapshot availability).` : "";
 }
 
 function runtimeDiagnosticPhaseLine(context) {
@@ -34,7 +36,7 @@ function runtimeDiagnosticPhaseLine(context) {
   if (status === "runtime-tab-loading") return "Live runtime diagnostic state: tab loading; no finished document has been verified.";
   if (status === "runtime-content-script-unavailable") return "Live runtime diagnostic state: content script receiver unavailable; runtime health is unverified.";
   if (status === "runtime-messaging-failure") return "Live runtime diagnostic state: diagnostic message transport error or timeout; runtime health is unverified.";
-  if (status === "runtime-marked-stale-after-update") return "Live runtime diagnostic state: tabs marked stale after an extension update; manually refresh one tab and recheck. Stale is not failure.";
+  if (status === "runtime-marked-stale-after-update") return "Live runtime diagnostic state: tabs marked stale after an extension update. Refresh an idle affected tab manually and recheck; do not reload protected, generating or exporting tabs. No receiver is not proof of intentional suspension or a crash.";
   if (["no-spicychat-tab", "page-found-runtime-unreachable", "runtime-version-mismatch"].includes(status)) return "Live runtime diagnostic state: no verified current live runtime; this does not establish that QoL is disabled.";
   return "Live runtime diagnostic state: unverified; live page counters are unavailable.";
 }
@@ -184,12 +186,17 @@ async function comparePerformanceBaseline({ returnText = false } = {}) {
   return lines.join("\n");
 }
 
-async function setupControlCenterView() {
-  if (activeOptionsTab() !== "control") return;
-  await Promise.all([renderCreatorWorkspace(), renderControlStorageBreakdown()]);
+let generalDashboardFlight = null;
+async function setupControlCenterView(explicit = false) {
+  if (!["control", "general"].includes(activeOptionsTab()) || explicit !== true) return;
+  if (generalDashboardFlight) return generalDashboardFlight;
+  const button = $("refreshGeneralDashboard"); if(button)button.disabled=true;
+  generalDashboardFlight = Promise.all([renderCreatorWorkspace(), renderControlStorageBreakdown()]).finally(()=>{generalDashboardFlight=null;if(button)button.disabled=false;});
+  return generalDashboardFlight;
 }
 
 function setupControlCenterControls() {
+  $("refreshGeneralDashboard")?.addEventListener("click",()=>setupControlCenterView(true).catch(error=>{const host=$("creatorWorkspaceSummary");if(host)host.textContent=String(error?.message||error);}));
   setupSupportReportFallbackButtons();
   setupSupportFeaturePrivacyControls();
   $("openCommandPaletteFromOptions")?.addEventListener("click", async () => {
@@ -579,12 +586,27 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
     `Browser: ${navigator.userAgent}`,
     `Platform: ${navigator.platform || "unknown"}`,
     (() => { const p = context?.pageDiagnostics?.buildProfile; return context?.runtimeAvailable && context?.pageDiagnostics ? `Build profile: ${p?.label || p?.id || "Full"}; bundles ${(p?.bundles || []).join(", ") || "unknown"}` : "Build profile: unavailable with runtime data"; })(),
+    ...(() => { const f=context?.pageDiagnostics?.featureRuntime;if(!context?.runtimeAvailable||!f)return [];return [
+      `Feature runtime (${f.coverage}): ${f.buildType}; source ${f.sourceRevision||"unknown"}; catalogue ${f.catalogueVersion||"unknown"}; recipe ${f.recipeSchemaVersion??"unknown"}`,
+      `Installed features: ${f.installedFeatureIds?.join(", ")||"unknown"}`,
+      `Explicit selection: ${f.explicitFeatureIds?.join(", ")??"unknown"}; required dependencies: ${f.requiredFeatureIds?.join(", ")??"unknown"}`,
+      `Audited features: ${(f.features||[]).map(x=>`${x.id}: ${x.status}`).join("; ")}`,
+      `Enabled audited features: ${f.enabledAuditedFeatureIds?.join(", ")||"none observed"}; active lifecycle steps: ${f.lifecycleActiveSteps?.join(", ")||"none observed"}`,
+      `Audited resources: ${(f.features||[]).filter(x=>x.runtime).map(x=>`${x.id}: ${Object.entries(x.runtime).map(([k,v])=>`${k}=${v===true?"yes":v===false?"no":"unknown"}`).join(", ")}`).join("; ")||"unavailable"}`,
+      `Loaded optional modules: ${f.loadedModules?.join(", ")||"none observed"}`,
+      `Deferred optional modules: ${f.deferredModules?.join(", ")||"none observed"}; reason ${f.deferReason||"none observed"}`,
+      `Pending / failed optional modules: ${f.pendingModules?.join(", ")||"none"} / ${f.failedModules?.join(", ")||"none"}`,
+      `Missing audited dependencies: ${(f.missingDependencies||[]).map(x=>`${x.feature} needs ${x.dependency}`).join(", ")||"none observed"}`,
+      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}; adaptive ${f.suspension?.adaptiveConfigured===true?"enabled":f.suspension?.adaptiveConfigured===false?"disabled":"unknown"}; hidden pause ${f.suspension?.hiddenPauseConfigured===true?"enabled":f.suspension?.hiddenPauseConfigured===false?"disabled":"unknown"}; eligibility ${f.suspension?.adaptiveEligibility||"unknown"}`,
+      `Native capabilities: ${Object.entries(f.nativeCapabilities||{}).map(([k,v])=>`${k} ${v}`).join(", ")||"unknown"}; Toolkit ${f.toolkit?.detected?"detected":"not confirmed"}`
+    ];})(),
     `SpicyChat page: ${sanitizeDiagnosticPath(context?.url || "")}`,
     formatMemoryManagerUiStatus(context?.runtimeAvailable ? context?.pageDiagnostics?.memoryManager : null, result[DS_MEMORY_MANAGER_UI_OBSERVATION_KEY]),
     formatNativeMemoryImportResult(result[DS_MEMORY_IMPORT_RESULT_KEY]),
     `Runtime data: ${context?.runtimeAvailable && context?.pageDiagnostics ? "available" : `unavailable — ${context?.runtimeStatus || "runtime-unreachable"}${context?.runtimeError ? ` (${context.runtimeError})` : ""}; runtime counters below are omitted or unavailable`}`,
     ...(context?.probe ? [`Runtime check: ${Number(context.probe.pingsAnswered || 0)}/${Number(context.probe.tabsPinged || 0)} tab pings answered; lightweight runtime ${context.probe.lightRuntimeAnswered ? "answered" : "unavailable"}; full snapshot ${context.probe.snapshotsAnswered ? "answered" : "unavailable"}.` ] : []),
-    (() => { const q = context?.probe; return q ? `Runtime probe: ping ${Number(q.pingsAnswered || 0)}/${Number(q.tabsPinged || 0)} replied; current-version ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)}; lightweight ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)}; snapshots ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)}; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures), ${Number(q.sampledPausedTabs || 0)} sampled paused; ping failures ${Number(q.pingNoReceiver || 0)} no receiver / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no result"; })(),
+    (() => { const q = context?.probe; return q ? `Runtime probe: ping ${Number(q.pingsAnswered || 0)}/${Number(q.tabsPinged || 0)} replied; current-version ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)}; lightweight ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)}; snapshots ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)}; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures), ${Number(q.sampledPausedTabs || 0)} sampled paused; ping failures ${Number(q.pingNoReceiver || 0)} no receiver${Number.isInteger(q.staleNoReceiver)?` (${q.staleNoReceiver} update-marked / ${q.unmarkedNoReceiver} unmarked)`:""} / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no result"; })(),
+    ...(context?.probe?.staleNoReceiver ? ["Runtime guidance: refresh an idle affected tab manually after updating. Do not reload protected, generating or exporting chats. No receiver is not an intentional suspension observation."] : []),
     ...(runtimeProbeStageLine(context) ? [runtimeProbeStageLine(context)] : []),
     runtimeDiagnosticPhaseLine(context),
     (() => { const p = context?.pageDiagnostics?.diagnosticProtocol; return p ? `Dragon's SpicyChat Diagnostic Extension protocol: v${Number(p.protocolVersion || 1)}; ${p.inspectorConnected ? `paired${p.inspectorVersion ? ` with Inspector ${p.inspectorVersion}` : " with Inspector"}` : "Inspector not currently paired"}; QoL ${p.runState || "unknown"}` : "Dragon's SpicyChat Diagnostic Extension protocol: unavailable with runtime data"; })(),
@@ -660,6 +682,9 @@ async function copyDiagnostics({ returnOnly = false } = {}) {
   }
   {
     const archiveRuntime = context?.pageDiagnostics?.runtimePerformance || {};
+  if (context?.runtimeAvailable && (archiveRuntime.pictureRestoreStatus || archiveRuntime.pictureStorageReadFailures || archiveRuntime.pictureStorageWriteFailures || archiveRuntime.pictureStorageVerifiedWrites)) {
+    diagnosticLines.push(`Picture recovery: ${archiveRuntime.pictureRestoreStatus || 'not observed'}; reads failed ${Number(archiveRuntime.pictureStorageReadFailures || 0)}; writes failed ${Number(archiveRuntime.pictureStorageWriteFailures || 0)}; verified saves ${Number(archiveRuntime.pictureStorageVerifiedWrites || 0)}`);
+  }
     diagnosticLines.push(`Bot archive preservation: ${Number(archiveRuntime.botArchiveSeenQueued || 0)} public observations queued; ${Number(archiveRuntime.botArchiveSeenMerged || 0)} merged in ${Number(archiveRuntime.botArchiveSeenBatches || 0)} batched flushes; ${Number(archiveRuntime.botArchiveSeenUnchanged || 0)} unchanged snapshots skipped; ${Number(archiveRuntime.botArchiveWrites || 0)} archive writes; ${Number(archiveRuntime.ownBotBackupSaves || 0)} own-bot editor saves`);
   }
 
@@ -829,9 +854,24 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
     `Browser: ${navigator.userAgent}`,
     `Platform: ${navigator.platform || "unknown"}`,
     (() => { const p = context?.pageDiagnostics?.buildProfile; return context?.runtimeAvailable && context?.pageDiagnostics ? `Build profile: ${p?.label || p?.id || "Full"}; bundles ${(p?.bundles || []).join(", ") || "unknown"}` : "Build profile: unavailable with runtime data"; })(),
+    ...(() => { const f=context?.pageDiagnostics?.featureRuntime;if(!context?.runtimeAvailable||!f)return [];return [
+      `Feature runtime (${f.coverage}): ${f.buildType}; source ${f.sourceRevision||"unknown"}; catalogue ${f.catalogueVersion||"unknown"}; recipe ${f.recipeSchemaVersion??"unknown"}`,
+      `Installed features: ${f.installedFeatureIds?.join(", ")||"unknown"}`,
+      `Explicit selection: ${f.explicitFeatureIds?.join(", ")??"unknown"}; required dependencies: ${f.requiredFeatureIds?.join(", ")??"unknown"}`,
+      `Audited features: ${(f.features||[]).map(x=>`${x.id}: ${x.status}`).join("; ")}`,
+      `Enabled audited features: ${f.enabledAuditedFeatureIds?.join(", ")||"none observed"}; active lifecycle steps: ${f.lifecycleActiveSteps?.join(", ")||"none observed"}`,
+      `Audited resources: ${(f.features||[]).filter(x=>x.runtime).map(x=>`${x.id}: ${Object.entries(x.runtime).map(([k,v])=>`${k}=${v===true?"yes":v===false?"no":"unknown"}`).join(", ")}`).join("; ")||"unavailable"}`,
+      `Loaded optional modules: ${f.loadedModules?.join(", ")||"none observed"}`,
+      `Deferred optional modules: ${f.deferredModules?.join(", ")||"none observed"}; reason ${f.deferReason||"none observed"}`,
+      `Pending / failed optional modules: ${f.pendingModules?.join(", ")||"none"} / ${f.failedModules?.join(", ")||"none"}`,
+      `Missing audited dependencies: ${(f.missingDependencies||[]).map(x=>`${x.feature} needs ${x.dependency}`).join(", ")||"none observed"}`,
+      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}; adaptive ${f.suspension?.adaptiveConfigured===true?"enabled":f.suspension?.adaptiveConfigured===false?"disabled":"unknown"}; hidden pause ${f.suspension?.hiddenPauseConfigured===true?"enabled":f.suspension?.hiddenPauseConfigured===false?"disabled":"unknown"}; eligibility ${f.suspension?.adaptiveEligibility||"unknown"}`,
+      `Native capabilities: ${Object.entries(f.nativeCapabilities||{}).map(([k,v])=>`${k} ${v}`).join(", ")||"unknown"}; Toolkit ${f.toolkit?.detected?"detected":"not confirmed"}`
+    ];})(),
     `SpicyChat page: ${sanitizeDiagnosticPath(context?.url || "")}`,
     `Runtime data: ${runtimeAvailable ? "available" : `unavailable — ${context?.runtimeStatus || "snapshot-request-timeout"}; Options-page measurements below are still valid`}`,
-    (() => { const q = context?.probe; return q ? `Runtime probe: ${Number(q.tabsPinged || 0)}/${Number(q.tabsFound || 0)} tabs pinged; ${Number(q.pingsAnswered || 0)} replies, ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)} current-version; ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)} lightweight; ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)} full snapshots; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures); ${Number(q.tabsDiscarded || 0)} discarded, ${Number(q.tabsLoading || 0)} loading, ${Number(q.tabsNoPingReply || 0)} no reply (not proof of failure); ping failures ${Number(q.pingNoReceiver || 0)} no receiver / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no results received"; })(),
+    (() => { const q = context?.probe; return q ? `Runtime probe: ${Number(q.tabsPinged || 0)}/${Number(q.tabsFound || 0)} tabs pinged; ${Number(q.pingsAnswered || 0)} replies, ${Number(q.currentVersionPings ?? q.pingsAnswered ?? 0)} current-version; ${Number(q.lightProbesAnswered || 0)}/${Number(q.lightProbesAttempted || 0)} lightweight; ${Number(q.snapshotsAnswered || 0)}/${Number(q.snapshotsAttempted || 0)} full snapshots; ${Number(q.tabsFlaggedStale || 0)} stored stale markers (not confirmed failures); ${Number(q.tabsDiscarded || 0)} discarded, ${Number(q.tabsLoading || 0)} loading, ${Number(q.tabsNoPingReply || 0)} no reply (not proof of failure); ping failures ${Number(q.pingNoReceiver || 0)} no receiver${Number.isInteger(q.staleNoReceiver)?` (${q.staleNoReceiver} update-marked / ${q.unmarkedNoReceiver} unmarked)`:""} / ${Number(q.pingTimeouts || 0)} timeout / ${Number(q.pingMessagingErrors || 0)} messaging error` : "Runtime probe: no results received"; })(),
+    ...(context?.probe?.staleNoReceiver ? ["Runtime guidance: refresh an idle affected tab manually after updating. Do not reload protected, generating or exporting chats. No receiver is not an intentional suspension observation."] : []),
     ...(runtimeProbeStageLine(context) ? [runtimeProbeStageLine(context)] : []),
     runtimeDiagnosticPhaseLine(context),
     ...(runtimeAvailable && listingLongTaskReportLine(runtime, sampledPath) ? [listingLongTaskReportLine(runtime, sampledPath)] : []),
@@ -879,6 +919,7 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
     `Notification auto-read: ${Number(runtime.notificationAutoReadAttempts || 0)} attempts; ${Number(runtime.notificationAutoReadClicks || 0)} native clicks; ${Number(runtime.notificationAutoReadSuccesses || 0)} cleared; ${Number(runtime.notificationAutoReadUncleared || 0)} still unread; ${Number(runtime.notificationAutoReadMissingButtons || 0)} missing-button checks; ${Number(runtime.notificationAutoReadFailures || 0)} failures; last source ${runtime.notificationAutoReadLastSource || "none"}`,
     `Message cache: ${Number(runtime.messageCacheHits || 0)} hits; ${Number(runtime.messageCacheMisses || 0)} misses; ${Number(runtime.messageCacheInvalidations || 0)} actual invalidations; ${Number(runtime.messageCacheInvalidationRequests || 0)} requests; ${Number(runtime.messageCacheInvalidationDeduped || 0)} duplicates avoided; ${Number(runtime.messageCacheNonTextSkips || 0)} non-text mutations kept cached; ${Number(runtime.messageCacheFingerprintSkips || 0)} unchanged-text invalidations skipped; observer collapsed ${Number(runtime.messageCacheMutationCandidateNodes || 0)} changed nodes to ${Number(runtime.messageCacheMutationRoots || 0)} message-root targets (${Number(runtime.messageCacheMutationNodesCollapsed || 0)} node walks avoided)`,
     `Message lane empty runs: ${Number(runtime.messageLaneEmptyRuns || 0)}; drained continuation skips: ${Number(runtime.messageLaneEmptyChunkSkips || 0)}; concurrent card filter coalesces: ${Number(runtime.cardFilterConcurrentCoalesces || 0)}`,
+    `Performance scope: ${formatRoutePerformanceScope(context?.pageDiagnostics?.routePerformanceScope)}`,
     `Browser long tasks: ${Number(runtime.longTasks || 0)}; max ${Number(runtime.maxLongTaskMs || 0)} ms; last ${Number(runtime.lastLongTaskMs || 0)} ms; QoL-overlap ${Number(runtime.longTasksWithQolOverlap || 0)}; no-QoL-overlap ${Number(runtime.longTasksWithoutQolOverlap || 0)}; last overlap ${runtime.lastLongTaskOverlap || "none"}`,
     `Native click timing (Event Timing, slow events only): ${Number(runtime.nativeSlowClickSamples || 0)} samples; worst input delay ${Number(runtime.nativeWorstInputDelayMs || 0)} ms; worst click duration ${Number(runtime.nativeWorstClickMs || 0)} ms; last category ${runtime.nativeLastSlowClickCategory || "none"}; optional work delayed for native actions ${Number(runtime.nativeActionQuietDeferrals || 0)} times`,
     `Mobile native text-selection quieting: ${Number(runtime.mobileTextSelectionStarts || 0)} touch starts; ${Number(runtime.mobileTextSelectionChanges || 0)} selected-text changes; no native selection events blocked`,
@@ -945,6 +986,20 @@ async function buildPerformanceSelfCheckText() {
     `Version: ${displayReleaseVersion(manifest.version || "unknown")}`,
     `Browser: ${navigator.userAgent}`,
     `Platform: ${navigator.platform || "unknown"}`,
+    ...(() => { const f=context?.pageDiagnostics?.featureRuntime;if(!context?.runtimeAvailable||!f)return [];return [
+      `Feature runtime (${f.coverage}): ${f.buildType}; source ${f.sourceRevision||"unknown"}; catalogue ${f.catalogueVersion||"unknown"}; recipe ${f.recipeSchemaVersion??"unknown"}`,
+      `Installed features: ${f.installedFeatureIds?.join(", ")||"unknown"}`,
+      `Explicit selection: ${f.explicitFeatureIds?.join(", ")??"unknown"}; required dependencies: ${f.requiredFeatureIds?.join(", ")??"unknown"}`,
+      `Audited features: ${(f.features||[]).map(x=>`${x.id}: ${x.status}`).join("; ")}`,
+      `Enabled audited features: ${f.enabledAuditedFeatureIds?.join(", ")||"none observed"}; active lifecycle steps: ${f.lifecycleActiveSteps?.join(", ")||"none observed"}`,
+      `Audited resources: ${(f.features||[]).filter(x=>x.runtime).map(x=>`${x.id}: ${Object.entries(x.runtime).map(([k,v])=>`${k}=${v===true?"yes":v===false?"no":"unknown"}`).join(", ")}`).join("; ")||"unavailable"}`,
+      `Loaded optional modules: ${f.loadedModules?.join(", ")||"none observed"}`,
+      `Deferred optional modules: ${f.deferredModules?.join(", ")||"none observed"}; reason ${f.deferReason||"none observed"}`,
+      `Pending / failed optional modules: ${f.pendingModules?.join(", ")||"none"} / ${f.failedModules?.join(", ")||"none"}`,
+      `Missing audited dependencies: ${(f.missingDependencies||[]).map(x=>`${x.feature} needs ${x.dependency}`).join(", ")||"none observed"}`,
+      `Runtime suspension: tab ${f.suspension?.tabPaused?"paused":"not paused"}; adaptive phase ${f.suspension?.adaptivePhase??"unknown"}; foreground ${f.suspension?.foregroundUnavailable?"unavailable":"not suspended"}; adaptive ${f.suspension?.adaptiveConfigured===true?"enabled":f.suspension?.adaptiveConfigured===false?"disabled":"unknown"}; hidden pause ${f.suspension?.hiddenPauseConfigured===true?"enabled":f.suspension?.hiddenPauseConfigured===false?"disabled":"unknown"}; eligibility ${f.suspension?.adaptiveEligibility||"unknown"}`,
+      `Native capabilities: ${Object.entries(f.nativeCapabilities||{}).map(([k,v])=>`${k} ${v}`).join(", ")||"unknown"}; Toolkit ${f.toolkit?.detected?"detected":"not confirmed"}`
+    ];})(),
     `SpicyChat page: ${sanitizeDiagnosticPath(context?.url || "")}`,
     `Self-check total: ${total.toFixed(1)} ms`,
     `Settings storage read: ${storageMs.toFixed(1)} ms${read.ok ? "" : ` (failed: ${read.error || "unknown error"})`}`,
@@ -1404,4 +1459,9 @@ async function refreshPerformanceTroubleshooter() {
   const emptyTransitions = Number(counters.chatUnexpectedEmptyTransitions || 0);
   if (emptyTransitions) notes.push(`Possible blank-chat transitions: ${emptyTransitions}; recovered ${Number(counters.chatUnexpectedEmptyRecovered || 0)}; still empty after checks ${Number(counters.chatUnexpectedEmptyUnresolved || 0)}; last previous count ${Number(counters.chatUnexpectedEmptyLastBefore || 0)}; generation ${counters.chatUnexpectedEmptyLastGeneration || "unknown"} (DOM-only observation; no proof of deletion)`);
   output.textContent = notes.join("\n");
+}
+
+function formatRoutePerformanceScope(scope) {
+  if (!scope?.visits?.length) return "Document/route breakdown unavailable; existing counters are cumulative for the sampled runtime.";
+  return `document ${scope.document}; age ${scope.documentAgeMs} ms; reset ${Number(scope.reset||0)}; recent route visits (wall timings, not CPU): ` + scope.visits.map(v => `#${v.visit} ${v.route} ${v.elapsedMs}ms; ${v.count} Long Tasks / ${v.totalMs}ms, max ${v.maxMs}ms; overlap ${v.overlap}, measured sync overlap ${v.syncOverlap}; ${v.inputCount} slow clicks; worst input ${v.worstInputMs}ms; steps ${Object.entries(v.steps || {}).sort((a,b)=>b[1].totalWallMs-a[1].totalWallMs).slice(0,4).map(([k,x])=>`${k}: ${x.calls} / ${Math.round(x.totalWallMs)}ms`).join(", ")}`).join(" | ");
 }

@@ -9,7 +9,7 @@ async function load() {
   invalidateDuplicateCache();
   resetHeavySavedDataState();
 
-  const result = await storageGet([
+  const initialRead = await storageGetChecked([
     "settings",
     PERSONAS_KEY,
     LEGACY_PERSONAS_KEY,
@@ -39,8 +39,17 @@ async function load() {
     "lorebookPublicOptInMigrationV031"
   ]);
 
+  if (!initialRead.ok) {
+    setAutosaveStatus('Could not read saved settings — reopen Settings to retry', 'error');
+    showSettingsToast('Saved settings unavailable. No changes were made.');
+    return;
+  }
+  const result = initialRead.data;
   const rawSettings = result.settings || {};
-  await ensureGranularSettingsMigration(rawSettings);
+  if (!await ensureGranularSettingsMigration(rawSettings)) {
+    setAutosaveStatus('Could not verify settings migration — reopen Settings to retry', 'error');
+    return;
+  }
   const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
   if (!Object.prototype.hasOwnProperty.call(rawSettings, "autoAfkMinutes")) {
     const legacyHours = Math.min(720, Math.max(0.25, Number(rawSettings.autoAfkHours) || 12));
@@ -123,7 +132,8 @@ async function load() {
 
   if (shouldSaveMigratedSettings || Object.keys(migrationPayload).length) {
     await storageSet({
-      ...(shouldSaveMigratedSettings ? { settings } : {}),
+      // Persist only the migration's changes, never all defaults from a stale snapshot.
+      ...(shouldSaveMigratedSettings ? { settings: Object.fromEntries(Object.entries(settings).filter(([key, value]) => !storageValueMatches(loadedSettingsSnapshot[key], value))) } : {}),
       ...migrationPayload
     });
   }
@@ -188,6 +198,7 @@ async function load() {
     }
   }
   setChecked("saiToolkitCompatibility", !!settings.saiToolkitCompatibility);
+  setChecked("scCreatorsCompatibility", settings.scCreatorsCompatibility !== false);
   setValue("globalNsfwMode", settings.globalNsfwMode || "ignore");
 
   const saiStatus = $("saiToolkitStatus");
@@ -205,7 +216,7 @@ async function load() {
         const result = await new Promise((resolve,reject)=>chrome.tabs.sendMessage(tab.id,{type:"DS_GET_SAI_COMPATIBILITY"},r=>chrome.runtime.lastError?reject(new Error("Reload the source SpicyChat tab, then try again.")):resolve(r)));
         const x = result?.snapshot;
         if (!x) throw new Error("Current capability status unavailable.");
-        const labels = {generationStats:"Duplicate model / generation settings (when visible)",timestamps:"Timestamps",messageIds:"Message IDs (Toolkit-only display)",generationProfiles:"Generation profiles",hideForYou:"Hide For You",failedMessageRecovery:"Manual message recovery",sidebarLayout:"Sidebar Layout",customMessageColors:"Bubble backgrounds",backgroundImage:"Chat background",roundedProfileImages:"Rounded profile images",squareMessageEdges:"Bubble edges"};
+        const labels = {generationStats:"Duplicate model / generation settings (when visible)",timestamps:"Timestamps",messageIds:"Message IDs (Toolkit-only display)",generationProfiles:"Generation profiles",hideForYou:"Hide For You",failedMessageRecovery:"Manual message recovery",sidebarLayout:"Sidebar Layout",customMessageColors:"Legacy color summary",botMessageColors:"Bot bubble background",userMessageColors:"User bubble background",buttonHoverColors:"Button hover colors",backgroundImage:"Chat background",roundedProfileImages:"Rounded profile images",squareMessageEdges:"Bubble edges"};
         const active = Object.entries(x.states||{}).filter(([,v])=>v==="enabled").map(([k])=>labels[k]||k);
         const unknown = Object.entries(x.states||{}).filter(([,v])=>v==="unknown").map(([k])=>labels[k]||k);
         const deferred = (x.deferred||[]).map(k=>labels[k]||k);
@@ -237,6 +248,7 @@ async function load() {
   setChecked("lorebookProtectEntryDrafts", !!settings.lorebookProtectEntryDrafts);
   setChecked("lorebookEditShortcuts", !!settings.lorebookEditShortcuts);
   setChecked("lorebookEntryManager", !!settings.lorebookEntryManager);
+  setChecked("lorebookEntryOrganizer", !!settings.lorebookEntryOrganizer);
   setChecked("lorebookMultiEntryWorkspace", !!settings.lorebookMultiEntryWorkspace);
   setChecked("lorebookEntrySelectionCheckbox", settings.lorebookEntrySelectionCheckbox !== false);
   setChecked("lorebookEntryShowTokenCount", settings.lorebookEntryShowTokenCount !== false);
@@ -403,6 +415,7 @@ async function load() {
   setChecked("showFavoritesScanButton", settings.showFavoritesScanButton !== false);
   setChecked("showFavoriteHistoryButton", !!settings.showFavoriteHistoryButton);
   setChecked("enableFavoritesRecovery", !!settings.enableFavoritesRecovery);
+  setChecked("enableFavoritesCollectionManager", settings.enableFavoritesCollectionManager === true);
   setValue("favoriteBotSortMode", settings.favoriteBotSortMode || "newest");
   setValue("favoriteBotRelationFilter", settings.favoriteBotRelationFilter || "all");
   setValue("favoriteBotFolderFilter", settings.favoriteBotFolderFilter || "all");
@@ -448,11 +461,15 @@ async function load() {
 
 
   setChecked("hideChatPlusButton", settings.hideChatPlusButton);
+  setChecked("hideChatAdvancedMenu", settings.hideChatAdvancedMenu);
   setChecked("hideNativeChatQuickFormatting", !!settings.hideNativeChatQuickFormatting);
   setChecked("hideChatImageButton", settings.hideChatImageButton);
   setChecked("replaceChatImageWithOocButton", !!settings.replaceChatImageWithOocButton);
   setChecked("showAsteriskButton", !!settings.showAsteriskButton);
   setValue("composerShortcutPlacement", ["inside-right", "outside-left", "outside-right"].includes(settings.composerShortcutPlacement) ? settings.composerShortcutPlacement : "inside-right");
+  setChecked("enableChatKeyboardShortcuts", settings.enableChatKeyboardShortcuts === true);
+  setValue("chatKeyboardShortcuts", typeof settings.chatKeyboardShortcuts === "string" ? settings.chatKeyboardShortcuts : '{"previous":"ArrowLeft","next":"ArrowRight"}');
+  window.dsqRenderChatKeyboardBindings?.();
   setValue("chatEnterKeyBehavior", ["site-default", "send", "newline"].includes(settings.chatEnterKeyBehavior) ? settings.chatEnterKeyBehavior : "site-default");
   setChecked("autoPairAsterisks", !!settings.autoPairAsterisks);
   setChecked("showFormattingToolbar", !!settings.showFormattingToolbar);
@@ -617,6 +634,17 @@ async function load() {
   setChecked("enablePersonaOrganizer", !!settings.enablePersonaOrganizer);
   setValue("personaFolders", settings.personaFolders || "");
   setChecked("personaShowLocalMetaInPicker", settings.personaShowLocalMetaInPicker !== false);
+  setChecked("personaOrgDisplayNames", settings.personaOrgDisplayNames !== false);
+  setChecked("personaOrgTitles", settings.personaOrgTitles !== false);
+  setChecked("personaOrgNotes", settings.personaOrgNotes !== false);
+  setChecked("personaOrgSorting", settings.personaOrgSorting !== false);
+  setChecked("personaOrgSearch", settings.personaOrgSearch !== false);
+  setChecked("personaOrgFavorites", settings.personaOrgFavorites !== false);
+  setChecked("personaOrgFolders", settings.personaOrgFolders !== false);
+  setChecked("personaOrgLibrary", settings.personaOrgLibrary !== false);
+  setChecked("personaOrgDuplicate", settings.personaOrgDuplicate !== false);
+  setChecked("personaOrgProfileLinks", settings.personaOrgProfileLinks !== false);
+  setValue("personaOrgChatNameMode", ["native","alias","title"].includes(settings.personaOrgChatNameMode) ? settings.personaOrgChatNameMode : "native");
   setChecked("showPersonaQuickSwitch", !!settings.showPersonaQuickSwitch);
   setChecked("autoAcceptPersonaChange", settings.autoAcceptPersonaChange);
   setValue("personaQuickSwitchLimit", String(settings.personaQuickSwitchLimit || 6));
@@ -740,7 +768,8 @@ async function load() {
     });
   }
   if (activeTab === "bot-tools") loadCreatorBackupManager().catch(() => {});
-  if (activeTab === "control") setupControlCenterView().catch(() => {});
+  if (activeTab === "general") setupControlCenterView().catch(() => {});
+  if (activeTab === "content-status") renderContentStatusPage();
   if (activeTab === "account") refreshAccountSyncUi().catch(() => {});
   if (activeTab === "changelog") loadChangelog();
   if (activeOptionsTab() === "appearance") renderMiniPanelPreview();

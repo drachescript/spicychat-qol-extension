@@ -262,6 +262,8 @@ async function getReachableDiagnosticContext() {
     pingsAnswered: responsive.length,
     tabsNoPingReply: pinged.length - responsive.length,
     pingNoReceiver: pinged.filter(row=>row.pingOutcome==='no-receiver').length,
+    staleNoReceiver: pinged.filter(row=>row.pingOutcome==='no-receiver'&&!!staleTabs[String(row.tab.id)]).length,
+    unmarkedNoReceiver: pinged.filter(row=>row.pingOutcome==='no-receiver'&&!staleTabs[String(row.tab.id)]).length,
     pingTimeouts: pinged.filter(row=>row.pingOutcome==='timeout').length,
     pingMessagingErrors: pinged.filter(row=>row.pingOutcome==='messaging-error').length,
     pingEmptyReplies: pinged.filter(row=>row.pingOutcome==='empty-response').length,
@@ -282,6 +284,8 @@ async function getReachableDiagnosticContext() {
     lightRuntimeReady: ready.length > 0,
     // Status only; no page text, account data or full diagnostic payload.
     lightStartupStage: String(lights.find(row => row.light?.ok)?.light?.startup?.stage || "unknown").slice(0, 32),
+    lightStartupFailedPhase: String(lights.find(row => row.light?.ok)?.light?.startup?.failedPhase || "").replace(/[^a-z-]/g, "").slice(0, 32),
+    lightStartupErrorType: String(lights.find(row => row.light?.ok)?.light?.startup?.errorType || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 64),
     probeScope: "read-only; two current-version snapshots maximum"
   };
   const winner = snapshots.find(row => row.pageDiagnostics?.ok);

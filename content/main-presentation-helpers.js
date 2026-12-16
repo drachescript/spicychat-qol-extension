@@ -46,6 +46,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // Shared deadline only: no independent polling or input payload capture.
+  DS.optionalChatQuietDeadline = () => {
+    if (!DS.isSingleChatPage?.()) return 0;
+    const s = DS.state || {};
+    return Math.max(Number(s.userTypingUntil || 0), Number(s.nativeActionQuietUntil || 0),
+      Number(s.chatEnhancerQuietUntil || 0), Number(s.chatReplyRenderQuietUntil || 0),
+      Number(s.userScrollingUntil || 0), Number(s.chatHistoryBatchUntil || 0));
+  };
+
   function installTypingPerformanceTracker() {
     if (DS.state.typingPerformanceTrackerInstalled) return;
     DS.state.typingPerformanceTrackerInstalled = true;

@@ -41,16 +41,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const parent = target.parentElement;
     const selector = `.ds-creation-bulk-tools[data-ds-tool='${key}']`;
     const candidates = [...document.querySelectorAll(selector)];
-    let existing = candidates.find(node => node.parentElement === parent && node.nextElementSibling === target) || null;
+    // Reuse the same control when React changes the inner input wrapper.
+    // Do not adopt controls from another form or a different native field.
+    let existing = candidates.find(node => node.parentElement === parent && node.nextElementSibling === target) ||
+      candidates.find(node => node.parentElement === parent) || null;
 
     for (const node of candidates) {
       if (node !== existing) node.remove();
     }
 
-    if (existing) return existing;
+    if (existing) {
+      if (existing.nextElementSibling !== target) target.insertAdjacentElement("beforebegin", existing);
+      return existing;
+    }
     const bar = document.createElement("div");
     bar.className = "ds-creation-bulk-tools";
     bar.dataset.dsTool = key;
+    bar.dataset.dsOwned = "1";
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
@@ -91,8 +98,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function insertLorebookKeywords() {
+    if (DS.state?.lorebookImportActive || DS.activeLorebookEntryImport) return "Finish or pause the active import first.";
     const input = lorebookKeywordInput();
-    if (!input) return "Keyword field not found.";
+    if (!input || input.disabled) return "Keyword field unavailable or full.";
     const requested = await readCopiedList("Lorebook keywords");
     if (!requested.length) return "Nothing copied.";
     const existing = existingLorebookKeywords(input);
@@ -171,9 +179,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     fields.forEach(field => {
       const textarea = field.querySelector('textarea[name="content"]');
       if (!textarea) return;
-      field.classList.add("ds-lorebook-content-expanded");
+      if (!field.classList.contains("ds-lorebook-content-expanded")) field.classList.add("ds-lorebook-content-expanded");
       const dialog = field.closest("div.fixed.z-\\[900000\\], div[class*='z-[900000]']") || field.closest("div.fixed");
-      dialog?.classList.add("ds-lorebook-entry-dialog-expanded");
+      if (dialog && !dialog.classList.contains("ds-lorebook-entry-dialog-expanded")) dialog.classList.add("ds-lorebook-entry-dialog-expanded");
     });
   }
 
@@ -189,7 +197,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!settings.enabled) { removeTools(); return; }
 
     const keyword = lorebookKeywordInput();
-    if (settings.lorebookBulkKeywordPaste && keyword) ensureToolbar(keyword.closest("div.relative") || keyword, "lorebook-keywords", "Insert copied", insertLorebookKeywords);
+    const keywordField = keyword?.closest('[data-field-name="keywords"]') ||
+      // At the native 12-chip limit or during hydration, the text input can
+      // disappear. The field and its form remain the stable ownership anchor.
+      [...document.querySelectorAll('form [data-field-name="keywords"]')].find(field => field.closest('form')?.querySelector('textarea[name="content"]'));
+    if (settings.lorebookBulkKeywordPaste && keywordField) ensureToolbar(keywordField, "lorebook-keywords", "Insert copied", insertLorebookKeywords);
     else document.querySelectorAll('.ds-creation-bulk-tools[data-ds-tool="lorebook-keywords"]').forEach(el => el.remove());
 
     const tags = chatbotTagInput();

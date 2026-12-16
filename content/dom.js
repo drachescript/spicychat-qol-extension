@@ -563,8 +563,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   };
 
+  const nativeNavigationShellSelector = "nav[data-testid='Navigation'],[data-testid='NavigationRoot'],[data-testid='NavigationScrollArea'],[data-testid='NavigationHeader'],[data-testid='NavigationPinnedFooter']";
+  DS.isProtectedNavigationShell = el => !!(el?.matches?.(nativeNavigationShellSelector) || el?.querySelector?.(nativeNavigationShellSelector));
+  DS.isProtectedPageShell = el => !!(el?.matches?.("#root,body,html,main,[role='main'],[data-testid='AppLayout'],[data-testid='PersistentTopBar'],[data-testid='SearchClientCharacterListingBody'],[data-testid='CharacterListingResults'],[data-testid='Hits']") || DS.isProtectedNavigationShell(el));
+  DS.restoreProtectedNavigationShells = () => {
+    let restored = 0;
+    for (const el of DS.qsa("[data-ds-hidden='1'][data-ds-reason]")) {
+      if (!DS.isProtectedNavigationShell(el)) continue;
+      DS.unhideElement(el); restored++;
+    }
+    if (restored) DS.runtimeLog?.("warn", "sidebar", "Restored QoL-hidden native navigation shells", { restored });
+    return restored;
+  };
   DS.hideElement = function hideElement(el, reason = "") {
     if (!el) return;
+    if (DS.isProtectedPageShell(el)) {
+      if (el.dataset?.dsHidden === "1" && el.dataset?.dsReason) DS.unhideElement(el);
+      const perf = DS.state?.runtimePerformance;
+      if (perf) perf.preventedNativeShellHides = Number(perf.preventedNativeShellHides || 0) + 1;
+      return;
+    }
     if (DS.isNativeEditorAttachmentTarget?.(el)) return;
     if (el instanceof Element && DS.isSingleChatPage?.()) {
       const selector = "[data-testid^='GroupChatCharacterSelector-']";

@@ -111,12 +111,24 @@ async function runChatNudgeScan() {
   return { checked: rows.length, notified, pending };
 }
 
+// Serialize configuration changes so a stale enable cannot recreate the
+// recurring alarm after a newer disable. No saved settings snapshot is retained.
+let chatNudgeAlarmRevision=0, chatNudgeAlarmTail=Promise.resolve();
 function configureChatNudgeAlarm(runNow = false) {
-  try {
-    chrome.alarms.clear(CHAT_NUDGE_ALARM, () => {
-      chrome.alarms.create(CHAT_NUDGE_ALARM, { periodInMinutes: CHAT_NUDGE_SCAN_MINUTES, delayInMinutes: runNow ? 0.1 : CHAT_NUDGE_SCAN_MINUTES });
+  const revision=++chatNudgeAlarmRevision;
+  const configure=async()=>{
+    if(revision!==chatNudgeAlarmRevision)return;
+    const installed=dsqBackgroundHasFeature("chat-nudges");
+    const settings=installed?(await storageGet(["settings"]))?.settings||{}:{};
+    if(revision!==chatNudgeAlarmRevision)return;
+    await new Promise((resolve,reject)=>{
+      try {chrome.alarms.clear(CHAT_NUDGE_ALARM,()=>chrome.runtime.lastError?reject(Error("Alarm clear failed")):resolve());}catch(error){reject(error);}
     });
-  } catch {}
+    if(revision!==chatNudgeAlarmRevision||!installed||settings.enabled===false||settings.enableChatNudges!==true)return;
+    await chrome.alarms.create(CHAT_NUDGE_ALARM,{periodInMinutes:CHAT_NUDGE_SCAN_MINUTES,delayInMinutes:runNow?0.1:CHAT_NUDGE_SCAN_MINUTES});
+  };
+  chatNudgeAlarmTail=chatNudgeAlarmTail.then(configure).catch(()=>{});
+  return chatNudgeAlarmTail;
 }
 
 // Optional alarm handler owned by chat-nudges. Omitted modules do not register a handler.

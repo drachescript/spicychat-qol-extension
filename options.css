@@ -1663,6 +1663,8 @@ footer.hidden { display: none; }
 .feature-index-list { display: grid; gap: 10px; margin-top: 14px; }
 .feature-index-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px; border: 1px solid #34373c; border-radius: 10px; background: #111214; }
 .feature-index-main { min-width: 0; }
+.feature-index-item.feature-index-no-action { grid-template-columns: minmax(0, 1fr) auto; }
+@media (max-width: 700px) { .feature-index-item.feature-index-no-action { grid-template-columns: 1fr; } }
 .feature-index-title { font-weight: 700; line-height: 1.35; }
 .feature-index-path { color: #999; font-size: 12px; margin-top: 3px; }
 .feature-index-badges { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }

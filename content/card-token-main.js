@@ -486,6 +486,7 @@ if (!(() => { try {
   // issue any extra account requests. Never expose the settings response itself.
   let nativeFavoriteIds = null;
   let nativeFavoriteObservedAt = 0;
+  let nativeFavoriteIdentity = null;
   const favoriteIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   function isNativeFavoritesSettingsRead(input, method) {
     if (String(method || 'GET').toUpperCase() !== 'GET') return false;
@@ -494,7 +495,9 @@ if (!(() => { try {
       return url.origin === 'https://prod.nd-api.com' && /^\/(?:v2\/)?users\/settings\/?$/i.test(url.pathname);
     } catch { return false; }
   }
-  function captureNativeFavoritesSettings(data) {
+  function captureNativeFavoritesSettings(data, token) {
+    const identity=quotaBearerIdentity(token);
+    if(!identity||token!==capturedToken)return;
     const root = data && typeof data === 'object' ? data : null;
     if (!root) return;
     const containers = [root, root.data, root.settings, root.data?.settings, root.user?.settings];
@@ -518,14 +521,396 @@ if (!(() => { try {
       ids.push(id);
     }
     nativeFavoriteIds = [...new Set(ids)];
+    nativeFavoriteIdentity=identity;
     nativeFavoriteObservedAt = Date.now();
     try { window.dispatchEvent(new CustomEvent(FAVORITES_NATIVE_OBSERVED)); } catch {}
   }
+  // Native Favorites collections (4.14.1). Keep cursor evidence in this page
+  // only; never expose authorization or raw account profile responses.
+  let favoritesCursorEvidence = null, favoritesCursorMode = '', favoritesReadBusy = false, favoritesWriteBusy = false, favoritesWriteStop = false, favoritesReadStop = false;
+  const collectionReadRoute = () => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?favorite-bots\/?$/i.test(location.pathname);
+  function favoriteListUrl(input, method) {
+    if (String(method||'GET').toUpperCase() !== 'GET') return null;
+    const url = parseApiUrl(input);
+    return url?.origin === 'https://prod.nd-api.com' && url.pathname === '/users/favorites/characters' ? url : null;
+  }
+  function cursorJSON(value) {
+    if (!value || typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return '['+value.map(cursorJSON).join(',')+']';
+    return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+cursorJSON(value[k])).join(',')+'}';
+  }
+  function cursorEncoding(value, sent) {
+    if (typeof value === 'string' && value === sent) return 'string';
+    if (value && typeof value === 'object') {
+      try { if (cursorJSON(JSON.parse(sent)) === cursorJSON(value)) return 'json'; } catch {}
+    }
+    return '';
+  }
+  function observeFavoritesPage(url, data, token) {
+    if (!url || !token || token !== capturedToken || !Array.isArray(data?.data)) return;
+    const identity = quotaBearerIdentity(token), sent = url.searchParams.get('lastKey');
+    if (!identity) return;
+    if(favoritesCursorEvidence?.identity!==identity){favoritesCursorEvidence={identity,pages:[],sent:[]};favoritesCursorMode='';}
+    const evidence=favoritesCursorEvidence;
+    if(sent&&!evidence.sent.includes(sent))evidence.sent.push(sent);
+    if(data.lastKey!=null)evidence.pages.push(data.lastKey);
+    if(evidence.sent.length>24)evidence.sent.shift();
+    if(evidence.pages.length>24)evidence.pages.shift();
+    // A later page can finish before the earlier response's clone is parsed.
+    if(!favoritesCursorMode)for(const cursor of evidence.pages){for(const next of evidence.sent){const mode=cursorEncoding(cursor,next);if(mode){favoritesCursorMode=mode;break;}}if(favoritesCursorMode)break;}
+  }
+  function strictFavoriteIds(rows) {
+    if (!Array.isArray(rows) || rows.length > 150000) throw Error('Invalid native favorite IDs');
+    const ids=rows.map(row=>typeof row==='string'?row:row?.characterId||row?.character_id||row?.id).map(id=>String(id||'').toLowerCase());
+    if (ids.some(id=>!favoriteIdPattern.test(id)) || new Set(ids).size!==ids.length) throw Error('Invalid or duplicate native favorite IDs');
+    return ids;
+  }
+  // Official collection limits announced 2026-12-14. Read older/larger evidence
+  // without truncation; only guard new writes. Server remains authoritative.
+  const NATIVE_COLLECTION_LIMIT=60, NATIVE_COLLECTION_ITEM_LIMIT=2000;
+  async function readCollectionSnapshot(requestId) {
+    const send = result => window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...result})}));
+    if (!active || !collectionReadRoute() || favoritesReadBusy || favoritesWriteBusy || !isJwt(capturedToken)) {send({ok:false,status:'collection-read-unavailable'});return;}
+    const token=capturedToken, identity=quotaBearerIdentity(token);
+    if (!identity) {send({ok:false,status:'account-unverified'});return;}
+    favoritesReadBusy=true;favoritesReadStop=false;
+    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),90000);
+    let ids=[], collections=[], collectionIds=[], listComplete=false, membershipComplete=false, status='success';
+    const check=()=>{if(favoritesReadStop)throw Error('scan stopped');if(!active||!collectionReadRoute()||token!==capturedToken||document.hidden||ctl.signal.aborted)throw Error('session or page changed');};
+    const read=async path=>{
+      check();
+      const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');
+      if(version&&version.length<80)headers['x-app-version']=version;
+      if(capturedCountry)headers['x-country']=capturedCountry;
+      if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      const r=await nativeFetch('https://prod.nd-api.com'+path,{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
+      check();if(!r.ok)throw Error('HTTP '+r.status);
+      const raw=await r.text();if(raw.length>16*1024*1024)throw Error('response too large');
+      const value=JSON.parse(raw);check();return value;
+    };
+    // The native Favorites listing and collection membership are independent
+    // observations. An unavailable collection endpoint must not hide a valid
+    // listing, and a pagination failure must not invalidate verified collections.
+    // A session, rate-limit, cancellation, or server failure stops all work.
+    const message=e=>String(e?.message||e).slice(0,120);
+    const fatal=e=>{try{check();}catch{return true;}return /^HTTP (401|403|429|5\d\d)\b/.test(String(e?.message||e));};
+    let accountKey='', collectionStatus='not read', listStatus='not read', collectionListVerified=false;
+    const result=()=>({schemaVersion:1,ok:status==='success'&&membershipComplete&&listComplete,status,accountKey,
+      ids:[...new Set([...ids,...collectionIds])],listIds:ids,collections,listComplete,membershipComplete,
+      collectionStatus,listStatus,collectionListVerified,observedAt:Date.now()});
+    try {
+      accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
+      check();
+      try {
+        const rows=await read('/users/favorite-collections');
+        if(!Array.isArray(rows)||rows.length>10000)throw Error('invalid collection list');
+        const validated=rows.map(c=>({id:String(c?.id||'').toLowerCase(),name:String(c?.name||'').slice(0,200),
+          itemCount:typeof c?.itemCount==='number'||typeof c?.itemCount==='string'&&/^\d+$/.test(c.itemCount)?Number(c.itemCount):NaN}));
+        if(validated.some(c=>!favoriteIdPattern.test(c.id)||!Number.isSafeInteger(c.itemCount)||c.itemCount<0)||new Set(validated.map(c=>c.id)).size!==validated.length)throw Error('invalid collection list');
+        collections=validated;collectionListVerified=true;
+        const members=new Map(), known=new Set(collections.map(c=>c.id)), ambiguous=new Set();
+        let memberRows=[];
+        if(collections.length){
+          try{memberRows=await read('/users/favorite-collections/characters');}
+          catch(e){if(fatal(e)||!/^HTTP (404|405)$/.test(String(e?.message||e)))throw e;memberRows=[];}
+        }
+        if(Array.isArray(memberRows))for(const row of memberRows){const id=String(row?.collectionId||'').toLowerCase();if(!known.has(id))continue;if(members.has(id)||ambiguous.has(id)){members.delete(id);ambiguous.add(id);continue;}try{members.set(id,strictFavoriteIds(row.characterIds));}catch{ambiguous.add(id);}}
+        let fallbackReads=0;
+        for(const c of collections){
+          check();let group=members.get(c.id);
+          if(!group||group.length!==c.itemCount){
+            // Allow one explicit fallback read per announced collection slot. No automatic retries or new
+            // background traffic. Do not label unread memberships as empty.
+            if(fallbackReads>=NATIVE_COLLECTION_LIMIT){c.membershipStatus='not-verified';continue;}
+            fallbackReads++;
+            try{group=strictFavoriteIds((await read('/users/favorite-collections/'+c.id+'/characters'))?.characterIds);}catch(e){if(fatal(e))throw e;group=null;}
+            await new Promise(resolve=>setTimeout(resolve,150));
+          }
+          if(!group||group.length!==c.itemCount){c.membershipStatus='count-mismatch';continue;}
+          c.ids=group;c.membershipStatus='verified';collectionIds.push(...group);
+        }
+        membershipComplete=collections.every(c=>c.membershipStatus==='verified');
+        collectionStatus=membershipComplete?'success':`${collections.filter(c=>c.membershipStatus==='verified').length}/${collections.length} verified`;
+      }catch(e){collectionStatus=message(e);if(fatal(e))throw e;}
+      check();
+      try{
+        const seen=new Set(), cursors=new Set();let cursor=null;
+        for(let page=0;page<300;page++){
+          const params=new URLSearchParams({limit:'500'});
+          if(cursor!==null){
+            const serialized=typeof cursor==='string'?cursor:(favoritesCursorEvidence?.identity===identity&&favoritesCursorMode==='json'?JSON.stringify(cursor):null);
+            if(!serialized)throw Error('native lastKey encoding not observed; reload Favorites and retry');
+            if(cursors.has(serialized))throw Error('repeated native cursor');cursors.add(serialized);params.set('lastKey',serialized);
+          }
+          const data=await read('/users/favorites/characters?'+params);
+          const pageIds=strictFavoriteIds(data?.data);
+          if(pageIds.length>500||pageIds.some(id=>seen.has(id)))throw Error('repeated or invalid native page');
+          for(const id of pageIds){seen.add(id);ids.push(id);}
+          cursor=data.lastKey??null;
+          if(cursor===null||cursor===''){listComplete=true;break;}
+          if(!pageIds.length)throw Error('empty page with cursor');
+          await new Promise(resolve=>setTimeout(resolve,150));
+        }
+        if(!listComplete)throw Error('native page limit reached');
+        listStatus='success';
+      }catch(e){listStatus=message(e);if(fatal(e))throw e;}
+      check();
+      status=membershipComplete&&listComplete?'success':`Collections: ${collectionStatus}; Favorites: ${listStatus}`.slice(0,160);
+      send(result());
+    }catch(e){
+      status=message(e);
+      // Never dispatch account evidence after an account/route change. The
+      // caller can retain its previous snapshot and explicitly retry later.
+      if(!accountKey||!active||token!==capturedToken||!collectionReadRoute()||document.hidden){send({ok:false,status:'session-changed'});}
+      else{send({...result(),ok:false});}
+    }finally{clearTimeout(timer);favoritesReadBusy=false;favoritesReadStop=false;}
+  }
+  // Native favorite checks are repeated before writes; saved/history IDs are not enough.
+  // A single explicit native confirmation authorizes only the reviewed IDs and
+  // destinations in this tab. Never persist approval, and never accept an
+  // arbitrary per-batch "skip confirmation" flag from the event bridge.
+  let favoriteRunPermit=null, favoriteRunEpoch=0;
+  function revokeFavoriteRun(){favoriteRunPermit=null;favoriteRunEpoch++;}
+  function nativeRetryAfter(response){
+    const raw=response.headers?.get?.('Retry-After');if(!raw)return 15000;
+    const seconds=Number(raw),ms=Number.isFinite(seconds)?seconds*1000:Date.parse(raw)-Date.now();
+    return Number.isFinite(ms)?Math.max(1000,Math.ceil(ms)):15000;
+  }
+  async function authorizeFavoriteRun(requestId,plan){
+    const send=value=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...value})}));
+    const token=capturedToken,identity=quotaBearerIdentity(token);
+    if(favoriteRunPermit&&(favoriteRunPermit.token!==token||Date.now()>favoriteRunPermit.expires))revokeFavoriteRun();
+    const epoch=favoriteRunEpoch;
+    try{
+      if(!active||!collectionReadRoute()||document.hidden||!identity||!isJwt(token)||favoritesReadBusy||favoritesWriteBusy||favoriteRunPermit)throw Error('Native writer unavailable or another run active');
+      if(!favoriteIdPattern.test(plan?.runId||'')||!['later','collections'].includes(plan.kind))throw Error('Invalid run plan');
+      const hash=async prefix=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prefix+identity))),x=>x.toString(16).padStart(2,'0')).join('');
+      const [accountKey,scopeKey]=await Promise.all([hash('dsq-favorites-native-v1:'),hash('dsq-quota-bearer-v1:')]);
+      if(accountKey!==plan.accountKey||plan.kind==='later'&&scopeKey!==plan.scopeKey)throw Error('Account changed');
+      const current=()=>active&&collectionReadRoute()&&!document.hidden&&token===capturedToken&&epoch===favoriteRunEpoch&&!favoritesReadBusy&&!favoritesWriteBusy&&!favoriteRunPermit;
+      if(!current())throw Error('Account or page changed');
+      const rows=plan.kind==='later'?[{name:'',collectionId:'',maxItems:0,ids:plan.ids}]:plan.targets;
+      if(!Array.isArray(rows)||!rows.length||rows.length>60)throw Error('Invalid run targets');
+      const targets=new Map(),all=new Set();
+      for(const row of rows){
+        const ids=strictFavoriteIds(row?.ids),name=row?.name,collectionId=String(row?.collectionId||'').toLowerCase(),maxItems=row?.maxItems;
+        if(!ids.length||!row.ids.every(id=>typeof id==='string')||ids.length>(plan.kind==='later'?10000:2000)||typeof name!=='string'||targets.has(name)||collectionId&&!favoriteIdPattern.test(collectionId)||plan.kind==='collections'&&(!name.trim()||name!==name.trim()||name.length>100||/[\x00-\x1f\x7f]/.test(name)||!Number.isSafeInteger(maxItems)||maxItems<1||maxItems>2000)||ids.some(id=>all.has(id)))throw Error('Invalid or overlapping run targets');
+        ids.forEach(id=>all.add(id));targets.set(name,{collectionId,maxItems,ids:new Set(ids)});
+      }
+      if(!current())throw Error('Account or page changed');
+      const message=plan.kind==='later'?`Add up to ${all.size} selected Later bots to main native Favorites? Existing Favorites are skipped. Later and collections stay unchanged.`:`Run all ${all.size} assignments across ${targets.size} native collection(s)?\n${[...targets].map(([name,target])=>name+": "+target.ids.size+(target.collectionId?"":" (may create)")).join("\n")}\nMain-list behavior may change. No unfavoriting or removal from other collections.`;
+      if(!window.confirm(message+' Progress is saved in batches. Stop at any time. Continue?'))return send({ok:false,status:'cancelled'});
+      if(!current())throw Error('Account or page changed');
+      favoriteRunPermit={runId:plan.runId,kind:plan.kind,token,accountKey,scopeKey,targets,expires:Date.now()+180000};
+      send({ok:true,runId:plan.runId,accountKey,scopeKey});
+    }catch(e){send({ok:false,status:String(e?.message||e).slice(0,160)});}
+  }
+  function approvedFavoriteBatch(kind,plan,ids,token){
+    const permit=favoriteRunPermit,target=permit?.targets.get(kind==='later'?'':plan.name);
+    if(!permit||permit.runId!==plan.runId||permit.kind!==kind||permit.token!==token||permit.accountKey!==plan.accountKey||kind==='later'&&permit.scopeKey!==plan.scopeKey||!active||!collectionReadRoute()||document.hidden||Date.now()>permit.expires||!target||kind==='collections'&&(target.collectionId!==String(plan.collectionId||'').toLowerCase()||target.maxItems!==plan.maxItems)||ids.some(id=>!target.ids.has(id)))throw Error('Run approval expired or batch differs from reviewed plan; resume explicitly');
+    permit.expires=Date.now()+180000;return {permit,target};
+  }
+  function finishFavoriteBatch(approval,ids,collectionId){
+    if(!approval||favoriteRunPermit!==approval.permit)return;
+    if(collectionId)approval.target.collectionId=collectionId;
+    for(const id of ids)approval.target.ids.delete(id);
+    approval.permit.expires=Date.now()+180000;
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&favoriteRunPermit){revokeFavoriteRun();favoritesWriteStop=true;}});
+  async function runNativeCollectionBatch(requestId, plan) {
+    const transactionId=plan?.transactionId;
+    const send=result=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...(transactionId?{transactionVersion:1,transactionId}:{}),...result})}));
+    if(plan?.transactionVersion!==1||!favoriteIdPattern.test(transactionId||'')){send({ok:false,status:'invalid collection transaction'});return;}
+    if(!active||!collectionReadRoute()||favoritesReadBusy||favoritesWriteBusy||!isJwt(capturedToken)){send({ok:false,status:'native collection writer unavailable'});return;}
+    const token=capturedToken, identity=quotaBearerIdentity(token);
+    const name=typeof plan?.name==='string'?plan.name.trim():'';
+    const target=String(plan?.collectionId||'').toLowerCase();let ids;
+    const maxItems=plan?.maxItems===undefined?NATIVE_COLLECTION_ITEM_LIMIT:plan.maxItems;
+    if(!Number.isSafeInteger(maxItems)||maxItems<1||maxItems>NATIVE_COLLECTION_ITEM_LIMIT){send({ok:false,status:'invalid collection planning size (1–2000)'});return;}
+    try{ids=strictFavoriteIds(plan?.ids);}catch{send({ok:false,status:'invalid selection'});return;}
+    if(!identity||!/^[a-f0-9]{64}$/.test(plan?.accountKey||'')||!name||name.length>100||/[\x00-\x1f\x7f]/.test(name)||target&&!favoriteIdPattern.test(target)||!ids.length||ids.length>500){send({ok:false,status:'invalid migration plan'});return;}
+    // No unattended native writes from CustomEvent or persisted state alone.
+    let approval=null;
+    if(plan.runId){try{approval=approvedFavoriteBatch('collections',plan,ids,token);}catch(e){send({ok:false,status:e.message});return;}}
+    else if(!window.confirm(`Add up to ${ids.length} checked favorite bots to native collection “${name}”?${target?'':' A new collection may be created.'} Main-list behavior may change. QoL will not request unfavoriting or removal from other collections. Continue?`)){send({ok:false,status:'cancelled'});return;}
+    favoritesWriteBusy=true;favoritesWriteStop=false;
+    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),90000);
+    const verified=[],notCurrent=[];let collectionId=target,status='success',verifiedAccountKey=null,retryAfterMs=null;
+    const check=()=>{if(!active||!collectionReadRoute()||token!==capturedToken||document.hidden||ctl.signal.aborted)throw Error('account or page changed');};
+    const request=async(path,body)=>{
+      check();const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');
+      if(version&&version.length<80)headers['x-app-version']=version;
+      if(capturedCountry)headers['x-country']=capturedCountry;if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      const method=body===undefined?'GET':'POST';if(body!==undefined)headers['Content-Type']='application/json';
+      const r=await nativeFetch('https://prod.nd-api.com'+path,{method,headers,credentials:'include',cache:'no-store',redirect:'error',signal:ctl.signal,...(body===undefined?{}:{body:JSON.stringify(body)})});
+      check();if(!r.ok){
+        // Preserve a bounded machine-readable rejection code when the native
+        // service supplies one. A generic 4xx is not proof of a capacity limit.
+        let code='';if([400,409,422].includes(r.status)){try{const raw=await r.text();if(raw.length<=16384){const data=JSON.parse(raw),candidate=data?.code??data?.errorCode??data?.error?.code;if(typeof candidate==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(candidate))code=candidate;}}catch{}}
+        if(r.status===429)retryAfterMs=nativeRetryAfter(r);
+        throw Error('HTTP '+r.status+(code?' · '+code:''));
+      }const raw=await r.text();if(raw.length>16*1024*1024)throw Error('response too large');const value=JSON.parse(raw);check();return value;
+    };
+    try{
+      const accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
+      check();if(accountKey!==plan.accountKey)throw Error('different account; saved queue not run');verifiedAccountKey=accountKey;
+      const readCollections=async()=>{const rows=await request('/users/favorite-collections');if(!Array.isArray(rows)||rows.length>10000||rows.some(c=>!favoriteIdPattern.test(String(c?.id||''))||typeof c.name!=='string')||new Set(rows.map(c=>c.id.toLowerCase())).size!==rows.length)throw Error('invalid native collection list');return rows;};
+      let rows=await readCollections();
+      if(collectionId){if(!rows.some(c=>c.id.toLowerCase()===collectionId&&c.name===name))throw Error('target collection changed or missing');}
+      else {
+        // A prior creation may have succeeded without a reply. Do not create a
+        // duplicate when resuming. An exact, unique name can be reused only
+        // after the current explicit confirmation.
+        const existing=rows.filter(c=>c.name===name);
+        if(existing.length>1)throw Error('multiple collections have this name; select an existing target');
+        if(existing.length===1)collectionId=existing[0].id.toLowerCase();
+        else{
+          if(favoritesWriteStop)throw Error('stopped');
+          if(rows.length>=NATIVE_COLLECTION_LIMIT)throw Error('native collection count limit reached (60; local guard)');
+          const created=await request('/users/favorite-collections',{name});
+          collectionId=String(created?.collection?.id||'').toLowerCase();
+          if(!favoriteIdPattern.test(collectionId))throw Error('collection creation not verified; check native list before retry');
+          rows=await readCollections();if(!rows.some(c=>c.id.toLowerCase()===collectionId&&c.name===name))throw Error('created collection not verified');
+        }
+      }
+      const path='/users/favorite-collections/'+collectionId+'/characters';
+      const existing=new Set(strictFavoriteIds((await request(path))?.characterIds));
+      {const row=rows.find(c=>String(c.id).toLowerCase()===collectionId);if(row?.itemCount==null||!Number.isSafeInteger(Number(row.itemCount))||Number(row.itemCount)!==existing.size)throw Error('collection count unavailable or changed; rescan');}
+      let currentCount=existing.size;
+      // A previous interrupted batch may already have succeeded.
+      for(const id of ids)if(existing.has(id))verified.push(id);
+      const pending=ids.filter(id=>!existing.has(id));
+      for(let i=0;i<pending.length;i+=20){
+        check();if(favoritesWriteStop){status='stopped';break;}
+        const group=pending.slice(i,i+20);
+        const liked=new Set(strictFavoriteIds((await request('/users/favorites/characters/check',{ids:group}))?.likedIds));
+        if([...liked].some(id=>!group.includes(id)))throw Error('favorite check returned unexpected IDs');
+        const eligible=group.filter(id=>liked.has(id));notCurrent.push(...group.filter(id=>!liked.has(id)));
+        const current=eligible.slice(0,Math.max(0,maxItems-currentCount));
+        if(favoritesWriteStop){status='stopped';break;}
+        if(current.length){
+          const result=await request(path,{characterIds:current});
+          if(!result||typeof result!=='object'||!Object.hasOwn(result,'added'))throw Error('native add result ambiguous; resume to verify');
+          const membership=await request('/users/favorite-collections/membership',{characterIds:current});
+          if(!membership||Number(membership[collectionId])!==current.length){const actual=new Set(strictFavoriteIds((await request(path))?.characterIds));if(!current.every(id=>actual.has(id)))throw Error('collection add not fully verified; resume to recheck');}
+          verified.push(...current);currentCount+=current.length;
+        }
+        if(current.length<eligible.length){status='collection capacity reached ('+maxItems+'; local guard); remaining IDs retained';break;}
+        if(i+20<pending.length)await new Promise(r=>setTimeout(r,300));
+      }
+    }catch(e){status=String(e?.message||e).slice(0,160);}
+    finally{clearTimeout(timer);favoritesWriteBusy=false;favoritesWriteStop=false;}
+    // If the session changed, the saved plan will be reconciled on a later
+    // explicit resume rather than accepting results across accounts.
+    if(token!==capturedToken||!collectionReadRoute()||document.hidden){send({ok:false,status:'session changed; resume to verify'});return;}
+    if(verifiedAccountKey)finishFavoriteBatch(approval,[...verified,...notCurrent],collectionId);
+    send({ok:status==='success',status,collectionId,verified,notCurrent,retryAfterMs,...(transactionId&&verifiedAccountKey?{accountKey:verifiedAccountKey}: {})});
+  }
+  // Account-bound organizer readback. Only the already observed check contract
+  // is used; no guessed favorite creation or collection-removal endpoint.
+  async function organizerRead(requestId, action, plan) {
+    const send=value=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...value})}));
+    const token=capturedToken,identity=quotaBearerIdentity(token);
+    if(!active||!collectionReadRoute()||document.hidden||!identity)return send({ok:false,status:'account-unverified'});
+    const hash=async prefix=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prefix+identity))),x=>x.toString(16).padStart(2,'0')).join('');
+    const check=()=>{if(!active||!collectionReadRoute()||document.hidden||token!==capturedToken)throw Error('account or page changed');};
+    let ownsRead=false, timer=null,retryAfterMs=null;
+    try{
+      const [accountKey,scopeKey]=await Promise.all([hash('dsq-favorites-native-v1:'),hash('dsq-quota-bearer-v1:')]);check();
+      if(action==='organizer-account')return send({ok:true,accountKey,scopeKey});
+      if(plan?.accountKey!==accountKey||favoritesReadBusy||favoritesWriteBusy)throw Error('account changed or native work in progress');
+      const ids=strictFavoriteIds(plan.ids);if(!ids.length||ids.length>500)throw Error('invalid check batch');
+      const collectionId=String(plan.collectionId||'').toLowerCase();if(collectionId&&!favoriteIdPattern.test(collectionId))throw Error('invalid target collection');
+      favoritesReadBusy=true;favoritesReadStop=false;ownsRead=true;
+      const ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),90000);
+      const likedIds=[];
+      for(let i=0;i<ids.length;i+=20){
+        check();if(favoritesReadStop||ctl.signal.aborted)throw Error('check stopped');
+        const group=ids.slice(i,i+20),headers={Accept:'application/json',Authorization:'Bearer '+token,'Content-Type':'application/json','x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+        const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
+        if(capturedCountry)headers['x-country']=capturedCountry;if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+        const response=await nativeFetch('https://prod.nd-api.com/users/favorites/characters/check',{method:'POST',headers,credentials:'include',cache:'no-store',redirect:'error',signal:ctl.signal,body:JSON.stringify({ids:group})});
+        check();if(!response.ok){if(response.status===429)retryAfterMs=nativeRetryAfter(response);throw Error('HTTP '+response.status);}
+        const raw=await response.text();if(raw.length>65536)throw Error('check response too large');
+        const liked=strictFavoriteIds(JSON.parse(raw)?.likedIds);if(liked.some(id=>!group.includes(id)))throw Error('unexpected check IDs');
+        likedIds.push(...liked);if(i+20<ids.length)await new Promise(r=>setTimeout(r,300));
+      }
+      let memberIds=null;
+      if(collectionId){
+        check();if(favoritesReadStop)throw Error('check stopped');
+        const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+        const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
+        if(capturedCountry)headers['x-country']=capturedCountry;if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+        const response=await nativeFetch('https://prod.nd-api.com/users/favorite-collections/'+collectionId+'/characters',{method:'GET',headers,credentials:'include',cache:'no-store',redirect:'error',signal:ctl.signal});
+        check();if(!response.ok){if(response.status===429)retryAfterMs=nativeRetryAfter(response);throw Error('HTTP '+response.status);}
+        const raw=await response.text();if(raw.length>16*1024*1024)throw Error('collection response too large');
+        const members=new Set(strictFavoriteIds(JSON.parse(raw)?.characterIds));memberIds=likedIds.filter(id=>members.has(id));
+      }
+      check();if(favoritesReadStop)throw Error('check stopped');send({ok:true,accountKey,scopeKey,likedIds,...(collectionId?{collectionId,memberIds}:{})});
+    }catch(e){send({ok:false,status:String(e?.message||e).slice(0,160),retryAfterMs});}
+    finally{if(timer)clearTimeout(timer);if(ownsRead){favoritesReadBusy=false;favoritesReadStop=false;}}
+  }
+  // Native contract observed in the Dec 15 HAR: PATCH /v2/users/settings
+  // {likedBot: UUID}, success 200 with empty object. Never send likedBots,
+  // unlikedBot, or a replacement settings record. Independent check readback.
+  async function organizerAddFavorites(requestId, plan) {
+    const send=value=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...value})}));
+    const token=capturedToken,identity=quotaBearerIdentity(token);
+    let owns=false,timer=null,accountKey='',scopeKey='',checkedIds=[],likedIds=[],attempted=0,status='complete',approval=null,retryAfterMs=null;
+    try {
+      if(!active||!collectionReadRoute()||document.hidden||!identity||!isJwt(token)||favoritesReadBusy||favoritesWriteBusy)throw Error('Native Favorites writer unavailable');
+      const ids=strictFavoriteIds(plan?.ids);
+      if(!ids.length||ids.length>50||!plan.ids.every(id=>typeof id==='string'))throw Error('Invalid Favorites batch (1–50)');
+      const hash=async prefix=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prefix+identity))),x=>x.toString(16).padStart(2,'0')).join('');
+      const [a,b]=await Promise.all([hash('dsq-favorites-native-v1:'),hash('dsq-quota-bearer-v1:')]);accountKey=a;scopeKey=b;
+      if(plan.accountKey!==a||plan.scopeKey!==b||!active||!collectionReadRoute()||document.hidden||token!==capturedToken||favoritesReadBusy||favoritesWriteBusy)throw Error('Account changed or native work in progress');
+      if(plan.runId)approval=approvedFavoriteBatch('later',plan,ids,token);
+      else if(!window.confirm(`Add up to ${ids.length} selected Later bots to main native Favorites? Existing Favorites are skipped. No collections or Later entries will be changed. Stop on the first failed request. Continue?`))return send({ok:false,status:'cancelled'});
+      favoritesWriteBusy=true;favoritesWriteStop=false;owns=true;
+      const ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),90000);
+      const guard=()=>{if(!active||!collectionReadRoute()||document.hidden||token!==capturedToken||ctl.signal.aborted)throw Error('Account, page or request deadline changed');};
+      const running=()=>{guard();if(favoritesWriteStop)throw Error('Stopped; recheck before resuming');};
+      const headers={Accept:'application/json',Authorization:'Bearer '+token,'Content-Type':'application/json','x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
+      if(capturedCountry)headers['x-country']=capturedCountry;if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      const request=async(path,method,body)=>{running();const r=await nativeFetch('https://prod.nd-api.com'+path,{method,headers,credentials:'include',cache:'no-store',redirect:'error',signal:ctl.signal,body:JSON.stringify(body)});guard();if(!r.ok){if(r.status===429)retryAfterMs=nativeRetryAfter(r);throw Error('HTTP '+r.status+'; stopped, recheck before resuming');}return r;};
+      const checkGroup=async group=>{const r=await request('/users/favorites/characters/check','POST',{ids:group}),raw=await r.text();guard();if(raw.length>65536)throw Error('Favorite verification response too large');const ids=strictFavoriteIds(JSON.parse(raw)?.likedIds);if(ids.some(id=>!group.includes(id)))throw Error('Unexpected Favorite verification IDs');return ids;};
+      for(let i=0;i<ids.length;i+=10){
+        running();const group=ids.slice(i,i+10),before=await checkGroup(group),existing=new Set(before),missing=group.filter(id=>!existing.has(id));
+        // Already-favorited IDs have independent current evidence, even if a
+        // later PATCH is rejected or its result is uncertain.
+        checkedIds.push(...before);likedIds.push(...before);
+        for(const id of missing){running();attempted++;await request('/v2/users/settings','PATCH',{likedBot:id});await new Promise(r=>setTimeout(r,300));}
+        if(missing.length){const after=await checkGroup(group),afterSet=new Set(after);checkedIds.push(...missing);likedIds=likedIds.filter(id=>!group.includes(id));likedIds.push(...after);
+          if(missing.some(id=>!afterSet.has(id))||before.some(id=>!afterSet.has(id)))throw Error('Native readback did not confirm every Favorite; stopped');
+        }
+        if(i+10<ids.length)await new Promise(r=>setTimeout(r,300));
+      }
+      guard();
+    }catch(e){status=String(e?.message||'Native Favorites operation stopped').slice(0,160);}
+    finally{if(timer)clearTimeout(timer);if(owns){favoritesWriteBusy=false;favoritesWriteStop=false;}}
+    // No results may cross a session boundary. An uncertain write is never
+    // automatically retried; the next explicit operation checks first.
+    if(!owns||!active||!collectionReadRoute()||document.hidden||token!==capturedToken)return send({ok:false,status:owns?'Account or page changed; recheck on resume':status});
+    finishFavoriteBatch(approval,likedIds);
+    send({ok:true,accountKey,scopeKey,checkedIds:[...new Set(checkedIds)],likedIds:[...new Set(likedIds)],attempted,status,retryAfterMs});
+  }
   window.addEventListener(FAVORITES_ACCOUNT_REQUEST, event => {
-    if (!active || !/^\/favorite-bots\/?$/i.test(location.pathname)) return;
-    const requestId = clean(event?.detail?.requestId);
-    if (!requestId || !['read', 'read-fresh'].includes(String(event?.detail?.action || ''))) return;
-    if (event.detail.action === 'read-fresh') {
+    const detail=bridgeDetail(event),requestId=clean(detail.requestId);
+    if(!/^[a-z0-9-]{12,90}$/i.test(requestId))return;
+    if(detail.action==='end-favorite-run'){if(favoriteRunPermit?.runId===detail.plan?.runId){revokeFavoriteRun();if(favoritesWriteBusy)favoritesWriteStop=true;}return;}
+    if(detail.action==='stop-collection-write'){favoritesWriteStop=true;revokeFavoriteRun();return;}
+    if(detail.action==='stop-collection-read'){favoritesReadStop=true;return;}
+    if (!active || !collectionReadRoute()) return;
+    if(['organizer-account','organizer-check'].includes(detail.action)){void organizerRead(requestId,detail.action,detail.plan);return;}
+    if(detail.action==='authorize-favorite-run'){void authorizeFavoriteRun(requestId,detail.plan);return;}
+    if(detail.action==='organizer-add-favorites'){void organizerAddFavorites(requestId,detail.plan);return;}
+    if(detail.action==='read-collections'){void readCollectionSnapshot(requestId);return;}
+    if(detail.action==='collection-write'){void runNativeCollectionBatch(requestId,detail.plan);return;}
+    if (!['read', 'read-fresh'].includes(String(detail.action || ''))) return;
+    if (detail.action === 'read-fresh') {
       // The last observed native settings GET is not a fresh verification.
       // Never claim it proves a just-submitted unfavorite persisted.
       try { window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE, {
@@ -533,7 +918,7 @@ if (!(() => { try {
       })); } catch {}
       return;
     }
-    const valid = Array.isArray(nativeFavoriteIds) && nativeFavoriteObservedAt &&
+    const valid = nativeFavoriteIdentity && nativeFavoriteIdentity===quotaBearerIdentity(capturedToken) && Array.isArray(nativeFavoriteIds) && nativeFavoriteObservedAt &&
       Date.now() - nativeFavoriteObservedAt < 10 * 60 * 1000;
     try {
       window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE, {
@@ -619,11 +1004,13 @@ if (!(() => { try {
       quotaBearer=quotaBearerIdentity(String(headers.get('authorization')||'').replace(/^bearer\s+/i,''));
     }catch{}
     const favoritesSettings = active && isNativeFavoritesSettingsRead(input, init?.method || (input instanceof Request ? input.method : 'GET'));
+    const favoritePage = active && favoriteListUrl(input,init?.method||(input instanceof Request?input.method:'GET'));
+    const favoritePageToken=capturedToken;
     const importAttempt = lorebookImportAttempt(input, init?.method || (input instanceof Request ? input.method : "GET"));
     const personaBot = nativePersonaRuleBot(input, init?.method || (input instanceof Request ? input.method : 'GET'));
     const personaRoute = location.pathname, personaToken = capturedToken, personaGuest = capturedGuest;
     const pending = nativeFetch(input, init);
-    if (!historySeq && !favoritesSettings && !importAttempt && !quotaRead && !personaBot) return pending;
+    if (!historySeq && !favoritesSettings && !favoritePage && !importAttempt && !quotaRead && !personaBot) return pending;
     return pending.then(
       response => {
         if (personaBot && response?.ok) try {
@@ -635,9 +1022,10 @@ if (!(() => { try {
           if(response?.ok&&quotaBearer){try{const length=Number(response.headers?.get('content-length')||0),at=Date.now();if(length<=524288)void response.clone().json().then(data=>captureQuotaProfile(data,quotaBearer,at)).catch(()=>{});}catch{}}
           else if(response?.status===401&&quotaBearer===quotaBearerIdentity(capturedToken))invalidateQuotaProfile();
         }
+        if(favoritePage&&response?.ok)try{void response.clone().json().then(data=>observeFavoritesPage(favoritePage,data,favoritePageToken)).catch(()=>{});}catch{}
         if (favoritesSettings && response?.ok) {
           // Clone asynchronously; never delay or consume the page's Response.
-          try { void response.clone().json().then(captureNativeFavoritesSettings).catch(() => {}); } catch {}
+          try { void response.clone().json().then(data=>captureNativeFavoritesSettings(data,favoritePageToken)).catch(() => {}); } catch {}
         }
         if (importAttempt) {
           if (response?.ok) {try {void response.clone().json().then(data=>lorebookImportResponse(importAttempt,response.status,data),()=>lorebookImportResponse(importAttempt,response.status,null));} catch {lorebookImportResponse(importAttempt,response.status,null);}}
@@ -661,6 +1049,7 @@ if (!(() => { try {
       this.__dsCardTokenUrl = this.__dsCardTokenApi ? String(url || "") : "";
       this.__dsCardTokenHistoryApi = this.__dsCardTokenApi && urlIsNativeHistoryApi(url);
       this.__dsCardTokenFavoritesSettings = active && isNativeFavoritesSettingsRead(url, method);
+      this.__dsFavoriteListPage = active && favoriteListUrl(url,method);
       this.__dsCardTokenQuotaProfile=quotaProfileRequest(url,method);
       this.__dsCardTokenQuotaBearer=null;
       this.__dsCardTokenPersonaBot=nativePersonaRuleBot(url,method);
@@ -669,6 +1058,7 @@ if (!(() => { try {
       this.__dsCardTokenUrl = "";
       this.__dsCardTokenHistoryApi = false;
       this.__dsCardTokenFavoritesSettings = false;
+      this.__dsFavoriteListPage = null;
       this.__dsCardTokenQuotaProfile=false;
       this.__dsCardTokenPersonaBot="";
     }
@@ -710,12 +1100,14 @@ if (!(() => { try {
           try{const at=Date.now();const raw=this.responseType==='json'?null:this.responseText;if(raw&&raw.length>524288)return;void captureQuotaProfile(this.responseType==='json'?this.response:JSON.parse(raw),bearer,at);}catch{}
         },{once:true});
       }
+      if(active&&this.__dsFavoriteListPage){const url=this.__dsFavoriteListPage,token=capturedToken;this.addEventListener('loadend',()=>{if(this.status>=200&&this.status<300)try{observeFavoritesPage(url,this.responseType==='json'?this.response:JSON.parse(this.responseText),token);}catch{}},{once:true});}
       if (active && this.__dsCardTokenFavoritesSettings && typeof this.addEventListener === 'function') {
+        const token=capturedToken;
         this.addEventListener('loadend', () => {
           if (this.status < 200 || this.status >= 300) return;
           try {
             const data = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
-            captureNativeFavoritesSettings(data);
+            captureNativeFavoritesSettings(data,token);
           } catch {}
         }, { once: true });
       }
@@ -758,7 +1150,7 @@ if (!(() => { try {
   function setActive(next) {
     active = !!next;
     if (active) installHooks();
-    else {nativePersonaRuleMetadata=null;invalidateQuotaProfile();uninstallHooks();}
+    else {if(favoriteRunPermit){revokeFavoriteRun();favoritesWriteStop=true;}nativePersonaRuleMetadata=null;invalidateQuotaProfile();uninstallHooks();}
     try { setRootAttribute("data-ds-card-token-main-active", active ? "1" : "0"); } catch {}
   }
 
@@ -1548,7 +1940,7 @@ if (!(() => { try {
         const ids=list.map(x=>typeof x==='string'?x:x?.character_id||x?.characterId||x?.id);if(ids.some(x=>!statsUuid(x)))throw Error('Incomplete favorites membership; prior backup retained.');
         send({ok:true,ids:[...new Set(ids.map(x=>x.toLowerCase()))]});return;
       }
-      const params=new URLSearchParams({limit:speed&&d.limit===50?'50':'100'});if(d.cursor)params.set('last_id',d.cursor);
+      const params=new URLSearchParams({limit:speed&&d.action==='history'&&d.limit===200?'200':speed&&d.limit===50?'50':'100'});if(d.cursor)params.set('last_id',d.cursor);
       if(d.action==='list'){
         params.set('sort','latest');const rows=await read((d.botId?'/v2/characters/'+d.botId+'/conversations':'/v2/conversations')+'?'+params);
         if(!Array.isArray(rows)||rows.length>100)throw Error('Unexpected native conversation list.');

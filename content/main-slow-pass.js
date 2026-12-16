@@ -39,7 +39,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     if (slowDirtyHas(dirty, "sai-metadata")) {
-      await runFeatureStep("generation metadata", generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning"), () => DS.applyGenerationMetadata?.());
+      await runFeatureStep("generation metadata", generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning,#ds-saved-memory-indicator"), () => DS.applyGenerationMetadata?.());
     }
     if (slowDirtyHas(dirty, "sai-profile")) {
       await runRoutedFeatureStep(plan, "chat", "generation profiles", () => !!settings.enableGenerationProfiles || !!document.querySelector("[data-ds-generation-profile]"), () => DS.applyGenerationProfileTools?.());
@@ -71,14 +71,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function optionalUiQuietDeadline() {
-    if (!DS.isSingleChatPage?.()) return 0;
-    const state = DS.state || {};
-    return Math.max(Number(state.userTypingUntil || 0),
-      Number(state.nativeActionQuietUntil || 0),
-      Number(state.chatEnhancerQuietUntil || 0),
-      Number(state.chatReplyRenderQuietUntil || 0),
-      Number(state.userScrollingUntil || 0),
-      Number(state.chatHistoryBatchUntil || 0));
+    return DS.optionalChatQuietDeadline?.() || 0;
   }
 
   let researchWait=null, researchProbe=null;
@@ -122,7 +115,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         !/^(?:\/|\/discover\/?|\/favorite-bots\/?|\/recommendations\/?)$/i.test(DS.normalizedRoutePath?.() || location.pathname) ||
         /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) ||
         DS.adaptiveConversationProtectionObserved?.() || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || state.activeMessageEditRoots?.size ||
-        state.persistedSettingsReady !== true || state.settings?.enabled !== true || state.settings?.adaptiveTabLifecycle !== true || state.settings?.pauseQolInHiddenTabs !== true ||
+        state.persistedSettingsReady !== true || state.settings?.enabled !== true || (state.settings?.adaptiveTabLifecycle !== true && state.settings?.runtimePerformanceMode !== "maximum") || state.settings?.pauseQolInHiddenTabs !== true ||
         state.quickDislikeWorker || state.recommendationWorker || state.listingRefillWorker || state.autoFillRunning ||
         state.listingRefillHelperRequestActive || state.bulkChatHistoryLoadActive || !navigator.locks?.request) return null;
     if (optionalListingWait && optionalListingRoute === location.href) return optionalListingWait;
@@ -323,10 +316,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       await runFeatureStep("main footer", !!settings.enableMainFooterManagement || !!document.querySelector("[data-ds-reason^='main-footer:'],[data-ds-main-footer-root]"), () => DS.applyMainFooterManagement?.());
 
-      const favoriteDataWanted = anySetting(settings, ["trackFavoriteBots", "neverHideFavorites", "protectFavoritesFromBlocking", "showFavoriteHistoryButton", "recommendationHideFavoriteBots", "enableFavoritesRecovery"]);
+      const favoriteDataWanted = anySetting(settings, ["trackFavoriteBots", "neverHideFavorites", "protectFavoritesFromBlocking", "showFavoriteHistoryButton", "recommendationHideFavoriteBots", "enableFavoritesRecovery", "enableFavoritesCollectionManager"]);
       await runRoutedFeatureStep(plan, "listings", "favorite bots import", favoriteDataWanted, () => DS.importVisibleFavoriteBots?.());
       await runRoutedFeatureStep(plan, "listings", "public personality control", () => !!document.querySelector('[data-testid="FeaturesCapabilityGate-Header"]'), () => DS.syncPublicPersonalityControl?.());
-      await runRoutedFeatureStep(plan, "listings", "favorite history", () => !!settings.showFavoriteHistoryButton || !!settings.enableFavoritesRecovery || !!settings.favoritePageFoldersEnabled || !!settings.favoritePageSortEnabled || !!document.querySelector("[data-ds-favorite-history],#ds-favorite-history,#ds-favorite-qol-controls"), () => DS.applyFavoriteHistoryButton?.());
+      await runRoutedFeatureStep(plan, "listings", "favorite history", () => !!settings.showFavoriteHistoryButton || !!settings.enableFavoritesRecovery || !!settings.enableFavoritesCollectionManager || !!settings.favoritePageFoldersEnabled || !!settings.favoritePageSortEnabled || !!document.querySelector("[data-ds-favorite-history],#ds-favorite-history,#ds-favorite-qol-controls,#ds-favorites-collection-manager-button,#ds-favorites-collection-manager,#ds-favorites-full-open"), () => DS.applyFavoriteHistoryButton?.());
       await runRoutedFeatureStep(plan, "listings", "NSFW toggle", String(settings.globalNsfwMode || "ignore") !== "ignore", () => DS.setGlobalNsfwSwitch?.());
       await runRoutedFeatureStep(plan, "listings", "tag template", !!settings.autoTags, () => DS.applyAutoTags?.());
       await runRoutedFeatureStep(plan, "listings", "excluded tag grouping", () => !!settings.groupExcludedTags || !!DS.hasGroupedExcludedTags?.(), () => DS.applyExcludedTagGrouping?.());
@@ -380,7 +373,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("chat lorebook manager", !!settings.enableChatLorebookManager || !!document.getElementById("ds-chat-lorebook-modal"), () => DS.applyChatLorebookManager?.());
         await runFeatureStep("private lorebook bridge", !!settings.enablePrivateLorebookBridge || !!document.getElementById("ds-private-lorebook-bridge") || !!document.getElementById("ds-private-lorebook-bridge-launch"), () => DS.applyPrivateLorebookBridge?.());
         await runFeatureStep("chat tags", !!settings.groupLastSpeakerFirst || !!document.querySelector("[data-ds-last-group-speaker]") || !!settings.wrapGroupChatPicker || !!document.documentElement.hasAttribute("data-ds-wrap-group-picker") || !!settings.showChatTags || !!settings.showChatTagLinks || !!settings.showChatTagAddButtons || !!document.querySelector(".ds-chat-restored-tags,.ds-chat-tag-link,.ds-chat-tag-add"), () => DS.applyChatTagTools?.());
-        await runFeatureStep("generation metadata", generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning"), () => DS.applyGenerationMetadata?.());
+        await runFeatureStep("generation metadata", generationMetadataWanted(settings) || !!document.querySelector(".ds-generation-metadata,#ds-context-window-warning,#ds-saved-memory-indicator"), () => DS.applyGenerationMetadata?.());
         await runFeatureStep("personas", personaToolsWanted(settings), () => DS.applyPersonas?.());
         await runFeatureStep("OOC", !!settings.showOocTools || !!settings.replaceChatImageWithOocButton || !!settings.quickPanelShowOoc, () => DS.applyOocTools?.());
         if (settings.enableReplyInstructions || settings.enableGlobalMemory || settings.enableConversationStyleProfiles || settings.enableStoryDashboard || DS.state.replyInstructionsWasActive) await runStep("reply instructions", () => DS.applyReplyInstructions?.());

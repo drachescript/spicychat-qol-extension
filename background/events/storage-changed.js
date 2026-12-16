@@ -13,14 +13,14 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   // change (including a user reset) invalidates it; the next lookup rehydrates
   // main history + any still-pending journal entries exactly once.
   if (changes[QUICK_LESS_LIKE_HISTORY_KEY]) recommendationFeedbackQuickLessLikeCache = null;
-  if (changes[CHAT_NUDGE_STORE_KEY]) runChatNudgeScan();
+  if (changes[CHAT_NUDGE_STORE_KEY] && dsqBackgroundHasFeature("chat-nudges") && typeof runChatNudgeScan === "function") runChatNudgeScan();
 
   if (changes[FOLLOWED_CREATORS_KEY]) {
     const beforeFollowed = normalizeFollowedCreatorStore(changes[FOLLOWED_CREATORS_KEY].oldValue);
     const afterFollowed = normalizeFollowedCreatorStore(changes[FOLLOWED_CREATORS_KEY].newValue);
     const beforeSet = new Set(beforeFollowed.handles);
     const added = afterFollowed.handles.filter(handle => !beforeSet.has(handle));
-    if (added.length) queueCreatorBotScan({ force: true, handles: added, reason: "followed-added" });
+    if (added.length) dsqObserveBackgroundTask("followed-added-creator-scan", queueCreatorBotScan({ force: true, handles: added, reason: "followed-added" }));
   }
 
   const granularChanges = Object.entries(changes || {})
@@ -67,29 +67,29 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     const justEnabled = (!before.autoAfkEnabled && !!after.autoAfkEnabled) ||
       (!before.lowMemoryProtectionEnabled && !!after.lowMemoryProtectionEnabled);
     if (changedAny("enabled", "autoAfkEnabled", "autoAfkMinutes", "autoAfkAction", "lowMemoryProtectionEnabled", "maxAwakeSpicyTabs"))
-      configureAutoAfkAlarm(justEnabled);
+      dsqObserveBackgroundTask("settings-change-auto-afk", configureAutoAfkAlarm(justEnabled));
 
     const duplicateBefore = { ...DUPLICATE_TAB_DEFAULTS, ...beforeSettings };
     const duplicateAfter = { ...DUPLICATE_TAB_DEFAULTS, ...afterSettings };
     const duplicateJustEnabled = !duplicateBefore.duplicateTabGuardEnabled && !!duplicateAfter.duplicateTabGuardEnabled;
     if (changedAny("enabled", "duplicateTabGuardEnabled") &&
         duplicateAfter.enabled !== false && duplicateAfter.duplicateTabGuardEnabled && duplicateJustEnabled) {
-      queueDuplicateTabScan({ focusExisting: false });
+      dsqObserveBackgroundTask("settings-change-duplicate", queueDuplicateTabScan({ focusExisting: false }));
     }
 
     const nudgeJustEnabled = !before.enableChatNudges && !!after.enableChatNudges;
-    if (changedAny("enabled", "enableChatNudges", "chatNudgeCheckMinutes")) {
+    if (dsqBackgroundHasFeature("chat-nudges") && typeof configureChatNudgeAlarm === "function" && changedAny("enabled", "enableChatNudges", "chatNudgeCheckMinutes")) {
       if (nudgeJustEnabled) runChatNudgeScan();
       configureChatNudgeAlarm(nudgeJustEnabled);
     }
 
     const creatorWatchJustEnabled = !before.enableCreatorBotNotifications && !!after.enableCreatorBotNotifications;
     const creatorWatchIntervalChanged = Number(before.creatorBotCheckMinutes || 60) !== Number(after.creatorBotCheckMinutes || 60);
-    if (creatorWatchJustEnabled) queueCreatorBotScan({ force: true, reason: "enabled" });
-    if (changedAny("enabled", "enableCreatorBotNotifications", "creatorBotCheckMinutes") &&
-        (creatorWatchJustEnabled || creatorWatchIntervalChanged || before.enabled !== after.enabled)) {
-      configureCreatorBotWatchAlarm(creatorWatchJustEnabled);
+    if (dsqBackgroundHasFeature("creator-workspace") && creatorWatchJustEnabled) dsqObserveBackgroundTask("settings-change-creator-scan", queueCreatorBotScan({ force: true, reason: "enabled" }));
+    if (dsqBackgroundHasFeature("creator-workspace") && typeof configureCreatorBotWatchAlarm === "function" && changedAny("enabled", "enableCreatorBotNotifications", "creatorBotCheckMinutes") &&
+        (!!before.enableCreatorBotNotifications !== !!after.enableCreatorBotNotifications || creatorWatchIntervalChanged || before.enabled !== after.enabled)) {
+      dsqObserveBackgroundTask("settings-change-creator-watch", configureCreatorBotWatchAlarm(creatorWatchJustEnabled));
     }
-  })().catch(() => {});
+  })().catch(error => dsqBackgroundTaskFailed("settings-change", error));
 });
 }

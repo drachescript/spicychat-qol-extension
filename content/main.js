@@ -19,7 +19,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const DS = window.DragonScriptQoL;
     // The static bot-backup module registers its read-only capture listener
     // independently. Avoid loading full history/list stores or building lanes.
-    if (DS?.state?.qolBackgroundWorker === "bot-backup") {
+    if (DS?.state?.qolBackgroundWorker === "bot-backup" || DS?.isQuickDislikeJobDocument?.()) {
       mainBootstrapStarted = true;
       DS.markRuntimeStartup?.("worker");
       return;
@@ -346,7 +346,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function runRoutedFeatureStep(plan, group, name, wanted, fn) {
     const settings = DS.state?.settings || {};
-    if (creatorProfileStartupQuietActive() && ["profiles", "creator", "botEditor", "creatorModeration"].includes(String(group || ""))) {
+    if (creatorProfileStartupQuietActive() && ["profiles", "creatorFollowContext", "creator", "botEditor", "creatorModeration"].includes(String(group || ""))) {
       const counters = runtimeCounters();
       counters.creatorProfileStartupQuietDeferrals = Number(counters.creatorProfileStartupQuietDeferrals || 0) + 1;
       scheduleCreatorProfileQuietResume();
@@ -390,24 +390,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
   }
 
-  function recordPerformanceWindow(name, started, ended) {
-    if (!started || !ended || ended < started) return;
-    const windows = DS.state.performanceWindows || (DS.state.performanceWindows = []);
+  function recordPerformanceWindow(name, started, ended, initialOnly = false) {
+    if (!started || !ended || ended <= started) return;
+    const key = initialOnly ? "performanceInitialCallWindows" : "performanceWindows";
+    const windows = DS.state[key] || (DS.state[key] = []);
     windows.push({ name: String(name || "QoL step"), start: started, end: ended });
     const cutoff = ended - 30000;
     while (windows.length > 120 || (windows[0] && windows[0].end < cutoff)) windows.shift();
   }
 
-  function longTaskOverlapNames(start, end) {
-    const windows = Array.isArray(DS.state.performanceWindows) ? DS.state.performanceWindows : [];
+  function longTaskOverlapNames(start, end, initialOnly = false) {
+    const key = initialOnly ? "performanceInitialCallWindows" : "performanceWindows";
+    const windows = Array.isArray(DS.state[key]) ? DS.state[key] : [];
     const names = [];
     for (const window of windows) {
-      if (Number(window?.end || 0) < start || Number(window?.start || 0) > end) continue;
+      if (Number(window?.end || 0) <= start || Number(window?.start || 0) >= end) continue;
       const name = String(window?.name || "QoL step");
       if (!names.includes(name)) names.push(name);
     }
     return names.slice(0, 4);
   }
+
+  // Called only by already timed, explicitly synchronous feature phases.
+  // Do not treat full async operations or wall-minus-yield as synchronous.
+  DS.recordMeasuredSyncWindow = (name, started, ended) => recordPerformanceWindow(name, started, ended, true);
 
   async function runStep(name, fn) {
     if (!DS.canStartForegroundWork()) return null;
@@ -457,8 +463,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Wall time includes awaited APIs. Measure the direct invocation
       // separately to identify steps that synchronously monopolize a frame
       // before they first yield. Later async continuations are not included.
-      const resultOrPromise = fn();
-      if (started) initialSyncCallMs = Math.max(0, performance.now() - started);
+      let resultOrPromise;
+      try { resultOrPromise = fn(); }
+      finally {
+        if (started) {
+          const callEnd = performance.now();
+          initialSyncCallMs = Math.max(0, callEnd - started);
+          recordPerformanceWindow(name, started, callEnd, true);
+        }
+      }
       const result = await resultOrPromise;
       // Direct-run tasks participate in feature stop/start tracking too.
       // Cleanup tasks must not re-arm a feature they just removed.
@@ -483,6 +496,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const ended = performance.now();
         const elapsed = ended - started;
         recordPerformanceWindow(name, started, ended);
+        DS.recordRoutePerformanceStep?.(name, started, elapsed);
         const stats = DS.state.performanceStats || (DS.state.performanceStats = {});
         const entry = stats[name] || (stats[name] = { calls: 0, totalMs: 0, maxMs: 0 });
         entry.calls++;
@@ -668,6 +682,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
   let adaptiveHiddenAt = null, adaptiveTimer = null, adaptivePhase = 0;
+  DS.getAdaptiveLifecyclePhase = () => adaptivePhase;
   let adaptiveResumeAt = null, adaptiveCacheAttempted = false;
   function adaptiveMetric(key, amount = 1) {
     const perf = runtimeCounters();
@@ -688,10 +703,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function adaptiveExplicitWork() {
     const s = DS.state || {};
-    return !!(DS.adaptiveConversationProtectionObserved?.() || s.activeMessageEditRoots?.size || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) || dedicatedBackgroundWorkerKind() || DS.isQolWorkerTab?.() || s.quickDislikeWorker || s.recommendationWorker || s.listingRefillWorker ||
+    return !!(DS.adaptiveConversationProtectionObserved?.() || DS.chatAutomationWorkObserved?.() || s.activeMessageEditRoots?.size || window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || /(?:[?&])ds-?(?:qol|research|persona|quick)/i.test(location.search) || dedicatedBackgroundWorkerKind() || DS.isQolWorkerTab?.() || s.quickDislikeWorker || s.recommendationWorker || s.listingRefillWorker ||
       s.bulkChatHistoryLoadActive || s.chatExportLock?.active || s.lorebookImportActive || s.lorebookNativeCaptureActive ||
       s.autoFillRunning || s.favoriteNativeScanActive || s.listingRefillHelperRequestActive || s.manualImportRunning || s.myCreationsAutoLoadRunning);
   }
+  DS.getAdaptiveLifecycleEligibility=()=>{
+    if(!DS.state?.persistedSettingsReady)return 'settings-not-ready';
+    if(DS.state?.settings?.enabled!==true)return 'master-disabled';
+    if(DS.state?.settings?.adaptiveTabLifecycle!==true)return 'adaptive-disabled';
+    if(DS.state?.settings?.pauseQolInHiddenTabs!==true)return 'hidden-pause-disabled';
+    if(!adaptiveDesktop())return 'platform-not-supported';
+    if(DS.isQolPausedForTab?.())return 'tab-paused';
+    if(!adaptiveOrdinaryRoute()||adaptiveExplicitWork())return 'protected-or-active-work';
+    return document.hidden?'eligible-hidden':'eligible-visible';
+  };
   function adaptiveEnabled() {
     const settings = DS.state?.settings || {};
     return DS.state?.persistedSettingsReady === true && settings.enabled === true && settings.adaptiveTabLifecycle === true && settings.pauseQolInHiddenTabs === true && adaptiveDesktop() && !DS.isQolPausedForTab?.();
@@ -1088,6 +1113,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           return;
         }
         const settingsChanged = !!(DS.hasSettingStorageChanges?.(changes));
+        const masterBefore = DS.state?.globalEnabledSetting !== false;
+        const favoriteChange=changes[DS.FAVORITE_BOTS_KEY];
+        const favoriteMetadataOnly=!!favoriteChange&&DS.sameFavoriteIdMembership?.(favoriteChange.oldValue?.ids,favoriteChange.newValue?.ids)===true;
+        // Keep the saved metadata projection current in every tab, without
+        // invalidating filter decisions or waking every listing feature.
+        if(favoriteMetadataOnly&&Object.keys(changes).length===1&&!settingsChanged&&typeof DS.applyStorageChanges==='function'){
+          DS.applyStorageChanges(changes);
+          const counters=runtimeCounters();counters.favoriteMetadataOnlyRefreshSkips=Number(counters.favoriteMetadataOnlyRefreshSkips||0)+1;
+          return;
+        }
         // A foreground notification can arrive while an older restoration read
         // is pending. Re-read changed keys after it settles, rather than allow
         // that older reply to be the final cached value.
@@ -1139,11 +1174,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settingsChanged && document.hidden && DS.state?.settings?.autoReadNotifications) {
             setTimeout(() => DS.maybeAutoReadNotifications?.("settings-change"), 0);
           }
-          const granularEnabledChange = changes[DS.settingStorageKey?.("enabled") || ""];
-          const masterWasDisabled = !!(
-            (changes.settings && changes.settings.oldValue?.enabled !== false && changes.settings.newValue?.enabled === false) ||
-            (granularEnabledChange && granularEnabledChange.oldValue !== false && granularEnabledChange.newValue === false)
-          );
+          const masterWasDisabled = settingsChanged && masterBefore && DS.state?.globalEnabledSetting === false;
           if (
             settingsChanged ||
             changes[DS.OPENED_KEY] ||
@@ -1187,10 +1218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // set of QoL DOM changes is removed. Run cleanup first, then reload the
           // current SpicyChat route once when the master switch is turned off so
           // the user is never left with a half-cleaned/blank layout.
-          const masterWasEnabled = !!(
-            (changes.settings && changes.settings.oldValue?.enabled === false && changes.settings.newValue?.enabled !== false) ||
-            (granularEnabledChange && granularEnabledChange.oldValue === false && granularEnabledChange.newValue !== false)
-          );
+          const masterWasEnabled = settingsChanged && !masterBefore && DS.state?.globalEnabledSetting !== false;
           if (masterWasEnabled && !DS.isNativeAndroidStorage?.()) {
             setTimeout(() => { try { location.reload(); } catch {} }, 180);
           }
@@ -1210,9 +1238,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // The native wrapper may request a readiness check while startup is still
   // waiting for storage. One shared promise prevents accidental duplicate init.
   let mainStartPromise = null;
+  let startupForegroundRetryUsed = false;
   DS.startMainRuntime = function startMainRuntime() {
     if (mainStartPromise) return mainStartPromise;
     mainStartPromise = (async () => {
+    let failedPhase = "loading-state";
     DS.markRuntimeStartup?.("loading-state");
     try {
     if (DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.()) {
@@ -1232,6 +1262,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       }
     } else await DS.loadState();
+    failedPhase = "state-loaded";
     DS.markRuntimeStartup?.("state-loaded");
     try { await DS.resolveBackgroundWorkerIdentity?.(); } catch {}
     DS.runtimeLog?.("info", "main", "State loaded", {
@@ -1267,6 +1298,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
 
+    failedPhase = "foreground-checks";
     DS.setForegroundChecksSuspended?.(false);
     DS.startForegroundChecks?.();
     DS.installOpenedClickTracker?.();
@@ -1276,6 +1308,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     installTypingPerformanceTracker();
     applyRuntimePerformancePresentation();
     if (DS.isSingleChatPage?.()) startChatStartupQuietWindow("startup");
+    failedPhase = "page-observer";
     DS.observePage();
     DS.scheduleAutomaticPersonaAssignment?.();
     if (DS.isSingleChatPage?.()) {
@@ -1294,20 +1327,33 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // work enter the existing idle lane. Previously startup awaited the full slow
     // pass before yielding, which made SpicyChat's first render feel noticeably
     // heavier on busy listings and large chats.
+    failedPhase = "critical-pass";
     await DS.runCritical?.();
     DS.scheduleRun?.({ priority: "slow", immediate: true, source: "initial-idle-injection" });
-    await DS.maybeShowUpdateToast?.();
+    failedPhase = "update-toast";
+    // A cosmetic notification failure must not invalidate an initialized runtime.
+    try { await DS.maybeShowUpdateToast?.(); } catch { DS.runtimeLog?.("warn","startup","Update notice unavailable"); }
     DS.markRuntimeStartup?.("ready");
     } catch (error) {
       // Report only an error class, never chat or account content.
-      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error") });
+      const message = String(error?.message || "");
+      const failureKind = /projection[- ]busy/i.test(message) ? "storage-busy" : /storage.*timed out/i.test(message) ? "storage-timeout" : /Incomplete settings projection/i.test(message) ? "settings-projection-incomplete" : /storage.*unavailable/i.test(message) ? "storage-unavailable" : /foreground-tab-required/i.test(message) ? "foreground-required" : "other";
+      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error"), failedPhase, failureKind });
       DS.runtimeLog?.("error", "startup", "QoL content runtime failed to start", {
         errorType: String(error?.name || "Error")
       });
       throw error;
     }
     })();
-    if (DS.androidLifecycle?.managed) mainStartPromise.catch(error=>{if(DS.androidLifecycle.isRestriction(error))mainStartPromise=null;});
+    if (DS.androidLifecycle?.managed) mainStartPromise.catch(error=>{
+      if (DS.androidLifecycle.isRestriction(error)) mainStartPromise=null;
+      else if (error?.dsqStartupReadFailed && !startupForegroundRetryUsed && !DS.state.persistedSettingsReady) {
+        // Existing foreground lifecycle callback may retry once. No forced
+        // reload, bundle reinjection or retry after partially initialized work.
+        startupForegroundRetryUsed=true;
+        mainStartPromise=null;
+      }
+    });
     return mainStartPromise;
   };
   DS.installMainDiagnostics?.({ runtimeProfile, loadedChatMessageCount, desktopAppPerformanceGuardActive });

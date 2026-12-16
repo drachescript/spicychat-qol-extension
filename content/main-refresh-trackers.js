@@ -184,6 +184,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
               const target = entry.target?.closest?.("button");
               const label = String(target?.getAttribute?.("aria-label") || target?.getAttribute?.("title") || "").slice(0, 60);
               const category = /regenerat|reroll|retry/i.test(label) ? "regenerate" : /send/i.test(label) ? "send" : "other";
+              DS.recordRoutePerformanceInput?.(Number(entry.startTime || 0), delay);
               counters.nativeSlowClickSamples = Number(counters.nativeSlowClickSamples || 0) + 1;
               counters.nativeWorstInputDelayMs = Math.max(Number(counters.nativeWorstInputDelayMs || 0), Math.round(delay));
               counters.nativeWorstClickMs = Math.max(Number(counters.nativeWorstClickMs || 0), Math.round(duration));
@@ -214,6 +215,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       };
       DS.syncListingLongTaskDiagnosticRoute = syncListingLongTaskRoute;
       const recentTasks = [];
+      const scopeDocument = String(document.documentElement.dataset.dsQolPageSession || `${performance.timeOrigin}`);
+      const scopeRoutes = [];
+      let scopeHref = location.href;
+      const family = () => { const path = location.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/)/i, ""); const nativeSegment=path.split("/")[1]||"home"; const segment=nativeSegment==="favorite-bots"?"favorites":nativeSegment==="recommended-bots"?"recommendations":nativeSegment; return ["home","chat","chats","creator","chatbot","discover","favorites","recommendations","personas","lorebooks","rulebooks","my-chatbots","my-lorebooks","my-rulebooks","create","account"].includes(segment)?segment:"other"; };
+      let scopeSequence = 0, scopeReset = 0;
+      const createScope = () => ({visit: ++scopeSequence, route: family(), started: performance.now(), ended: null, count: 0, totalMs: 0, maxMs: 0, overlap: 0, syncOverlap: 0, inputCount: 0, worstInputMs: 0, steps: {}});
+      let activeScope = createScope(); scopeRoutes.push(activeScope);
+      const syncScope = () => { if (location.href !== scopeHref) { activeScope.ended = performance.now(); scopeHref = location.href; activeScope = createScope(); scopeRoutes.push(activeScope); if (scopeRoutes.length > 12) scopeRoutes.shift(); } return activeScope; };
+      const priorSync = DS.syncListingLongTaskDiagnosticRoute;
+      DS.syncListingLongTaskDiagnosticRoute = () => { priorSync?.(); syncScope(); };
+      const scopeFor = start => { syncScope(); return scopeRoutes.findLast ? scopeRoutes.findLast(s => start >= s.started && (s.ended == null || start < s.ended)) : [...scopeRoutes].reverse().find(s => start >= s.started && (s.ended == null || start < s.ended)); };
+      DS.getRoutePerformanceScope = () => { syncScope(); return { schema: 1, document: scopeDocument, documentAgeMs: Math.round(performance.now()), reset: scopeReset, visits: scopeRoutes.map(({started,ended,...s}) => ({...s, elapsedMs: Math.round((ended ?? performance.now()) - started)})) }; };
+      DS.recordRoutePerformanceStep = (name, start, duration) => { const s = scopeFor(start); if (!s) return; const item = s.steps[name] ||= {calls:0,totalWallMs:0,maxWallMs:0}; item.calls++; item.totalWallMs += duration; item.maxWallMs = Math.max(item.maxWallMs,duration); };
+      DS.resetRoutePerformanceScope = () => { scopeReset++; scopeRoutes.length=0; activeScope=createScope(); scopeRoutes.push(activeScope); scopeHref=location.href; };
+      DS.recordRoutePerformanceInput = (start, delay) => { const s=scopeFor(start); if(s){s.inputCount++; s.worstInputMs=Math.max(s.worstInputMs,Math.round(delay));} };
       const consumeLongTasks = entries => {
         if (!DS.state?.settings?.performanceDiagnostics && !DS.isDiagnosticTraceActive?.("normal")) return;
         syncListingLongTaskRoute();
@@ -230,7 +246,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const ms = Number(entry.duration || 0);
           const rounded = Math.round(ms * 10) / 10;
           const start = Number(entry.startTime || 0);
-          const overlaps = longTaskOverlapNames(start, start + ms);
+          if (!Number.isFinite(ms) || ms <= 0 || !Number.isFinite(start) || start < 0) continue;
+          const syncOverlaps = longTaskOverlapNames(start, start + ms, true);
+          // The separately measured synchronous intervals are QoL overlap too.
+          // Use the union for every counter, including older route visits.
+          const overlaps = [...new Set([...longTaskOverlapNames(start, start + ms), ...syncOverlaps])];
           if (listing && Number.isFinite(ms) && ms > 0 && start >= listingRouteSince) {
             listing.count += 1;
             listing.totalMs = Math.round((listing.totalMs + ms) * 10) / 10;
@@ -238,7 +258,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             if (overlaps.length) listing.qolOverlapCount += 1;
             else listing.noQolOverlapCount += 1;
           }
-          if (!Number.isFinite(ms) || ms <= 0) continue;
+          const scoped = scopeFor(start);
+          if (scoped) { scoped.count++; scoped.totalMs = Math.round((scoped.totalMs + ms)*10)/10; scoped.maxMs = Math.max(scoped.maxMs, rounded); if (overlaps.length) scoped.overlap++; if (syncOverlaps.length) scoped.syncOverlap++; }
           counters.longTaskTotalMs = Math.round((Number(counters.longTaskTotalMs || 0) + ms) * 10) / 10;
           recentTasks.push({ end: start + ms, ms });
           if (recentTasks.length > 640) recentTasks.shift();
@@ -250,6 +271,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           counters.lastLongTaskMs = rounded;
           counters.maxLongTaskMs = Math.max(Number(counters.maxLongTaskMs || 0), rounded);
           counters.lastLongTaskOverlap = overlaps.join(", ") || "none";
+          // Measured synchronous intervals include selected named phases
+          // outside runtime steps. Neither type establishes full task causation.
+          counters.longTasksWithQolMeasuredSyncOverlap = Number(counters.longTasksWithQolMeasuredSyncOverlap || 0) + (syncOverlaps.length ? 1 : 0);
+          counters.longTasksWithQolWallOnlyOverlap = Number(counters.longTasksWithQolWallOnlyOverlap || 0) + (!syncOverlaps.length && overlaps.length ? 1 : 0);
           // Overlap is correlation only: third-party and native rendering may run
           // in the same browser task. Avoid attributing the full task to QoL.
           if (overlaps.length) {

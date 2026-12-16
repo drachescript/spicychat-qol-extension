@@ -18,7 +18,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Native SpicyChat uses a separate JS world and keeps its own timers/observers.
   // Pausing leaves already-added HTML/CSS untouched; resume uses a page reload.
   const QOL_TAB_PAUSE_KEY = "ds-qol-tab-paused-v1";
+  // Recognition only: the rating listener still validates the job and document IDs.
+  DS.isQuickDislikeJobDocument = function () {
+    try {
+      const p = new URLSearchParams(location.search || ""), m = /^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+      return p.get("dsQuickDislike") === "1" && !!m && p.get("dsQuickBotId")?.toLowerCase() === m[1].toLowerCase() && !!p.get("dsQuickJobId");
+    } catch { return false; }
+  };
   DS.isQolWorkerTab = function () {
+    if (DS.isQuickDislikeJobDocument()) return true;
     try {
       if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) && new URLSearchParams(location.search).get("dsQolBotBackupWorker") === "1") return true;
       if (/dsQol(?:BotStatusWorker|RecommendationWorker|LorebookBackupWorker|ListingRefillWorker|QuickDislikeWorker|QuickLessLikeWorker)=1/i.test(location.search)) return true;
@@ -458,13 +466,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.runtimeStartup = {
       stage,
       updatedAt: Date.now(),
-      errorType: String(detail.errorType || "").slice(0, 64),
+      errorType: /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(String(detail.errorType || "")) ? String(detail.errorType) : "",
+      failedPhase: ["loading-state","state-loaded","foreground-checks","page-observer","critical-pass","update-toast"].includes(detail.failedPhase) ? detail.failedPhase : "",
+      failureKind: ["storage-busy", "storage-unavailable", "storage-timeout", "settings-projection-incomplete", "foreground-required", "other"].includes(detail.failureKind) ? detail.failureKind : "",
       missingModules: Array.isArray(detail.missingModules)
         ? detail.missingModules.slice(0, 6).map(name => String(name || "").slice(0, 100)) : []
     };
   };
   DS.getRuntimeStartup = () => ({ ...(DS.runtimeStartup || {}),
     missingModules: [...(DS.runtimeStartup?.missingModules || [])] });
+  // Positive native activity evidence at an existing action boundary. Absence
+  // is not proof that another extension has no pending delayed action.
+  DS.nativeGenerationActivityObserved = function() {
+    return !!(window.__DSQ_DESKTOP_GENERATION_OBSERVED__?.() || document.querySelector(
+      '[data-testid="ChatPage"] button[aria-label*="stop generating" i],[data-testid="ChatPage"] button[aria-label*="cancel generation" i],[data-testid="ChatV2MessageBox"] button[aria-label*="stop" i],[data-testid="ChatV2MessageBox"][aria-busy="true"]'));
+  };
+  DS.chatAutomationWorkObserved = function() {
+    const retry=DS.state?.failedMessageAutoRetry;
+    return !!((DS.hasActiveContinueWork?.() ?? DS.isContinueQueueRunning?.()) || DS.isAutoImageJobRunning?.() || retry?.timer || retry?.awaitingConfirmation);
+  };
   // Register this early, before the large main runtime is assembled. If an
   // optional/required script fails later, Settings can still distinguish a
   // partial injection from a completely unreachable Android WebView.
@@ -476,6 +496,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Later module registration can retry once without polling or duplicate listeners.
     try {
       const onMessage = (message, _sender, sendResponse) => {
+        if(message?.type === "DSQ_CLEANUP_ACTIVITY_CHECK") {
+          // Action-boundary probe only: no network, polling, content text or writes.
+          // The native bridge is positive evidence, not a proof of inactivity.
+          try{
+            const state=DS.state||{};
+            const composer=document.querySelector('[data-testid="ChatV2MessageBox"]');
+            const draft=!!composer&&Array.from(composer.querySelectorAll('textarea,input[type="text"],[contenteditable="true"]')).some(el=>String(el.value??el.textContent??'').trim().length>0);
+            const nativeStop=!!document.querySelector('[data-testid="ChatPage"] button[aria-label*="stop generating" i],[data-testid="ChatPage"] button[aria-label*="cancel generation" i],[data-testid="ChatV2MessageBox"] button[aria-label*="stop" i]');
+            const protectedWork=!!(nativeStop||DS.nativeGenerationActivityObserved()||DS.chatAutomationWorkObserved()||state.activeMessageEditRoots?.size||state.bulkChatHistoryLoadActive||state.chatExportLock?.active||state.lorebookImportActive||state.lorebookNativeCaptureActive||state.manualImportRunning||DS.isQolWorkerTab?.()||DS.adaptiveConversationProtectionObserved?.());
+            sendResponse({ok:true,url:location.href,protectedWork,draft,ready:DS.runtimeStartup?.stage==='ready'});
+          }catch{sendResponse({ok:false});}
+          return false;
+        }
         if (message?.type !== "DS_GET_PAGE_DIAGNOSTICS_LIGHT") return false;
         try {
           const startup = DS.getRuntimeStartup();
@@ -777,7 +810,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
-  DS.bumpCardFilterStateRevision = function bumpCardFilterStateRevision() {
+  DS.bumpCardFilterStateRevision = function bumpCardFilterStateRevision(reason = "other") {
+    const perf = DS.state.runtimePerformance ||= {};
+    const counts = perf.cardFilterRevisionSources ||= {};
+    const source = ["storage", "language-cache-load", "language-profile", "language-card-batch", "language-card", "temporary-opened"].includes(reason) ? reason : "other";
+    counts[source] = Math.min(1000000, Number(counts[source] || 0) + 1);
+    DS.diagPerformance?.("card-filter-revision", { source });
     DS.state.cardFilterStateRevision = Number(DS.state.cardFilterStateRevision || 0) + 1;
     DS.state.cardHidingLastPassKey = "";
   };
@@ -1168,6 +1206,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   // The APK has its own native storage service, not the desktop IDB worker.
   DS.isNativeAndroidStorage = () => !!(lifecycle?.managed || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView || chrome.runtime?.id === "spicychat-qol-android" || (DS.getPlatformEnvironment?.()?.webview && /Android/i.test(navigator.userAgent || "")));
+  // Host-advertised operation contract, independent of device label. This is
+  // readiness information, not authority to perform a native write. The
+  // actual request must still return verified success. Legacy desktop uses
+  // the established handlers; older native hosts fail closed for new ops.
+  const sharedOperations = Object.freeze({
+    favoritesScanJournal: "favorite-bots", favoritesRecoverySearch: "favorites-recovery",
+    historicalModelLookup: "generation-metadata", durableModelEvidence: "generation-metadata",
+    savedMemoryCount: "native-memory-probe", savedMemoryQuality: "native-memory-probe",
+    personaAvatarFetch: "personas", renderedPersonaEditor: "personas",
+    nativeCollectionRead: "favorites-recovery", nativeCollectionWrite: "favorites-recovery"
+  });
+  DS.sharedRuntimeCapability = function (operation) {
+    if (!Object.hasOwn(sharedOperations, operation)) return false;
+    const host = globalThis.DSQNativeCapabilities;
+    if (DS.isNativeAndroidStorage()) {
+      // A versioned host declaration is required for new adapter paths.
+      return host?.schemaVersion === 1 && host.operations?.[operation] === true;
+    }
+    // Normal browser builds use the existing feature-owned message handlers.
+    const installed = DS.featureBuildProfile?.isInstalled;
+    if (typeof installed !== "function") return true;
+    if (operation === "historicalModelLookup") return installed.call(DS.featureBuildProfile, "generation-metadata") !== false || installed.call(DS.featureBuildProfile, "chat-export") !== false;
+    if (operation === "personaAvatarFetch" || operation === "renderedPersonaEditor") return installed.call(DS.featureBuildProfile, "personas") !== false || installed.call(DS.featureBuildProfile, "persona-full-backup") !== false || installed.call(DS.featureBuildProfile, "persona-organizer") !== false;
+    return installed.call(DS.featureBuildProfile, sharedOperations[operation]) !== false;
+  };
   DS.largeStorageBackend = () => DS.isNativeAndroidStorage() ? "android-native" : "indexeddb";
   const recordReadJobs = new Map();
   const recordBackoff = new Map();
@@ -1208,7 +1271,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         settled = true;
         if (deadline !== null) nativeQolTimers.clearTimeout(deadline);
         if (!DS.foregroundWorkCurrent(token) || lifecycle?.isRestriction(result)) return fail(foregroundError());
-        if ((strict || lifecycle?.managed) && (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false)) return fail("Native storage unavailable");
+        if (strict || lifecycle?.managed) {
+          const kind = String(result?.error?.code || result?.error?.message || result?.error || result?.code || "");
+          if (/projection[- ]busy/i.test(kind)) return fail("projection-busy");
+          if (!result || typeof result !== "object" || Array.isArray(result) || result.ok === false) return fail("Native storage unavailable");
+        }
         resolve(result || {});
       };
       const failed = error => { if (!settled) { settled = true; if (deadline !== null) nativeQolTimers.clearTimeout(deadline); fail(error); } };
@@ -1216,8 +1283,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       try {
         if (!DS.canStartForegroundWork()) return failed(foregroundError());
         if (!DS.isExtensionContextValid()) return failed("Storage context unavailable");
-        // Chrome, Firefox and the Android compatibility shim may return a
-        // callback, a Promise, or both. Only the first reply is applied.
+        // Firefox has both callback and promise providers. Use the existing
+        // bounded compatibility reader on Gecko, without changing the native
+        // Android foreground ownership or the Chromium fast path.
+        if (!lifecycle?.managed && /Firefox\//i.test(navigator.userAgent || "") && typeof globalThis.DSQBrowserApiCompat?.readLocal === "function") {
+          globalThis.DSQBrowserApiCompat.readLocal(keys).then(value => value ? done(value) : failed("Native storage unavailable"), failed);
+          return;
+        }
+        // Chrome and the Android compatibility shim may return a callback,
+        // a Promise, or both. Only the first reply is applied.
         const pending = chrome.storage.local.get(keys, result => {
           try { if (chrome.runtime?.lastError) return failed(chrome.runtime.lastError.message); } catch {}
           done(result);
@@ -1300,6 +1374,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
 
         let localOk = true;
+        if (!lifecycle?.managed && Object.keys(localPayload).some(key => DS.settingNameFromStorageKey(key))) {
+          const fresh = await rawStorageGet([DS.GRANULAR_SETTINGS_INDEX_KEY], true);
+          let names = fresh[DS.GRANULAR_SETTINGS_INDEX_KEY];
+          if (names !== undefined && !Array.isArray(names)) {
+            const all=await rawStorageGet(null,true);
+            names=Object.keys(all).map(DS.settingNameFromStorageKey).filter(Boolean);
+          }
+          const index = new Set((names || []).filter(name => typeof name === "string" && name && !["__proto__","constructor","prototype"].includes(name)));
+          for (const key of Object.keys(localPayload)) { const name = DS.settingNameFromStorageKey(key); if (name) index.add(name); }
+          const next = [...index].sort();
+          if (!Array.isArray(fresh[DS.GRANULAR_SETTINGS_INDEX_KEY]) || !settingStorageValueMatches([...names].sort(), next)) localPayload[DS.GRANULAR_SETTINGS_INDEX_KEY] = next;
+          else delete localPayload[DS.GRANULAR_SETTINGS_INDEX_KEY];
+        }
         if (Object.keys(localPayload).length) {
           if (!DS.canStartForegroundWork() || (lifecycle?.managed && !DS.foregroundWorkCurrent(ownership))) return false;
           localOk = await new Promise(resolve => {
@@ -1423,14 +1510,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (wantsSettings) {
       if (strict || lifecycle?.managed) {
         if (Object.hasOwn(result,"settings") && (!result.settings || typeof result.settings !== "object" || Array.isArray(result.settings))) throw new Error("Invalid shared settings");
-        if (Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
+        if (lifecycle?.managed && Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) throw new Error("Invalid shared settings index");
       }
-      const index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
+      let index = [...new Set((Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY]) ? result[DS.GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
       const requestedKeySet=firstKeys?new Set(firstKeys):null;
       const missingKeys = keys == null ? [] : index.map(DS.settingStorageKey).filter(key => !requestedKeySet.has(key));
-      const granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys,strict)) } : result;
+      let granular = missingKeys.length ? { ...result, ...(await rawStorageGet(missingKeys,strict)) } : result;
       requireCurrent(ownership);
-      if(strict && index.some(name=>!Object.hasOwn(granular,DS.settingStorageKey(name))))throw Error("Incomplete settings projection");
+      if (strict && (((result[DS.GRANULAR_SETTINGS_MIGRATION_KEY] === true || Object.hasOwn(result,DS.GRANULAR_SETTINGS_INDEX_KEY)) && !Array.isArray(result[DS.GRANULAR_SETTINGS_INDEX_KEY])) || index.some(name => !Object.hasOwn(granular, DS.settingStorageKey(name))))) {
+        if (lifecycle?.managed) throw Error("Incomplete settings projection");
+        // A concurrently replaced index or legacy orphan index entry must not
+        // strand desktop startup. Only use a successful authoritative read;
+        // never treat an API error as an empty store or overwrite it.
+        const fresh = await rawStorageGet(null, true);
+        requireCurrent(ownership);
+        // On desktop an index is only a projection: actual saved granular keys are authoritative.
+        if (Object.hasOwn(fresh,"settings") && (!fresh.settings || typeof fresh.settings !== "object" || Array.isArray(fresh.settings))) throw Error("Invalid shared settings");
+        const observed = Object.keys(fresh).map(DS.settingNameFromStorageKey).filter(name => name && !["__proto__","constructor","prototype"].includes(name));
+        index = [...new Set(observed)];
+        granular = fresh;
+        if (Object.hasOwn(fresh,"settings")) result.settings = fresh.settings; else delete result.settings;
+        DS.runtimeLog?.("warn","storage","Recovered inconsistent desktop settings index from saved records");
+      }
+      if(!lifecycle?.managed){index=[...new Set([...index,...Object.keys(granular).map(DS.settingNameFromStorageKey).filter(name=>name&&!['__proto__','constructor','prototype'].includes(name))])];}
       DS.state.settingsIndex = new Set(index);
       const hadLegacy = result.settings && typeof result.settings === "object";
       const merged = hadLegacy ? { ...result.settings } : {};
@@ -2058,9 +2160,27 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     const match=String(location.pathname||"").match(/^\/(?:[a-z]{2}(?:-[a-z0-9]{2,8})?\/)?chat\/[^/]+\/([^/]+)\/?$/i);
     return !!(match&&DS.state?.adaptiveProtectedIds?.has(match[1].toLowerCase()));
   };
+  // Retry only the initial read, never a migration or a native write. Busy
+  // projection admission is normal on Android under memory pressure.
+  async function readStartupState(keys, ownership) {
+    const android = DS.isNativeAndroidStorage?.() === true && !DS.state.persistedSettingsReady;
+    const retryable = error => /projection[- ]busy/i.test(String(error?.message || "")) || /^(?:Native storage unavailable|Native storage read timed out|Incomplete settings projection|Android large storage read unavailable; legacy full-store fallback suppressed)$/i.test(String(error?.message || ""));
+    for (let attempt = 0; ; attempt++) {
+      requireCurrent(ownership);
+      try { return await DS.storageGet(keys, {strict:true}); }
+      catch (error) {
+        if (!android || !retryable(error)) throw error;
+        if (attempt >= 3) { error.dsqStartupReadFailed = true; throw error; }
+        requireCurrent(ownership);
+        const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
+        perf.androidStartupStorageRetries = Number(perf.androidStartupStorageRetries || 0) + 1;
+        await new Promise(resolve => nativeQolTimers.timeout(resolve, [350, 900, 1800][attempt]));
+      }
+    }
+  }
   DS.loadState = async function loadState() {
     const ownership = DS.foregroundWorkToken();
-    const result = await DS.storageGet([
+    const result = await readStartupState([
       "settings",
       DS.OPENED_KEY,
       DS.OPENED_META_KEY,
@@ -2085,7 +2205,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       "performanceDefaultsMigrationV0230",
       "lorebookPublicOptInMigrationV031",
       ...(lifecycle?.managed ? [] : [ADAPTIVE_PROTECTED_KEY])
-    ]);
+    ], ownership);
 
     requireCurrent(ownership);
     observeAdaptiveProtectedIds(result[ADAPTIVE_PROTECTED_KEY]);
@@ -2211,10 +2331,11 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (shouldSaveMigratedSettings || Object.keys(migrationPayload).length) {
-      await DS.storageSet({
-        ...(shouldSaveMigratedSettings ? { settings } : {}),
-        ...migrationPayload
-      });
+      // Write only migration changes relative to the loaded projection. A
+      // cold tab must not rewrite unrelated preferences with its stale defaults.
+      const before = { ...DS.DEFAULT_SETTINGS, ...rawSettings };
+      const patch = Object.fromEntries(Object.entries(settings).filter(([name,value]) => !settingStorageValueMatches(before[name],value)));
+      await DS.storageSet({ ...(Object.keys(patch).length ? {settingsPatch:patch} : {}), ...migrationPayload });
     }
 
     settings.oocTemplates = DS.normalizeOocTemplates(
@@ -2392,7 +2513,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     if (keys.has(DS.PERSONAS_KEY) || keys.has(DS.LEGACY_PERSONAS_KEY)) {
       keys.add(DS.PERSONAS_KEY); keys.add(DS.LEGACY_PERSONAS_KEY);
     }
-    const result = await DS.storageGet(["settings", ...keys]);
+    const result = await DS.storageGet(["settings", ...keys], {strict:true});
     requireCurrent(ownership);
     // storageGet rejects denied, failed and stale managed reads. Only a
     // successful authoritative result may confirm that a requested key is gone.
@@ -2425,7 +2546,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       if(key===DS.CHAT_ORGANIZER_KEY&&(!result[key].meta||typeof result[key].meta!=="object"||Array.isArray(result[key].meta)))throw Error("Invalid folder projection; previous state retained");
       changes[key]={newValue:result[key]};
     }
-    if(Object.keys(changes).length) DS.applyStorageChanges(changes);
+    if(Object.keys(changes).length) DS.applyStorageChanges(changes, { authoritativeSettings: true });
     recordBackoff.clear();
     return {settingsChanged:!!changes.settings,sharedKeysChanged:keys.size>0};
   };
@@ -2453,9 +2574,18 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
   // chrome.storage.onChanged already gives us the new values. Applying those
   // directly avoids rereading every large saved list after a small setting
   // change, which is especially noticeable on Android/WebView installs.
-  DS.applyStorageChanges = function applyStorageChanges(changes = {}) {
+  DS.sameFavoriteIdMembership = function sameFavoriteIdMembership(before,after) {
+    if(!Array.isArray(before)||!Array.isArray(after))return false;
+    if(before===after)return true;
+    if(before.length!==after.length)return false;
+    if(before.every((id,i)=>id===after[i]))return true;
+    const set=new Set(before);return set.size===before.length&&new Set(after).size===after.length&&after.every(id=>set.has(id));
+  };
+  DS.applyStorageChanges = function applyStorageChanges(changes = {}, { authoritativeSettings = false } = {}) {
     let refreshLookups = false;
     let cardFilterStateChanged = false;
+    const previousEffectiveSettings=DS.state.settings||{};
+    const sameSettings=(a,b)=>{const keys=new Set([...Object.keys(a||{}),...Object.keys(b||{})]);return [...keys].every(k=>a[k]===b[k]||JSON.stringify(a[k])===JSON.stringify(b[k]));};
     if (changes[ADAPTIVE_PROTECTED_KEY]) {
       observeAdaptiveProtectedIds(changes[ADAPTIVE_PROTECTED_KEY].newValue);
       DS.syncAdaptiveTabLifecycle?.("protection-changed");
@@ -2476,6 +2606,17 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       const previousOoc = DS.state.settings?.oocTemplates;
       const rawSettings = changes.settings.newValue || {};
       const normalizedSettings = { ...rawSettings };
+      // Granular records are authoritative over the legacy settings blob,
+      // including when both are delivered in the same storage-change event.
+      // A verified full foreground read already includes the current granular values.
+      // Do not overlay stale cached values on that authoritative snapshot.
+      if (!authoritativeSettings) for (const name of DS.state.settingsIndex || []) {
+        if (Object.hasOwn(DS.state.persistedSettings || {}, name)) normalizedSettings[name] = DS.state.persistedSettings[name];
+      }
+      for (const [name, change] of granularSettings) {
+        normalizedSettings[name] = change?.newValue === undefined ? (rawSettings[name] ?? DS.DEFAULT_SETTINGS[name]) : change.newValue;
+        if (change?.newValue === undefined) DS.state.settingsIndex.delete(name); else DS.state.settingsIndex.add(name);
+      }
       if (!("quickDislikeIdleEnabled" in normalizedSettings)) {
         normalizedSettings.quickDislikeIdleEnabled = !!normalizedSettings.quickDislikeOnBlock;
       }
@@ -2491,17 +2632,17 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.syncNativeSidebarVisibility?.();
       DS.syncForegroundChecks?.();
       DS.state.settings.oocTemplates = DS.normalizeOocTemplates(
-        changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (rawSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
+        changes[DS.OOC_TEMPLATES_KEY] ? changes[DS.OOC_TEMPLATES_KEY].newValue : (normalizedSettings.oocTemplates ?? previousOoc ?? DS.state.settings.oocTemplates)
       );
       DS.state.persistedSettings.oocTemplates = DS.state.settings.oocTemplates;
       rebuildBlockedStateFromCache();
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      cardFilterStateChanged = !sameSettings(previousEffectiveSettings,DS.state.settings)||Object.hasOwn(changes.settings,'oldValue')&&!sameSettings(changes.settings.oldValue||{},changes.settings.newValue||{});
     } else if (granularSettings.length) {
       const persisted = { ...(DS.state.persistedSettings || DS.DEFAULT_SETTINGS) };
       for (const [name, change] of granularSettings) {
         persisted[name] = change?.newValue === undefined ? DS.DEFAULT_SETTINGS[name] : change.newValue;
-        DS.state.settingsIndex.add(name);
+        if (change?.newValue === undefined) DS.state.settingsIndex.delete(name); else DS.state.settingsIndex.add(name);
       }
       if (!("quickDislikeIdleEnabled" in persisted)) persisted.quickDislikeIdleEnabled = !!persisted.quickDislikeOnBlock;
       persisted.quickDislikeOnBlock = false;
@@ -2521,7 +2662,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
         const perf = DS.state.runtimePerformance || (DS.state.runtimePerformance = {});
         perf.cosmeticSettingLookupRebuildSkips = Number(perf.cosmeticSettingLookupRebuildSkips || 0) + 1;
       }
-      cardFilterStateChanged = true;
+      cardFilterStateChanged = !cosmeticOnly&&(!sameSettings(previousEffectiveSettings,DS.state.settings)||granularSettings.some(([,change])=>Object.hasOwn(change,'oldValue')&&JSON.stringify(change.oldValue)!==JSON.stringify(change.newValue)));
     }
 
     const oocChange = changes[DS.settingStorageKey("oocTemplates")];
@@ -2540,8 +2681,10 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.OPENED_KEY]) {
-      DS.state.openedChats = new Set(Array.isArray(changes[DS.OPENED_KEY].newValue) ? changes[DS.OPENED_KEY].newValue : []);
-      cardFilterStateChanged = true;
+      const prior=DS.state.openedChats;
+      const next=new Set(Array.isArray(changes[DS.OPENED_KEY].newValue) ? changes[DS.OPENED_KEY].newValue : []);
+      DS.state.openedChats=next;
+      if(!DS.sameFavoriteIdMembership(changes[DS.OPENED_KEY].oldValue??(prior instanceof Set?[...prior]:null),[...next]))cardFilterStateChanged=true;
     }
 
     if (changes[DS.OPENED_META_KEY]) {
@@ -2550,6 +2693,8 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.BLOCKED_BOTS_KEY]) {
+      const before=changes[DS.BLOCKED_BOTS_KEY].oldValue??DS.state.rawBlockedBots;
+      const prior=DS.state.blockedBots;
       const next = changes[DS.BLOCKED_BOTS_KEY].newValue || {};
       DS.state.rawBlockedBots = {
         ids: Array.isArray(next.ids) ? [...next.ids] : [],
@@ -2558,20 +2703,22 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       };
       rebuildBlockedStateFromCache();
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      if(!DS.sameFavoriteIdMembership(before?.ids,DS.state.rawBlockedBots.ids)||!DS.sameFavoriteIdMembership(before?.names,DS.state.rawBlockedBots.names)||!DS.sameFavoriteIdMembership(prior?.ids,DS.state.blockedBots.ids)||!DS.sameFavoriteIdMembership(prior?.names,DS.state.blockedBots.names))cardFilterStateChanged=true;
     }
 
     if (changes[DS.NOT_INTERESTED_KEY]) {
+      const before=changes[DS.NOT_INTERESTED_KEY].oldValue?.ids??DS.state.notInterestedBots?.ids;
       const next = changes[DS.NOT_INTERESTED_KEY].newValue || {};
       DS.state.notInterestedBots = {
         ids: DS.uniqueClean(Array.isArray(next.ids) ? next.ids : []),
         meta: next.meta && typeof next.meta === "object" ? next.meta : {}
       };
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      if(!DS.sameFavoriteIdMembership(before,DS.state.notInterestedBots.ids))cardFilterStateChanged=true;
     }
 
     if (changes[DS.FAVORITE_CREATORS_KEY]) {
+      const prior = DS.state.favoriteCreators;
       const next = changes[DS.FAVORITE_CREATORS_KEY].newValue || {};
       DS.state.favoriteCreators = typeof DS.normalizeCreatorStore === "function"
         ? DS.normalizeCreatorStore(next)
@@ -2579,7 +2726,15 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
             handles: DS.uniqueClean(Array.isArray(next.handles) ? next.handles : []),
             meta: next.meta && typeof next.meta === "object" ? next.meta : {}
           };
-      cardFilterStateChanged = true;
+      const current = DS.state.favoriteCreators;
+      const preferenceKeys = ["showOpenedBots", "showLaterBots", "ignoreLanguageFilter", "ignoreTagWordFilters", "showAllBots"];
+      const changedFilter = before => !DS.sameFavoriteIdMembership(before?.handles, current.handles) || current.handles.some(handle =>
+          preferenceKeys.some(key => !!before?.meta?.[handle]?.preferences?.[key] !== !!current.meta?.[handle]?.preferences?.[key]));
+      const oldValue = changes[DS.FAVORITE_CREATORS_KEY].oldValue;
+      const old = oldValue && (DS.normalizeCreatorStore?.(oldValue) || oldValue);
+      // Keep real optimistic edits visible even if the local state was updated
+      // before storage notification; only metadata-only updates are skipped.
+      if (changedFilter(prior) || (old && changedFilter(old))) cardFilterStateChanged = true;
     }
 
     if (changes[DS.FOLLOWED_CREATORS_KEY]) {
@@ -2591,23 +2746,23 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (changes[DS.FAVORITE_BOTS_KEY]) {
-      const next = changes[DS.FAVORITE_BOTS_KEY].newValue || {};
-      DS.state.favoriteBots = {
-        ids: DS.uniqueClean(Array.isArray(next.ids) ? next.ids : []),
-        meta: next.meta && typeof next.meta === "object" ? next.meta : {}
-      };
-      refreshLookups = true;
-      cardFilterStateChanged = true;
+      const change=changes[DS.FAVORITE_BOTS_KEY],next=change.newValue||{};
+      const ids=DS.uniqueClean(Array.isArray(next.ids)?next.ids:[]);
+      const membershipChanged=!DS.sameFavoriteIdMembership(change.oldValue?.ids??DS.state.favoriteBots?.ids,ids);
+      DS.state.favoriteBots={ids,meta:next.meta&&typeof next.meta==='object'?next.meta:{}};
+      if(membershipChanged){DS.state.favoriteBotIdSet=new Set(ids);cardFilterStateChanged=true;}
+      else if(!DS.sameFavoriteIdMembership([...DS.state.favoriteBotIdSet||[]],ids))DS.state.favoriteBotIdSet=new Set(ids);
     }
 
     if (changes[DS.LATER_BOTS_KEY]) {
+      const before=changes[DS.LATER_BOTS_KEY].oldValue?.ids??DS.state.laterBots?.ids;
       const next = changes[DS.LATER_BOTS_KEY].newValue || {};
       DS.state.laterBots = {
         ids: DS.uniqueClean(Array.isArray(next.ids) ? next.ids : []),
         meta: next.meta && typeof next.meta === "object" ? next.meta : {}
       };
       refreshLookups = true;
-      cardFilterStateChanged = true;
+      if(!DS.sameFavoriteIdMembership(before,DS.state.laterBots.ids))cardFilterStateChanged=true;
     }
 
     if (changes[DS.BOT_ORGANIZER_KEY]) {
@@ -2633,7 +2788,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
       DS.state.recentlySeenBots = {
         entries: Array.isArray(next.entries) ? next.entries : []
       };
-      cardFilterStateChanged = true;
+      // Recently seen timestamps do not participate in hide decisions.
     }
 
     if (changes[DS.CHARACTER_QOL_PROFILES_KEY]) {
@@ -2654,7 +2809,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     if (refreshLookups) DS.refreshFastLookupCaches?.();
-    if (cardFilterStateChanged) DS.bumpCardFilterStateRevision?.();
+    if (cardFilterStateChanged) DS.bumpCardFilterStateRevision?.("storage");
 
     // Opened-history writes are already filtered at capture time and during
     // state load. Re-running the full blocked-vs-opened sweep for every opened

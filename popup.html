@@ -77,7 +77,7 @@
     #blockCurrentBot:hover {
       background: #4a1d1d;
     }
-    #openChatBackground[hidden] { display: none !important; }
+    #openChatBackground[hidden], #openResearchExport[hidden] { display: none !important; }
 
     .hint {
       font-size: 12px;
@@ -248,6 +248,10 @@
     Custom Pictures
   </button>
 
+  <button id="openResearchExport" type="button" hidden>
+    Open Research Export
+  </button>
+
   <div id="contextActions" class="context-actions" hidden>
     <strong id="contextActionsTitle">This page</strong>
     <div id="contextActionButtons" class="context-buttons"></div>
@@ -277,6 +281,7 @@
 
   <p class="status" id="status"></p>
 
+  <script src="content/build-profile.js"></script>
   <script src="popup.js"></script>
   <script src="popup/popup-version.js"></script>
   <script src="settings/community-feedback.js"></script>

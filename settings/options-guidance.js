@@ -37,7 +37,7 @@
   addAfterHeading(document.querySelector("#rulebookDiagnosticsCard"), "rulebook");
   addAfterHeading(document.querySelector("#creatorBackupCard"), "lorebook");
   addAfterHeading(document.querySelector("#chatExportCompatibilityCard"), "qol");
-  const memoryPage=document.querySelector('[data-page="personas-memory"]');
+  const memoryPage=document.querySelector('[data-page="memory-context"]') || document.querySelector('[data-page="personas-memory"]');
   if(memoryPage && !document.querySelector("#dsq-memory-differences")) {
     const section=document.createElement("section");section.className="card";section.id="dsq-memory-differences";
     const title=document.createElement("h2");title.textContent="Where your story information actually goes";section.append(title);

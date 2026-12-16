@@ -4,8 +4,8 @@ const SETTINGS_PREFERENCE_HISTORY_KEY = "dsSettingsPreferenceHistoryV1";
 const SETTINGS_ADDITIONAL_PRESETS = Object.freeze({
   performance: ["desktopAppPerformanceGuard", "autoPerformanceLargeChats", "protectDraftDuringMessageRemoval", "deferQolWhileTyping", "reduceQolAnimations", "pauseQolInHiddenTabs"],
   mobile: ["androidTopBarMenu", "keepChatHeaderVisibleWhileTyping", "showScrollToTopButton", "showScrollToBottomButton", "protectDraftDuringMessageRemoval"],
-  archive: ["trackOpenedChats", "trackFavoriteBots", "showLaterBotButtons", "botBackupToolsEnabled", "botArchiveOnProfileVisit", "lorebookBackupToolsEnabled", "showChatExportButton"],
-  research: ["showChatExportButton", "showBulkChatResearchExport", "chatExportIncludeBotInfo", "chatExportIncludeGenerationDetails"],
+  archive: ["trackOpenedChats", "trackFavoriteBots", "showLaterBotButtons", "botBackupToolsEnabled", "botArchiveOnProfileVisit", "lorebookBackupToolsEnabled", "showChatExportButton", "showChatCopyButton"],
+  research: ["showChatExportButton", "showChatCopyButton", "showBulkChatResearchExport", "chatExportIncludeBotInfo", "chatExportIncludeGenerationDetails"],
   roleplay: ["showFormattingToolbar", "enableSavedTextSnippets", "showChatSearch", "enableMessageBookmarks", "enableChatSceneNotes"],
   privacy: ["protectDraftDuringMessageRemoval", "hideTabNotificationBadge", "hideFloatingPremiumPopups", "hideAdvertBanners"],
   organize: ["showChatListTools", "enableChatOrganizer", "enableChatPins", "showChatSearch"],

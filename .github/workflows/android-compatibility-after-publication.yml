@@ -92,7 +92,7 @@ jobs:
   review:
     needs: published
     if: needs.published.outputs.review == 'true'
-    uses: drachescript/spicychat-qol-android/.github/workflows/android-stable-qol-review.yml@4d36f67915af1428f0c4e325b23ee3c32de7dab2
+    uses: drachescript/spicychat-qol-android/.github/workflows/android-stable-qol-review.yml@51fd90e326f076be8ade96687ab1c04f03526018
     with:
       tag: ${{ needs.published.outputs.tag }}
       source_sha: ${{ needs.published.outputs.sha }}

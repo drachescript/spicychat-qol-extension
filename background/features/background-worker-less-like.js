@@ -368,25 +368,17 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
   if (existing?.id) {
     const existingId = Number(existing.id);
     const target = stampedFor(url);
-    let reusedWithoutReload = false;
-    // First failure proves this route cannot be reused reliably during the
-    // current bulk run. Avoid repeating the failed SPA attempt for every bot.
-    if (!quickDislikeRequireReloadTabs.has(existingId) && (!runId || !quickDislikeSpaFallbackBulkRuns.has(runId))) {
-      try {
-        reusedWithoutReload = await navigateQuickDislikeWorkerTab(existingId, target, botId, jobId);
-      } catch {}
-      if (!reusedWithoutReload && runId) quickDislikeSpaFallbackBulkRuns.add(runId);
-    }
-
-    if (!reusedWithoutReload) {
-      const updated = await tabsUpdate(existingId, { url: target.href, active: false });
-      if (updated?.protected) return {ok:false,tabId:null,reusable:true,error:updated.error||"Worker tab protected"};
-      if (!updated?.ok) {
-        quickDislikeWorkerTabIds.delete(existingId);
-        if (Number(quickDislikePersistentWorkerTabId) === existingId) quickDislikePersistentWorkerTabId = null;
-        if (runId) quickDislikeBulkWorkerTabs.delete(runId);
-        existing = null;
-      }
+    // Reuse the tab, not the old document. A synthetic popstate may expose
+    // the target URL before React replaces the previous rating state, and
+    // an eventual native navigation can destroy the RUN response channel.
+    const reusedWithoutReload = false;
+    const updated = await tabsUpdate(existingId, { url: target.href, active: false });
+    if (updated?.protected) return {ok:false,tabId:null,reusable:true,error:updated.error||"Worker tab protected"};
+    if (!updated?.ok) {
+      quickDislikeWorkerTabIds.delete(existingId);
+      if (Number(quickDislikePersistentWorkerTabId) === existingId) quickDislikePersistentWorkerTabId = null;
+      if (runId) quickDislikeBulkWorkerTabs.delete(runId);
+      existing = null;
     }
 
     if (existing) {

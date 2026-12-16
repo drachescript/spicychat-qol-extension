@@ -2,11 +2,24 @@
   "id": "persona-organizer",
   "primary": "content/persona-organizer.js",
   "type": "content",
-  "dependencies": [
-    "personas"
+  "dependencies": [],
+  "settingsKeys": [
+    "personaOrgDisplayNames",
+    "personaOrgTitles",
+    "personaOrgNotes",
+    "personaOrgSorting",
+    "personaOrgSearch",
+    "personaOrgFavorites",
+    "personaOrgFolders",
+    "personaOrgLibrary",
+    "personaOrgDuplicate",
+    "personaOrgProfileLinks",
+    "personaOrgChatNameMode",
+    "enablePersonaOrganizer"
   ],
-  "settingsKeys": [],
-  "requiredHelpers": [],
+  "requiredHelpers": [
+    "content/persona-reader.js"
+  ],
   "settingsIsolated": false,
   "stylesIsolated": false,
   "backgroundIsolated": false,

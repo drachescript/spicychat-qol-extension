@@ -53,9 +53,11 @@ jobs:
           assert d['metadata']['sourceVersion']==d['version']
           assert d['metadata']['descriptionCount']==d['featureCount']
           assert all(f['details']['capabilities'] and f['searchTerms'] and f['description'] for f in d['features'])
-          assert 'persona-organizer' in next(f['requiredFeatures'] for f in d['features'] if f['id']=='persona-full-backup')
+          assert not next(f['requiredFeatures'] for f in d['features'] if f['id']=='persona-full-backup')
+          assert 'content/persona-reader.js' in next(f['requiredHelpers'] for f in d['features'] if f['id']=='persona-full-backup')
           assert 'bot-organizer' in next(f['requiredFeatures'] for f in d['features'] if f['id']=='mobile-bot-organizer')
-          assert 'personas' in next(f['requiredFeatures'] for f in d['features'] if f['id']=='persona-organizer')
+          assert not next(f['requiredFeatures'] for f in d['features'] if f['id']=='persona-organizer')
+          assert 'content/persona-reader.js' in next(f['requiredHelpers'] for f in d['features'] if f['id']=='persona-organizer')
           assert d['featureCount']>=100
           ids={v['id'] for v in d['features']}
           assert len(ids)==d['featureCount']

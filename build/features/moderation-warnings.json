@@ -4,7 +4,11 @@
   "type": "content",
   "dependencies": [],
   "settingsKeys": [
-    "creatorModerationWarnings"
+    "creatorModerationWarnings",
+    "creatorModerationWarningsChatbots",
+    "creatorModerationWarningMode",
+    "creatorModerationWarningIgnoredTerms",
+    "creatorModerationWarningCustomTerms"
   ],
   "requiredHelpers": [
     "content/lorebook-moderation-review.js"

@@ -97,25 +97,24 @@ async function unpackLargeStorageRecord(row) {
 }
 
 async function unpackLargeStorageRows(rows) {
-  // Plain rows do not need async decompression or one Promise per record.
-  // Compressed rows keep the same six-stream bound and strict codec checks.
+  // Keep the existing six-stream bound, without waiting for the slowest
+  // stream of every group of six before starting the next record.
   const result = new Array(rows.length);
-  let packed = [];
-  const decode = async batch => {
-    await Promise.all(batch.map(async ([index, row]) => {
-      result[index] = { id: row.id, value: await unpackLargeStorageRecord(row) };
-    }));
-  };
+  const packed = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (!row.codec) {
-      result[i] = { id: row.id, value: row.value && typeof row.value === "object" ? row.value : null };
-      continue;
-    }
-    packed.push([i, row]);
-    if (packed.length === 6) { await decode(packed); packed = []; }
+    if (!row.codec) result[i] = {id:row.id,value:row.value && typeof row.value === "object" ? row.value : null};
+    else packed.push([i,row]);
   }
-  if (packed.length) await decode(packed);
+  let cursor = 0, failed = false;
+  async function decodeLane() {
+    while (!failed && cursor < packed.length) {
+      const [index,row] = packed[cursor++];
+      try { result[index] = {id:row.id,value:await unpackLargeStorageRecord(row)}; }
+      catch (error) { failed = true; throw error; }
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(6,packed.length)},decodeLane));
   return result;
 }
 
@@ -477,6 +476,22 @@ async function setLargeStorageValues(values) {
   return { ok: true, keys: changed };
 }
 
+// Detached browser events must observe rejections without manufacturing a
+// settings snapshot. Keep diagnostics categorical (no raw storage errors).
+function dsqBackgroundTaskFailed(operation, error) {
+  const message = String(error?.message || error || "");
+  const reason = message === "Settings read timed out" ? "settings-timeout"
+    : message === "Settings changed during hydration" ? "settings-changed"
+    : /^(?:Migrated settings index missing|Invalid settings index|Invalid settings record|Incomplete settings projection|Settings unavailable)$/.test(message) ? "settings-unavailable"
+    : "background-task-failed";
+  try { qolBackgroundTrace("storage", "background-task", { operation, reason, outcome: "skipped" }); } catch {}
+}
+function dsqObserveBackgroundTask(operation, promise) {
+  // Only for fire-and-forget operations. Request/response callers retain the
+  // original rejection so they can report failure to their caller.
+  void Promise.resolve(promise).catch(error => dsqBackgroundTaskFailed(operation, error));
+}
+
 let dsqSettingsReadInFlight = null;
 let dsqSettingsReadEpoch = 0;
 function dsqInvalidateSharedSettingsRead() {
@@ -486,7 +501,30 @@ function dsqInvalidateSharedSettingsRead() {
 function dsqSettingsKeysChanged(keys) {
   return keys.some(key => key === "settings" || key === GRANULAR_SETTINGS_INDEX_KEY || key === GRANULAR_SETTINGS_MIGRATION_KEY || key === GRANULAR_SETTINGS_REVISION_KEY || !!settingNameFromStorageKey(key));
 }
-async function storageGet(keys) {
+// Strict, in-flight-only projection for the existing settings-only consumers.
+// Neither the completed snapshot nor a failed read is reused by later callers.
+function dsqReadSettingsPart(keys) {
+  return new Promise((resolve,reject)=>{
+    let settled=false; const timer=setTimeout(()=>finish(null,"Settings read timed out"),10000);
+    function finish(data,error){if(settled)return;settled=true;clearTimeout(timer);if(error||!data||typeof data!=="object"||Array.isArray(data)||data.ok===false)reject(Error(error||"Settings unavailable"));else resolve(data);}
+    try{const p=chrome.storage.local.get(keys,data=>finish(data,chrome.runtime.lastError?.message));p?.then?.(v=>finish(v),e=>finish(null,String(e)));}catch(e){finish(null,String(e));}
+  });
+}
+async function dsqReadSharedSettingsProjection(){
+  const first=await dsqReadSettingsPart(["settings",GRANULAR_SETTINGS_INDEX_KEY,GRANULAR_SETTINGS_MIGRATION_KEY]);
+  const raw=first[GRANULAR_SETTINGS_INDEX_KEY];
+  if(first[GRANULAR_SETTINGS_MIGRATION_KEY]===true&&raw===undefined)throw Error("Migrated settings index missing");
+  if(raw!==undefined&&(!Array.isArray(raw)||raw.some(name=>typeof name!=="string"||!name.trim()||name!==name.trim()||["__proto__","constructor","prototype"].includes(name))))throw Error("Invalid settings index");
+  if(Object.hasOwn(first,"settings")&&(!first.settings||typeof first.settings!=="object"||Array.isArray(first.settings)))throw Error("Invalid settings record");
+  const index=[...new Set(raw||[])];
+  const granular=index.length?await dsqReadSettingsPart(index.map(settingStorageKey)):{};
+  if(index.some(name=>!Object.hasOwn(granular,settingStorageKey(name))))throw Error("Incomplete settings projection");
+  const merged={...(first.settings||{})};
+  for(const name of index)Object.defineProperty(merged,name,{value:granular[settingStorageKey(name)],enumerable:true,configurable:true,writable:true});
+  // Update the index cache only if the caller later accepts this projection.
+  return {result:{...first,...(Object.hasOwn(first,"settings")||index.length?{settings:merged}:{})},index};
+}
+async function storageGet(keys, attempt=0) {
   if (!(Array.isArray(keys) && keys.length === 1 && keys[0] === "settings")) return dsqReadStorageUnshared(keys);
   // Share only an outstanding exact settings read. Never retain saved bot lists,
   // metadata, account records or a completed settings snapshot in the worker.
@@ -494,15 +532,15 @@ async function storageGet(keys) {
   if (!job) {
     job = { epoch: dsqSettingsReadEpoch, joins: 0, started: performance.now() };
     dsqSettingsReadInFlight = job;
-    job.promise = dsqReadStorageUnshared(keys).finally(() => {
+    job.promise = dsqReadSharedSettingsProjection().finally(() => {
       if (dsqSettingsReadInFlight === job) dsqSettingsReadInFlight = null;
       if (job.joins) qolBackgroundTrace("storage", "shared-settings-read", { action: "coalesced", requests: job.joins + 1, avoidedLogicalReads: job.joins, durationMs: Math.round(performance.now() - job.started) });
     });
   } else job.joins++;
-  const result = await job.promise;
-  // If a settings write was observed while the read was pending, do not
-  // hand the invalidated snapshot to later callers.
-  if (job.epoch !== dsqSettingsReadEpoch) return dsqReadStorageUnshared(keys);
+  const {result,index} = await job.promise;
+  // A second invalidation also rejects: never return a knowingly stale projection.
+  if(job.epoch!==dsqSettingsReadEpoch){if(attempt>=2)throw Error("Settings changed during hydration");return storageGet(keys,attempt+1);}
+  granularSettingsIndexCache=new Set(index);
   return typeof structuredClone === "function" ? structuredClone(result) : JSON.parse(JSON.stringify(result));
 }
 async function dsqReadStorageUnshared(keys) {
@@ -656,15 +694,28 @@ function dsqOpenChatExportDatabase() {
 }
 function dsqChatExportScope(sender, message) {
   const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-  const url = new URL(sender?.url || sender?.tab?.url || '');
-  const parts = url.pathname.split('/').filter(Boolean);
-  const index = parts.indexOf('chat');
-  const bot = String(parts[index+1] || '').toLowerCase();
-  const conv = String(parts[index+2] || '').toLowerCase();
+  const parse = raw => {
+    try {
+      const url = new URL(raw || '');
+      const parts = url.pathname.split('/').filter(Boolean), i = parts.indexOf('chat');
+      if (url.protocol !== 'https:' || !['spicychat.ai','www.spicychat.ai'].includes(url.hostname) || i < 0 || !uuid.test(parts[i+1] || '') || (parts.length !== i+2 && parts.length !== i+3)) return null;
+      return {origin:url.origin, bot:parts[i+1].toLowerCase(), conv:parts.length===i+3?parts[i+2].toLowerCase():''};
+    } catch { return null; }
+  };
+  const frame=parse(sender?.url), tab=parse(sender?.tab?.url);
+  const bot=String(message.characterId||''), conv=String(message.conversationId||'');
+  // A document may start on /chat/<bot> and acquire its conversation ID
+  // through SPA history. The browser's top-frame sender and current tab
+  // metadata must agree on origin and bot; never trust a page-supplied URL.
+  const exact=r=>r&&r.bot===bot&&r.conv===conv;
+  const current=sender?.tab?.url ? tab : frame;
   if (sender?.id !== chrome.runtime.id || sender?.frameId !== 0 ||
-      url.protocol !== 'https:' || !['spicychat.ai','www.spicychat.ai'].includes(url.hostname) ||
-      index < 0 || parts.length !== index+3 || !uuid.test(bot) || !uuid.test(conv) ||
-      bot !== message.characterId || conv !== message.conversationId) throw Error('Open the exact saved conversation to access its export checkpoint.');
+      (sender.documentLifecycle && sender.documentLifecycle !== 'active') ||
+      !uuid.test(bot) || !uuid.test(conv) || !frame || !current ||
+      frame.origin!==current.origin || frame.bot!==bot || !exact(current)) {
+    const error=Error('Open the exact saved conversation to access its export checkpoint. Reload the current chat if its route recently changed.');
+    error.code='checkpoint-route-mismatch';throw error;
+  }
   return { key: `${bot}:${conv}`, path: `/chat/${bot}/${conv}`, tabId: Number(sender.tab?.id) };
 }
 // Settings maintenance is authorized independently of the conversation route.
@@ -688,7 +739,8 @@ function dsqChatExportMaintenance(message, sender) {
       try{
         const values=rows.result||[], ids=keys.result||[];
         const signature=JSON.stringify(ids.map((key,i)=>[key,values[i]?.jobId,values[i]?.revision]));
-        const counts={captures:values.length,pages:pageCount.result,messages:values.reduce((n,row)=>n+Math.max(0,Number(row.rawUniqueCount)||0),0)};
+        const staged=values.filter((row,i)=>String(ids[i]).endsWith(':recovery')),saved=values.filter((row,i)=>!String(ids[i]).endsWith(':recovery'));
+        const counts={captures:saved.length,recoveryStages:staged.length,recoveryRows:staged.reduce((n,row)=>n+Math.max(0,Number(row.rawUniqueCount)||0),0),pages:pageCount.result,messages:saved.reduce((n,row)=>n+Math.max(0,Number(row.rawUniqueCount)||0),0)};
         // A recent unfinished job may have survived a worker restart. Require
         // the user to stop it first, or wait until its short lease expires.
         const running=active()||values.some(row=>row.reason==='fetching'&&Date.now()-Number(row.checkpointAt||0)<300000);
@@ -706,6 +758,292 @@ function dsqChatExportMaintenance(message, sender) {
     keys.onsuccess=finish;rows.onsuccess=finish;pageCount.onsuccess=finish;
   }));
 }
+// A replacement scan is a separate, unpublished job. Its page namespace is
+// immutable after promotion, so even a huge verified replacement can be made
+// current by a single pointer update instead of copying every transcript row.
+const DSQ_EXPORT_RECOVERY_MAX_PAGES=10000, DSQ_EXPORT_RECOVERY_MAX_BYTES=512*1024*1024;
+function dsqExportPageKey(scope,job) { return job?.branchStorage===true ? `${scope.key}:branch:${job.jobId}` : scope.key; }
+function dsqExportRecoveryKey(scope) { return `${scope.key}:recovery`; }
+function dsqExportPageRange(key) { return IDBKeyRange.bound([key,0],[key,Number.MAX_SAFE_INTEGER]); }
+function dsqExportDiscardRecovery(scope,jobs,pages,done=()=>{}) {
+  const key=dsqExportRecoveryKey(scope),read=jobs.get(key);
+  read.onsuccess=()=>{
+    const stage=read.result;
+    if(stage){pages.delete(dsqExportPageRange(dsqExportPageKey(scope,stage)));jobs.delete(key);}
+    done();
+  };
+}
+function dsqExportRecoveryPageEvidence(page,stage) {
+  if(!Array.isArray(page?.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.messages)||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==stage.cursor||page.cursorAfter!==page.rawIds.at(-1)||page.cursorAfter===stage.cursor||page.duplicates||page.missing||page.chainBreaks)throw Error('Invalid recovery page');
+  const ids=new Set(page.rawIds),links=new Map(page.linkEvidence),active=new Set();
+  if(ids.size!==page.rawIds.length||ids.has(stage.cursor)||links.size!==page.linkEvidence.length||[...links.keys()].some(id=>!ids.has(id))||(stage.pages&&[...stage.firstIds,...(stage.cursorHistory||[])].some(id=>ids.has(id))))throw Error('Repeated recovery ID or invalid link evidence');
+  let expected=stage.lastExpectedPrev||'',checked=0,raw=stage.rawUniqueCount||0,standard=0;
+  for(const id of page.rawIds){
+    if(typeof id!=='string'||!id||(raw&&expected!==id))throw Error('Recovery previous-message link contradicts the chain');
+    if(raw)checked++;
+    raw++;expected=String(links.get(id)||'');
+  }
+  if(page.linksChecked!==checked)throw Error('Recovery link count mismatch');
+  if(!stage.pages&&(JSON.stringify(page.rawIds)!==JSON.stringify(stage.firstIds)||JSON.stringify(page.rawIds.map(id=>links.has(id)?String(links.get(id)||''):null))!==JSON.stringify(stage.headLinks)))throw Error('Recovery head changed before the first page was saved');
+  for(const row of page.messages){if(!ids.has(row.id)||active.has(row.id))throw Error('Invalid recovery message identity');active.add(row.id);if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
+  const count=Number(page.lastReportedCount||0);
+  if(!Number.isSafeInteger(count)||count<0||(count&&stage.lastReportedCount&&count!==stage.lastReportedCount))throw Error('Conversation count changed during recovery');
+  return {rawUniqueCount:raw,linksChecked:(stage.linksChecked||0)+checked,lastExpectedPrev:expected,lastHasLink:links.has(page.cursorAfter),cursor:page.cursorAfter,allActiveCount:(stage.allActiveCount||0)+active.size,standardCount:(stage.standardCount||0)+standard,lastReportedCount:count||stage.lastReportedCount||0};
+}
+// Read-only staged graph audit. Retain identities/links, never message bodies,
+// in the worker; only aggregate counters and page/row positions leave it.
+function dsqCreateRecoveryAudit(stage) {
+  const nodes=new Map(), MAX_IDS=500000;
+  const report={schemaVersion:1,pagesExpected:stage.pages,pagesRead:0,rawRows:0,identityRows:0,uniqueIdentities:0,verifiedActiveChainLength:0,orderedVerifiedPrefix:0,activeExportRows:0,duplicateIdentities:0,conflictingDuplicates:0,missingIdentities:0,missingLinkEvidence:0,missingParents:0,pendingTailParent:0,cycles:0,cycleIdentities:0,disconnectedIdentities:0,explicitRoots:0,earlyRoots:0,paginationGaps:0,cursorConflicts:0,adjacencyConflicts:0,invalidPageEvidence:0,metadataConflicts:0,firstIssuePage:0,firstIssueRow:0,firstIssueKind:'none',auditComplete:true};
+  let lastPage=0, previous='', previousParent=null, prefix=true,head='',linksChecked=0,standard=0;
+  const issue=(kind,page,row=0)=>{if(report.firstIssueKind==='none'){report.firstIssueKind=kind;report.firstIssuePage=page;report.firstIssueRow=row;}};
+  const add=(pageNo,page)=>{
+    if(nodes.size+(Array.isArray(page?.rawIds)?page.rawIds.length:0)>MAX_IDS){report.auditComplete=false;issue('audit-identity-budget',pageNo);return false;}
+    report.pagesRead++;
+    if(pageNo!==lastPage+1){report.paginationGaps+=Math.max(1,pageNo-lastPage-1);issue('missing-page',pageNo);prefix=false;}
+    lastPage=pageNo;
+    if(page?.jobId!==stage.jobId||!Array.isArray(page.rawIds)||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)||!page.rawIds.length||page.rawIds.length>200){report.invalidPageEvidence++;issue('invalid-page',pageNo);prefix=false;return true;}
+    const ids=page.rawIds, idSet=new Set(ids), links=new Map();
+    report.rawRows+=Number.isSafeInteger(page.rawRows)&&page.rawRows>=0?page.rawRows:ids.length;
+    report.identityRows+=ids.length;
+    if(page.rawRows!==ids.length||page.duplicates||page.missing||page.chainBreaks){report.invalidPageEvidence++;issue('page-count-or-link-flags',pageNo);prefix=false;}
+    for(const pair of page.linkEvidence){
+      if(!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||!idSet.has(pair[0])||typeof pair[1]!=='string'){report.invalidPageEvidence++;issue('invalid-link-evidence',pageNo);continue;}
+      if(links.has(pair[0])){report.invalidPageEvidence++;if(links.get(pair[0])!==pair[1])report.conflictingDuplicates++;issue('duplicate-link-evidence',pageNo);}
+      else links.set(pair[0],pair[1]);
+    }
+    if(page.cursorBefore!==previous||page.cursorAfter!==ids.at(-1)||page.cursorAfter===page.cursorBefore){report.cursorConflicts++;issue('cursor-conflict',pageNo);prefix=false;}
+    if(pageNo===1&&(JSON.stringify(ids)!==JSON.stringify(stage.firstIds)||JSON.stringify(ids.map(id=>links.has(id)?links.get(id):null))!==JSON.stringify(stage.headLinks))){report.metadataConflicts++;issue('head-evidence-conflict',pageNo);prefix=false;}
+    let pageChecks=0;
+    for(let i=0;i<ids.length;i++){
+      const id=ids[i],parent=links.has(id)?links.get(id):null;
+      if(typeof id!=='string'||!id){report.missingIdentities++;issue('missing-identity',pageNo,i+1);prefix=false;continue;}
+      if(!head)head=id;
+      if(previous){
+        if(previousParent===id){linksChecked++;pageChecks++;}
+        else{report.adjacencyConflicts++;if(previousParent==='')report.earlyRoots++;issue(previousParent===null?'missing-previous-link':previousParent===''?'root-before-end':'previous-link-mismatch',pageNo,i+1);prefix=false;}
+      }
+      if(parent===null)report.missingLinkEvidence++;
+      if(parent==='')report.explicitRoots++;
+      const existing=nodes.get(id);
+      if(existing){report.duplicateIdentities++;if(existing.parent!==parent){existing.conflict=true;report.conflictingDuplicates++;}issue('duplicate-identity',pageNo,i+1);prefix=false;}
+      else nodes.set(id,{parent,conflict:false,visited:0,head:false});
+      if(prefix)report.orderedVerifiedPrefix++;
+      previous=id;previousParent=parent;
+    }
+    if(page.linksChecked!==pageChecks){report.metadataConflicts++;issue('page-link-count-mismatch',pageNo);}
+    const active=new Set();for(const row of page.messages){if(!row||!idSet.has(row.id)||active.has(row.id)){report.invalidPageEvidence++;issue('active-row-identity-conflict',pageNo);continue;}active.add(row.id);if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
+    report.activeExportRows+=active.size;
+    if(page.lastReportedCount&&stage.lastReportedCount&&page.lastReportedCount!==stage.lastReportedCount){report.metadataConflicts++;issue('reported-count-conflict',pageNo);}
+    return true;
+  };
+  const finish=()=>{
+    report.uniqueIdentities=nodes.size;
+    if(report.auditComplete){
+      if(lastPage<stage.pages){report.paginationGaps+=stage.pages-lastPage;issue('missing-tail-pages',lastPage+1);}
+      if(lastPage>stage.pages||report.identityRows!==stage.rawUniqueCount||report.rawRows!==stage.rawUniqueCount||linksChecked!==stage.linksChecked||report.activeExportRows!==stage.allActiveCount||standard!==stage.standardCount||previous!==stage.cursor||String(previousParent||'')!==stage.lastExpectedPrev||!!(previousParent!==null)!==stage.lastHasLink){report.metadataConflicts++;issue('stage-metadata-mismatch',lastPage);}
+    }
+    // Walk the head-reachable graph and all remaining components in linear time.
+    let id=stage.firstIds?.[0]||head,headTerminal='no-head';
+    while(id&&nodes.has(id)){
+      const n=nodes.get(id);if(n.conflict){headTerminal='conflicting-identity';break;}if(n.head){headTerminal='cycle';break;}
+      n.head=true;report.verifiedActiveChainLength++;
+      if(n.parent===null){headTerminal='missing-root-evidence';break;}
+      if(n.parent===''){headTerminal='explicit-root';break;}
+      id=n.parent;headTerminal=nodes.has(id)?'linked':'missing-parent';
+    }
+    for(const [key,n] of nodes){
+      if(!n.head)report.disconnectedIdentities++;
+      if(n.parent&&!nodes.has(n.parent)){if(key===previous)report.pendingTailParent++;else report.missingParents++;}
+      if(n.visited)continue;
+      let cur=key;while(cur&&nodes.has(cur)&&!nodes.get(cur).visited){const x=nodes.get(cur);x.visited=1;cur=x.conflict?null:x.parent;}
+      if(cur&&nodes.get(cur)?.visited===1){report.cycles++;let c=cur;do{report.cycleIdentities++;c=nodes.get(c).parent;}while(c!==cur&&nodes.has(c));}
+      cur=key;while(cur&&nodes.get(cur)?.visited===1){const x=nodes.get(cur);x.visited=2;cur=x.conflict?null:x.parent;}
+    }
+    report.rootStatus=headTerminal;
+    report.verifiedLinks=linksChecked;
+    const structural=report.duplicateIdentities+report.conflictingDuplicates+report.missingIdentities+report.missingParents+report.cycles+report.disconnectedIdentities+report.earlyRoots+report.paginationGaps+report.cursorConflicts+report.adjacencyConflicts+report.invalidPageEvidence+report.metadataConflicts;
+    report.structuralIssues=structural;
+    report.repairAssessment=!report.auditComplete?'audit-incomplete':structural?'local-structural-review-required':!nodes.size?'empty-stage':headTerminal==='explicit-root'?'root-ready-for-existing-validation':headTerminal==='missing-parent'?'retry-saved-boundary':headTerminal==='missing-root-evidence'?'verify-end-at-saved-boundary':'local-structural-review-required';
+    report.canResume=report.auditComplete&&!structural&&(nodes.size===0||['explicit-root','missing-parent','missing-root-evidence'].includes(headTerminal));
+    return report;
+  };
+  return {add,finish};
+}
+function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) {
+  const key=dsqExportRecoveryKey(scope), action=message.action,req=jobs.get(key);
+  req.onsuccess=()=>{try{
+    const stage=req.result||null;
+    const baseMatches=!!old&&old.jobId===message.jobId&&old.revision===message.revision;
+    const current=stage&&old&&stage.baseJobId===old.jobId&&stage.baseRevision===old.revision;
+    if(!baseMatches)throw Error('Saved capture changed; reopen Export before continuing recovery');
+    if(action==='recovery-get'){respond({recovery:stage,baseMatches:!!current});return;}
+    if(action==='recovery-begin'){
+      const firstIds=message.firstIds,headLinks=message.headLinks,limit=Number(message.limit),count=Number(message.expectedCount||0);
+      if(!Array.isArray(firstIds)||!firstIds.length||firstIds.length>200||firstIds.some(id=>typeof id!=='string'||!id)||new Set(firstIds).size!==firstIds.length||!Array.isArray(headLinks)||headLinks.length!==firstIds.length||headLinks.some(link=>link!==null&&typeof link!=='string')||!Number.isInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(count)||count<0)throw Error('Invalid recovery head');
+      if(!message.restart&&current&&stage.limit===limit&&JSON.stringify(stage.firstIds)===JSON.stringify(firstIds)&&JSON.stringify(stage.headLinks)===JSON.stringify(headLinks)&&(!count||!stage.lastReportedCount||count===stage.lastReportedCount)){respond({recovery:stage,resumed:true});return;}
+      // Never implicitly discard a staged capture when the native head changes.
+      if(stage){
+        if(stage.pages||stage.rawUniqueCount||message.restart!==true||stage.jobId!==message.priorRecoveryId||stage.revision!==message.priorRecoveryRevision)throw Error('Recovery head or base changed; staged recovery and previous capture retained.');
+        pages.delete(dsqExportPageRange(dsqExportPageKey(scope,stage)));
+      }
+      const next={jobId:crypto.randomUUID(),branchStorage:true,baseJobId:old.jobId,baseRevision:old.revision,revision:0,pages:0,rawUniqueCount:0,linksChecked:0,lastExpectedPrev:'',lastHasLink:false,cursor:'',firstIds,headLinks,cursorHistory:[],headIds:firstIds.slice(0,20),limit,expectedCount:count,lastReportedCount:count,allActiveCount:0,standardCount:0,bytes:0,reason:'branch-recovery',checkpointAt:Date.now(),persona:message.persona?{name:String(message.persona.name||'').slice(0,2000),avatar_url:String(message.persona.avatar_url||'').slice(0,4000)}:null};
+      jobs.put(next,key);respond({recovery:next,restarted:!!stage});return;
+    }
+    if(!stage||stage.jobId!==message.recoveryId||stage.revision!==message.recoveryRevision||(!current&&action!=='recovery-audit'))throw Error('Recovery stage changed; reopen Export');
+    const pageKey=dsqExportPageKey(scope,stage);
+    if(action==='recovery-audit'){
+      const audit=dsqCreateRecoveryAudit(stage), scan=pages.openCursor(dsqExportPageRange(pageKey));
+      scan.onsuccess=()=>{try{const cursor=scan.result;if(!cursor||!audit.add(cursor.key[1],cursor.value)){const report=audit.finish();report.baseMatches=!!current;if(!current){report.canResume=false;report.repairAssessment='previous-capture-revision-changed';}respond({audit:report});return;}cursor.continue();}catch(error){abort(error);}};
+      return;
+    }
+    if(action==='recovery-commit'){
+      const page=message.page,bytes=new TextEncoder().encode(JSON.stringify(page)).length;
+      if(stage.pages>=DSQ_EXPORT_RECOVERY_MAX_PAGES||bytes>8*1024*1024||stage.bytes+bytes>DSQ_EXPORT_RECOVERY_MAX_BYTES)throw Error('Recovery storage safety limit reached; previous capture retained');
+      const evidence=dsqExportRecoveryPageEvidence(page,stage);
+      const next={...stage,...evidence,revision:stage.revision+1,pages:stage.pages+1,cursorHistory:[...(stage.cursorHistory||[]),evidence.cursor],bytes:stage.bytes+bytes,checkpointAt:Date.now()};
+      const commit=()=>{pages.add({...page,jobId:stage.jobId},[pageKey,next.pages]);jobs.put(next,key);respond({recovery:next});};
+      if(message.graphRepair===true){
+        // Graph repair may select a different cursor than response list order.
+        // Check every selected identity and its pending parent against the
+        // entire existing stage before committing, in the same transaction.
+        const wanted=new Set(page.rawIds);if(evidence.lastExpectedPrev)wanted.add(evidence.lastExpectedPrev);
+        const scan=pages.openCursor(dsqExportPageRange(pageKey));let scanned=0;
+        scan.onsuccess=()=>{try{const c=scan.result;
+          if(!c){if(scanned!==stage.pages)throw Error('Graph repair stage page count changed');commit();return;}
+          if(c.key[1]!==++scanned||c.value?.jobId!==stage.jobId||!Array.isArray(c.value.rawIds))throw Error('Graph repair stage page missing or inconsistent');
+          if(c.value.rawIds.some(id=>wanted.has(id)))throw Error('Graph repair overlaps saved identities; previous capture and stage retained');
+          c.continue();
+        }catch(error){abort(error);}};
+        return;
+      }
+      commit();return;
+    }
+    if(action!=='recovery-finish')throw Error('Unknown recovery operation');
+    // Only a verified root (or the exact old terminal root on an empty API
+    // response) permits promotion. Revalidate the entire staged ID chain in
+    // the same transaction, one page at a time; never load all message bodies.
+    if(!stage.pages||stage.lastExpectedPrev||stage.linksChecked!==stage.rawUniqueCount-1||!['api-chain-start','api-exhausted'].includes(message.reason)||message.reason==='api-chain-start'&&!stage.lastHasLink||message.reason==='api-exhausted'&&stage.lastHasLink)throw Error('Recovery has not reached a verified root');
+    const mounted=message.mountedIds;
+    if(!Array.isArray(mounted)||mounted.length>1000000||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length)throw Error('Invalid mounted message evidence');
+    const wanted=new Set(mounted),matched=[],seen=new Set();let pageNo=0,previous='',expected='',raw=0,active=0,standard=0,lastHasLink=false;
+    const publish=()=>{
+      if(pageNo!==stage.pages||raw!==stage.rawUniqueCount||active!==stage.allActiveCount||standard!==stage.standardCount||previous!==stage.cursor||expected||lastHasLink!==stage.lastHasLink)throw Error('Recovery totals or root changed');
+      matched.reverse();const missing=mounted.length-matched.length,orderMatches=!missing&&matched.every((id,i)=>id===mounted[i]);
+      if(mounted.length&&!orderMatches)throw Error('Fresh API history still disagrees with the mounted conversation; previous capture retained');
+      const timing=message.timings||{},numeric=k=>Math.max(0,Math.min(Number.MAX_SAFE_INTEGER,Number(timing[k])||0));
+      const next={jobId:stage.jobId,branchStorage:true,revision:old.revision+1,pages:stage.pages,limit:stage.limit,cursor:'',reason:message.reason,rootEvidence:message.reason==='api-chain-start'?'explicit-root':'saved-root-matched',expectedCount:stage.expectedCount||stage.lastReportedCount,lastReportedCount:stage.lastReportedCount,rawUniqueCount:raw,rawRowsSeen:raw,duplicateRawRows:0,missingRawIds:0,chainBreaks:0,linksChecked:stage.linksChecked,lastExpectedPrev:'',headIds:stage.headIds,persona:stage.persona,countChanged:false,headChanged:false,allActiveCount:active,standardCount:standard,checkpointAt:Date.now(),lastRequestAt:Date.now(),elapsedMs:numeric('elapsedMs'),requestMs:numeric('requestMs'),networkMs:numeric('networkMs'),retries:numeric('retries'),authRefreshes:numeric('authRefreshes'),chainVerificationCpuMs:numeric('chainVerificationCpuMs'),originalRetrievalMs:null,retrievalElapsedMs:null,options:message.options,automaticRefresh:true,branchRecovered:true,complete:true,mountedEvidence:mounted.length?{status:'matched',checked:mounted.length,missing:0,orderMatches:true}:{status:'not-checked'}};
+      // Old active namespace and the recovery record are removed atomically;
+      // the new active job points to the already written staged pages.
+      pages.delete(dsqExportPageRange(dsqExportPageKey(scope,old)));jobs.put(next,scope.key);jobs.delete(key);respond({job:next});
+    };
+    const finish=()=>{
+      if(message.reason==='api-chain-start'){publish();return;}
+      if(!['api-chain-start','api-exhausted'].includes(old.reason))throw Error('Saved root unavailable');
+      const read=pages.get([dsqExportPageKey(scope,old),old.pageSegments?.[0]?.last||old.pages]);
+      read.onsuccess=()=>{try{if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==previous)throw Error('Fresh history does not match the saved root');publish();}catch(error){abort(error);}};
+    };
+    const scan=pages.openCursor(dsqExportPageRange(pageKey));
+    scan.onsuccess=()=>{try{
+      const cursor=scan.result;if(!cursor){finish();return;}
+      const page=cursor.value;
+      if(cursor.key[1]!==++pageNo||page.jobId!==stage.jobId||page.cursorBefore!==previous||!Array.isArray(page.rawIds)||!page.rawIds.length||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages))throw Error('Recovery page missing or inconsistent');
+      const links=new Map(page.linkEvidence),ids=new Set(page.rawIds),activeIds=new Set();
+      for(const id of page.rawIds){if(seen.has(id)||(raw&&expected!==id))throw Error('Recovery repeats an ID or contradicts an earlier link');seen.add(id);raw++;previous=id;lastHasLink=links.has(id);expected=String(links.get(id)||'');if(wanted.has(id))matched.push(id);}
+      for(const row of page.messages){if(!ids.has(row.id)||activeIds.has(row.id))throw Error('Recovery message identity changed');activeIds.add(row.id);active++;if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
+      if(page.cursorAfter!==previous)throw Error('Recovery cursor changed');
+      cursor.continue();
+    }catch(error){abort(error);}};
+  }catch(error){abort(error);}};
+}
+// Audit a completed capture in the worker, retaining only IDs and predecessor
+// evidence. Raw page order is not the conversation path: siblings can be returned.
+function dsqCreateSavedGraphAudit(job, mountedIds) {
+  const MAX_IDS=500000, MAX_BRANCH_LABELS=10000;
+  const nodes=new Map(), seenHeads=[], ranges=job.pageSegments||[{first:1,last:job.pages}];
+  const report={schemaVersion:2,pagesExpected:job.pages,pagesRead:0,rawRowsChecked:0,distinctSavedIds:0,duplicateSavedIds:0,conflictingIdentities:0,missingLinkEvidence:0,missingParents:0,explicitRoots:0,endpointRootInferred:false,cycles:0,cycleIdentities:0,disconnectedIdentities:0,invalidPageEvidence:0,metadataConflicts:0,contradictions:0,linksChecked:0,verifiedActiveChainLength:0,offBranchCount:0,activeChainOrderMatches:true,rawCountMatches:false,originalLinksChecked:job.linksChecked,originalContradictions:job.chainBreaks,structuralIssues:0,auditComplete:true,graphVerified:false,examples:[],scope:'Local saved graph only; no server history revalidation. Raw rows retained, including off-branch replies. No chat text or message IDs in report.'};
+  let prior='',priorParent=null,head='',oldest='',standard=0,exportable=0,segmentIndex=ranges.length-1,nextPage=ranges[segmentIndex]?.first,sequence=0;
+  let validRanges=Array.isArray(ranges)&&ranges.length>0, boundary=1;
+  for(const r of ranges){if(!Number.isSafeInteger(r.first)||!Number.isSafeInteger(r.last)||r.first!==boundary||r.last<r.first){validRanges=false;break;}boundary=r.last+1;}
+  if(!validRanges||boundary!==job.pages+1)throw Error('Saved page ranges do not cover capture');
+  const issue=(kind,page,row=0)=>{if(report.examples.length<20)report.examples.push({kind,page,row});};
+  const invalid=(kind,page,row=0)=>{report.invalidPageEvidence++;issue(kind,page,row);};
+  const add=(number,page)=>{
+    const range=ranges[segmentIndex];
+    if(number!==nextPage||!range){invalid('page-order',number);return false;}
+    if(nodes.size+(Array.isArray(page?.rawIds)?page.rawIds.length:0)>MAX_IDS){report.auditComplete=false;issue('identity-budget',number);return false;}
+    report.pagesRead++;
+    const segmentStart=number===range.first, segmentEnd=number===range.last;
+    if(!page||page.jobId!==job.jobId||!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)){invalid('invalid-page',number);return false;}
+    const ids=page.rawIds, idSet=new Set(ids), links=new Map(), rows=new Map();
+    if(page.rawRows!==ids.length||page.duplicates||page.missing)invalid('raw-count-or-identity-flags',number);
+    if(page.cursorBefore!==(segmentStart?'':prior)||!(page.cursorAfter===ids.at(-1)||segmentIndex===0&&segmentEnd&&job.reason==='api-chain-start'&&page.cursorAfter===''))invalid('cursor-evidence',number);
+    if(page.lastReportedCount&&job.expectedCount&&page.lastReportedCount!==job.expectedCount){report.metadataConflicts++;issue('reported-count-changed',number);}
+    report.rawRowsChecked+=ids.length;
+    for(const pair of page.linkEvidence){
+      if(!Array.isArray(pair)||pair.length!==2||!idSet.has(pair[0])||typeof pair[1]!=='string'||pair[1]!==pair[1].trim()){invalid('invalid-link-evidence',number);continue;}
+      if(links.has(pair[0])){invalid('duplicate-link-evidence',number);if(links.get(pair[0])!==pair[1])report.conflictingIdentities++;}
+      else links.set(pair[0],pair[1]);
+    }
+    for(const row of page.messages){
+      if(!row||!idSet.has(row.id)||rows.has(row.id)){invalid('message-identity',number);continue;}
+      rows.set(row.id,row);exportable++;if(['user','human','bot','assistant','character'].includes(row.role))standard++;
+      if(row.parentLinkUnavailable===true||Object.hasOwn(row,'previousId')&&(!links.has(row.id)||row.previousId!==(links.get(row.id)||null))){report.conflictingIdentities++;issue('conflicting-parent-evidence',number);}
+    }
+    for(let i=0;i<ids.length;i++){
+      const id=ids[i], parent=links.has(id)?links.get(id):null;
+      if(typeof id!=='string'||!id||id!==id.trim()){invalid('invalid-id',number,i+1);continue;}
+      if(!head)head=id;
+      if(seenHeads.length<(job.headIds?.length||0))seenHeads.push(id);
+      if(priorParent!==null&&priorParent!==''){report.linksChecked++;if(priorParent!==id)report.contradictions++;}
+      else if(priorParent==='')report.contradictions++;
+      if(nodes.has(id)){report.duplicateSavedIds++;if(nodes.get(id).parent!==parent)report.conflictingIdentities++;issue('duplicate-id',number,i+1);}
+      else nodes.set(id,{parent,ordinal:sequence++,visit:0,active:false,exportable:rows.has(id)});
+      prior=id;priorParent=parent;oldest=id;
+    }
+    if(segmentEnd){segmentIndex--;nextPage=ranges[segmentIndex]?.first;}else nextPage++;
+    return true;
+  };
+  const finish=()=>{
+    report.distinctSavedIds=nodes.size;
+    report.rawCountMatches=report.rawRowsChecked===job.rawUniqueCount&&nodes.size===job.rawUniqueCount&&job.rawRowsSeen===job.rawUniqueCount;
+    if(report.pagesRead!==job.pages||segmentIndex!==-1||!report.rawCountMatches||exportable!==job.allActiveCount||standard!==job.standardCount||!head||!Array.isArray(job.headIds)||!job.headIds.length||job.headIds.length>20||JSON.stringify(seenHeads)!==JSON.stringify(job.headIds)){report.metadataConflicts++;issue('saved-totals-or-head',0);}
+    // Endpoint exhaustion is the legacy root evidence when the oldest row
+    // has no predecessor field. Never infer any other missing link.
+    const tail=nodes.get(oldest);
+    if(tail?.parent===null&&job.reason==='api-exhausted'&&!job.lastExpectedPrev&&report.pagesRead===job.pages){tail.parent='';report.endpointRootInferred=true;}
+    for(const node of nodes.values()){
+      if(node.parent===null)report.missingLinkEvidence++;
+      else if(node.parent===''){if(!report.endpointRootInferred||node!==tail)report.explicitRoots++;}
+      else if(!nodes.has(node.parent))report.missingParents++;
+    }
+    let id=head, lastOrdinal=-1;
+    while(id){const node=nodes.get(id);if(!node||node.active)break;node.active=true;report.verifiedActiveChainLength++;if(node.ordinal<=lastOrdinal)report.activeChainOrderMatches=false;lastOrdinal=node.ordinal;if(node.parent===null)break;id=node.parent;}
+    const reachedRoot=id==='';
+    // Iterative walk with path compression; each ID is visited at most once.
+    // A sibling is valid only if its entire predecessor path joins the same root.
+    for(const [start,node] of nodes){
+      if(node.visit)continue;
+      const path=[];let cur=start,good=false;
+      while(cur){const n=nodes.get(cur);if(!n)break;if(n.visit===2){good=true;break;}if(n.visit===3)break;if(n.visit===1){report.cycles++;const at=path.indexOf(n);report.cycleIdentities+=at<0?1:path.length-at;break;}n.visit=1;path.push(n);if(n.parent===''){good=n.active;break;}if(n.parent===null)break;cur=n.parent;}
+      for(const n of path)n.visit=good?2:3;
+    }
+    const offBranchIds=[];
+    for(const [key,node] of nodes){if(node.visit!==2)report.disconnectedIdentities++;if(!node.active){report.offBranchCount++;if(offBranchIds.length<MAX_BRANCH_LABELS)offBranchIds.push(key);if(!node.exportable){report.invalidPageEvidence++;issue('off-branch-body-unavailable',0);}}}
+    const rootCount=report.explicitRoots+(report.endpointRootInferred?1:0);
+    // Keep genuine structural failures separate from harmless adjacency differences.
+    report.structuralIssues=report.invalidPageEvidence+report.metadataConflicts+report.duplicateSavedIds+report.conflictingIdentities+report.missingLinkEvidence+report.missingParents+report.cycles+report.disconnectedIdentities+(rootCount!==1?1:0)+(reachedRoot?0:1);
+    const activeOrder=new Map();for(let i=0,cur=head;cur&&i<nodes.size;i++){const n=nodes.get(cur);if(!n||activeOrder.has(cur))break;activeOrder.set(cur,i);cur=n.parent;}
+    let last=Infinity,missing=0,orderMatches=true;
+    for(const m of mountedIds){const ordinal=activeOrder.get(m);if(ordinal===undefined){missing++;continue;}if(ordinal>=last)orderMatches=false;last=ordinal;}
+    report.mounted={status:mountedIds.length?(missing||!orderMatches?'conflict':'matched'):'not-checked',checked:mountedIds.length,missing,orderMatches};
+    if(missing||!orderMatches)report.structuralIssues++;
+    report.graphVerified=report.auditComplete&&report.structuralIssues===0;
+    return {report,offBranchIds:report.graphVerified&&offBranchIds.length===report.offBranchCount?offBranchIds:null};
+  };
+  return {add,finish,next:()=>nextPage};
+}
+
 async function dsqChatExportCheckpoint(message, sender) {
   if (message.action === 'settings-overview' || message.action === 'settings-clear') return dsqChatExportMaintenance(message,sender);
   const scope = dsqChatExportScope(sender, message);
@@ -730,7 +1068,7 @@ async function dsqChatExportCheckpoint(message, sender) {
     }));
   }
   const db = await dsqOpenChatExportDatabase();
-  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short';
+  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short' || action==='replace-short-graph' || action==='replace-branch' || ['recovery-begin','recovery-commit','recovery-finish'].includes(action);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['jobs','pages'], write ? 'readwrite' : 'readonly');
     const jobs = tx.objectStore('jobs'), pages = tx.objectStore('pages');
@@ -742,10 +1080,49 @@ async function dsqChatExportCheckpoint(message, sender) {
     req.onsuccess = () => {
       try {
         const old = req.result || null;
+        const pageKey=dsqExportPageKey(scope,old);
+        if(action.startsWith('recovery-')){dsqExportRecoveryOperation(message,scope,old,jobs,pages,value=>{result=value;},abort);return;}
         if (action === 'get') { result = { job: old }; return; }
+        if(action==='audit-saved-graph'){
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||!['api-chain-start','api-exhausted'].includes(old.reason))throw Error('Completed saved capture changed; reopen Export');
+          const mounted=message.mountedIds;
+          if(!Array.isArray(mounted)||mounted.length>1000000||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length)throw Error('Invalid mounted message evidence');
+          const audit=dsqCreateSavedGraphAudit(old,mounted),started=performance.now();
+          const step=()=>{
+            const number=audit.next();
+            if(number===undefined){result=audit.finish();result.report.verificationWallMs=Math.round(performance.now()-started);return;}
+            const read=pages.get([pageKey,number]);
+            read.onsuccess=()=>{try{if(!audit.add(number,read.result)){result=audit.finish();result.report.verificationWallMs=Math.round(performance.now()-started);return;}step();}catch(error){abort(error);}};
+          };
+          step();return;
+        }
+
+        // Bounded, read-only batching amortizes extension messaging and IDB
+        // transaction overhead. A single oversized page remains readable as before.
+        if(action==='page-batch'){
+          const numbers=message.pageNumbers;
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||!Array.isArray(numbers)||!numbers.length||numbers.length>4||new Set(numbers).size!==numbers.length||numbers.some(n=>!Number.isInteger(n)||n<1||n>old.pages))throw Error('Checkpoint changed or invalid page batch');
+          const output=[];let size=0;
+          const step=()=>{
+            if(output.length===numbers.length){result={pages:output};return;}
+            const number=numbers[output.length],read=pages.get([pageKey,number]);
+            read.onsuccess=()=>{try{
+              if(!read.result||read.result.jobId!==old.jobId)throw Error('Missing saved export page');
+              const {jobId,...saved}=read.result;
+              const page=message.idsOnly?{...saved,messages:undefined}:saved;
+              // Conservative UTF-8 size bound, no large combined serialization.
+              const estimate=JSON.stringify(page).length*3;
+              if(output.length&&size+estimate>2*1024*1024){result={pages:output};return;}
+              output.push({number,page});size+=estimate;
+              if(size>=2*1024*1024){result={pages:output};return;}
+              step();
+            }catch(error){abort(error);}};
+          };
+          step();return;
+        }
         if (action === 'page') {
           if (!old || old.jobId !== message.jobId || !Number.isInteger(message.page) || message.page < 1 || message.page > old.pages) throw Error('Checkpoint page is no longer available');
-          const read = pages.get([scope.key,message.page]);
+          const read = pages.get([pageKey,message.page]);
           read.onsuccess = () => {
             if (!read.result || read.result.jobId !== old.jobId) { abort(Error('Missing saved export page')); return; }
             const {jobId,...page} = read.result;
@@ -755,8 +1132,52 @@ async function dsqChatExportCheckpoint(message, sender) {
         }
         if (action === 'clear') {
           if (!old || old.jobId !== message.jobId || old.revision !== message.revision) throw Error('Checkpoint changed; reopen export before clearing');
-          pages.delete(IDBKeyRange.bound([scope.key,0],[scope.key,Number.MAX_SAFE_INTEGER]));
-          jobs.delete(scope.key); result = {}; return;
+          pages.delete(dsqExportPageRange(pageKey));
+          dsqExportDiscardRecovery(scope,jobs,pages,()=>{jobs.delete(scope.key);result={};});return;
+        }
+        if(action==='replace-short-graph'){
+          const next=message.job,page=message.page,mounted=message.mountedIds;
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||old.rawUniqueCount>200||!next||typeof next.jobId!=='string'||!next.jobId||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||next.pages!==1||next.rawUniqueCount>200||next.rawUniqueCount<1||!['api-chain-start','api-exhausted'].includes(next.reason)||next.cursor||next.lastExpectedPrev||next.headChanged||next.countChanged||next.incrementalSnapshot||next.pageSegments||next.duplicateRawRows||next.missingRawIds||!Array.isArray(mounted)||!mounted.length||mounted.length>200||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length||new TextEncoder().encode(JSON.stringify(page)).length>8*1024*1024)throw Error('Invalid or stale fresh capture');
+          const audit=dsqCreateSavedGraphAudit(next,mounted);
+          if(!audit.add(1,{...page,jobId:next.jobId}))throw Error('Fresh graph page rejected; previous capture retained');
+          const {report,offBranchIds}=audit.finish();
+          if(!report.graphVerified||report.structuralIssues||report.mounted.status!=='matched'||report.linksChecked!==next.linksChecked||report.contradictions!==next.chainBreaks)throw Error('Fresh history graph could not be verified; previous capture retained');
+          const publish=()=>{
+            const committed={...next,branchStorage:false,checkpointAt:Date.now(),complete:true,mountedEvidence:report.mounted};
+            pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put(committed,scope.key);
+            dsqExportDiscardRecovery(scope,jobs,pages);result={job:committed,report,offBranchIds};
+          };
+          // If the prior capture established a terminal root, preserve that
+          // proof for endpoint-inferred roots; a partial old job has no root.
+          if(next.reason==='api-exhausted'&&['api-chain-start','api-exhausted'].includes(old.reason)){
+            const read=pages.get([pageKey,old.pageSegments?.[0]?.last||old.pages]);
+            read.onsuccess=()=>{try{if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==page.rawIds.at(-1))throw Error('Fresh history root differs from saved capture');publish();}catch(error){abort(error);}};
+          }else publish();return;
+        }
+        if(action==='replace-branch'){
+          const next=message.job,batch=message.replacePages;
+          // Validate the entire staged branch before publishing any replacement.
+          // All deletes and writes share one transaction; abort preserves the old job.
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||!next||typeof next.jobId!=='string'||!next.jobId||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||!Array.isArray(batch)||!batch.length||batch.length>25||next.pages!==batch.length||!['api-chain-start','api-exhausted'].includes(next.reason)||next.cursor||next.lastExpectedPrev||next.complete!==true||next.chainBreaks||next.missingRawIds||next.duplicateRawRows||next.headChanged||next.countChanged||next.incrementalSnapshot||next.pageSegments||next.mountedEvidence?.status==='conflict'||next.mountedEvidence?.missing||next.mountedEvidence?.orderMatches===false)throw Error('Invalid or stale branch replacement');
+          if(new TextEncoder().encode(JSON.stringify(batch)).length>8*1024*1024+1024)throw Error('Branch replacement exceeds size limit');
+          const ids=new Set();let raw=0,active=0,standard=0,prevId='',expected='',lastHasLink=false,reported=0;
+          for(const page of batch){
+            if(!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.messages)||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==prevId||page.cursorAfter!==page.rawIds.at(-1))throw Error('Invalid branch page');
+            const count=Number(page.lastReportedCount||0);if(count&&reported&&count!==reported)throw Error('Branch count changed');if(count)reported=count;
+            const pageIds=new Set(page.rawIds),links=new Map(page.linkEvidence),activeIds=new Set();
+            if(links.size!==page.linkEvidence.length||[...links.keys()].some(id=>!pageIds.has(id)))throw Error('Invalid branch link evidence');
+            for(const id of page.rawIds){
+              if(typeof id!=='string'||!id||ids.has(id)||(raw&&expected!==id))throw Error('Invalid branch message chain');
+              ids.add(id);raw++;prevId=id;lastHasLink=links.has(id);expected=String(links.get(id)||'');
+            }
+            for(const row of page.messages){if(!pageIds.has(row.id)||activeIds.has(row.id))throw Error('Invalid branch message identity');activeIds.add(row.id);active++;if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
+          }
+          if(expected||next.rawUniqueCount!==raw||next.rawRowsSeen!==raw||next.linksChecked!==raw-1||next.allActiveCount!==active||next.standardCount!==standard||JSON.stringify(next.headIds)!==JSON.stringify([...ids].slice(0,20))||(next.reason==='api-chain-start'&&!lastHasLink))throw Error('Invalid branch totals or root');
+          const publish=()=>{pages.delete(dsqExportPageRange(pageKey));batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[scope.key,i+1]));jobs.put({...next,branchStorage:false,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};};
+          if(next.reason==='api-chain-start'){publish();return;}
+          if(!['api-exhausted','api-chain-start'].includes(old.reason))throw Error('Saved root unavailable');
+          const oldestPage=old.pageSegments?.[0]?.last||old.pages;
+          const read=pages.get([pageKey,oldestPage]);read.onsuccess=()=>{if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==prevId){abort(Error('Replacement root differs from saved capture'));return;}publish();};return;
         }
         if(action==='replace-short'){
           // Keep the old snapshot until the replacement page and job can be
@@ -771,12 +1192,12 @@ async function dsqChatExportCheckpoint(message, sender) {
           if(next.reason==='api-chain-start'&&!links.has(page.rawIds.at(-1)))throw Error('Missing explicit root evidence');
           for(const row of page.messages){if(!ids.has(row.id)||active.has(row.id))throw Error('Invalid replacement message identity');active.add(row.id);if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
           if(next.allActiveCount!==active.size||next.standardCount!==standard)throw Error('Invalid replacement counts');
-          const publish=()=>{pages.delete(IDBKeyRange.bound([scope.key,0],[scope.key,Number.MAX_SAFE_INTEGER]));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put({...next,checkpointAt:Date.now()},scope.key);result={revision:next.revision};};
+          const publish=()=>{pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put({...next,branchStorage:false,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};};
           if(next.reason==='api-chain-start'){publish();return;}
           // An empty terminal page without an explicit root must agree with
           // the oldest saved ID. Never replace on an unexplained truncation.
           const oldestPage=old.pageSegments?.[0]?.last||old.pages;
-          const read=pages.get([scope.key,oldestPage]);read.onsuccess=()=>{
+          const read=pages.get([pageKey,oldestPage]);read.onsuccess=()=>{
             if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==page.rawIds.at(-1)){abort(Error('Replacement root differs from saved capture'));return;}
             publish();
           };return;
@@ -795,8 +1216,8 @@ async function dsqChatExportCheckpoint(message, sender) {
             raw+=page.rawIds.length;active+=page.messages.length;
           }
           if(next.rawUniqueCount!==old.rawUniqueCount+raw||next.allActiveCount!==old.allActiveCount+active||next.standardCount!==old.standardCount+standard||next.complete!==false)throw Error('Invalid appended counts');
-          batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[scope.key,old.pages+i+1]));
-          jobs.put({...next,checkpointAt:Date.now()},scope.key);result={revision:next.revision};return;
+          batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[pageKey,old.pages+i+1]));
+          jobs.put({...next,branchStorage:old.branchStorage===true,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};return;
         }
         if (action !== 'commit') throw Error('Unknown checkpoint operation');
         const next = message.job;
@@ -805,9 +1226,11 @@ async function dsqChatExportCheckpoint(message, sender) {
             (old && old.jobId !== next.jobId) || next.pages !== Number(old?.pages || 0)+(message.page?1:0)) throw Error('Export checkpoint changed in another tab; reopen to resume');
         if (message.page) {
           if (!Array.isArray(message.page.rawIds) || !Array.isArray(message.page.messages) || message.page.rawIds.length > 200 || message.page.messages.length > 200) throw Error('Invalid checkpoint page');
-          pages.add({...message.page,jobId:next.jobId},[scope.key,next.pages]);
+          pages.add({...message.page,jobId:next.jobId},[pageKey,next.pages]);
         }
-        jobs.put({...next,checkpointAt:Date.now()},scope.key); result={revision:next.revision};
+        jobs.put({...next,branchStorage:old?.branchStorage===true,checkpointAt:Date.now()},scope.key); result={revision:next.revision};
+        // A terminal refresh or resumed partial write invalidates the prior revision.
+        if(old&&old.reason!=='fetching')dsqExportDiscardRecovery(scope,jobs,pages);
       } catch(error) { abort(error); }
     };
   });

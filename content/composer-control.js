@@ -133,8 +133,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
+  // Only known chat draft fields, not editors, modal controls, autosize mirrors or account locks.
+  function lockableComposerTextarea(textarea) {
+    if (!isTypingGuardComposer(textarea) || textarea.closest('[inert],[hidden],[aria-hidden="true"],fieldset:disabled,[role="dialog"],[aria-modal="true"]')) return false;
+    return textarea.matches('[data-testid="ChatV2MessageBox-Textarea-Input"]') ||
+      !!textarea.closest('[data-testid="ChatComposer"],[data-testid="ChatMessageBox"]');
+  }
+  function getLockableComposerTextareas() {
+    return Array.from(document.querySelectorAll('[data-testid="ChatV2MessageBox-Textarea-Input"], [data-testid="ChatComposer"] textarea, [data-testid="ChatMessageBox"] textarea')).filter(lockableComposerTextarea);
+  }
   function forceEnableTextarea(textarea) {
-    if (!shouldKeepComposerEnabled() || !textarea) return;
+    if (!shouldKeepComposerEnabled() || !lockableComposerTextarea(textarea)) return;
 
     if (textarea.disabled) textarea.disabled = false;
     if (textarea.hasAttribute("disabled")) textarea.removeAttribute("disabled");
@@ -272,7 +281,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         for (const mutation of mutations) {
           const textarea = mutation.target;
-          if (!isMessageTextarea(textarea)) continue;
+          if (!lockableComposerTextarea(textarea)) continue;
           forceEnableTextarea(textarea);
           // forceEnableTextarea already coalesces style repairs. Avoid
           // scheduling the same geometry check twice for one mutation.
@@ -280,7 +289,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
     }
 
-    for (const textarea of getMessageTextareas()) {
+    for (const textarea of getLockableComposerTextareas()) {
       if (state.observedTextareas.has(textarea)) continue;
       state.observedTextareas.add(textarea);
       state.composerObserver.observe(textarea, {
@@ -983,7 +992,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.state.composerControlWasActive = true;
     ensureComposerObserver();
-    getMessageTextareas().forEach(textarea => {
+    getLockableComposerTextareas().forEach(textarea => {
       forceEnableTextarea(textarea);
       scheduleComposerHeightRepair(textarea);
     });
@@ -1007,6 +1016,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const BOX = '[data-testid="ChatV2MessageBox"]';
   const ERROR = '[data-testid="ChatBubbleRequestErrorAlert"], [data-testid="ChatSendErrorBanner"]';
   const MAX = 10, TIMEOUT = 120000, INTERVAL = 250, SETTLE = 750;
+  let dispatching = false;
   let run = null, panel = null, timer = 0, count = 3, status = '', scope = '', listeners = null;
   function route() {
     const p = DS.getPageState?.();
@@ -1042,6 +1052,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (document.hidden) return 'Tab hidden';
     if (!wanted() || route() !== run?.scope || location.pathname !== run?.path) return 'Chat or settings changed';
     if (DS.state?.bulkChatHistoryLoadActive) return 'History loading';
+    if (DS.isAutoImageJobRunning?.()) return 'Auto IMG job active';
     if (run && !DS.foregroundWorkCurrent?.(run.owner) && DS.foregroundWorkCurrent) return 'Tab inactive';
     if (Array.from(document.querySelectorAll(ERROR)).some(visible)) return 'Native generation error';
     if (Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]')).some(visible)) return 'Native dialog opened';
@@ -1109,6 +1120,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (Date.now() > run.deadline) return finish('Timed out waiting for native reply');
     mount();
     if (!run) return;
+    if (DS.nativeGenerationActivityObserved?.()) {
+      if (run.inFlight) run.sawBusy=true;
+      run.candidate=null;
+      return schedule();
+    }
     const now = snapshot();
     if (!now.ready) { if (run.inFlight) run.sawBusy = true; run.candidate = null; return schedule(); }
     if (run.inFlight) {
@@ -1122,7 +1138,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       run.candidate = { id:now.id, text:now.text, button:now.button, at:t };
       return schedule();
     }
-    if (t - run.candidate.at < SETTLE) return schedule();
+    if (t - run.candidate.at < (DS.saiToolkitReplySettleMs?.(SETTLE) ?? SETTLE)) return schedule();
     if (run.inFlight) {
       run.confirmed++; run.inFlight=false;
       if (run.sent >= run.total) return finish('Complete', true);
@@ -1132,9 +1148,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if (!check.ready || check.button !== now.button || check.id !== now.id || check.text !== now.text) { run.candidate=null; return schedule(); }
     const finalReason = blockingReason();
     if (finalReason) return finish(finalReason);
+    if (DS.nativeGenerationActivityObserved?.()) { run.candidate=null; return schedule(); }
     run.before = { id:check.id, text:check.text }; run.inFlight=true; run.sawBusy=false; run.candidate=null;
     run.sent++; run.deadline=Date.now()+TIMEOUT; paint();
-    try { check.button.click(); } catch { return finish('Native Continue click failed'); }
+    try { dispatching=true; check.button.click(); } catch { return finish('Native Continue click failed'); } finally { dispatching=false; }
     schedule();
   }
   function start() {
@@ -1149,8 +1166,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     document.addEventListener('keydown', e => {if(e.isTrusted && e.key==='Escape')finish('Cancelled');else if(e.isTrusted && e.key==='Enter' && e.target?.matches?.(COMPOSER))finish('Manual action');}, {capture:true,signal});
     document.addEventListener('input', e => {if(e.isTrusted && !panel?.contains(e.target))finish('Manual input');}, {capture:true,signal});
     document.addEventListener('click', e => {
-      if (!e.isTrusted || panel?.contains(e.target)) return;
-      if (e.target?.closest?.('button, [role="button"], a[href], [role="menuitem"]')) finish('Manual action');
+      if (dispatching || panel?.contains(e.target)) return;
+      const native = e.target?.closest?.('button[data-testid="ReplyActionRow-RegenerateButton"],button[aria-label="RefreshCcw-button"],'+BUTTON+',button[aria-label="send-message"],button[data-testid="ChatV2MessageBox-ImageGenerationButton"],.sai-recover-btn');
+      if (native) return finish(e.isTrusted ? 'Manual action' : 'External native action');
+      if (e.isTrusted && e.target?.closest?.('button, [role="button"], a[href], [role="menuitem"]')) finish('Manual action');
     }, {capture:true,signal});
     paint(); tick();
   }
@@ -1182,6 +1201,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     paint();
   }
   DS.isContinueQueueRunning=()=>!!run;
+  DS.hasActiveContinueWork=()=>!!run && (run.pausedAt===null || Date.now()-run.pausedAt<=300000);
   DS.applyContinueQueue=mount;
   DS.removeContinueQueue=()=>{finish('Stopped');panel?.remove();panel=null;scope='';status='';};
   DS.androidLifecycle?.subscribe?.(()=>{if(run && DS.canStartForegroundWork?.()===false)finish('Tab inactive');});

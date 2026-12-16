@@ -14,7 +14,11 @@
     "chatExportIncludeImageLinks",
     "chatExportDefaultFormat",
     "chatExportHtmlLayout",
-    "chatExportIncludeNativeMemories"
+    "chatExportIncludeNativeMemories",
+    "chatExportIncludeRulebookState",
+    "showChatCopyButton",
+    "showChatSummaryButton",
+    "chatExportHistoryMode"
   ],
   "requiredHelpers": [],
   "settingsFiles": [

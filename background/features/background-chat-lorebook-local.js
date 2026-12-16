@@ -20,6 +20,7 @@
   }));
   const isRecord = (record, chatId) => !!record && typeof record === 'object' &&
     record.chatId === chatId && /^[0-9a-f-]{36}$/i.test(String(record.entryId||'')) &&
+    (record.participantId==null || new RegExp('^'+UUID+'$','i').test(record.participantId)) &&
     typeof record.name === 'string' && !!record.name.trim() && record.name.length <= 50 &&
     typeof record.content === 'string' && !!record.content.trim() && record.content.length <= 2000 &&
     Array.isArray(record.keywords) && record.keywords.length <= 12 &&
@@ -37,7 +38,7 @@
   }
   function unique(list, record, except=-1) {
     if(list.some((entry,index) => index !== except && (entry.entryId === record.entryId ||
-      (norm(entry.name) === norm(record.name) && norm(entry.content) === norm(record.content))))) {
+      (norm(entry.name) === norm(record.name) && norm(entry.content) === norm(record.content) && norm(entry.participantId)===norm(record.participantId))))) {
       throw new Error('This local Lorebook entry already exists. Refresh the editor.');
     }
   }
@@ -75,10 +76,10 @@
       const incoming=message.records;
       if(!Array.isArray(incoming) || incoming.length > 200 || !incoming.every(x=>isRecord(x,chatId) && x.disabled===true))
         throw new Error('Invalid or non-reviewed Lorebook import.');
-      const known=new Set(current.map(x=>JSON.stringify([norm(x.name),norm(x.content)])));
+      const known=new Set(current.map(x=>JSON.stringify([norm(x.name),norm(x.content),norm(x.participantId)])));
       const ids=new Set(current.map(x=>x.entryId));
       for(const record of incoming) {
-        const fingerprint=JSON.stringify([norm(record.name),norm(record.content)]);
+        const fingerprint=JSON.stringify([norm(record.name),norm(record.content),norm(record.participantId)]);
         if(known.has(fingerprint))continue;
         if(ids.has(record.entryId))throw new Error('A local Lorebook ID is already in use.');
         known.add(fingerprint);ids.add(record.entryId);current.push(record);count++;

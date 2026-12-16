@@ -331,6 +331,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return visibleUserMessageTexts().some(value => value === wanted || value.endsWith(wanted));
   }
 
+  let retryDispatching = false;
   let manualRecoveryBanner = null;
   let manualRecoveryIdentity = "";
   function markManualRecovery() {
@@ -348,7 +349,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const banner = findSendErrorBanner();
-    if (!banner || manualRecoveryPending()) return;
+    if (!banner || manualRecoveryPending() || DS.isContinueQueueRunning?.() || DS.isAutoImageJobRunning?.() || DS.nativeGenerationActivityObserved?.()) return;
 
     const textarea = findComposerTextarea();
     const payload = readPayload(SENT_PREFIX) || readPayload(DRAFT_PREFIX);
@@ -384,7 +385,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.setQuickStatus?.(`Message send failed. Retrying in ${Math.round(delay / 1000)}s…`);
     state.timer = setTimeout(() => {
       state.timer = 0;
-      if (!DS.foregroundWorkCurrent(ownership) || generation !== state.generation || !autoRetryEnabled() || manualRecoveryPending() || !findSendErrorBanner()) return;
+      if (!DS.foregroundWorkCurrent(ownership) || generation !== state.generation || !autoRetryEnabled() || manualRecoveryPending() || findSendErrorBanner() !== banner || DS.isContinueQueueRunning?.() || DS.isAutoImageJobRunning?.() || DS.nativeGenerationActivityObserved?.()) return;
+      if ([...document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog[open]')].some(isVisible)) return;
       if (currentChatIdentity() !== state.chatKey) {
         clearRetryState("navigation");
         return;
@@ -410,7 +412,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       state.attempts++;
       state.sentAt = Date.now();
       state.awaitingConfirmation = true;
-      button.click();
+      retryDispatching = true;
+      try { button.click(); } catch { clearRetryState("native-click-failed"); return; } finally { retryDispatching = false; }
 
       const confirmGeneration = state.generation;
       setTimeout(() => {
@@ -453,7 +456,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const textarea = event.target?.closest?.("textarea");
       if (!textarea || isEditTextarea(textarea)) return;
       const state = retryState();
-      if (state.text && String(textarea.value || "") !== state.text) clearRetryState("draft-edited");
+      if (event.isTrusted && findSendErrorBanner()) markManualRecovery();
+      else if (state.text && String(textarea.value || "") !== state.text) clearRetryState("draft-edited");
       saveCurrentDraft("typing");
     }, true);
 
@@ -480,6 +484,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
         const button = event.target?.closest?.("button");
         if (!button) return;
+        if (eventName === "click" && !retryDispatching && !event.isTrusted && findSendErrorBanner() &&
+            (isSendButton(button) || button.matches('.sai-recover-btn,button[data-testid="ReplyActionRow-RegenerateButton"],button[aria-label="RefreshCcw-button"]') || /recover message|resubmit|restore/.test(buttonLabel(button)))) markManualRecovery();
         if (event.isTrusted && (eventName === "pointerdown" || eventName === "click")) {
           const label = buttonLabel(button);
           if (findSendErrorBanner() && /recover message|resubmit|restore/.test(label)) markManualRecovery();

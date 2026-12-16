@@ -340,6 +340,7 @@
         "interface"
       ],
       "files": [
+        "content/persona-reader.js",
         "content/persona-organizer.js",
         "content/persona-full-backup.js",
         "shared/persona-rules.js",

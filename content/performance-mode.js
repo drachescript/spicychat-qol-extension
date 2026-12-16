@@ -80,7 +80,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function clearChatWindowState({ keepRoute = false } = {}) {
-    chunkedDomJobs.delete("message-window");
+    cancelChunkedDomWork("message-window");
     document.querySelectorAll(".ds-chat-message-windowed, .ds-chat-message-far").forEach(root => {
       root.classList.remove("ds-chat-message-windowed", "ds-chat-message-far");
     });
@@ -93,8 +93,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function clearMessageClasses() {
-    chunkedDomJobs.delete("message-lite");
-    chunkedDomJobs.delete("message-window");
+    cancelChunkedDomWork("message-lite");
+    cancelChunkedDomWork("message-window");
     document.querySelectorAll(
       ".ds-chat-message-lite, .ds-chat-message-far, .ds-chat-message-windowed, [data-ds-performance-observed='1'], [data-ds-performance-newest='1']"
     ).forEach(el => {
@@ -116,33 +116,48 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return s.desktopAppPerformanceGuard !== false && !!env.installedApp && !env.android;
   }
 
-  function scheduleChunkedDomWork(key, items, callback, { chunkSize = 12, timeout = 900 } = {}) {
-    const token = Symbol(key);
-    chunkedDomJobs.set(key, token);
+  function cancelChunkedDomWork(key) {
+    const job = chunkedDomJobs.get(key);
+    if (!job) return;
+    chunkedDomJobs.delete(key);
+    if (job.handle != null) {
+      if (job.idle) globalThis.cancelIdleCallback?.(job.handle);
+      else cancelAnimationFrame(job.handle);
+    }
+    // Release references even on browsers that deliver a cancelled callback.
+    job.items.length = 0;
+  }
+
+  function scheduleChunkedDomWork(key, items, callback, { chunkSize = 12, timeout = 900, needsUpdate = () => true } = {}) {
+    cancelChunkedDomWork(key);
+    const pending = [];
+    for (let i = 0; i < items.length; i++) if (items[i]?.isConnected && needsUpdate(items[i], i)) pending.push([items[i], i]);
+    if (!pending.length) return;
+    const job = { items: pending, handle: null, idle: typeof requestIdleCallback === "function" };
+    chunkedDomJobs.set(key, job);
     let index = 0;
     const route = chatRouteKey();
-
+    const enqueue = () => {
+      job.handle = job.idle ? requestIdleCallback(run, { timeout }) : requestAnimationFrame(() => run(null));
+    };
     const run = deadline => {
-      if (chunkedDomJobs.get(key) !== token || chatRouteKey() !== route) return;
+      job.handle = null;
+      if (chunkedDomJobs.get(key) !== job) return;
+      if (chatRouteKey() !== route || !isActiveChatPerformance()) { cancelChunkedDomWork(key); return; }
       const started = performance.now();
       let count = 0;
-      while (index < items.length && count < chunkSize) {
-        const item = items[index++];
-        if (item?.isConnected) callback(item, index - 1);
-        count += 1;
+      while (index < job.items.length && count < chunkSize) {
+        const [item, originalIndex] = job.items[index];
+        job.items[index++] = null;
+        if (item?.isConnected && needsUpdate(item, originalIndex)) callback(item, originalIndex);
+        count++;
         if (deadline?.timeRemaining && deadline.timeRemaining() < 2) break;
         if (!deadline && performance.now() - started > 6) break;
       }
-      if (index >= items.length) {
-        if (chunkedDomJobs.get(key) === token) chunkedDomJobs.delete(key);
-        return;
-      }
-      if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout });
-      else requestAnimationFrame(() => run(null));
+      if (index >= job.items.length) { cancelChunkedDomWork(key); return; }
+      enqueue();
     };
-
-    if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout });
-    else requestAnimationFrame(() => run(null));
+    enqueue();
   }
 
   function applyStaticLightweightClasses(roots) {
@@ -161,7 +176,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       if ("dsPerformanceObserved" in root.dataset) delete root.dataset.dsPerformanceObserved;
       if ("dsPerformanceNewest" in root.dataset) delete root.dataset.dsPerformanceNewest;
-    });
+    }, { needsUpdate: (root, index) => root.classList.contains("ds-chat-message-lite") !== (index < liteUntil) ||
+      "dsPerformanceObserved" in root.dataset || "dsPerformanceNewest" in root.dataset });
   }
 
   function scrollContainerFor(roots = messageRoots()) {
@@ -561,7 +577,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const hidden = index < hiddenCount;
       root.classList.toggle("ds-chat-message-windowed", hidden);
       root.classList.toggle("ds-chat-message-far", hidden);
-    });
+    }, { needsUpdate: (root, index) => root.classList.contains("ds-chat-message-windowed") !== (index < hiddenCount) ||
+      root.classList.contains("ds-chat-message-far") !== (index < hiddenCount) });
 
     DS.state.performanceWindowHiddenCount = hiddenCount;
     DS.state.performanceWindowVisibleCount = roots.length - hiddenCount;
@@ -765,7 +782,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     if (!active) {
       DS.setClassState?.(document.documentElement, "ds-chat-performance", false);
-      if (DS.state.performanceModeApplied || document.querySelector(".ds-chat-message-lite, .ds-chat-message-far, .ds-chat-message-windowed")) {
+      if (chunkedDomJobs.size || DS.state.performanceModeApplied || document.querySelector(".ds-chat-message-lite, .ds-chat-message-far, .ds-chat-message-windowed")) {
         clearMessageClasses();
       }
       DS.state.performanceModeApplied = false;
@@ -775,8 +792,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const revision = Number(DS.state.domRevision || 0);
+    const planKey = `${chatRouteKey()}|${performanceProfile()}|${pressureMaximumActive()}|${desktopAppGuardActive()}`;
     if (
-      DS.state.performanceModeApplied &&
+      DS.state.performanceModeApplied && DS.state.performanceModePlanKey === planKey &&
       DS.state.performanceModeRevision === revision &&
       DS.state.performanceModeWindowControlsVisible === (s.showChatWindowControls !== false)
     ) {
@@ -800,11 +818,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // A younger chat must never inherit an older chat's folded messages.
         clearChatWindowState();
       }
-    } else if (DS.state.performanceModeApplied || document.querySelector(".ds-chat-message-lite, .ds-chat-message-far, .ds-chat-message-windowed")) {
+    } else if (chunkedDomJobs.size || DS.state.performanceModeApplied || document.querySelector(".ds-chat-message-lite, .ds-chat-message-far, .ds-chat-message-windowed")) {
       clearMessageClasses();
     }
 
     DS.state.performanceModeApplied = lightweight;
+    DS.state.performanceModePlanKey = planKey;
     DS.state.performanceModeRevision = revision;
     DS.state.performanceModeWindowControlsVisible = s.showChatWindowControls !== false;
     DS.state.performanceModeMessageCount = roots.length;

@@ -25,7 +25,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     lastLayerSignature = '';
   }
   async function loadStore(force = false) { mediaStore = await kit.loadStore(force); return mediaStore; }
-  async function saveStore(next) { mediaStore = await kit.saveStore(next); return mediaStore; }
+  async function saveStore(next) { mediaStore = await kit.saveStore(next,mediaStore); return mediaStore; }
   function avatarFromChatHeader() {
     const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
     const profile = (header || document).querySelector("a[aria-label='chatbot-profile'][href*='/chatbot/']");
@@ -75,7 +75,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       probe.onerror = () => {
         avatarImageChecks.set(item.url, "failed");
         if (DS.isSingleChatPage?.() && DS.state?.settings?.enableChatBackgrounds) {
-          DS.applyChatBackgrounds?.();
+          if (DS.queueChatBackgroundRefresh) DS.queueChatBackgroundRefresh();
+          else DS.applyChatBackgrounds?.();
         }
       };
       probe.src = item.url;
@@ -97,7 +98,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   let backgroundSurfaces = new Set();
   function syncBackgroundSurfaces(enabled) {
-    const next = new Set();
+    if (!enabled && backgroundSurfaces.size === 0) return;
+    let next;
     if (enabled) {
       const page = document.querySelector('[data-testid="ChatPage"]');
       const scroll = page?.querySelector('[data-chat-scroll-area="chat"]');
@@ -105,11 +107,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // between the scroller and the app root. Clear only that ancestor path.
       // Never touch bubbles, composer, navigation, dialogs or sibling panels.
       if (page && scroll && page.contains(scroll)) {
+        // Stable native ancestor paths need no replacement Set or DOM writes.
+        let count = 0, unchanged = true;
+        for (let node = scroll; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+          count++;
+          if (!backgroundSurfaces.has(node) || !node.hasAttribute('data-ds-chat-background-surface')) { unchanged = false; break; }
+          if (node.id === 'root') break;
+        }
+        if (unchanged && count === backgroundSurfaces.size) {
+          const p = DS.state.runtimePerformance ||= {};
+          p.pictureSurfaceUnchangedSkips = Number(p.pictureSurfaceUnchangedSkips || 0) + 1;
+          return;
+        }
+        next = new Set();
         for (let node = scroll; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
           next.add(node); if (node.id === 'root') break;
         }
       }
     }
+    next ||= new Set();
     for (const node of backgroundSurfaces) if (!next.has(node)) node.removeAttribute('data-ds-chat-background-surface');
     for (const node of next) if (!node.hasAttribute('data-ds-chat-background-surface')) node.setAttribute('data-ds-chat-background-surface','1');
     backgroundSurfaces = next;
@@ -118,10 +134,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     syncBackgroundSurfaces(false);
     invalidateLayer();
     document.getElementById("ds-chat-background-layer")?.remove();
-    document.documentElement.classList.remove("ds-chat-custom-background", "ds-chat-bubble-alpha");
-    document.documentElement.style.removeProperty("--ds-chat-background-bubble-opacity");
-    document.documentElement.style.removeProperty("--ds-chat-background-user-native-color");
-    document.documentElement.style.removeProperty("--ds-chat-background-opacity-percent");
+    const root = document.documentElement;
+    if (root.classList.contains("ds-chat-custom-background") || root.classList.contains("ds-chat-bubble-alpha")) {
+      root.classList.remove("ds-chat-custom-background", "ds-chat-bubble-alpha");
+    }
+    root.removeAttribute("data-ds-background-alpha-sides");
+    for (const property of ["--ds-chat-background-bubble-opacity", "--ds-chat-background-user-native-color", "--ds-chat-background-opacity-percent"]) {
+      if (root.style.getPropertyValue(property)) root.style.removeProperty(property);
+    }
   }
 
   function removeControl() {
@@ -151,19 +171,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     syncBackgroundSurfaces(true);
     const settings = DS.state?.settings || {};
     const key = chatKey();
-    const isSameImage = item === lastLayerItem ||
-      (item?.avatar && lastLayerItem?.avatar && item.url === lastLayerItem.url &&
-       item.fallbackUrl === lastLayerItem.fallbackUrl);
+    // Normalizing an unrelated saved picture creates fresh item objects.
+    // Compare the actual displayed source, not the storage object's identity.
+    const isSameImage = item === lastLayerItem || (lastLayerItem &&
+      !!item.avatar === !!lastLayerItem.avatar &&
+      item.dataUrl === lastLayerItem.dataUrl && item.url === lastLayerItem.url &&
+      item.fallbackUrl === lastLayerItem.fallbackUrl);
     const signature = JSON.stringify([
       settings.chatBackgroundBlur, settings.chatBackgroundDim,
       settings.chatBackgroundFit, settings.chatBackgroundPosition,
-      settings.chatBackgroundBubbleOpacity, DS.shouldDeferToSaiToolkit?.("customMessageColors"), settings.chatBackgroundAnimateAvatar,
+      settings.chatBackgroundBubbleOpacity, DS.shouldDeferToSaiToolkit?.("botMessageColors"), DS.shouldDeferToSaiToolkit?.("userMessageColors"), settings.chatBackgroundAnimateAvatar,
       mediaStore.viewModes?.[key], mediaStore.avatarSizes?.[key],
       mediaStore.avatarSideCopies?.[key], avatarImageChecks.get(item?.url) || ''
     ]);
     if (lastLayerElement === layer && isSameImage && lastLayerKey === key &&
         lastLayerSignature === signature && layer.isConnected &&
-        document.documentElement.classList.contains('ds-chat-custom-background')) return;
+        document.documentElement.classList.contains('ds-chat-custom-background')) {
+      // Surface repair above still runs. Do not serialize or write large CSS
+      // image values again just because another saved picture changed.
+      lastLayerItem = item;
+      const p = DS.state.runtimePerformance ||= {};
+      p.pictureLayerUnchangedSkips = Number(p.pictureLayerUnchangedSkips || 0) + 1;
+      return;
+    }
     const blur = Math.min(30, Math.max(0, Number(settings.chatBackgroundBlur) || 0));
     const dim = rgbaDim(settings.chatBackgroundDim ?? 45);
     const safeUrl = String(usableAvatarUrl(item)).replace(/"/g, "%22");
@@ -205,15 +235,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     layer.style.filter = blur ? `blur(${blur}px)` : "none";
     layer.style.transform = blur ? `scale(${1 + Math.min(0.08, blur / 250)})` : "none";
     document.documentElement.classList.add("ds-chat-custom-background");
-    const bubbleOpacity = DS.shouldDeferToSaiToolkit?.("customMessageColors") ? 1 : Math.max(.25, Math.min(1, (Number(settings.chatBackgroundBubbleOpacity ?? 100)) / 100));
-    if (bubbleOpacity < 1) captureUserBubbleColor();
-    document.documentElement.classList.toggle("ds-chat-bubble-alpha", bubbleOpacity < 1);
-    document.documentElement.style.setProperty("--ds-chat-background-bubble-opacity", String(bubbleOpacity));
-    document.documentElement.style.setProperty("--ds-chat-background-opacity-percent", `${Math.round(bubbleOpacity * 100)}%`);
+    applyBubbleOpacity(settings);
     lastLayerElement = layer;
     lastLayerItem = item;
     lastLayerKey = key;
     lastLayerSignature = signature;
+  }
+
+  function applyBubbleOpacity(settings) {
+    const root = document.documentElement;
+    const opacity = Math.max(.25, Math.min(1, Number(settings.chatBackgroundBubbleOpacity ?? 100) / 100));
+    const sides = opacity < 1 ? ["ai", "user"].filter(side => !DS.shouldDeferToSaiToolkit?.(side === "ai" ? "botMessageColors" : "userMessageColors")) : [];
+    const signature = sides.join(" ");
+    // Sample only when the displayed ownership/opacity changes or no sample is available.
+    if (sides.includes("user") && (root.getAttribute("data-ds-background-alpha-sides") !== signature ||
+        root.style.getPropertyValue("--ds-chat-background-opacity-percent") !== `${Math.round(opacity * 100)}%` ||
+        !root.style.getPropertyValue("--ds-chat-background-user-native-color"))) captureUserBubbleColor();
+    if (root.getAttribute("data-ds-background-alpha-sides") !== signature) root.setAttribute("data-ds-background-alpha-sides", signature);
+    root.classList.toggle("ds-chat-bubble-alpha", !!sides.length);
+    const percent = `${Math.round(opacity * 100)}%`;
+    if (root.style.getPropertyValue("--ds-chat-background-bubble-opacity") !== String(opacity)) root.style.setProperty("--ds-chat-background-bubble-opacity", String(opacity));
+    if (root.style.getPropertyValue("--ds-chat-background-opacity-percent") !== percent) root.style.setProperty("--ds-chat-background-opacity-percent", percent);
   }
 
   // Capture the actual user-bubble color (including native appearance and
@@ -296,6 +338,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function chooseChatImage() {
+    const key = chatKey();
+    if (!key) return false;
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
@@ -303,6 +347,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.body.appendChild(input);
     const file = await new Promise(resolve => {
       input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+      input.addEventListener("cancel", () => resolve(null), { once: true });
       input.click();
     });
     input.remove();
@@ -313,10 +358,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const dataUrl = await fileToDataUrl(file);
     if (!dataUrl.startsWith("data:image/")) return false;
-    const key = chatKey();
-    if (!key) return false;
-    await loadStore();
+    if (chatKey() !== key) { DS.setQuickStatus?.('Chat changed; reopen Custom Pictures to save the image.'); return false; }
     try {
+      await loadStore();
       await saveStore({
         ...mediaStore,
         chats: {
@@ -327,8 +371,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       await DS.applyChatBackgrounds?.();
       return true;
-    } catch {
-      DS.setQuickStatus?.("Could not save that chat background. Try a smaller image.");
+    } catch (error) {
+      DS.setQuickStatus?.(error?.message || 'Could not save that chat background.');
       return false;
     }
   }
@@ -685,7 +729,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // overlapping background layer while Toolkit owns the background.
     let status = "disabled";
     if (enabled && DS.isSingleChatPage?.()) {
-      if (DS.shouldDeferToSaiToolkit?.("backgroundImage")) { removeLayer(); status = "toolkit-owns-background"; }
+      if (DS.shouldDeferToSaiToolkit?.("backgroundImage")) {
+        if (document.getElementById("ds-chat-background-layer") || document.documentElement.classList.contains("ds-chat-custom-background")) removeLayer();
+        // Toolkit owns the image, not the unrelated bubble opacity settings.
+        applyBubbleOpacity(DS.state?.settings || {});
+        status = "toolkit-owns-background";
+      }
       else {
         const key = chatKey();
         const item = currentItem();
@@ -693,9 +742,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           applyLayer(item);
           status = document.getElementById("ds-chat-background-layer")?.isConnected ? "applied" : "waiting-for-body";
         } else {
-          removeLayer();
-          status = mediaStore.suppressedChats?.[key] ? "cleared-for-chat" :
-            DS.state?.settings?.chatBackgroundUseAvatar ? "avatar-unavailable" : "no-image-selected";
+          const auto = !mediaStore.suppressedChats?.[key] && DS.state?.settings?.chatBackgroundUseAvatar;
+          const header = document.querySelector('[data-testid="ChatPageHeaderRow"]');
+          const nativeAvatar = header?.querySelector("a[aria-label='chatbot-profile'] img, [data-testid='Avatar-Button'] img");
+          const source = nativeAvatar?.currentSrc || nativeAvatar?.getAttribute('src') || '';
+          const temporarilyUnavailable = !source || !/^https?:/i.test(source);
+          // A transient header remount must not blank the last confirmed avatar
+          // for this same chat. Explicit suppression, disabled avatars and
+          // known newly ineligible images still remove the layer.
+          if (auto && key && lastLayerKey === key && lastLayerItem?.avatar &&
+              temporarilyUnavailable &&
+              (DS.state?.settings?.chatBackgroundAnimateAvatar || !/\.gif(?:[?#]|$)/i.test(lastLayerItem.url || ""))) {
+            applyLayer(lastLayerItem);
+            status = "avatar-unavailable";
+          } else {
+            removeLayer();
+            status = mediaStore.suppressedChats?.[key] ? "cleared-for-chat" : auto ? "avatar-unavailable" : "no-image-selected";
+          }
         }
       }
     } else removeLayer();

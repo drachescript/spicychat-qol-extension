@@ -403,6 +403,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "laterPageHideBlockedBots",
   "showFavoriteHistoryButton",
   "enableFavoritesRecovery",
+  "enableFavoritesCollectionManager",
   "enableBotOrganizer",
   "botOrganizerExplorerFolders",
   "showLaterBotButtons",
@@ -485,7 +486,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "enableChatOrganizer",
   "showSavedChatQuickActions",
   "showRandomChatButton",
-  "showChatExportButton",
+  "showChatExportButton", "showChatCopyButton", "showChatSummaryButton",
   "showBulkChatResearchExport",
   "chatExportIncludeRulebook",
   "chatExportIncludeRulebookState",
@@ -503,6 +504,7 @@ const OPTIONAL_FEATURE_KEYS = [
   "enablePersonaOrganizer",
   "showPersonaQuickSwitch",
   "hideChatPlusButton",
+  "hideChatAdvancedMenu",
   "hideNativeChatQuickFormatting",
   "hideChatImageButton",
   "replaceChatImageWithOocButton",
@@ -719,6 +721,7 @@ const PRESET_VALUES = {
     enableCreatorTriggerPreview: true,
     enableRulebookDiagnostics: true,
     showChatExportButton: true,
+    showChatCopyButton: true,
     protectDraftDuringMessageRemoval: true,
     enableLocalChangeHistory: true
   }

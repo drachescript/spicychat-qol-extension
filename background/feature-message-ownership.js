@@ -6,9 +6,13 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DSQ_NATIVE_MEMORY_FOLDERS": "memory-manager",
   "DSQ_BETA_CAPABILITY_OBSERVATION": "core",
   "DSQ_MESSAGE_METADATA_LOOKUP": "chat-export",
+  "DSQ_FAVORITES_SCAN_JOURNAL": "favorites-recovery",
   "DSQ_MESSAGE_METADATA_PATCH": "core",
   "DSQ_COMMUNITY_FEEDBACK": "core",
+  "DSQ_STATS_DIAGNOSTIC": "core",
+  "DSQ_FAVORITES_COVERAGE": "favorites-recovery",
   "DSQ_PERSONA_LAST": "personas",
+  "DSQ_PERSONA_USAGE": "persona-organizer",
   "DSQ_OPENED_LIFECYCLE_SUMMARY": "opened-chats",
   "DSQ_OPENED_TEMP_REFRESH": "opened-chats",
   "DSQ_OPENED_PROMOTE": "opened-chats",
@@ -34,6 +38,7 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_ARCHIVE_BLOCK_PRESET_CATALOG": "archive-blocking-presets",
   "DS_ARCHIVE_COMMUNITY_CATALOG": "archive-community-themes",
   "DS_ARCHIVE_COMMUNITY_LOOKUP": "archive-community-themes",
+  "DS_ARCHIVE_COLLECTION_VERIFY": "archive-community-themes",
   "DS_CHAT_EXPORT_CHECKPOINT": "chat-export",
   "DS_CHAT_NUDGE_SCAN_NOW": "chat-nudges",
   "DS_CHAT_NUDGE_SYNC": "chat-nudges",
@@ -42,7 +47,6 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_CONTEXT_WINDOW_NOTIFICATION": "generation-metadata",
   "DS_GENERATION_QUOTA_RESEARCH": "daily-message-limit",
   "DSQ_STATS_ACTION": "daily-message-limit",
-  "DSQ_STATS_DIAGNOSTIC": "core",
   "DS_CONTEXT_KEEPER_MUTATE": "context-keeper",
   "DS_CREATOR_BOT_SCAN_NOW": "creator-workspace",
   "DS_CREATOR_BOT_WEBHOOK_TEST": "creator-workspace",
@@ -134,6 +138,11 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_WIKI_REQUEST_PERMISSION": "wiki-lorebook-importer"
 });
 function dsqBackgroundMessageAllowed(type) {
+  // Shared read-only Persona services have three legitimate package owners.
+  // Their existing sender, route, URL and worker identity guards still apply.
+  if (type === "DS_PERSONA_RENDERED_SNAPSHOT" || type === "DS_FETCH_PERSONA_IMAGE_DATA_URL") {
+    return ["personas", "persona-organizer", "persona-full-backup"].some(dsqBackgroundHasFeature);
+  }
   const owner = DSQ_BACKGROUND_MESSAGE_OWNERS[String(type || "")];
   return !owner || owner === "core" || dsqBackgroundHasFeature(owner);
 }

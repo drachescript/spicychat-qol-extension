@@ -22,6 +22,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let storeCache = null;
   let loadPromise = null;
   let saveTimer = null;
+  let savedSnapshot=null, savedRaw=null, writeChain=Promise.resolve();
+  const trackerActive=()=>!!DS.state?.settings?.enabled&&!!DS.state?.settings?.enableStoryDayTracker&&!!DS.isSingleChatPage?.();
+  const readScope=()=>currentChatScope()?.key||"";
+  const sameScope=(id)=>!!id&&trackerActive()&&readScope()===id;
 
   function clean(value) {
     return String(value || "").replace(/\u00a0/g, " ").replace(/\u200b/g, "").replace(/\s+/g, " ").trim();
@@ -166,34 +170,44 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return output;
   }
 
+  function verifiedStore(result) {
+    if(!result||typeof result!=='object'||Array.isArray(result))throw Error('Storage unavailable');
+    const raw=result[STORAGE_KEY];
+    if(raw===undefined){if(savedSnapshot&&Object.keys(savedSnapshot).length)throw Error('Stored state disappeared');return {};}
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.values(raw).some(v=>!v||typeof v!=='object'||Array.isArray(v)))throw Error('Stored state is invalid');
+    return raw;
+  }
   async function ensureLoaded() {
-    if (storeCache) return storeCache;
-    if (!loadPromise) {
-      loadPromise = (async () => {
-        try {
-          const result = await DS.storageGet?.([STORAGE_KEY]);
-          storeCache = normalizeStore(result?.[STORAGE_KEY]);
-        } catch {
-          storeCache = {};
-        }
-        return storeCache;
-      })();
-    }
+    if(storeCache)return storeCache;
+    if(!loadPromise)loadPromise=(async()=>{
+      try{const raw=verifiedStore(await DS.storageGet?.([STORAGE_KEY],{strict:true}));const store=normalizeStore(raw);savedRaw=JSON.parse(JSON.stringify(raw));savedSnapshot=JSON.parse(JSON.stringify(store));storeCache=store;return store;}
+      catch{DS.setQuickStatus?.('Storydate storage unavailable; no changes saved.');return null;}
+      finally{loadPromise=null;}
+    })();
     return loadPromise;
   }
-
-  async function flushSave(label = "Updated Internal Day Tracker") {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    const store = normalizeStore(storeCache || {});
-    try {
-      const beforeResult = await DS.storageGet?.([STORAGE_KEY]);
-      const before = normalizeStore(beforeResult?.[STORAGE_KEY]);
-      await DS.storageSet?.({ [STORAGE_KEY]: store });
-      if (JSON.stringify(before) !== JSON.stringify(store)) {
-        await DS.recordLocalChange?.(label, { [STORAGE_KEY]: before }, { [STORAGE_KEY]: store });
-      }
-    } catch {}
+  function flushSave(label) {
+    clearTimeout(saveTimer);saveTimer=null;
+    const commit=async()=>{
+      if(!storeCache||!savedSnapshot||!savedRaw)return false;
+      const base=savedSnapshot;
+      const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+      const keys=[...new Set([...Object.keys(base),...Object.keys(storeCache)])].filter(k=>!same(base[k],storeCache[k]));
+      const localSnapshot=Object.fromEntries(keys.filter(k=>Object.hasOwn(storeCache,k)).map(k=>[k,JSON.parse(JSON.stringify(storeCache[k]))]));
+      const wanted=Object.fromEntries(Object.entries(localSnapshot).map(([k,value])=>[k,normalizeEntry(value)]));
+      if(!keys.length)return true;
+      const before=verifiedStore(await DS.storageGet?.([STORAGE_KEY],{strict:true}));
+      if(keys.some(k=>!same(before[k],savedRaw[k])))throw Error('Another tab or a restore changed this conversation; unsaved changes retained in this tab');
+      const merged={...before};for(const k of keys){if(Object.hasOwn(wanted,k))merged[k]=wanted[k];else delete merged[k];}
+      if(await DS.storageSet?.({[STORAGE_KEY]:merged},{immediate:true})!==true)throw Error('Save unconfirmed');
+      // Do not replace in-memory entries (open dialogs reference them). Mark
+      // only the actually saved snapshot as clean; newer edits remain dirty.
+      for(const k of keys){if(Object.hasOwn(wanted,k)){base[k]=localSnapshot[k];savedRaw[k]=wanted[k];}else{delete base[k];delete savedRaw[k];}}
+      try{await DS.recordLocalChange?.(label,{[STORAGE_KEY]:before},{[STORAGE_KEY]:merged});}catch{}
+      return true;
+    };
+    const work=writeChain.catch(()=>{}).then(()=>navigator.locks?.request?navigator.locks.request('dsq-'+STORAGE_KEY,commit):commit()).catch(error=>{DS.setQuickStatus?.('Storydate not saved: '+String(error?.message||error));return false;});
+    writeChain=work;return work;
   }
 
   function scheduleSave(label) {
@@ -599,7 +613,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function scanLoadedHistory() {
+    const expectedScope=readScope();
     const store = await ensureLoaded();
+    if(!store||!sameScope(expectedScope))return;
     const id = currentChatId();
     if (!id) return;
     const loaded = roots();
@@ -633,7 +649,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function addManualEvent({ setDay = 0, deltaDays = 0, phase = "unknown", note = "" } = {}) {
+    const expectedScope=readScope();
     const store = await ensureLoaded();
+    if(!store||!sameScope(expectedScope))return;
     const id = currentChatId();
     if (!id) return false;
     const entry = ensureEntry(store, id);
@@ -649,28 +667,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       confidence: "manual",
       createdAt: Date.now()
     }));
-    await flushSave("Adjusted Internal Day Tracker");
+    const saved=await flushSave("Adjusted Internal Day Tracker");
     DS.updateQuickPanel?.();
-    return true;
+    return saved;
   }
 
   async function addTimelineNote(text) {
     const value = clean(text);
     if (!value) return false;
+    const expectedScope=readScope();
     const store = await ensureLoaded();
+    if(!store||!sameScope(expectedScope))return;
     const id = currentChatId();
     if (!id) return false;
     const entry = ensureEntry(store, id);
     const snap = snapshotForEntry(entry);
     entry.notes.push({ id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, day: snap.day, phase: snap.phase, text: value.slice(0, 700), createdAt: Date.now() });
     entry.notes = entry.notes.slice(-80);
-    await flushSave("Added Internal Day Tracker anchor");
-    return true;
+    return flushSave("Added Internal Day Tracker anchor");
   }
 
   async function openManager() {
     document.getElementById(MODAL_ID)?.remove();
+    const expectedScope=readScope();
     const store = await ensureLoaded();
+    if(!store||!sameScope(expectedScope))return;
     const id = currentChatId();
     if (!id) return;
     let entry = ensureEntry(store, id);
@@ -731,7 +752,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const buttons = make("span", { className: "ds-story-day-item-actions" });
         const apply = make("button", { type: "button" }, "Apply");
         const dismiss = make("button", { type: "button" }, "Dismiss");
-        apply.addEventListener("click", async () => {
+        apply.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return;
           const target = entry.pending.find(p => p.id === item.id);
           if (!target) return;
           entry.events.push(normalizeEvent({ ...target, id: `accepted-${target.messageId}`, kind: "accepted", order: entry.nextOrder++, confidence: "medium" }));
@@ -740,7 +761,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           DS.updateQuickPanel?.();
           render();
         });
-        dismiss.addEventListener("click", async () => {
+        dismiss.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return;
           entry.dismissed[item.slotKey || item.messageId] = item.sourceHash;
           entry.pending = entry.pending.filter(p => p.id !== item.id);
           await flushSave("Dismissed Internal Day Tracker suggestion");
@@ -766,11 +787,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       for (const item of notes) historyHost.append(make("div", { className: "ds-story-day-item" }, `Anchor · Day ${item.day}${item.phase !== "unknown" ? ` ${item.phase}` : ""}: ${item.text}`));
     }
 
-    minus.addEventListener("click", async () => { await addManualEvent({ deltaDays: -1 }); render(); });
-    plus.addEventListener("click", async () => { await addManualEvent({ deltaDays: 1 }); render(); });
-    set.addEventListener("click", async () => { await addManualEvent({ setDay: clampDay(dayInput.value), phase: phaseSelect.value }); render(); });
-    scan.addEventListener("click", async () => { await scanLoadedHistory(); entry = storeCache[id]; render(); });
-    undo.addEventListener("click", async () => {
+    minus.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return; await addManualEvent({ deltaDays: -1 }); render(); });
+    plus.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return; await addManualEvent({ deltaDays: 1 }); render(); });
+    set.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return; await addManualEvent({ setDay: clampDay(dayInput.value), phase: phaseSelect.value }); render(); });
+    scan.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return; await scanLoadedHistory(); entry = storeCache[id]; render(); });
+    undo.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return;
       if (!entry.events.length) return;
       const latest = [...entry.events].sort((a, b) => Number(b.order || 0) - Number(a.order || 0))[0];
       entry.events = entry.events.filter(item => item.id !== latest.id);
@@ -778,14 +799,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.updateQuickPanel?.();
       render();
     });
-    copy.addEventListener("click", async () => {
+    copy.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return;
       const text = contextLine({ includeNotes: true });
       if (!text) return;
       try { await navigator.clipboard.writeText(text); DS.setQuickStatus?.("Story timeline context copied."); }
       catch { DS.setQuickStatus?.("Could not copy Story timeline context."); }
     });
-    reset.addEventListener("click", async () => {
-      if (!window.confirm("Reset the Internal Day Tracker for this chat? Timeline transitions and anchors for this chat will be removed.")) return;
+    reset.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return;
+      if (!await DS.confirmLocalAction?.("Reset the Internal Day Tracker for this chat? Timeline transitions and anchors for this chat will be removed.",()=>modal.isConnected&&sameScope(expectedScope))||!modal.isConnected||!sameScope(expectedScope)) return;
       delete storeCache[id];
       ensureEntry(storeCache, id, roots());
       await flushSave("Reset Internal Day Tracker");
@@ -793,7 +814,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.updateQuickPanel?.();
       render();
     });
-    addNote.addEventListener("click", async () => {
+    addNote.addEventListener("click", async () => { if(!modal.isConnected||!sameScope(expectedScope))return;
       if (await addTimelineNote(noteInput.value)) {
         noteInput.value = "";
         entry = storeCache[id];
@@ -818,7 +839,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
     DS.state.storyDayTrackerWasActive = true;
+    const expectedScope=readScope();
     const store = await ensureLoaded();
+    if(!store||!sameScope(expectedScope))return;
     const id = currentChatId();
     if (!id) return;
     const loaded = roots();

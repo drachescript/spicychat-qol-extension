@@ -10,7 +10,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     kit.close();
     if (!DS.isSingleChatPage?.()) return false;
     const route = location.pathname;
-    try { await kit.loadStore(lastRestoreStatus === "storage-unavailable"); }
+    try { await kit.loadStore(lastRestoreStatus === "storage-unavailable" || !kit.hasReadyStore()); }
     catch { DS.setQuickStatus?.("Could not load saved pictures. Try opening Custom Pictures again."); return false; }
     if (route !== location.pathname || !DS.isSingleChatPage?.()) return false;
     const tabs = kit.availableTabs();
@@ -70,6 +70,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let scheduledRefresh = null;
   let scheduledRunning = false;
   let scheduledAgain = false;
+  let scheduledRoute = "";
+  let lastScheduledFinish = 0;
+  const metric = key => { const p = DS.state.runtimePerformance ||= {}; p[key] = Number(p[key] || 0) + 1; };
   let restoreTimer = null;
   let restoreAttempts = 0;
   let lastRestoreStatus = "";
@@ -80,6 +83,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function reportRestore(status) {
     if (lastRestoreStatus === status) return;
     lastRestoreStatus = status;
+    if (DS.state) (DS.state.runtimePerformance ||= {}).pictureRestoreStatus = status;
     DS.diagEvent?.("chat-backgrounds", "restore-state", { status });
   }
   function retryRestore(route, token) {
@@ -91,33 +95,59 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.queueChatBackgroundRefresh();
     }, [500, 1500, 3500][restoreAttempts]);
   }
-  const applyPicturesNow = async () => {
+  const applyPicturesNow = async (deferred = false) => {
     const settings = DS.state?.settings || {};
     if (!settings.enabled || !DS.isSingleChatPage?.() || !kit.availableTabs(settings).length) return;
     const route = String(location.pathname || '');
     const token = initialApplyToken;
-    try { await kit.loadStore(); }
+    const trace = !!DS.isDiagnosticTraceActive?.("normal") || !!settings.performanceDiagnostics;
+    const phase = (name, started, kind) => {
+      if (!trace) return;
+      const ended = performance.now();
+      if (kind === "synchronous-call-wall") DS.recordMeasuredSyncWindow?.(`pictures ${name}`, started, ended);
+      DS.diagPerformance?.("chat-background-phase", { phase: name, durationMs: Math.round((ended - started) * 100) / 100, timingKind: kind });
+    };
+    const readAt = trace ? performance.now() : 0;
+    try {
+      if (deferred && kit.hasReadyStore?.()) metric("pictureReadyStoreSkips");
+      else await kit.loadStore();
+    }
     catch {
       if (route === location.pathname && token === initialApplyToken) {
         reportRestore("storage-unavailable"); retryRestore(route, token);
       }
       return;
-    }
+    } finally { phase("picture store load", readAt, "call-and-awaited-wall-not-cpu"); }
     const latest = DS.state?.settings || {};
-    if (token !== initialApplyToken || !latest.enabled || !DS.isSingleChatPage?.() || location.pathname !== route || !kit.availableTabs(latest).length) return;
-    const status = await DS.applyBackgroundLayer?.(!!latest.enableChatBackgrounds && kit.isInstalled("chat-backgrounds"));
+    if (token !== initialApplyToken || DS.canStartForegroundWork?.() === false || !latest.enabled || !DS.isSingleChatPage?.() || location.pathname !== route || !kit.availableTabs(latest).length) return;
+    if (deferred && Date.now() < (DS.optionalChatQuietDeadline?.() || 0)) {
+      scheduledAgain = true;
+      metric("pictureRefreshQuietDeferrals");
+      return;
+    }
+    const layerAt = trace ? performance.now() : 0;
+    const statusPromise = DS.applyBackgroundLayer?.(!!latest.enableChatBackgrounds && kit.isInstalled("chat-backgrounds"));
+    phase("background layer initial call", layerAt, "synchronous-call-wall");
+    const status = await statusPromise;
     if (status) {
       reportRestore(status);
       if (status === "avatar-unavailable" || status === "waiting-for-body") retryRestore(route, token);
-      else cancelRestore();
+      else { cancelRestore(); restoreAttempts = 0; }
     } else if (latest.enableChatBackgrounds && kit.isInstalled("chat-backgrounds")) reportRestore("module-unavailable");
     if (token !== initialApplyToken || location.pathname !== route || !DS.state?.settings?.enabled) return;
+    if (deferred && Date.now() < (DS.optionalChatQuietDeadline?.() || 0)) {
+      scheduledAgain = true;
+      metric("pictureRefreshQuietDeferrals");
+      return;
+    }
+    const hooksAt = trace ? performance.now() : 0;
     const hooks = () => { for (const apply of kit.applyHooks()) apply(); };
     if (DS.pictureOverrideCore?.withSharedRoots) DS.pictureOverrideCore.withSharedRoots(hooks);
     else hooks();
+    phase("picture override hooks", hooksAt, "synchronous-call-wall");
     DS.state.chatBackgroundsWasActive = true;
   };
-  DS.applyChatBackgrounds = async () => {
+  DS.applyChatBackgrounds = async ({ deferred = false } = {}) => {
     const settings=DS.state?.settings || {};
     const active=!!(settings.enabled && DS.isSingleChatPage?.() && kit.availableTabs(settings).length);
     if (!active) { DS.removeChatBackgrounds?.(); return; }
@@ -145,27 +175,49 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
     if (initialApplyQueued) return;
-    await applyPicturesNow();
+    await applyPicturesNow(deferred);
   };
   // Critical scheduler only queues this work. User actions may still await
   // applyChatBackgrounds directly; no image work is added to message lanes.
   DS.queueChatBackgroundRefresh = () => {
-    if (scheduledRefresh !== null) return;
-    if (scheduledRunning) { scheduledAgain = true; return; }
+    const route = location.pathname;
+    if (lastAppliedRoute && lastAppliedRoute !== route) {
+      // Remove previous-chat pictures immediately, even if the new chat is busy.
+      DS.removeChatBackgrounds?.();
+    }
+    if (scheduledRefresh !== null) {
+      if (scheduledRoute === route) { metric("pictureRefreshCoalesces"); return; }
+      clearTimeout(scheduledRefresh); scheduledRefresh = null;
+    }
+    if (scheduledRunning) { scheduledAgain = true; metric("pictureRefreshCoalesces"); return; }
+    scheduledRoute = route;
+    const quiet = DS.optionalChatQuietDeadline?.() || 0;
+    const wait = Math.max(120, quiet - Date.now() + 180,
+      lastAppliedRoute === route ? lastScheduledFinish + 900 - Date.now() : 0);
+    if (quiet > Date.now()) metric("pictureRefreshQuietDeferrals");
     scheduledRefresh = setTimeout(async () => {
       scheduledRefresh = null;
+      if (location.pathname !== route || DS.canStartForegroundWork?.() === false || DS.isQolPausedForTab?.()) return;
+      if (document.hidden && DS.state?.settings?.pauseQolInHiddenTabs) return;
+      if (Date.now() < (DS.optionalChatQuietDeadline?.() || 0)) { DS.queueChatBackgroundRefresh(); return; }
+      // Native editor and generation rendering remain in control; only this
+      // scheduler-owned cosmetic refresh waits. Explicit picture actions do not.
       scheduledRunning = true;
       const started = performance.now();
       const token = DS.diagOperationStart?.("chat-backgrounds", "deferred-refresh", { phase: "outside-critical-scheduler" });
-      let outcome = "ok";
-      try { await DS.applyChatBackgrounds(); }
-      catch { outcome = "error"; }
+      let outcome = "ok", initialSyncCallMs = 0;
+      try {
+        const result = DS.applyChatBackgrounds({ deferred: true });
+        initialSyncCallMs = performance.now() - started;
+        await result;
+      } catch { outcome = "error"; }
       finally {
         scheduledRunning = false;
-        DS.diagOperationEnd?.(token, { outcome, meta: { wallMs: performance.now() - started, timingKind: "async-wall-not-cpu" } });
+        if (!initialApplyQueued) lastScheduledFinish = Date.now();
+        DS.diagOperationEnd?.(token, { outcome, meta: { wallMs: performance.now() - started, initialSyncCallMs, timingKind: "async-wall-not-cpu" } });
         if (scheduledAgain) { scheduledAgain = false; DS.queueChatBackgroundRefresh(); }
       }
-    }, 0);
+    }, wait);
   };
   DS.removeChatBackgrounds = () => {
     cancelRestore(true);
@@ -177,6 +229,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     initialApplyTimer = null;
     initialApplyQueued = false;
     lastAppliedRoute = '';
+    lastScheduledFinish = 0;
     document.getElementById(CONTROL_ID)?.remove();
     DS.removeBackgroundLayer?.();
     DS.removeCharacterPictureOverride?.();

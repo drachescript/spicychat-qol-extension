@@ -6,6 +6,12 @@ if (!(() => { try {
 (() => {
   "use strict";
 
+  const dislikeParams = new URLSearchParams(location.search || "");
+  const dislikeRoute = /^\/chat\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
+  if (dislikeParams.get("dsQuickDislike") === "1" && dislikeRoute &&
+      dislikeParams.get("dsQuickBotId")?.toLowerCase() === dislikeRoute[1].toLowerCase() &&
+      !!dislikeParams.get("dsQuickJobId")) return;
+
   // The dedicated owner-editor backup reads native hydrated controls only.
   // Do not start unrelated bridges or settings listeners on every editor load.
   if (/^\/chatbot\/edit\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(location.pathname) &&
@@ -57,6 +63,11 @@ if (!(() => { try {
   let quotaEnabled = false, openedTracking = false, performanceDiagnostics = false, personaHistory = false, desktopActivity = false;
   window.__DSQ_OPENED_EVIDENCE_BUFFER__ ||= [];
   window.addEventListener("ds-qol-opened-evidence-v1",event=>{if(window.DragonScriptQoL?.state?.openedClickTrackerInstalled)return;try{const row=JSON.parse(event.detail);const buffer=window.__DSQ_OPENED_EVIDENCE_BUFFER__;if(buffer.length<32)buffer.push(row);}catch{}});
+  window.__DSQ_ORGANIZER_READ_BUFFER__ ||= [];
+  window.addEventListener('ds-qol-organizer-read-evidence-v1',event=>{
+    if(typeof window.__DSQ_ORGANIZER_READ_RECEIVE__==='function'){window.__DSQ_ORGANIZER_READ_RECEIVE__(event);return;}
+    if(window.__DSQ_ORGANIZER_READ_BUFFER__.length<32)window.__DSQ_ORGANIZER_READ_BUFFER__.push(event.detail);
+  });
   const lifecycle=globalThis.DSQAndroidLifecycle;
   window.addEventListener("ds-qol-android-generation-v1",e=>{try{const row=JSON.parse(e.detail); lifecycle?.activity("generation",row.id,row.phase);}catch{}});
 
@@ -110,22 +121,54 @@ if (!(() => { try {
     for (const k of numberFields) if (typeof value[k] === "number" && Number.isFinite(value[k])) row[k]=value[k];
     const settings=value.settings||value.inferenceSettings||{};
     const mapping={maxTokens:["max_new_tokens","max_tokens","maxTokens"],temperature:["temperature"],topP:["top_p","topP"],topK:["top_k","topK"],repetitionPenalty:["repetition_penalty","repetitionPenalty"],presencePenalty:["presence_penalty","presencePenalty"],frequencyPenalty:["frequency_penalty","frequencyPenalty"]};
+    if (["native-request","native-response"].includes(value.settingsProvenance)) row.settingsProvenance=value.settingsProvenance;
     row.settings={};for(const [key,aliases] of Object.entries(mapping)){const v=aliases.map(k=>settings[k]).find(v=>typeof v==="number"&&Number.isFinite(v));if(v!==undefined)row.settings[key]=v;}
     return row;
   }
   // Failure-only, scoped outbox. Do not add storage writes to the healthy
   // generation path. A background failure does not imply local storage works.
-  const recoveryChecked=new Set();
+  const recoveryChecked=new Map();
+  const recoveryInFlight=new Set();
   const outboxKey=row=>`dsqModelRecovery:${row.accountScope}:${row.conversationId}`;
   const rowKey=row=>`${row.id}:${row.createdAt}`;
-  function recoveryStatus(text){
+  const liveWriteKey=row=>[row.accountScope||"unscoped",row.conversationId,row.id,row.createdAt].join(":");
+  const noticeCooldownMs=5*60*1000;
+  let lastNotice=null;
+  function countRecovery(key,n=1){storageMeasurements[key]=(storageMeasurements[key]||0)+n;}
+  function recoveryStatus(text,kind="pending",scope=null){
     if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
+    // Confirmed local recovery is routine, not a user-actionable failure.
+    // Never let a later pending row overwrite an unresolved loss warning.
+    if(lastNotice?.kind==='unconfirmed'&&kind!=='unconfirmed'){
+      countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
+    }
     storageMeasurements.generationMetadataRecoveryStatus=text;
     const root=document.documentElement;if(!root)return;
     root.dataset.dsqModelRecoveryStatus=text;
     let notice=document.getElementById('dsq-model-recovery-notice');
+    const now=Date.now();
+    if(kind==='pending'){
+      if(lastNotice?.kind==='pending'&&lastNotice.scope!==scope)scope=null;
+      lastNotice={kind,scope,at:now};
+      notice?.remove();
+      countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
+    }
+    // Dismiss applies to the current incident, not just the current DOM node.
+    if(lastNotice?.kind===kind&&(notice||now-lastNotice.at<noticeCooldownMs)){
+      countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
+    }
+    lastNotice={kind,scope,at:now};
     if(!notice){notice=document.createElement('div');notice.id='dsq-model-recovery-notice';notice.dataset.dsOwned='1';notice.setAttribute('role','status');notice.style.cssText='position:fixed;right:12px;bottom:85px;max-width:min(330px,calc(100vw - 24px));z-index:2147483000;padding:9px;background:#25262b;color:white;border:1px solid #a88b43;border-radius:8px;font:12px/1.4 system-ui;';(document.body||root).append(notice);}
     notice.replaceChildren(document.createTextNode(text+' '));const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';dismiss.onclick=()=>notice.remove();notice.append(dismiss);
+  }
+  function clearPendingNotice(row){
+    if(lastNotice?.kind!=="pending"||lastNotice.scope!==outboxKey(row))return;
+    // Another conversation's pending records may still exist. This only
+    // resolves the notice for the exact drained outbox.
+    document.getElementById('dsq-model-recovery-notice')?.remove();
+    storageMeasurements.generationMetadataRecoveryStatus='QoL generation evidence recovered.';
+    if(document.documentElement)document.documentElement.dataset.dsqModelRecoveryStatus='QoL generation evidence recovered.';
+    lastNotice=null;
   }
   function recoveryStorage(method,arg){return new Promise((resolve,reject)=>{let done=false;const timer=setTimeout(()=>finish(Error('Local recovery storage timed out')),8000);function finish(err,value){if(done)return;done=true;clearTimeout(timer);err?reject(err):value===false||value?.ok===false?reject(Error("Recovery storage rejected operation")):resolve(value);}try{const ret=chrome.storage.local[method](arg,value=>finish(chrome.runtime.lastError?Error(chrome.runtime.lastError.message):null,value));ret?.then?.(v=>finish(null,v),e=>finish(e));}catch(e){finish(e);}});}
   const personaHistoryKey='dsqNativePersonaHistoryV1';
@@ -179,6 +222,15 @@ if (!(() => { try {
       if(!personaFlush&&!personaSaving&&pending.size)personaFlush=setTimeout(flushPersonaHistory,500);
     }catch{}
   });
+  function durableLedgerAck(reply,expected){
+    if(reply?.ok!==true||reply.ledgerError===true||reply.ledgerSaved!==expected)return false;
+    const ack=reply.ledgerAck;
+    if(ack!==undefined)return ack?.schemaVersion===1&&ack.complete===true&&ack.committed===expected&&ack.requested===expected;
+    // Older desktop versions used the post-transaction ledgerSaved count.
+    // A new native host advertising this contract must implement the ack.
+    const host=globalThis.DSQNativeCapabilities;
+    return !(host?.schemaVersion===1&&host.operations?.durableModelEvidence===true);
+  }
   async function withRecovery(row,fn){
     if(!row.accountScope||!navigator.locks?.request)throw Error('Scoped recovery storage unavailable');
     const key=outboxKey(row);return navigator.locks.request(key,async()=>{
@@ -190,32 +242,54 @@ if (!(() => { try {
   }
   async function queueRecovery(row){
     await withRecovery(row,async(entries,save)=>{const k=rowKey(row);if(Object.hasOwn(entries,k)&&JSON.stringify(entries[k])!==JSON.stringify(row))throw Error('Conflicting pending model evidence');if(Object.hasOwn(entries,k))return;if(Object.keys(entries).length>=128)throw Error('Recovery queue full');entries[k]=row;await save();});
+    const key=outboxKey(row);
+    // Do not reset the replay cooldown on every new queued generation.
+    if(!recoveryChecked.has(key)||recoveryChecked.get(key)===Infinity)recoveryChecked.set(key,Date.now()+60000);
+    countRecovery('generationMetadataRecoveryQueued');
   }
-  async function acknowledgeRecovery(row){await withRecovery(row,async(entries,save)=>{const k=rowKey(row);if(JSON.stringify(entries[k])!==JSON.stringify(row))return;delete entries[k];await save();});}
+  async function acknowledgeRecovery(row){await withRecovery(row,async(entries,save)=>{const k=rowKey(row);if(JSON.stringify(entries[k])!==JSON.stringify(row))return;delete entries[k];await save();countRecovery('generationMetadataRecoveryCommitted');if(!Object.keys(entries).length){recoveryChecked.set(outboxKey(row),Infinity);clearPendingNotice(row);}});}
   function recoverOnce(row){
     if(!row.accountScope||!navigator.locks?.request)return;
-    const key=outboxKey(row);if(recoveryChecked.has(key)||recoveryChecked.size>=64)return;recoveryChecked.add(key);
+    const key=outboxKey(row),now=Date.now();
+    if(recoveryInFlight.has(key)||recoveryInFlight.size>=8||now<(recoveryChecked.get(key)||0))return;
+    if(!recoveryChecked.has(key)&&recoveryChecked.size>=64)recoveryChecked.delete(recoveryChecked.keys().next().value);
+    recoveryChecked.set(key,now+60000);recoveryInFlight.add(key);
     void withRecovery(row,async(entries,save)=>{
       // Exact request-derived account/conversation only. Invalid records stay
       // untouched; no full storage scans and no unscoped replay.
-      const rows=Object.entries(entries).filter(([k,v])=>v?.accountScope===row.accountScope&&v.conversationId===row.conversationId&&rowKey(v)===k&&nativeGenerationPatch(v)&&modelFields.some(f=>!!v[f])).slice(0,32);
-      if(!rows.length||!enabled||window.__DSQ_TAB_GATE__?.paused)return;
+      const rows=Object.entries(entries).filter(([k,v])=>v?.accountScope===row.accountScope&&v.conversationId===row.conversationId&&rowKey(v)===k&&nativeGenerationPatch(v)&&modelFields.some(f=>!!v[f])&&!liveWrites.has(liveWriteKey(v))&&rowKey(v)!==rowKey(row)).slice(0,32);
+      if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
+      if(!rows.length){if(!Object.keys(entries).length){recoveryChecked.set(key,Infinity);clearPendingNotice(row);}return;}
       const result=await new Promise(resolve=>{let settled=false;const timer=setTimeout(()=>finish(null),15000);function finish(v){if(settled)return;settled=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_PATCH',rows:rows.map(([,v])=>v)},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
-      if(result?.ok&&result.ledgerSaved===rows.length){for(const [k] of rows)delete entries[k];await save();recoveryStatus('QoL recovered saved generation evidence.');}
-      else recoveryStatus('QoL background connection unavailable. Saved recovery records remain pending; retry after reopening the browser and generating normally.');
-    }).catch(()=>{storageMeasurements.generationMetadataRecoveryReadFailures=(storageMeasurements.generationMetadataRecoveryReadFailures||0)+1;});
+      if(durableLedgerAck(result,rows.length)){for(const [k] of rows)delete entries[k];await save();countRecovery('generationMetadataRecoveryCommitted',rows.length);if(!Object.keys(entries).length){recoveryChecked.set(key,Infinity);clearPendingNotice(row);}}
+      else {classifySaveFailure(result,rows.length,true);recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',key);}
+    }).catch(()=>{storageMeasurements.generationMetadataRecoveryReadFailures=(storageMeasurements.generationMetadataRecoveryReadFailures||0)+1;}).finally(()=>recoveryInFlight.delete(key));
   }
+  function classifySaveFailure(reply,expected,requiresLedger){
+    if(!reply){countRecovery('generationMetadataTransportFailures');return;}
+    if(reply.ok!==true){countRecovery('generationMetadataRejectedReplies');return;}
+    if(!requiresLedger){countRecovery('generationMetadataRetentionUnconfirmed');return;}
+    if(reply.ledgerError===true){countRecovery('generationMetadataLedgerAckRejected');return;}
+    if(reply.retained===expected&&reply.ledgerSaved!==expected)countRecovery('generationMetadataCacheOnlyReplies');
+    if(reply.ledgerAck===undefined)countRecovery('generationMetadataLedgerAckMissing');
+    else countRecovery('generationMetadataLedgerAckRejected');
+  }
+  let overflowRecoveryWrites=0;
   function persistNativeGeneration(value) {
     if (!enabled || window.__DSQ_TAB_GATE__?.paused) return;
     const row=nativeGenerationPatch(value);if(!row)return;
     recoverOnce(row);
-    const key=[row.accountScope||"unscoped",row.conversationId,row.id,row.createdAt].join(":");if(liveWrites.has(key))return;
+    const key=liveWriteKey(row);if(liveWrites.has(key))return;
     storageMeasurements.generationMetadataLiveCaptured=(storageMeasurements.generationMetadataLiveCaptured||0)+1;
     if(!row.accountScope)storageMeasurements.generationMetadataLiveUnscoped=(storageMeasurements.generationMetadataLiveUnscoped||0)+1;
     if(liveWrites.size>=64){
-      storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;
-      recoveryStatus('QoL background queue is busy. A new generation record could not be queued; durable recovery is not confirmed.');return;
+      const dropped=()=>{storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;};
+      if(row.accountScope&&modelFields.some(k=>!!row[k])&&overflowRecoveryWrites<8){
+        overflowRecoveryWrites++;
+        void queueRecovery(row).then(()=>recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row))).catch(()=>{dropped();recoveryStatus('QoL generation evidence could not be confirmed in local recovery storage. Keep this tab open.','unconfirmed');}).finally(()=>overflowRecoveryWrites--);
+      }else{dropped();recoveryStatus('QoL generation evidence could not be confirmed in local recovery storage. Keep this tab open.','unconfirmed');}return;
     }
+    const requiresLedger=!!row.accountScope&&modelFields.some(k=>!!row[k]);
     const job={attempts:0,queued:false};liveWrites.set(key,job);
     function attempt(){
       if(liveWrites.get(key)!==job||!enabled||window.__DSQ_TAB_GATE__?.paused){liveWrites.delete(key);return;}
@@ -224,10 +298,16 @@ if (!(() => { try {
       const sentAt=performance.now();
       let settled=false;const timer=setTimeout(()=>finish(null),15000);
       async function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply,"live",1,performance.now()-sentAt);
-        if(reply?.ok&&(row.accountScope&&modelFields.some(k=>!!row[k])?reply.ledgerSaved===1:reply.retained===1)){liveWrites.delete(key);if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
-        if(!job.queued&&row.accountScope&&modelFields.some(k=>!!row[k])){try{await queueRecovery(row);job.queued=true;recoveryStatus('QoL background save interrupted. Generation evidence saved locally for recovery.');}catch{recoveryStatus('QoL background save interrupted. Local recovery could not be confirmed. Keep this tab open and retry normally.');}}
-        else if(!job.queued)recoveryStatus('QoL background save interrupted. Durable recovery is not confirmed.');
-        if(job.attempts<3)setTimeout(attempt,job.attempts*1500);else{storageMeasurements.generationMetadataTerminalFailures=(storageMeasurements.generationMetadataTerminalFailures||0)+1;liveWrites.delete(key);const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);}}
+        if(reply?.ok&&(requiresLedger?durableLedgerAck(reply,1):reply.retained===1)){liveWrites.delete(key);if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+        classifySaveFailure(reply,1,requiresLedger);
+        if(!job.queued&&requiresLedger){try{await queueRecovery(row);job.queued=true;}catch{countRecovery('generationMetadataRecoveryQueueFailures');}}
+        // Save to the outbox immediately, but do not interrupt the user for a
+        // transient acknowledgement failure while bounded retries remain.
+        if(job.attempts<3){setTimeout(attempt,job.attempts*1500);return;}
+        countRecovery('generationMetadataTerminalFailures');liveWrites.delete(key);
+        const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);
+        if(job.queued)recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row));
+        else recoveryStatus('QoL generation evidence could not be confirmed in local recovery storage. Keep this tab open.','unconfirmed');}
       try{chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows:[row]},reply=>finish(chrome.runtime.lastError?null:reply));}catch{finish(null);}
     }attempt();
   }
@@ -293,11 +373,11 @@ if (!(() => { try {
   function setEnabled(nextEnabled, nextQuota = quotaEnabled) {
     const next = !!nextEnabled, quota = !!nextQuota;
     if (enabled === next && quotaEnabled === quota) {
-      if ((next || quota || openedTracking || personaHistory || lifecycle?.managed) && !injected) injectBridge();
+      if ((next || quota || openedTracking || personaHistory || desktopActivity || lifecycle?.managed) && !injected) injectBridge();
       return;
     }
     enabled = next; quotaEnabled = quota;
-    if (enabled || quotaEnabled || openedTracking || personaHistory || lifecycle?.managed) injectBridge();
+    if (enabled || quotaEnabled || openedTracking || personaHistory || desktopActivity || lifecycle?.managed) injectBridge();
     else if (injected) sendState();
   }
 
@@ -307,7 +387,7 @@ if (!(() => { try {
     const nextPersona=!!settings?.enabled&&settings?.rememberLastPersonaPerBot===true;const changedPersona=nextPersona!==personaHistory;if(changedPersona)personaSaveEpoch++;personaHistory=nextPersona;if(!personaHistory){clearTimeout(personaFlush);personaFlush=null;personaPending.clear();}
     const nextOpened=!!settings?.enabled&&settings?.trackOpenedChats===true;
     const changedOpened=nextOpened!==openedTracking;openedTracking=nextOpened;
-    const nextDesktop=!!settings?.enabled&&settings?.adaptiveTabLifecycle===true&&settings?.pauseQolInHiddenTabs===true&&!lifecycle?.managed&&!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"");
+    const nextDesktop=!!settings?.enabled&&((settings?.adaptiveTabLifecycle===true&&settings?.pauseQolInHiddenTabs===true)||settings?.autoAfkEnabled===true||settings?.lowMemoryProtectionEnabled===true||settings?.duplicateTabGuardEnabled===true)&&!lifecycle?.managed&&!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"");
     const changedDesktop=nextDesktop!==desktopActivity;desktopActivity=nextDesktop;
     const nextDiagnostics=settings?.performanceDiagnostics===true, changedDiagnostics=nextDiagnostics!==performanceDiagnostics;performanceDiagnostics=nextDiagnostics;
     setEnabled(!!settings?.enabled && metadataRequested(settings), !!settings?.enabled && settings?.dailyMessageLimitTrackerEnabled === true);
@@ -324,6 +404,7 @@ if (!(() => { try {
       settings?.showGenerationElapsed ||
       settings?.showGenerationSettings ||
       settings?.enableContextWindowWarning ||
+      settings?.contextWarningShowMeter ||
       settings?.nativeMemoryQualityProbe
     );
   }
@@ -331,7 +412,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "adaptiveTabLifecycle", "pauseQolInHiddenTabs"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }

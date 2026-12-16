@@ -8,7 +8,8 @@
     "lorebookEditShortcuts",
     "lorebookEntryManager",
     "lorebookProtectEntryDrafts",
-    "lorebookRememberEntrySort"
+    "lorebookRememberEntrySort",
+    "lorebookEntryOrganizer"
   ],
   "requiredHelpers": [],
   "settingsIsolated": false,

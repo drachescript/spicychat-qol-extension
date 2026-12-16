@@ -167,11 +167,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       meta: source.meta && typeof source.meta === "object" ? source.meta : {}
     };
 
+    const oldIds=DS.state.favoriteBots?.ids;
     DS.state.favoriteBots = normalized;
-    DS.refreshFastLookupCaches?.();
-    await DS.storageSet({
-      [DS.FAVORITE_BOTS_KEY]: normalized
-    });
+    if(!DS.sameFavoriteIdMembership?.(oldIds,normalized.ids))DS.state.favoriteBotIdSet=new Set(normalized.ids);
+    const saved=await DS.storageSet({[DS.FAVORITE_BOTS_KEY]: normalized});
+    return saved===true;
   };
 
   DS.saveBotOrganization = async function saveBotOrganization(store = DS.state.botOrganization) {

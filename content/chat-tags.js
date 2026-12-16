@@ -242,7 +242,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const a = el.querySelector('a[href*="/chatbot/"]');
       return a?.origin === location.origin && a.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i)?.[1] === id;
     }) : [];
-    const byName = name ? members.filter(el => [el.querySelector('img')?.alt, el.textContent].some(v => cleanTag(v) === name)) : [];
+    const byName = name ? members.filter(el => {
+      const a=el.querySelector('a[href*="/chatbot/"]');
+      const memberId=a?.origin===location.origin && a.pathname.match(/^\/(?:[a-z]{2}\/)?chatbot\/([0-9a-f-]{36})\/?$/i)?.[1];
+      return (!id||!memberId||memberId.toLowerCase()===id.toLowerCase())&&[el.querySelector('img')?.alt,el.textContent].some(v=>cleanTag(v)===name);
+    }) : [];
     const match = byId.length === 1 ? byId[0] : !byId.length && byName.length === 1 ? byName[0] : null;
     if (match !== markedSpeaker) { clearSpeaker(); markedSpeaker = match; }
     if (match && !match.hasAttribute(speakerMarker)) match.setAttribute(speakerMarker, "1");

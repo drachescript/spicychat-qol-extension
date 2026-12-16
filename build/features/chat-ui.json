@@ -3,7 +3,11 @@
   "primary": "content/chat-ui.js",
   "type": "content",
   "dependencies": [],
-  "settingsKeys": [],
+  "settingsKeys": [
+    "enableChatKeyboardShortcuts",
+    "chatKeyboardShortcuts",
+    "hideChatAdvancedMenu"
+  ],
   "requiredHelpers": [],
   "settingsIsolated": false,
   "stylesIsolated": false,

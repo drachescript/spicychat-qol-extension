@@ -11,9 +11,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const routeCheckStartedAt = performance.now();
 
     DS.state.lastUrl = location.href;
+    DS.closeChatSummary?.();
     DS.cancelLocalConfirmation?.();
+    DS.handleChatSearchRouteChange?.();
     DS.syncAdaptiveTabLifecycle?.("route-change");
     DS.state.routeWorkEpoch = Number(DS.state.routeWorkEpoch || 0) + 1;
+    clearTimeout(DS.state.androidOptionalChatSettleTimer); DS.state.androidOptionalChatSettleTimer=0; DS.state.androidOptionalChatStepTimes={};
     DS.cancelObsoleteArchiveRouteWork?.();
     DS.cancelObsoleteAnimationWork?.();
     DS.cancelObsoleteBulkSelection?.();
@@ -26,6 +29,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.cancelMyCreationsAutoLoad?.();
     clearSlowThrottle();
     DS.invalidatePageStateCache?.();
+    DS.scheduleAutomaticPersonaAssignment?.();
+    DS.syncLocalLorebookRecall?.();
+    DS.syncReplyInstructionRuntime?.();
+    DS.syncPersonaOrganizerResources?.();
+    DS.syncMobileBotOrganizerResources?.();
     if (!DS.isChatListPage?.()) DS.resetFilteredChatFill?.();
     DS.handleAutoVoiceRouteChange?.();
     DS.removeExcludedTagGrouping?.();

@@ -245,7 +245,7 @@ async function hydrateOpenedArchiveProfiles(entries) {
         updated = true;
       }
     }
-    if (updated && activeOptionsTab() === "saved") renderBotManager("opened");
+    if (updated && activeOptionsTab() === "content-status") renderBotManager("opened");
   } catch { ids.forEach(id => openedArchiveProfileLookedUp.delete(id)); }
   finally { openedArchiveProfilePending = false; }
 }

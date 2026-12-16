@@ -88,7 +88,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       el.closest?.("div[class*='max-w-[620px]']")?.querySelector?.("[data-testid='ChatHeroPersonaPill']"));
   }
   function isProtectedArea(el) {
-    return protectedChatSurface(el) || !!DS.isNativePickerSurface?.(el) || !!el.closest(
+    return !el || !!DS.isProtectedPageShell?.(el) || !!el.querySelector?.("[data-testid='CharacterListingResults'],[data-testid='CharacterCard'],[data-testid='SearchClientCharacterListingBody']") || protectedChatSurface(el) || !!DS.isNativePickerSurface?.(el) || !!el.closest(
       [
         "#ds-qol-panel",
         "#ds-chat-export-modal",
@@ -537,6 +537,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!root?.isConnected || root.dataset.dsHidden === "1" || isProtectedArea(root) || DS.containsNativePickerSurface?.(root)) return false;
     if (typeof DS.hideElement === "function") {
       DS.hideElement(root, reason);
+      if (root.dataset.dsHidden !== "1" || !root.classList.contains("ds-hidden")) return false;
     } else {
       if (!root.classList.contains("ds-hidden")) root.classList.add("ds-hidden");
       if (root.dataset.dsHidden !== "1") root.dataset.dsHidden = "1";

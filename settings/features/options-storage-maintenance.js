@@ -298,7 +298,7 @@ async function checkOrphanedLocalData() {
     const store = normalizeBotStore(result[key]);
     const allowed = [...store.ids, ...(keepNames ? store.names : []), ...(keepNames ? store.names.map(name => `name:${name}`) : [])];
     const count = orphanedMetaCount(result[key]?.meta, allowed);
-    if (count) { orphaned += count; details.push(`${count} ${label}`); }
+    if (count) { orphaned += count; details.push(`${count} ${label}${key===FAVORITE_BOTS_KEY||key===LATER_BOTS_KEY?" (retained for recovery)":""}`); }
   }
   for (const [key, label] of [[FAVORITE_CREATORS_KEY, "favorite-creator metadata"], [FOLLOWED_CREATORS_KEY, "followed-creator metadata"]]) {
     const store = normalizeCreatorStore(result[key]);
@@ -392,8 +392,8 @@ async function cleanLocalData() {
     [NOT_INTERESTED_KEY]: cleanedBotStore(result[NOT_INTERESTED_KEY]),
     [FAVORITE_CREATORS_KEY]: favoriteCreators,
     [FOLLOWED_CREATORS_KEY]: followedCreators,
-    [FAVORITE_BOTS_KEY]: cleanedBotStore(result[FAVORITE_BOTS_KEY]),
-    [LATER_BOTS_KEY]: cleanedBotStore(result[LATER_BOTS_KEY]),
+    [FAVORITE_BOTS_KEY]: {...cleanedBotStore(result[FAVORITE_BOTS_KEY]),meta:{...(result[FAVORITE_BOTS_KEY]?.meta||{})}},
+    [LATER_BOTS_KEY]: {...cleanedBotStore(result[LATER_BOTS_KEY]),meta:{...(result[LATER_BOTS_KEY]?.meta||{})}},
     [BOT_ORGANIZER_KEY]: normalizeBotOrganization(result[BOT_ORGANIZER_KEY]),
     [CHAT_ORGANIZER_KEY]: normalizeChatOrganization(result[CHAT_ORGANIZER_KEY]),
     [CHARACTER_QOL_PROFILES_KEY]: normalizeCharacterQolProfiles(result[CHARACTER_QOL_PROFILES_KEY]),

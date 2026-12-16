@@ -8,7 +8,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const DUPLICATE_SESSION_KEY = "dsPersonaDuplicateDraft";
   const DUPLICATE_MAX_AGE = 10 * 60 * 1000;
 
-  let org = { meta: {}, order: [], customOrder: false };
+  let org = { meta: {}, order: [], customOrder: false, folders: [] };
   let loaded = false;
   let activePersonaMenuId = "";
   let dragPersonaId = "";
@@ -16,6 +16,31 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let activeFolderSelect = null;
   let folderSelectGuardUntil = 0;
   let personaReconcileTimer = 0;
+  const PERSONA_UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  const MENU_TRIGGER = "button[data-testid='MyPersonasCard-MenuButton'], button[data-slot='trigger'][aria-haspopup='true']";
+  const NATIVE_CARD = "[data-testid='MyPersonasCard'], div[tabindex='-1'][class*='rounded-large'], div[tabindex='-1']";
+  const localPath = () => location.pathname.replace(/^\/[a-z]{2}(?:-[a-z0-9]{2,8})?(?=\/personas(?:\/|$))/i, '');
+  function nativeMenus() { return [...document.querySelectorAll('[role="menu"]')].filter(menu => !menu.closest('.ds-persona-menu-group')); }
+  const metadataFields = ['alias','title','note'];
+  const fieldSettings={alias:'personaOrgDisplayNames',title:'personaOrgTitles',note:'personaOrgNotes'};
+  const enabledOption=(key)=>DS.state?.settings?.[key]!==false;
+  const fieldEnabled=key=>enabledOption(fieldSettings[key]);
+  const hasFields=()=>metadataFields.some(fieldEnabled);
+  const organizerOptions=()=>JSON.stringify(['personaOrgDisplayNames','personaOrgTitles','personaOrgNotes','personaOrgSorting','personaOrgSearch','personaOrgFavorites','personaOrgFolders','personaOrgLibrary','personaOrgDuplicate','personaOrgProfileLinks','personaOrgChatNameMode','personaShowLocalMetaInPicker'].map(k=>DS.state?.settings?.[k]));
+  DS.personaOrganizerOptionsSignature=organizerOptions;
+  function visibleMetadata(id){const data=metadataFor(id);for(const key of metadataFields)if(!fieldEnabled(key))data[key]='';return data;}
+  function visibleSortOptions(){return SORT_OPTIONS.filter(([mode])=>mode==='native'||(enabledOption('personaOrgSorting')&&(!mode.startsWith('alias')||fieldEnabled('alias'))&&(!mode.startsWith('title')||fieldEnabled('title'))&&(mode!=='favorites'||enabledOption('personaOrgFavorites'))));}
+  function allowedSort(mode){return visibleSortOptions().some(([key])=>key===mode)?mode:'native';}
+  function filterChoices(folders){return [['all','All personas'],...(enabledOption('personaOrgFavorites')?[['favorites','Favorites']]:[]),...(enabledOption('personaOrgFolders')?[['unsorted','Unsorted'],...folders.map(folder=>['folder:'+folder,folder])]:[])];}
+  function allowedFilter(mode,folders){return filterChoices(folders).some(([key])=>key===mode)?mode:'all';}
+  function hasPickerToolbar(){return enabledOption('personaOrgFavorites')||enabledOption('personaOrgFolders')||enabledOption('personaOrgSorting')||enabledOption('personaOrgSearch');}
+  DS.personaPickerToolbarWanted=hasPickerToolbar;
+  function showControl(el,show){if(el){if(el.hidden===show)el.hidden=!show;el.classList.toggle('ds-persona-option-hidden',!show);}}
+
+  function metadataFor(id, source=org) {
+    const row=source.meta[id]||{};
+    return {alias:cleanText(row.alias).slice(0,120),title:cleanText(row.title).slice(0,160),note:String(row.note||'').trim().slice(0,500)};
+  }
 
   function cleanText(value) {
     return String(value || "").replace(/\s+/g, " ").trim();
@@ -42,14 +67,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function openPersonaMenuTrigger() {
-    return [...document.querySelectorAll("button[data-slot='trigger'][aria-haspopup='true'][aria-expanded='true']")]
-      .find(trigger => !!trigger.closest("div[tabindex='-1'][class*='rounded-large'], div[tabindex='-1']")
+    return [...document.querySelectorAll(MENU_TRIGGER)]
+      .find(trigger => trigger.getAttribute('aria-expanded')==='true' && !!trigger.closest(NATIVE_CARD)
         ?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']")) || null;
   }
 
   function personaNativeMenuOpen() {
     if (openPersonaMenuTrigger()) return true;
-    return [...document.querySelectorAll("ul[role='menu']")].some(menu => {
+    return nativeMenus().some(menu => {
       const rect = menu.getBoundingClientRect?.();
       return !!rect && rect.width > 0 && rect.height > 0 && menuLooksLikePersonaMenu(menu);
     });
@@ -59,7 +84,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     clearTimeout(personaReconcileTimer);
     personaReconcileTimer = window.setTimeout(() => {
       personaReconcileTimer = 0;
+      if (!organizerEnabled() || !isListRoute()) return;
       if (personaNativeMenuOpen() || folderSelectInteractionActive()) {
+        if(loaded&&personaNativeMenuOpen())ensurePersonaMenuItems(parseFolders(DS.state.settings||{}));
         schedulePersonaReconcile(420);
         return;
       }
@@ -67,12 +94,73 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, delay);
   }
 
-  function parseFolders(settings) {
-    return [...new Set(String(settings.personaFolders || "")
-      .split(/\r?\n|,/)
-      .map(cleanText)
-      .filter(Boolean))];
+  const SORT_OPTIONS = [["native", "SpicyChat order"], ["custom", "Custom order"], ["name", "Name A–Z"], ["name-desc", "Name Z–A"], ["alias", "QoL name A–Z"], ["alias-desc", "QoL name Z–A"], ["title", "Title A–Z"], ["title-desc", "Title Z–A"], ["favorites", "Favorites first"], ["usage-desc", "Observed chats: most"], ["usage-asc", "Observed chats: least"], ["used-recent", "Last observed chat"], ["messages-desc", "Saved messages: most"], ["messages-asc", "Saved messages: least"], ["user-desc", "Saved user messages: most"], ["user-asc", "Saved user messages: least"]];
+  const USAGE_MODES = new Set(["usage-desc","usage-asc","used-recent","messages-desc","messages-asc","user-desc","user-asc"]);
+  const messageMode=mode=>/^(messages|user)-/.test(mode);
+  let usage = new Map(), usageScope = '', usageLoading = false, usageNotice = 'Read saved usage to sort by local chat and message history.';
+  function clearUsage(){usage.clear();usageScope='';usageNotice='Read saved usage to sort by local chat and message history.';}
+  function usageLabel(v){return v?`${v.count} observed chats${v.messageChats?` · ${v.records.toLocaleString()} saved messages (${v.user.toLocaleString()} user; ${v.messageChats} chats${v.partialChats?', partial histories included':''})`:' · saved message count unknown'}`:'Usage unknown';}
+  function usageSort(mode,a,b,nameA,nameB) {
+    const nameCmp=(x,y)=>cleanText(x).localeCompare(cleanText(y),undefined,{sensitivity:'base',numeric:true});
+    const fallback=nameCmp(nameA,nameB)||String(a.id).localeCompare(String(b.id));
+    if(mode==='name'||mode==='name-desc')return (mode==='name-desc'?-1:1)*nameCmp(nameA,nameB)||String(a.id).localeCompare(String(b.id));
+    if(mode==='title'||mode==='title-desc')return (mode==='title-desc'?-1:1)*nameCmp(org.meta[a.id]?.title||nameA,org.meta[b.id]?.title||nameB)||fallback;
+    if(mode==='alias'||mode==='alias-desc')return (mode==='alias-desc'?-1:1)*nameCmp(org.meta[a.id]?.alias||nameA,org.meta[b.id]?.alias||nameB)||fallback;
+    if(!USAGE_MODES.has(mode))return null;
+    let av=usage.get(String(a.id).toLowerCase()),bv=usage.get(String(b.id).toLowerCase());
+    if(messageMode(mode)){if(!av?.messageChats)av=null;if(!bv?.messageChats)bv=null;}
+    if(!av||!bv)return (bv?1:0)-(av?1:0)||fallback;
+    const field=mode.startsWith('messages-')?'records':mode.startsWith('user-')?'user':mode==='used-recent'?'at':'count';
+    return (mode.endsWith('-asc')?av[field]-bv[field]:bv[field]-av[field])||fallback;
   }
+  async function refreshObservedUsage() {
+    if(usageLoading||!enabledOption('personaOrgSorting'))return;usageLoading=true;clearUsage();
+    const route=location.href;
+    try {
+      let nativeId=null;
+      if(!DS.isNativeAndroidStorage?.()&&DS.readPersonaHistoryAccount){
+        nativeId=await DS.readPersonaHistoryAccount({cachedOnly:true});
+        // This explicit user action may verify the account once, using the existing reader.
+        if(!nativeId&&organizerEnabled()&&location.href===route){try{nativeId=await DS.readPersonaHistoryAccount({cachedOnly:false});}catch{}}
+      }
+      const account=await DS.readObservedAccountScope?.();
+      if(!account?.scope)throw Error('No verified account scope in this tab. Open a chat and try again.');
+      const stillCurrent=async()=>organizerEnabled()&&location.href===route&&(await DS.readObservedAccountScope?.())?.scope===account.scope&&(!nativeId||await DS.readPersonaHistoryAccount?.({cachedOnly:true})===nativeId)&&organizerEnabled()&&location.href===route;
+      let result=null;
+      if(!DS.isNativeAndroidStorage?.()){
+        let key=null;
+        if(typeof nativeId==='string'&&nativeId&&nativeId.length<=160&&!/[\s\x00-\x1f\x7f]/.test(nativeId)){
+          const normalized=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(nativeId)?nativeId.toLowerCase():nativeId;
+          const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+normalized));
+          key=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+        }
+        if(!await stillCurrent())throw Error('Account or page changed.');
+        try{result=await chrome.runtime.sendMessage({type:'DSQ_PERSONA_USAGE',observedScope:account.scope,accountKey:key});}catch{}
+      }
+      if(result?.ok&&Array.isArray(result.rows)){
+        if(!await stillCurrent())throw Error('Account or page changed.');
+        usage=new Map(result.rows.map(v=>[v.id,v]));usageScope=account.scope;
+        const c=result.coverage||{};
+        usageNotice=`${c.savedChats||0} saved chats with message counts · ${c.nativeOnlyChats||0} observation-only chats · ${c.partialChats||0} partial · ${c.conflicts||0} conflicting associations excluded · ${c.unknownChats||0} unknown${c.nativeLimited?' · native observations capped':''}. ${result.savedHistoryRead?'':'Your Stats history not available. '}Saved chat totals, not per-message Persona attribution or lifetime usage.`;
+      }else{
+        const data=await DS.storageGet?.(['dsqNativePersonaHistoryV1'],{strict:true});
+        if(!await stillCurrent())throw Error('Account or page changed.');
+        const group=data?.dsqNativePersonaHistoryV1?.accounts?.[account.scope];
+        if(!group?.rows)throw Error('No saved Persona history. Import history in Your Stats or enable Remember last Persona per bot.');
+        for(const row of Object.values(group.rows)){
+          if(!row?.persona||row.conflict||!row.userAt)continue;
+          const id=String(row.persona).toLowerCase(),old=usage.get(id)||{count:0,at:0,messageChats:0};
+          usage.set(id,{...old,count:old.count+1,at:Math.max(old.at,Number(row.userAt)||0)});
+        }
+        usageScope=account.scope;usageNotice=`Observed chats only (${usage.size} Personas${group.limited?', history capped':''}); saved message counts unavailable on this device or in this session.`;
+      }
+    }catch(e){clearUsage();usageNotice=e.message||'Usage unavailable';}
+    finally{usageLoading=false;DS.setQuickStatus?.(usageNotice);DS.applyPersonaOrganizer?.();}
+  }
+  function usageButton(){const b=document.createElement('button');b.type='button';b.className='ds-persona-usage-refresh';b.textContent='Read saved usage';b.title=usageNotice+' An explicit refresh may verify your account once; no history download.';b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();void refreshObservedUsage();});return b;}
+  function configuredFolders(settings) {return [...new Set(String(settings.personaFolders || "").split(/\r?\n|,/).map(cleanText).filter(Boolean))];}
+  function parseFolders(settings) {return [...new Set([...configuredFolders(settings),...org.folders,...Object.values(org.meta).map(v=>cleanText(v?.folder)).filter(Boolean)])];}
+
 
   function normalizeOrder(value) {
     const seen = new Set();
@@ -91,21 +179,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {
       meta: next.meta && typeof next.meta === "object" ? next.meta : {},
       order: normalizeOrder(next.order),
-      customOrder: !!next.customOrder
+      customOrder: !!next.customOrder,
+      folders: normalizeOrder(next.folders).map(cleanText).filter(Boolean)
     };
   }
 
   async function ensureLoaded() {
     if (loaded) return;
-    const result = await DS.storageGet?.([ORG_KEY]);
+    const revision = orgRevision;
+    const result = await DS.storageGet?.([ORG_KEY],{strict:true});
+    if(revision!==orgRevision||!organizerEnabled())return;
+    if(!result||typeof result!=="object"||Array.isArray(result))throw Error("Persona organization unavailable");
     org = normalizeOrg(result?.[ORG_KEY]);
     loaded = true;
   }
 
-  async function saveOrg() {
-    org = normalizeOrg(org);
-    await DS.storageSet?.({ [ORG_KEY]: org });
+  function sameSavedValue(a,b){
+    if(a===b)return true;
+    if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+    const keys=Object.keys(a);
+    return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&sameSavedValue(a[key],b[key]));
   }
+  let orgWrites=Promise.resolve();
+  function commitOrg(transform,onError){
+    const task=orgWrites.catch(()=>{}).then(()=>{
+      const run=async()=>{
+        if(!organizerEnabled())throw Error('Persona Organizer disabled');
+        const fresh=await DS.storageGet?.([ORG_KEY],{strict:true});
+        if(!fresh||typeof fresh!=='object'||Array.isArray(fresh))throw Error('Persona organization unavailable');
+        if(fresh[ORG_KEY]!==undefined&&(!fresh[ORG_KEY]||typeof fresh[ORG_KEY]!=='object'||Array.isArray(fresh[ORG_KEY])))throw Error('Invalid Persona organization');
+        const next=normalizeOrg(transform(normalizeOrg(fresh[ORG_KEY])));
+        if(await DS.storageSet?.({[ORG_KEY]:next},{immediate:true})!==true)throw Error('Persona organization not saved');
+        const check=await DS.storageGet?.([ORG_KEY],{strict:true});
+        if(!sameSavedValue(check?.[ORG_KEY],next))throw Error('Persona organization changed during save; retry');
+        org=next;loaded=true;orgRevision++;return true;
+      };
+      return navigator.locks?.request?navigator.locks.request('dsq-persona-organizer-write-v1',run):run();
+    });orgWrites=task;return task.catch(e=>{const message=e.message||'Could not save Persona organization';onError?.(message);DS.setQuickStatus?.(message);return false;});
+  }
+  function patchPersona(id,transform){return commitOrg(current=>({...current,meta:{...current.meta,[id]:{...(current.meta[id]||{}),...transform(current.meta[id]||{})}}}));}
 
   function storageRemove(keys) {
     return new Promise(resolve => {
@@ -117,23 +229,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
-  function runtimeMessage(message) {
-    return new Promise(resolve => {
-      try {
-        chrome.runtime.sendMessage(message, response => {
-          if (chrome.runtime.lastError) resolve(null);
-          else resolve(response || null);
-        });
-      } catch { resolve(null); }
-    });
-  }
-
   function personaId(link) {
-    return String(link?.href || "").match(/\/personas\/edit\/([^/?#]+)/i)?.[1] || "";
+    const id=String(link?.href || "").match(/\/personas\/edit\/([^/?#]+)/i)?.[1] || "";
+    return PERSONA_UUID.test(id)?id.toLowerCase():"";
   }
 
   function findCard(link) {
-    return link?.closest?.("div[tabindex='-1'][class*='rounded-large']") ||
+    return link?.closest?.("[data-testid='MyPersonasCard']") || link?.closest?.("div[tabindex='-1'][class*='rounded-large']") ||
       link?.closest?.("div[tabindex='-1']") ||
       link?.closest?.("div[class*='rounded-large']") ||
       null;
@@ -143,7 +245,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const id = personaId(link);
     const card = findCard(link);
     if (!id || !card) return null;
-    const name = cleanText(card.querySelector("img[alt]")?.alt || card.querySelector("span.font-bold")?.textContent || id);
+    const name = cleanText(card.querySelector("[data-testid='PersonaName'] > span:first-child:not(.ds-persona-alias)")?.textContent || card.querySelector("img[alt]")?.alt || card.querySelector("span.font-bold")?.textContent || id);
     if (!card.dataset.dsPersonaOriginalIndex) card.dataset.dsPersonaOriginalIndex = String(index);
     return { id, name, card, target: card, parent: card.parentElement };
   }
@@ -155,6 +257,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function fillSelect(select, options, selected) {
+    if(select.options.length===options.length&&options.every(([value,label],i)=>select.options[i].value===value&&select.options[i].textContent===label)){
+      const value=options.some(([v])=>v===selected)?selected:options[0]?.[0]||"";if(select.value!==value)select.value=value;return;
+    }
     select.replaceChildren();
     for (const [value, label] of options) {
       const option = document.createElement("option");
@@ -165,21 +270,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     select.value = options.some(([value]) => value === selected) ? selected : options[0]?.[0] || "";
   }
 
+  let orderUpdating=false;
   async function ensureOrder(entries) {
-    const known = new Set(org.order);
-    let changed = false;
-    for (const entry of entries) {
-      if (known.has(entry.id)) continue;
-      org.order.push(entry.id);
-      known.add(entry.id);
-      changed = true;
-    }
-    if (changed) await saveOrg();
+    if(orderUpdating)return;
+    const ids=entries.map(entry=>entry.id),known=new Set(org.order);
+    if(ids.some(id=>!known.has(id))){orderUpdating=true;try{await commitOrg(current=>({...current,order:normalizeOrder([...current.order,...ids])}));}finally{orderUpdating=false;}}
   }
 
+  let rankSource=null,rankSize=-1,rankMap=new Map();
   function rankFor(id) {
-    const index = org.order.indexOf(String(id || ""));
-    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+    if(rankSource!==org.order||rankSize!==org.order.length){rankSource=org.order;rankSize=org.order.length;rankMap=new Map(org.order.map((value,index)=>[String(value),index]));}
+    return rankMap.get(String(id||""))??Number.MAX_SAFE_INTEGER;
   }
 
   function currentPageOrderedIds(entries = entriesOnPage()) {
@@ -190,11 +291,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function setCustomOrder(pageIds) {
     const pageSet = new Set(pageIds);
-    const leftovers = org.order.filter(id => !pageSet.has(id));
-    org.order = [...pageIds, ...leftovers];
-    org.customOrder = true;
     DS.state.personaOrgSort = "custom";
-    await saveOrg();
+    await commitOrg(current=>({...current,order:[...pageIds,...current.order.filter(id=>!pageSet.has(id))],customOrder:true}));
     DS.applyPersonaOrganizer?.();
   }
 
@@ -260,221 +358,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
   }
 
-  function blobToDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(reader.error || new Error("Could not read image"));
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  async function dataUrlToBlob(dataUrl) {
-    const response = await fetch(String(dataUrl || ""));
-    return await response.blob();
-  }
-
-  async function optimizePersonaAvatarBlob(blob) {
-    if (!blob?.size) return null;
-    const maxBytes = 850 * 1024;
-    if (blob.size <= maxBytes) return blob;
-    try {
-      const bitmap = await createImageBitmap(blob);
-      const maxSide = 1024;
-      const scale = Math.min(1, maxSide / Math.max(bitmap.width || 1, bitmap.height || 1));
-      const width = Math.max(1, Math.round((bitmap.width || 1) * scale));
-      const height = Math.max(1, Math.round((bitmap.height || 1) * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d", { alpha: false });
-      if (!ctx) return null;
-      ctx.drawImage(bitmap, 0, 0, width, height);
-      bitmap.close?.();
-      for (const quality of [0.9, 0.82, 0.74, 0.66]) {
-        const compressed = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
-        if (compressed?.size && compressed.size <= maxBytes) return compressed;
-      }
-    } catch {}
-    return null;
-  }
-
-  async function captureAvatarDataUrl(src) {
-    const url = String(src || "").trim();
-    if (!url) return "";
-    if (url.startsWith("data:image/")) {
-      try {
-        const blob = await dataUrlToBlob(url);
-        const optimized = await optimizePersonaAvatarBlob(blob);
-        return optimized ? await blobToDataUrl(optimized) : (blob.size <= 850 * 1024 ? url : "");
-      } catch { return ""; }
-    }
-
-    try {
-      const response = await fetch(url, { credentials: "omit", cache: "no-store", mode: "cors" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blob = await response.blob();
-      const optimized = blob.size <= 850 * 1024 ? blob : await optimizePersonaAvatarBlob(blob);
-      if (optimized?.size) return await blobToDataUrl(optimized);
-    } catch {}
-
-    // Some CDN/browser combinations reject the page fetch even while the image
-    // is visible. The service worker can fetch the approved SpicyChat CDN URL.
-    try {
-      const response = await runtimeMessage({ type: "DS_FETCH_PERSONA_IMAGE_DATA_URL", url });
-      const dataUrl = response?.ok ? String(response.dataUrl || "") : "";
-      if (!dataUrl) return "";
-      const blob = await dataUrlToBlob(dataUrl);
-      const optimized = blob.size <= 850 * 1024 ? blob : await optimizePersonaAvatarBlob(blob);
-      return optimized?.size ? await blobToDataUrl(optimized) : "";
-    } catch {
-      return "";
-    }
-  }
-
-  DS.capturePersonaAvatarDataUrl = captureAvatarDataUrl;
-
-  function personaAttachment(form, kind) {
-    const lower = kind.toLowerCase();
-    const source = "native-persona-editor";
-    const observedAt = new Date().toISOString();
-    const observation = (status, extra = {}) => ({ status, source, observedAt, ...extra });
-    const section = form?.querySelector(`[data-testid="PersonaForm-${kind}Section"]`);
-    if (!section) return observation("unavailable");
-    const closed = section.querySelector(`[data-testid="PersonaForm-${kind}Section-Section"]`) || section;
-    const pending = closed.getAttribute?.("aria-busy") === "true" || !!closed.querySelector('[aria-busy="true"], [role="progressbar"], [data-testid="PageSpinner"], [data-testid*="Section-Loading"], [data-testid*="Section-Skeleton"]');
-    if (pending) return observation("unknown", { reason: "editor-attachment-loading" });
-    const inPicker = el => !!el.closest(`[data-testid*="PersonaForm-${kind}Section-Picker"], [role="dialog"]`);
-    const card = [...closed.querySelectorAll(`[data-testid="PersonaForm-${kind}Section-Card"], [data-testid="${lower}-card"], [data-${lower}-id]`)].find(el => !inPicker(el));
-    const buttons = [...closed.querySelectorAll("button")].filter(el => !inPicker(el));
-    const attached = buttons.some(b => b.getAttribute("data-testid") === `PersonaForm-${kind}Section-Detach` || !!b.querySelector(`[data-translate-key="${kind === "Rulebook" ? "rulebookEditor:attach.button.replace" : "chatbot:form.section.lorebook.button.replace"}"]`) || new RegExp(`^(remove|replace|detach) ${kind}$`, "i").test(cleanText(b.getAttribute("aria-label") || b.textContent)));
-    const empty = buttons.some(b => new RegExp(`^attach ${kind}$`, "i").test(cleanText(b.textContent)) || !!b.querySelector(`[data-translate-key="${kind === "Rulebook" ? "rulebookEditor:attach.button.attach" : "chatbot:form.section.lorebook.button.attach"}"]`));
-    if (!card && !attached) return observation(empty ? "none" : "unknown");
-    if (empty && (card || attached)) return observation("unknown", { reason: "conflicting-editor-controls" });
-    const name = String(card?.querySelector("p.font-bold, p")?.textContent || card?.querySelector("img[alt]")?.getAttribute("alt") || card?.querySelector("[aria-label]:not(svg)")?.getAttribute("aria-label") || "").trim();
-    const candidate = card?.getAttribute(`data-${lower}-id`) || card?.querySelector(`[data-${lower}-id]`)?.getAttribute(`data-${lower}-id`) || card?.querySelector(`a[href*='/${lower}/'],a[href*='/${lower}s/']`)?.getAttribute("href")?.match(/\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1] || "";
-    const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidate) ? candidate : null;
-    return observation("attached", { name, id });
-  }
-  function readPersonaForm(doc, id, captureMethod) {
-    const form = doc.querySelector('[data-testid="PersonaForm-Form"]');
-    const nameField = form?.querySelector("input[name='name']");
-    const highlightsField = form?.querySelector("textarea[data-testid='PersonaForm-HighlightsInput'], textarea[name='highlights'], textarea[name='highlight'], textarea[name='description']");
-    if (!form || !nameField || !highlightsField || !String(nameField.value || "").trim()) return null;
-    const preview = form.querySelector("img[alt='persona avatar image'][src], [data-testid='personaImageUploadFormField'] img[src]");
-    return {
-      id, name: String(nameField.value), highlights: String(highlightsField.value ?? ""),
-      lorebookAttachment: personaAttachment(form, "Lorebook"), rulebookAttachment: personaAttachment(form, "Rulebook"),
-      avatar: String(preview?.currentSrc || preview?.getAttribute("src") || "").trim(),
-      observedAt: new Date().toISOString(), captureMethod,
-      nativeLimits: { name: nameField.maxLength > 0 ? nameField.maxLength : null, highlights: highlightsField.maxLength > 0 ? highlightsField.maxLength : null }
-    };
-  }
-  function renderedPersonaSnapshot() {
-    const match = String(location.pathname || "").match(/^\/personas\/edit\/([0-9a-f-]{36})\/?$/i);
-    return match ? readPersonaForm(document, match[1], "rendered-editor") : null;
-  }
-
-  chrome.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
-    if (message?.type !== "DS_PERSONA_RENDERED_SNAPSHOT_READ") return false;
-    let isWorker = false;
-    try { isWorker = new URLSearchParams(location.search || "").get("dsPersonaRefresh") === "1"; } catch {}
-    if (!isWorker) { sendResponse({ ok: false, status: "not-worker" }); return false; }
-    const snapshot = renderedPersonaSnapshot();
-    if (!snapshot || (message.personaId && snapshot.id !== String(message.personaId))) {
-      sendResponse({ ok: false, status: "not-ready" });
-      return false;
-    }
-    sendResponse({ ok: true, status: "ready", persona: snapshot });
-    return false;
-  });
-
-  async function enrichPersonaFromEditPage(persona, forBackup = false) {
-    const source = { ...(persona || {}) };
-    const id = String(source.id || "").trim();
-    if (!id) return source;
-
-    let snapshot = null;
-    try {
-      const response = await fetch(`/personas/edit/${encodeURIComponent(id)}`, {
-        credentials: "include",
-        cache: "no-store"
-      });
-      if (response.ok) {
-        const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-        // Only a current, matching editor response may establish association state.
-        const finalUrl = new URL(response.url || `/personas/edit/${encodeURIComponent(id)}`, location.origin);
-        if (finalUrl.origin === location.origin && finalUrl.pathname.replace(/\/$/, "") === `/personas/edit/${id}`) {
-          snapshot = readPersonaForm(doc, id, "editor-html");
-        }
-      }
-    } catch {}
-
-    // SpicyChat's Persona editor is client-rendered on some builds, so raw
-    // fetches can contain only the app shell. Fall back to one inactive
-    // rendered helper tab and read the actual form values from there.
-    // A static HTML response cannot demonstrate that client-side attachment
-    // hydration is finished. Prefer the bounded rendered reader for backups.
-    const listEvidence = {};
-    for (const kind of ["lorebook", "rulebook"]) {
-      const list = source[`${kind}ListObservation`];
-      if (list?.status === "attached") listEvidence[kind] = { status: "attached", name: String(list.name || "").slice(0, 500) };
-    }
-    if (forBackup || !snapshot?.name || snapshot.highlights == null) {
-      const response = await runtimeMessage({ type: "DS_PERSONA_RENDERED_SNAPSHOT", personaId: id, listEvidence });
-      if (response?.ok && response.persona?.id === id) snapshot = response.persona;
-      else if (forBackup && snapshot) {
-        for (const kind of ["lorebook", "rulebook"]) {
-          const key = `${kind}Attachment`;
-          snapshot[key] = { ...(snapshot[key] || {status: "unavailable"}), readiness: "static-unverified" };
-        }
-      }
-    }
-
-    if (!snapshot?.name || snapshot.highlights == null) return { ...source, source: "current-persona-editor-unavailable" };
-    let avatar = String(snapshot.avatar || "").trim();
-    if (avatar && !avatar.startsWith("data:")) {
-      try { avatar = new URL(avatar, location.origin).href; } catch {}
-    }
-    const previousAvatar = String(source.avatar || "").trim();
-    const avatarChanged = avatar !== previousAvatar;
-    // Never pair a newly detected live avatar URL with stale local bytes from
-    // the previous picture. Re-capture when the Persona image changed.
-    let avatarDataUrl = avatarChanged ? "" : String(source.avatarDataUrl || "");
-    if ((!avatarDataUrl || !avatarDataUrl.startsWith("data:image/")) && avatar) avatarDataUrl = await captureAvatarDataUrl(avatar);
-    const text = String(snapshot.highlights ?? personaDescription(source) ?? "");
-
-    return {
-      ...source,
-      name: snapshot.name,
-      description: text,
-      highlights: text,
-      avatar,
-      avatarDataUrl: avatarDataUrl || "",
-      lorebookAttachment: snapshot.lorebookAttachment || { status: "unavailable" },
-      rulebookAttachment: snapshot.rulebookAttachment || { status: "unavailable" },
-      observedAt: snapshot.observedAt, captureMethod: snapshot.captureMethod, nativeLimits: snapshot.nativeLimits,
-      source: "/personas/edit",
-      localCopyVersion: Math.max(5, Number(source.localCopyVersion) || 0),
-      capturedFields: {
-        ...(source.capturedFields || {}),
-        name: !!cleanText(snapshot.name || source.name),
-        text: !!text,
-        avatarLocal: !!avatarDataUrl,
-        avatarUrl: !!avatar
-      }
-    };
-  }
-
-  // Used only by a user-initiated full backup; never exported from old cached
-  // local copies in place of the current editor.
-  DS.readCurrentPersonaForBackup = async function readCurrentPersonaForBackup(persona) {
-    const refreshed = await enrichPersonaFromEditPage({ ...(persona || {}), avatarDataUrl: "" }, true);
-    if (refreshed?.source !== "/personas/edit" || !refreshed.name || !refreshed.id) {
-      throw new Error("Current Persona editor could not be read");
-    }
-    return refreshed;
-  };
+  // The lazy loader guarantees this shared reader before the organizer.
+  const captureAvatarDataUrl = (...args) => DS.personaReader.captureAvatarDataUrl(...args);
+  const enrichPersonaFromEditPage = (...args) => DS.personaReader.enrichPersonaFromEditPage(...args);
 
   async function refreshIncompletePersonaCopies(button = null) {
     const current = DS.cleanPersonas?.(DS.state.savedPersonas || []) || [];
@@ -519,6 +405,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function saveLocalCopy(entry) {
+    if(!enabledOption("personaOrgLibrary"))return;
     let source = sourcePersonaForEntry(entry);
     source = await enrichPersonaFromEditPage(source);
     const existing = (DS.state.savedPersonas || []).find(persona => String(persona?.id || "") === entry.id) || {};
@@ -563,6 +450,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function startDuplicate(entry) {
+    if(!enabledOption("personaOrgDuplicate"))return;
     let source = sourcePersonaForEntry(entry);
     source = await enrichPersonaFromEditPage(source);
     // Cache the image before navigating when CORS/storage allows it. The older
@@ -763,25 +651,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // Native name and highlights remain in the DOM for identity/backup readers.
+  // The alias is presentation only; title replaces the collapsed preview.
+  function paintIdentity(root, id, picker=false) {
+    const data=visibleMetadata(id);
+    const nativeName=picker?root.querySelector('[data-testid="PersonaCard-Name"]'):root.querySelector('[data-testid="PersonaName"] > span:first-child:not(.ds-persona-alias)');
+    const description=root.querySelector('[data-testid="PersonaCard-Highlights"], span.line-clamp-3, span[class*="line-clamp-3"]');
+    let alias=root.querySelector('.ds-persona-alias');
+    if(nativeName&&data.alias){
+      if(!alias){alias=document.createElement('span');alias.className='ds-persona-alias';alias.dataset.dsOwned='1';}
+      if(alias.textContent!==data.alias)alias.textContent=data.alias;
+      alias.title='Chat name: '+cleanText(nativeName.textContent);
+      if(alias.previousElementSibling!==nativeName)nativeName.after(alias);
+      nativeName.classList.add('ds-persona-native-name-hidden');
+    }else{alias?.remove();root.querySelectorAll('.ds-persona-native-name-hidden').forEach(el=>el.classList.remove('ds-persona-native-name-hidden'));}
+    if(description)description.classList.remove('ds-persona-title-preview');
+    return {data,nativeName,description};
+  }
+  function clearIdentity(root=document){
+    root.querySelectorAll('.ds-persona-alias').forEach(el=>el.remove());
+    root.querySelectorAll('.ds-persona-native-name-hidden,.ds-persona-title-preview').forEach(el=>el.classList.remove('ds-persona-native-name-hidden','ds-persona-title-preview'));
+  }
   function updateLocalNote(entry) {
-    const footer = entry.card.lastElementChild || entry.card;
-    // Keep notes inside the card's text/details column instead of appending
-    // beside native action/menu containers. The latter can stretch the card
-    // and make SpicyChat's three-dot trigger difficult to hit on narrow layouts.
-    const host = footer?.querySelector?.(":scope > div") || footer || entry.card;
-    const note = cleanText(org.meta[entry.id]?.note || "");
-    let el = entry.card.querySelector(".ds-persona-local-note");
-    if (!note) {
-      el?.remove();
-      return;
-    }
-    if (!el) {
-      el = document.createElement("div");
-      el.className = "ds-persona-local-note";
-    }
-    if (el.parentElement !== host) host.appendChild(el);
-    el.textContent = `QoL note: ${note}`;
-    el.title = note;
+    const footer=entry.card.querySelector('[data-testid="CardFooter"]') || [...entry.card.children].reverse().find(el=>!el.classList.contains('ds-persona-org-actions'));
+    const host=footer?.querySelector(':scope > div')||footer||entry.card;
+    const {data,nativeName,description}=paintIdentity(entry.card,entry.id);
+    let el=entry.card.querySelector('.ds-persona-local-note');
+    if(!el){el=document.createElement('div');el.className='ds-persona-local-note ds-persona-details';el.dataset.dsOwned='1';}
+    if(el.parentElement!==host)host.append(el);
+    let title=entry.card.querySelector('.ds-persona-title');
+    if(data.title){if(!title){title=document.createElement('span');title.className='ds-persona-title';title.dataset.dsOwned='1';}if(title.textContent!==data.title)title.textContent=data.title;title.title=data.title;if(description?.parentElement===host){if(title.nextElementSibling!==description)host.insertBefore(title,description);}else if(title.parentElement!==host)host.append(title);}
+    else title?.remove();
+    const showUsage=enabledOption("personaOrgSorting")&&!!usageScope&&USAGE_MODES.has(DS.state.personaOrgSort);
+    const observed=showUsage?usage.get(String(entry.id).toLowerCase()):null;
+    const details=[data.alias?['Chat name',entry.name]:null,data.note?['Notes',data.note]:null,showUsage?['Usage',usageLabel(observed)]:null].filter(Boolean);
+    const signature=JSON.stringify(details);
+    if(el.dataset.signature!==signature){el.replaceChildren();for(const [key,val] of details){const line=document.createElement('div');line.className='ds-persona-detail-line';line.textContent=key+': '+val;line.title=val;el.append(line);}el.dataset.signature=signature;}
+    let edit=entry.card.querySelector('.ds-persona-metadata-edit');
+    if(!edit){edit=document.createElement('button');edit.type='button';edit.className='ds-persona-metadata-edit';edit.dataset.dsOwned='1';edit.textContent='QoL details';edit.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();const current=entriesOnPage().find(v=>v.card===entry.card);if(current)openMetadataDialog(current.id,current.name);});}
+    if(edit.parentElement!==host)host.append(edit);
+    showControl(edit,hasFields());
+    el.hidden=!details.length;
   }
 
   function bindDragTarget(entry) {
@@ -789,7 +699,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     entry.card.dataset.dsPersonaDropBound = "1";
 
     entry.card.addEventListener("dragover", event => {
-      if (!dragPersonaId || dragPersonaId === entry.id) return;
+      if (!enabledOption("personaOrgSorting") || !dragPersonaId || dragPersonaId === entry.id) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       entry.card.classList.add("ds-persona-drop-target");
@@ -798,7 +708,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     entry.card.addEventListener("dragleave", () => entry.card.classList.remove("ds-persona-drop-target"));
 
     entry.card.addEventListener("drop", async event => {
-      if (!dragPersonaId || dragPersonaId === entry.id) return;
+      if (!enabledOption("personaOrgSorting") || !dragPersonaId || dragPersonaId === entry.id) return;
       event.preventDefault();
       entry.card.classList.remove("ds-persona-drop-target");
       const rect = entry.card.getBoundingClientRect();
@@ -824,9 +734,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         event.preventDefault();
         event.stopPropagation();
         const id = event.currentTarget.dataset.personaId;
-        const current = org.meta[id] || {};
-        org.meta[id] = { ...current, favorite: !current.favorite };
-        await saveOrg();
+        await patchPersona(id,current=>({favorite:!current.favorite}));
         DS.applyPersonaOrganizer?.();
       });
 
@@ -848,9 +756,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         event.stopPropagation();
         holdFolderSelect(select, 220);
         const id = event.currentTarget.dataset.personaId;
-        const current = org.meta[id] || {};
-        org.meta[id] = { ...current, folder: cleanText(event.currentTarget.value) };
-        await saveOrg();
+        const folder=cleanText(event.currentTarget.value);
+        await patchPersona(id,()=>({folder}));
         // Native select popups can collapse if their card is moved/reconciled
         // during the same interaction. Let the browser finish closing it first.
         releaseFolderSelect(select, 140, true);
@@ -871,7 +778,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       handle.addEventListener("dragstart", event => {
         dragPersonaId = event.currentTarget.dataset.personaId || "";
         DS.state.personaOrgSort = "custom";
-        org.customOrder = true;
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", dragPersonaId);
         entry.card.classList.add("ds-persona-dragging");
@@ -917,7 +823,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       handle.classList.toggle("is-active", (DS.state.personaOrgSort || "") === "custom");
     }
 
-    bindDragTarget(entry);
+    showControl(star,enabledOption('personaOrgFavorites'));
+    showControl(select,enabledOption('personaOrgFolders'));
+    showControl(handle,enabledOption('personaOrgSorting'));
+    showControl(bar,enabledOption('personaOrgFavorites')||enabledOption('personaOrgFolders')||enabledOption('personaOrgSorting'));
+    if(enabledOption('personaOrgSorting'))bindDragTarget(entry);
     updateLocalNote(entry);
   }
 
@@ -1047,6 +957,7 @@ ${description}`);
   }
 
   function showLocalPersonaLibrary() {
+    if(!organizerEnabled()||!enabledOption("personaOrgLibrary"))return;
     document.getElementById("ds-persona-local-library-modal")?.remove();
 
     const modal = document.createElement("div");
@@ -1272,6 +1183,42 @@ ${description}`);
     return search.closest("div.flex")?.parentElement || search.parentElement?.parentElement || null;
   }
 
+  function showFolderManager(){
+    if(!organizerEnabled()||!enabledOption('personaOrgFolders')||!isListRoute()||!loaded)return;
+    document.getElementById('ds-persona-folder-manager')?.remove();
+    const route=location.href, dialog=document.createElement('dialog');dialog.id='ds-persona-folder-manager';dialog.className='ds-persona-saved-copy-dialog';
+    dialog.style.cssText='width:min(620px,92vw);max-height:85vh;overflow:auto;';
+    const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+    const button=(text,fn)=>{const b=el('button',text);b.type='button';b.onclick=fn;return b;};
+    const status=el('p','Select Personas to move in bulk. Only QoL folders change.');status.setAttribute('role','status');
+    const search=el('input');search.type='search';search.placeholder='Search Personas';search.setAttribute('aria-label','Search Personas');
+    const dest=el('select');dest.setAttribute('aria-label','Destination folder');const target=el('select');target.setAttribute('aria-label','Manage folder');
+    const name=el('input');name.placeholder='New folder name';name.maxLength=80;name.setAttribute('aria-label','Folder name');
+    const list=el('div');list.style.cssText='max-height:38vh;overflow:auto;display:grid;gap:6px';
+    const selected=new Set(), expected=new Map();let busy=false, shown=[];
+    function current(){return organizerEnabled()&&isListRoute()&&location.href===route&&dialog.isConnected;}
+    function rebuild(){
+      const folders=parseFolders(DS.state.settings||{}), d=dest.value,t=target.value;
+      fillSelect(dest,[["","Unsorted"],...folders.map(f=>[f,f])],d);
+      const counts=new Map();for(const v of Object.values(org.meta)){const f=cleanText(v?.folder);if(f)counts.set(f,(counts.get(f)||0)+1);}
+      fillSelect(target,[["","Choose folder"],...folders.map(f=>[f,`${f} (${counts.get(f)||0})`])],t);
+      const q=cleanText(search.value).toLowerCase();shown=[...new Map(entriesOnPage().map(v=>[v.id,v])).values()].filter(v=>`${v.name} ${org.meta[v.id]?.alias||''} ${org.meta[v.id]?.folder||''} ${org.meta[v.id]?.title||''} ${org.meta[v.id]?.note||''}`.toLowerCase().includes(q));
+      const frag=document.createDocumentFragment();for(const v of shown){const label=el('label');label.style.cssText='display:flex;gap:8px;align-items:center';const check=el('input');check.type='checkbox';check.checked=selected.has(v.id);check.onchange=()=>{if(check.checked){selected.add(v.id);expected.set(v.id,cleanText(org.meta[v.id]?.folder));}else{selected.delete(v.id);expected.delete(v.id);}status.textContent=`${selected.size} selected`;};label.append(check,el('span',`${v.name}${org.meta[v.id]?.alias?' · '+org.meta[v.id].alias:''} — ${org.meta[v.id]?.folder||'Unsorted'}`));frag.append(label);}list.replaceChildren(frag);
+    }
+    async function change(transform,onSaved){if(busy||!current())return;busy=true;try{const ok=await commitOrg(fresh=>{if(!current())throw Error('Page changed');return transform(fresh);});if(ok){onSaved?.();status.textContent='Saved';rebuild();schedulePersonaReconcile(160);}else status.textContent='Could not save; review current folders and retry.';}finally{busy=false;}}
+    const validName=()=>{const v=cleanText(name.value);if(!v||v.length>80||/[,\r\n]/.test(name.value)){status.textContent='Enter a folder name without commas or line breaks.';return null;}return v;};
+    const exists=(fresh,v)=>[...configuredFolders(DS.state.settings||{}),...fresh.folders,...Object.values(fresh.meta).map(x=>cleanText(x?.folder))].some(x=>x.toLowerCase()===v.toLowerCase());
+    const selectedFolder=()=>{const f=target.value;if(!f){status.textContent='Choose a folder first.';return null;}if(configuredFolders(DS.state.settings||{}).includes(f)){status.textContent='This folder comes from Settings. Edit its name there; you can still move its Personas here.';return null;}return f;};
+    function folderMembers(f,meta){return Object.keys(meta).filter(id=>cleanText(meta[id]?.folder)===f).sort();}
+    function changeFolder(remove){const f=selectedFolder(),v=remove?'':validName();if(!f||(!remove&&!v))return;const before=folderMembers(f,org.meta);if(remove&&!window.confirm(`Remove folder ${f}? ${before.length} Personas become Unsorted. No Personas are deleted.`))return;
+      void change(fresh=>{if(JSON.stringify(folderMembers(f,fresh.meta))!==JSON.stringify(before)||!exists(fresh,f))throw Error('Folder membership changed; review again');if(!remove&&exists(fresh,v))throw Error('Folder already exists');const meta={...fresh.meta};for(const id of before)meta[id]={...meta[id],folder:v};return {...fresh,meta,folders:[...fresh.folders.filter(x=>x!==f),...(remove?[]:[v])]};});}
+    const create=button('Create folder',()=>{const v=validName();if(v)void change(fresh=>{if(exists(fresh,v))throw Error('Folder already exists');return {...fresh,folders:[...fresh.folders,v]};});});
+    const move=button('Move selected',()=>{const ids=[...selected],folder=dest.value;if(!ids.length){status.textContent='Select Personas first.';return;}void change(fresh=>{if(folder&&!exists(fresh,folder))throw Error('Destination missing');const live=new Set(entriesOnPage().map(v=>v.id));if(ids.some(id=>!live.has(id)||cleanText(fresh.meta[id]?.folder)!==expected.get(id)))throw Error('Selected Personas changed; clear and select again');const meta={...fresh.meta};for(const id of ids)meta[id]={...meta[id],folder};return {...fresh,meta};},()=>{selected.clear();expected.clear();});});
+    search.oninput=rebuild;
+    const controls=(...nodes)=>{const row=el('div');row.className='ds-persona-library-actions';row.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center';row.append(...nodes);return row;};
+    dialog.append(el('h3','Persona folders'),status,controls(name,create),controls(target,button('Rename folder',()=>changeFolder(false)),button('Remove folder',()=>changeFolder(true))),el('hr'),controls(search,button('Select shown',()=>{for(const v of shown){if(!selected.has(v.id)){selected.add(v.id);expected.set(v.id,cleanText(org.meta[v.id]?.folder));}}rebuild();status.textContent=`${selected.size} selected`;}),button('Clear selection',()=>{selected.clear();expected.clear();rebuild();status.textContent='Selection cleared';})),list,controls(dest,move,button('Close',()=>dialog.close())));
+    document.body.appendChild(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});rebuild();try{dialog.showModal();}catch{dialog.setAttribute('open','');}
+  }
   function ensureToolbar(folders) {
     const host = findToolbarHost();
     if (!host) return null;
@@ -1281,6 +1228,7 @@ ${description}`);
       toolbar = document.createElement("div");
       toolbar.id = "ds-persona-organizer-toolbar";
       toolbar.className = "ds-persona-organizer-toolbar";
+      toolbar.dataset.dsPersonaOrganizer="1";
 
       const showLabel = document.createElement("label");
       showLabel.append("Show ");
@@ -1296,7 +1244,7 @@ ${description}`);
       sortLabel.append("Sort ");
       const sort = document.createElement("select");
       sort.id = "ds-persona-org-sort";
-      fillSelect(sort, [["native", "SpicyChat order"], ["custom", "Custom order"], ["name", "Name A-Z"], ["favorites", "Favorites first"]], org.customOrder ? "custom" : "native");
+      fillSelect(sort, SORT_OPTIONS, org.customOrder ? "custom" : "native");
       sort.addEventListener("change", event => {
         DS.state.personaOrgSort = event.target.value || "native";
         DS.applyPersonaOrganizer?.();
@@ -1306,8 +1254,8 @@ ${description}`);
       const localSearch = document.createElement("input");
       localSearch.id = "ds-persona-org-local-search";
       localSearch.type = "search";
-      localSearch.placeholder = "Search QoL notes/folders...";
-      localSearch.setAttribute("aria-label", "Search persona names, QoL notes and folders");
+      localSearch.placeholder = "Search names, titles, notes...";
+      localSearch.setAttribute("aria-label", "Search persona names, QoL names, titles, notes and folders");
       localSearch.addEventListener("input", event => {
         DS.state.personaOrgLocalSearch = event.target.value || "";
         DS.applyPersonaOrganizer?.();
@@ -1318,17 +1266,13 @@ ${description}`);
       library.type = "button";
       library.addEventListener("click", showLocalPersonaLibrary);
 
-      toolbar.append(showLabel, sortLabel, localSearch, library);
+      const manage=document.createElement("button");manage.type="button";manage.textContent="Manage folders";manage.className="ds-persona-manage-folders";manage.addEventListener("click",showFolderManager);
+      toolbar.append(showLabel, sortLabel, localSearch, usageButton(), manage, library);
       host.appendChild(toolbar);
     }
 
     const filter = toolbar.querySelector("#ds-persona-org-filter");
-    const filterOptions = [
-      ["all", "All personas"],
-      ["favorites", "Favorites"],
-      ["unsorted", "Unsorted"],
-      ...folders.map(folder => [`folder:${folder}`, folder])
-    ];
+    const filterOptions = filterChoices(folders);
     const signature = JSON.stringify(filterOptions);
     if (filter && filter.dataset.dsSignature !== signature) {
       filter.dataset.dsSignature = signature;
@@ -1338,9 +1282,11 @@ ${description}`);
     }
 
     const sort = toolbar.querySelector("#ds-persona-org-sort");
-    const validSorts = ["native", "custom", "name", "favorites"];
-    if (sort) sort.value = validSorts.includes(DS.state.personaOrgSort) ? DS.state.personaOrgSort : (org.customOrder ? "custom" : "native");
+    const sorts=visibleSortOptions();const sortSignature=JSON.stringify(sorts);
+    if(sort&&sort.dataset.dsSignature!==sortSignature){sort.dataset.dsSignature=sortSignature;fillSelect(sort,sorts,allowedSort(DS.state.personaOrgSort));}
+    if(sort)sort.value=allowedSort(DS.state.personaOrgSort);
 
+    const usageControl=toolbar.querySelector(".ds-persona-usage-refresh");if(usageControl){usageControl.title=usageNotice+' An explicit refresh may verify your account once; no history download.';usageControl.textContent=usageScope?"Refresh observed usage":"Read saved usage";}
     const localSearch = toolbar.querySelector("#ds-persona-org-local-search");
     if (localSearch && localSearch.value !== (DS.state.personaOrgLocalSearch || "")) localSearch.value = DS.state.personaOrgLocalSearch || "";
     const library = toolbar.querySelector("#ds-persona-local-library-open");
@@ -1349,12 +1295,19 @@ ${description}`);
       library.textContent = `Local copies (${savedCount})`;
       library.title = "Open the local Persona Library";
     }
+    showControl(filter?.parentElement,enabledOption('personaOrgFavorites')||enabledOption('personaOrgFolders'));
+    showControl(sort?.parentElement,enabledOption('personaOrgSorting'));
+    showControl(usageControl,enabledOption('personaOrgSorting'));
+    showControl(localSearch,enabledOption('personaOrgSearch'));
+    showControl(toolbar.querySelector('.ds-persona-manage-folders'),enabledOption('personaOrgFolders'));
+    showControl(library,enabledOption('personaOrgLibrary'));
+    showControl(toolbar,hasPickerToolbar()||enabledOption('personaOrgLibrary'));
     return toolbar;
   }
 
   function applyFilter(entries, folders) {
-    const mode = DS.state.personaOrgFilter || "all";
-    const query = cleanText(DS.state.personaOrgLocalSearch || "").toLowerCase();
+    const mode = DS.state.personaOrgFilter=allowedFilter(DS.state.personaOrgFilter || "all",folders);
+    const query = enabledOption("personaOrgSearch")?cleanText(DS.state.personaOrgLocalSearch || "").toLowerCase():"";
     // Build the local lookup only when searching; ordinary Persona page
     // reconciliation should never read highlight data unnecessarily.
     const savedHighlights = query ? new Map((DS.state.savedPersonas || [])
@@ -1375,7 +1328,7 @@ ${description}`);
         const highlights = savedHighlights?.get(entry.id) ||
           DS.getPersonaDescriptionFromCard?.(entry.card) ||
           entry.card.querySelector("span.line-clamp-3, span[class*='line-clamp-3']")?.textContent || "";
-        const haystack = `${entry.name} ${folder} ${note} ${highlights}`.toLowerCase();
+        const haystack = `${entry.name} ${fieldEnabled("alias")?cleanText(data.alias):""} ${fieldEnabled("title")?cleanText(data.title):""} ${enabledOption("personaOrgFolders")?folder:""} ${fieldEnabled("note")?note:""} ${highlights}`.toLowerCase();
         show = haystack.includes(query);
       }
       entry.target.classList.toggle("ds-persona-org-hidden", !show);
@@ -1384,7 +1337,7 @@ ${description}`);
 
   function applySort(entries) {
     if (folderSelectInteractionActive()) return;
-    const mode = DS.state.personaOrgSort || (org.customOrder ? "custom" : "native");
+    const mode = DS.state.personaOrgSort=allowedSort(DS.state.personaOrgSort || (org.customOrder ? "custom" : "native"));
     const byParent = new Map();
     for (const entry of entries) {
       if (!entry.parent) continue;
@@ -1395,7 +1348,7 @@ ${description}`);
     for (const [parent, group] of byParent) {
       group.sort((a, b) => {
         if (mode === "custom") return rankFor(a.id) - rankFor(b.id) || Number(a.target.dataset.dsPersonaOriginalIndex || 0) - Number(b.target.dataset.dsPersonaOriginalIndex || 0);
-        if (mode === "name") return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+        const ranked=usageSort(mode,a,b,a.name,b.name);if(ranked!==null)return ranked;
         if (mode === "favorites") {
           const af = !!org.meta[a.id]?.favorite;
           const bf = !!org.meta[b.id]?.favorite;
@@ -1404,20 +1357,113 @@ ${description}`);
         }
         return Number(a.target.dataset.dsPersonaOriginalIndex || 0) - Number(b.target.dataset.dsPersonaOriginalIndex || 0);
       });
+      // Keep existing non-card siblings and avoid moving an already sorted grid.
+      const wanted=group.map(entry=>entry.target), members=new Set(wanted);
+      const actual=[...parent.children].filter(node=>members.has(node));
+      if(actual.length===wanted.length&&actual.every((node,i)=>node===wanted[i]))continue;
       group.forEach(entry => parent.appendChild(entry.target));
     }
   }
 
-  async function editNote(id) {
-    const entry = entriesOnPage().find(item => item.id === id);
-    const current = cleanText(org.meta[id]?.note || "");
-    const next = window.prompt(`Private QoL note for ${entry?.name || "this persona"}:`, current);
-    if (next === null) return;
-    org.meta[id] = { ...(org.meta[id] || {}), note: cleanText(next).slice(0, 500) };
-    await saveOrg();
-    // The native persona menu closes through React. Do not reconcile the card
-    // in the same turn or QoL can attach into the transient menu/layout shell.
-    schedulePersonaReconcile(160);
+  function makeMetadataEditor(id,name,container,stillCurrent,onSaved) {
+    const baseline=metadataFor(id);let expected={...baseline};let busy=false;
+    const fields={};const el=(tag,text)=>{const x=document.createElement(tag);if(text)x.textContent=text;return x;};
+    for(const [key,label,limit,help] of [['alias','Display name',120,'Optional list and picker name. Can also be selected as the visible chat name.'],['title','Title',160,'Separate title. Can also be selected as the visible chat name.'],['note','Notes',500,'Private notes, separate from the title and native highlights.']]){
+      const row=el('label',label);row.dataset.dsPersonaFieldRow=key;const input=el(key==='note'?'textarea':'input');if(key!=='note')input.type='text';else input.rows=3;
+      input.maxLength=limit;input.value=baseline[key];input.dataset.dsPersonaMetaField=key;input.setAttribute('aria-label',label);row.append(input,el('small',help));container.append(row);fields[key]=input;
+    }
+    const status=el('p');status.setAttribute('role','status');const save=el('button','Save QoL details');save.type='button';const reload=el('button','Reload saved details');reload.type='button';
+    reload.onclick=async()=>{if(busy||!stillCurrent())return;try{const fresh=await DS.storageGet([ORG_KEY],{strict:true});if(!stillCurrent())return;expected=metadataFor(id,normalizeOrg(fresh[ORG_KEY]));for(const key of metadataFields)fields[key].value=expected[key];status.textContent='Saved details loaded.';}catch{status.textContent='Could not read saved details.';}};
+    const readDraft=()=>({alias:cleanText(fields.alias.value).slice(0,120),title:cleanText(fields.title.value).slice(0,160),note:fields.note.value.trim().slice(0,500)});
+    // Update untouched fields when another tab saves. Never replace a local draft.
+    container._dsRefreshMetadata=()=>{if(busy||!stillCurrent())return;const latest=metadataFor(id);const draft=readDraft();for(const key of metadataFields){if(draft[key]===expected[key]&&latest[key]!==expected[key]){expected[key]=latest[key];fields[key].value=latest[key];}}};
+    save.onclick=async()=>{if(busy||!stillCurrent())return;busy=true;save.disabled=true;const next=readDraft();let failure='Could not verify saved details.';
+      try{const keys=metadataFields.filter(k=>fieldEnabled(k)&&next[k]!==expected[k]);if(!keys.length){status.textContent='No changes.';return;}const ok=await commitOrg(current=>{if(!stillCurrent()||keys.some(k=>!fieldEnabled(k)))throw Error('Persona page or enabled fields changed');const saved=metadataFor(id,current);if(keys.some(k=>saved[k]!==expected[k]&&saved[k]!==next[k]))throw Error('Details changed on another page. Reload and review.');return {...current,meta:{...current.meta,[id]:{...(current.meta[id]||{}),...Object.fromEntries(keys.map(k=>[k,next[k]]))}}};},message=>{failure=message;});if(!stillCurrent())return;if(ok){expected=metadataFor(id);for(const key of metadataFields)if(readDraft()[key]===next[key])fields[key].value=expected[key];status.textContent='QoL details saved.';onSaved?.();}else status.textContent='Not saved: '+failure;}finally{busy=false;save.disabled=false;}
+    };container.append(save,reload,status);
+    container._dsApplyFieldVisibility=()=>{for(const row of container.querySelectorAll('[data-ds-persona-field-row]'))showControl(row,fieldEnabled(row.dataset.dsPersonaFieldRow));};
+    container._dsApplyFieldVisibility();
+  }
+  function openMetadataDialog(id,name){
+    if(!organizerEnabled()||!hasFields()||!PERSONA_UUID.test(id))return;
+    document.getElementById('ds-persona-details-dialog')?.remove();const route=location.href;
+    const dialog=document.createElement('dialog');dialog.id='ds-persona-details-dialog';dialog.className='ds-persona-metadata-panel';dialog.dataset.dsOwned='1';const title=document.createElement('h3');title.textContent='QoL details — '+name;dialog.append(title);
+    makeMetadataEditor(id,name,dialog,()=>dialog.isConnected&&location.href===route&&organizerEnabled(),()=>schedulePersonaReconcile(100));
+    const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();dialog.append(close);document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
+  }
+  function editRouteId(){const id=localPath().match(/^\/personas\/edit\/([^/]+)\/?$/i)?.[1]||'';return PERSONA_UUID.test(id)?id.toLowerCase():'';}
+  function applyEditorDetails(id){
+    if(!hasFields()){document.getElementById('ds-persona-editor-details')?.remove();return;}
+    const form=document.querySelector('[data-testid="PersonaForm-Form"]');const name=form?.querySelector('[data-testid="PersonaForm-NameInput"], input[name="name"]');
+    const highlights=form?.querySelector('[data-testid="PersonaForm-HighlightsInput"]');
+    // Current native form places Name and Highlights in adjacent field wrappers.
+    // Walk from the actual input to the common parent; do not insert above Avatar.
+    let nameField=name, highlightField=highlights;
+    while(nameField?.parentElement&&nameField.parentElement!==form&&!nameField.parentElement.contains(highlights))nameField=nameField.parentElement;
+    const host=nameField?.parentElement;
+    while(highlightField?.parentElement&&highlightField.parentElement!==host&&highlightField!==host)highlightField=highlightField.parentElement;
+    const valid=!!(form&&name?.value&&highlights&&host&&host!==form&&highlightField?.parentElement===host&&nameField!==highlightField&&(nameField.compareDocumentPosition(highlightField)&Node.DOCUMENT_POSITION_FOLLOWING));
+    const old=document.getElementById('ds-persona-editor-details');if(old&&(!valid||old.dataset.personaId!==id||old.parentElement!==host||old.nextElementSibling!==highlightField))old.remove();
+    if(!valid||!id)return;
+    const existing=document.getElementById('ds-persona-editor-details');if(existing){existing._dsApplyFieldVisibility?.();existing._dsRefreshMetadata?.();return;}
+    const panel=document.createElement('section');panel.id='ds-persona-editor-details';panel.className='ds-persona-metadata-panel';panel.dataset.dsOwned='1';panel.dataset.personaId=id;panel.dataset.dsPersonaOrganizer='1';const heading=document.createElement('h3');heading.textContent='QoL Persona details';panel.append(heading);
+    makeMetadataEditor(id,name.value,panel,()=>panel.isConnected&&form.isConnected&&name.isConnected&&highlights.isConnected&&editRouteId()===id&&organizerEnabled());
+    // Local-only controls have no name, so native FormData never includes them.
+    // Enter in a QoL text input must not implicitly submit the native form.
+    panel.addEventListener('keydown',event=>{if(event.target?.matches('input,textarea')&&event.key==='Enter'){event.stopPropagation();if(event.target.matches('input'))event.preventDefault();}});
+    for(const type of ['input','change'])panel.addEventListener(type,event=>event.stopPropagation());
+    host.insertBefore(panel,highlightField);
+  }
+  // Open only a uniquely matched displayed native identity; a message label is
+  // not proof of the Persona that authored that historical message.
+  function avatarIdentity(value){try{const u=new URL(value,location.href);if(u.protocol!=='https:'||!(u.hostname==='cdn.nd-api.com'||u.hostname==='spicychat.ai'))return '';return u.origin+u.pathname;}catch{return '';}}
+  function personaTarget(name,avatar){const key=avatarIdentity(avatar);if(!name||!key)return null;const matches=new Set();for(const p of DS.state.savedPersonas||[]){if(PERSONA_UUID.test(p?.id||'')&&cleanText(p.name)===name&&avatarIdentity(p.avatar)===key)matches.add(p.id.toLowerCase());}return matches.size===1?[...matches][0]:null;}
+  function imageSource(img){return img?.currentSrc||img?.src||'';}
+  function activePersonaTarget(pill){return personaTarget(cleanText(pill.querySelector('[data-chat-hero-text="true"]')?.textContent),imageSource(pill.querySelector('img')));}
+  function personaHref(id){const prefix=location.pathname.match(/^\/[a-z]{2}(?:-[a-z0-9]{2,8})?(?=\/chat(?:\/|$))/i)?.[0]||'';return prefix+'/personas'+(id?'/edit/'+id:'');}
+  function chatName(id,native){
+    const mode=DS.state?.settings?.personaOrgChatNameMode;
+    return id&&['alias','title'].includes(mode)&&fieldEnabled(mode)?metadataFor(id)[mode]||native:native;
+  }
+  function clearChatPersonaLink(){
+    document.getElementById('ds-persona-chat-profile')?.remove();
+    document.querySelectorAll('[data-ds-persona-pill-name]').forEach(el=>el.removeAttribute('data-ds-persona-pill-name'));
+  }
+  function applyChatPersonaLink(){
+    const pill=document.querySelector('[data-testid="ChatHeroPersonaPill-Button"]');let old=document.getElementById('ds-persona-chat-profile');
+    if(!organizerEnabled()||!pill||!DS.isSingleChatPage?.()||DS.state.settings.hideChatPlayingAsPersona===true||document.documentElement.getAttribute('data-ds-hide-chat-persona-pill')==='1'){clearChatPersonaLink();return;}
+    const nativeName=pill.querySelector('[data-chat-hero-text="true"]');const name=cleanText(nativeName?.textContent);if(!name){clearChatPersonaLink();return;}
+    const id=activePersonaTarget(pill),shown=chatName(id,name),links=enabledOption('personaOrgProfileLinks');
+    if(!links&&shown===name){clearChatPersonaLink();return;}
+    if(old&&old.tagName!==(links?'A':'SPAN')){old.remove();old=null;}
+    const link=old||document.createElement(links?'a':'span');link.id='ds-persona-chat-profile';link.className=links?'ds-persona-chat-profile':'ds-persona-chat-visible-name';link.dataset.dsOwned='1';link.dataset.dsPersonaOrganizer='1';
+    if(link.textContent!==shown)link.textContent=shown;
+    if(links){const href=personaHref(id),title=id?'Open Persona profile: '+name:'Open My Personas (exact Persona identity unavailable)';if(link.getAttribute('href')!==href)link.setAttribute('href',href);if(link.title!==title)link.title=title;if(link.target!=='_blank')link.target='_blank';if(link.rel!=='noopener')link.rel='noopener';if(!old)link.addEventListener('click',event=>{const current=document.querySelector('[data-testid="ChatHeroPersonaPill-Button"]');if(!organizerEnabled()||!enabledOption('personaOrgProfileLinks')||!DS.isSingleChatPage?.()||!current){event.preventDefault();return;}link.setAttribute('href',personaHref(activePersonaTarget(current)));});if(link.previousElementSibling!==pill)pill.after(link);}
+    else{const title='Native Persona name: '+name;if(link.title!==title)link.title=title;if(link.previousElementSibling!==nativeName)nativeName.after(link);}
+    if(!nativeName.hasAttribute('data-ds-persona-pill-name'))nativeName.setAttribute('data-ds-persona-pill-name','1');
+  }
+  const userNameSelector='[data-testid="ChatBubbleHeader-AvatarName"] [data-testid="LinkWrapper"] > p.chatHeaderName';
+  function messagePersonaName(el){const alias=el?.closest?.('.ds-persona-chat-name-alias');return alias?.previousElementSibling?.matches(userNameSelector)?alias.previousElementSibling:el?.closest?.(userNameSelector)||null;}
+  function messagePersonaId(name){const header=name.closest('[data-testid="ChatBubbleHeader-AvatarName"]');return personaTarget(cleanText(name.textContent),imageSource(header?.querySelector('img')));}
+  function messagePersonaHref(name){return personaHref(messagePersonaId(name));}
+  function onChatPersonaName(event){if(!organizerEnabled()||!enabledOption('personaOrgProfileLinks')||!DS.isSingleChatPage?.()||event.defaultPrevented)return;const name=messagePersonaName(event.target);if(!name||event.type==='keydown'&&event.key!=='Enter'||event.type==='click'&&event.button!==0||event.type==='auxclick'&&event.button!==1)return;event.preventDefault();event.stopPropagation();window.open(messagePersonaHref(name),'_blank','noopener');}
+  function removeLinkRole(name){if(name.hasAttribute('data-ds-persona-name-link')){name.removeAttribute('data-ds-persona-name-link');name.removeAttribute('role');name.removeAttribute('tabindex');}}
+  function addLinkRole(name){if(!name.hasAttribute('role')&&!name.hasAttribute('tabindex')){name.dataset.dsPersonaNameLink='1';name.setAttribute('role','link');name.tabIndex=0;}}
+  function paintMessageName(name){
+    const native=cleanText(name.textContent),shown=chatName(messagePersonaId(name),native),links=enabledOption('personaOrgProfileLinks');
+    let alias=name.nextElementSibling?.classList.contains('ds-persona-chat-name-alias')?name.nextElementSibling:null;
+    if(shown!==native){if(!alias){alias=document.createElement('span');alias.className='ds-persona-chat-name-alias '+[...name.classList].filter(c=>c!=='ds-persona-chat-native-hidden'&&c!=='chatHeaderName').join(' ');alias.dataset.dsOwned='1';name.after(alias);}if(alias.textContent!==shown)alias.textContent=shown;name.classList.add('ds-persona-chat-native-hidden');removeLinkRole(name);if(links)addLinkRole(alias);else removeLinkRole(alias);}
+    else{alias?.remove();name.classList.remove('ds-persona-chat-native-hidden');if(links)addLinkRole(name);else removeLinkRole(name);}
+  }
+  function clearMessageNames(){document.querySelectorAll('.ds-persona-chat-name-alias').forEach(el=>el.remove());document.querySelectorAll('.ds-persona-chat-native-hidden').forEach(el=>el.classList.remove('ds-persona-chat-native-hidden'));document.querySelectorAll('[data-ds-persona-name-link]').forEach(removeLinkRole);}
+  DS.applyPersonaMessageLinks=function(roots){if(!organizerEnabled()||!DS.isSingleChatPage?.())return;for(const root of roots||[]){if(!root?.isConnected)continue;for(const name of root.querySelectorAll(userNameSelector))paintMessageName(name);}};
+  let chatNamesBound=false,chatPresentationSignature='',chatPersonaCache=null;
+  function syncChatPersonaNames(wanted){
+    const active=wanted&&!!DS.isSingleChatPage?.(),links=active&&enabledOption('personaOrgProfileLinks');
+    if(links!==chatNamesBound){for(const type of ['click','auxclick','keydown'])document[links?'addEventListener':'removeEventListener'](type,onChatPersonaName,true);chatNamesBound=links;document.documentElement.toggleAttribute('data-ds-persona-chat-links',links);}
+    if(!active){if(chatPresentationSignature){clearChatPersonaLink();clearMessageNames();chatPresentationSignature='';chatPersonaCache=null;}return;}
+    applyChatPersonaLink();
+    const sig=location.pathname+'|'+organizerOptions()+'|'+orgRevision+'|'+loaded;
+    if(sig!==chatPresentationSignature||chatPersonaCache!==DS.state.savedPersonas){chatPresentationSignature=sig;chatPersonaCache=DS.state.savedPersonas;for(const name of document.querySelectorAll(userNameSelector))paintMessageName(name);}
   }
 
   async function moveToFolder(id, folders) {
@@ -1427,11 +1473,10 @@ ${description}`);
     if (next === null) return;
     const cleaned = cleanText(next);
     if (cleaned && !folders.includes(cleaned)) {
-      window.alert("That folder is not configured yet. Add it under Settings → Chat UI → Persona helpers first.");
+      window.alert("That folder is not configured yet. Add it under Settings → Personas & Memory or Manage folders first.");
       return;
     }
-    org.meta[id] = { ...(org.meta[id] || {}), folder: cleaned };
-    await saveOrg();
+    await patchPersona(id,()=>({folder:cleaned}));
     DS.applyPersonaOrganizer?.();
   }
 
@@ -1471,7 +1516,7 @@ ${description}`);
   }
 
   function menuLooksLikePersonaMenu(menu) {
-    return !!menu.querySelector("[data-translate-key='personas:personaCard.dropdown.makeDefault']");
+    return !!menu.querySelector("[data-translate-key^='personas:personaCard.dropdown.'], [data-testid^='MyPersonasCard-Menu'], [data-testid^='MyPersonasCard-Dropdown']");
   }
 
   function ensurePersonaMenuItems(folders) {
@@ -1479,15 +1524,17 @@ ${description}`);
     const entry = entriesOnPage().find(item => item.id === activePersonaMenuId);
     if (!entry) return;
 
-    const menus = [...document.querySelectorAll("ul[role='menu']")].filter(menu => {
+    const trigger=openPersonaMenuTrigger();
+    const controlled=trigger?.getAttribute('aria-controls');
+    const menus = nativeMenus().filter(menu => {
       const rect = menu.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && menuLooksLikePersonaMenu(menu);
+      return rect.width > 0 && rect.height > 0 && ((controlled&&menu.id===controlled)||menuLooksLikePersonaMenu(menu));
     });
 
-    const menu = menus.at(-1);
+    const menu = menus.length===1?menus[0]:null;
     if (!menu) return;
     const existing = menu.querySelector(".ds-persona-menu-group");
-    if (existing?.dataset.personaId === entry.id) return;
+    if (existing?.dataset.personaId === entry.id && existing.dataset.options===organizerOptions()) return;
     existing?.remove();
 
     const pageIds = currentPageOrderedIds();
@@ -1498,20 +1545,17 @@ ${description}`);
     wrapper.role = "presentation";
     wrapper.className = "ds-persona-menu-group";
     wrapper.dataset.personaId = entry.id;
+    wrapper.dataset.options=organizerOptions();
     const group = document.createElement("ul");
     group.role = "group";
 
     group.append(
       makeMenuItem(data.favorite ? "Remove Favorite" : "Favorite", data.favorite ? "★" : "☆", async () => {
-        org.meta[entry.id] = { ...data, favorite: !data.favorite };
-        await saveOrg();
+        await patchPersona(entry.id,current=>({favorite:!current.favorite}));
         closePersonaMenu(menu);
         DS.applyPersonaOrganizer?.();
       }),
-      makeMenuItem("Persona Note", "✎", async () => {
-        closePersonaMenu(menu);
-        await editNote(entry.id);
-      }),
+      makeMenuItem("QoL details (name, title, notes)…", "✎", () => { closePersonaMenu(menu); openMetadataDialog(entry.id,entry.name); }),
       makeMenuItem("Move to Folder…", "▣", async () => {
         closePersonaMenu(menu);
         await moveToFolder(entry.id, folders);
@@ -1534,27 +1578,47 @@ ${description}`);
       }, index < 0 || index >= pageIds.length - 1)
     );
 
+    const menuFlags=['personaOrgFavorites',null,'personaOrgFolders','personaOrgLibrary','personaOrgDuplicate','personaOrgSorting','personaOrgSorting'];
+    [...group.children].forEach((item,index)=>{if(index===1?!hasFields():!enabledOption(menuFlags[index]))item.remove();});
+    if(!group.children.length)return;
     wrapper.appendChild(group);
     const deleteGroup = [...menu.children].find(child => cleanText(child.textContent).toLowerCase() === "delete");
     if (deleteGroup) menu.insertBefore(wrapper, deleteGroup);
     else menu.appendChild(wrapper);
   }
 
-  function bindPersonaMenuTracking() {
-    if (menuListenerBound) return;
-    menuListenerBound = true;
-    document.addEventListener("click", event => {
-      const trigger = event.target?.closest?.("button[data-slot='trigger'][aria-haspopup='true']");
-      if (!trigger) return;
-      const card = trigger.closest("div[tabindex='-1'][class*='rounded-large'], div[tabindex='-1']");
-      const link = card?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']");
-      const id = personaId(link);
-      if (!id) return;
-      activePersonaMenuId = id;
-      // Let SpicyChat finish mounting its native menu before QoL decorates it.
-      schedulePersonaReconcile(60);
-    }, true);
+  function onPersonaMenuClick(event) {
+    if (!organizerEnabled() || !isListRoute()) return;
+    const trigger = event.target?.closest?.(MENU_TRIGGER);
+    if (!trigger) return;
+    const card = trigger.closest(NATIVE_CARD);
+    const id = personaId(card?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']"));
+    if (!id) return;
+    activePersonaMenuId = id;
+    schedulePersonaReconcile(60);
   }
+  const organizerEnabled=()=>!!DS.state?.settings?.enabled&&!!DS.state?.settings?.enablePersonaOrganizer;
+  const isListRoute=()=>/^\/personas\/?$/.test(localPath());
+  let orgListening=false, orgRevision=0;
+  function onOrgChanged(changes,area){
+    if(area!=='local'||!organizerEnabled()||!changes[ORG_KEY])return;
+    orgRevision++;org=normalizeOrg(changes[ORG_KEY].newValue);loaded=true;
+    document.getElementById("ds-persona-editor-details")?._dsRefreshMetadata?.();document.getElementById("ds-persona-details-dialog")?._dsRefreshMetadata?.();
+    DS.applyPersonaOrganizer?.();DS.applyPersonaPickerOrganization?.();
+  }
+  function syncOrganizerResources(){
+    const wanted=organizerEnabled(), menuWanted=wanted&&isListRoute();
+    syncChatPersonaNames(wanted);
+    if(menuWanted!==menuListenerBound){document[menuWanted?'addEventListener':'removeEventListener']('click',onPersonaMenuClick,true);menuListenerBound=menuWanted;}
+    if(wanted!==orgListening){
+      if(wanted)chrome.storage.onChanged.addListener(onOrgChanged);
+      else {chrome.storage.onChanged.removeListener(onOrgChanged);orgRevision++;loaded=false;org={meta:{},order:[],customOrder:false,folders:[]};clearUsage();}
+      orgListening=wanted;
+    }
+    if(!menuWanted){document.getElementById("ds-persona-folder-manager")?.remove();clearTimeout(personaReconcileTimer);personaReconcileTimer=0;activePersonaMenuId='';activeFolderSelect=null;folderSelectGuardUntil=0;}
+  }
+  DS.syncPersonaOrganizerResources=syncOrganizerResources;
+  DS.getPersonaOrganizerRuntimeStatus=()=>({storageListener:orgListening,menuListener:menuListenerBound,loaded});
 
   function pickerLabels() {
     const root = DS.findNativePersonaPicker?.();
@@ -1562,11 +1626,13 @@ ${description}`);
     return [...root.querySelectorAll("label")]
       .map(label => ({ label, input: label.querySelector("input[type='radio'][value]") }))
       .filter(item => item.input && cleanText(item.input.value))
-      .filter(item => typeof DS.extractPersonaFromModalLabel !== "function" || !!DS.extractPersonaFromModalLabel(item.label));
+      .map(item=>({...item,persona:typeof DS.extractPersonaFromModalLabel==='function'?DS.extractPersonaFromModalLabel(item.label):null}))
+      .filter(item => typeof DS.extractPersonaFromModalLabel !== "function" || !!item.persona);
   }
 
   function cleanupPickerOrganization() {
     document.querySelectorAll(".ds-persona-picker-meta, .ds-persona-picker-org-toolbar").forEach(el => el.remove());
+    document.querySelectorAll('label[data-ds-persona-picker-original-index]').forEach(clearIdentity);
     document.querySelectorAll('[data-ds-persona-picker-original-index]').forEach(label => {
       label.classList.remove('ds-persona-picker-group-hidden');
       label.style.removeProperty('--ds-persona-picker-order');
@@ -1620,18 +1686,15 @@ ${description}`);
       });
       sortLabel.appendChild(sort);
 
-      toolbar.append(showLabel, sortLabel);
+      const search=document.createElement('input');search.type='search';search.className='ds-persona-picker-search';search.placeholder='Search names / titles / notes';search.setAttribute('aria-label','Search Personas');search.value=DS.state.personaPickerSearch||'';
+      search.addEventListener('input',()=>{DS.state.personaPickerSearch=search.value;DS.applyPersonaPickerOrganization?.();});
+      toolbar.append(showLabel, sortLabel,search,usageButton());
       if (nativeGrid) parent.before(toolbar);
       else parent.insertBefore(toolbar, parent.firstChild);
     }
 
     const folders = pickerFolderOptions(items, settings);
-    const filterOptions = [
-      ["all", "All personas"],
-      ["favorites", "Favorites"],
-      ["unsorted", "Unsorted"],
-      ...folders.map(folder => [`folder:${folder}`, folder])
-    ];
+    const filterOptions = filterChoices(folders);
     const filter = toolbar.querySelector(".ds-persona-picker-filter");
     const filterSignature = JSON.stringify(filterOptions);
     if (filter && filter.dataset.dsSignature !== filterSignature) {
@@ -1642,7 +1705,7 @@ ${description}`);
       filter.value = filterOptions.some(([value]) => value === wanted) ? wanted : "all";
     }
 
-    const sortOptions = [["native", "SpicyChat order"], ["custom", "Custom order"], ["name", "Name A-Z"], ["favorites", "Favorites first"]];
+    const sortOptions = visibleSortOptions();
     const sort = toolbar.querySelector(".ds-persona-picker-sort");
     const sortSignature = JSON.stringify(sortOptions);
     if (sort && sort.dataset.dsSignature !== sortSignature) {
@@ -1653,24 +1716,28 @@ ${description}`);
       sort.value = sortOptions.some(([value]) => value === wanted) ? wanted : "native";
     }
 
+    const usageControl=toolbar.querySelector(".ds-persona-usage-refresh");if(usageControl){usageControl.title=usageNotice+' An explicit refresh may verify your account once; no history download.';usageControl.textContent=usageScope?"Refresh observed usage":"Read saved usage";}
+    showControl(filter?.parentElement,enabledOption('personaOrgFavorites')||enabledOption('personaOrgFolders'));
+    showControl(sort?.parentElement,enabledOption('personaOrgSorting'));
+    showControl(usageControl,enabledOption('personaOrgSorting'));
+    showControl(toolbar.querySelector('.ds-persona-picker-search'),enabledOption('personaOrgSearch'));
+    showControl(toolbar,hasPickerToolbar());
     return { toolbar, folders };
   }
 
   function applyPickerFilterAndSort(parent, items, folders) {
-    let filterMode = DS.state.personaPickerFilter || "all";
+    let filterMode = DS.state.personaPickerFilter=allowedFilter(DS.state.personaPickerFilter || "all",folders);
     if (filterMode.startsWith('folder:') && !folders.includes(filterMode.slice(7))) {
       filterMode = DS.state.personaPickerFilter = 'all';
     }
-    const sortMode = DS.state.personaPickerSort || (org.customOrder ? "custom" : "native");
+    const sortMode = DS.state.personaPickerSort=allowedSort(DS.state.personaPickerSort || (org.customOrder ? "custom" : "native"));
     const configuredFolders = new Set((folders || []).map(cleanText));
 
     const sorted = [...items].sort((a, b) => {
       if (sortMode === "custom") {
         return rankFor(a.id) - rankFor(b.id) || Number(a.label.dataset.dsPersonaPickerOriginalIndex || 0) - Number(b.label.dataset.dsPersonaPickerOriginalIndex || 0);
       }
-      if (sortMode === "name") {
-        return cleanText(a.persona?.name || a.label.textContent).localeCompare(cleanText(b.persona?.name || b.label.textContent), undefined, { sensitivity: "base" });
-      }
+      const ranked=usageSort(sortMode,a,b,a.persona?.name||a.label.textContent,b.persona?.name||b.label.textContent);if(ranked!==null)return ranked;
       if (sortMode === "favorites") {
         const af = !!org.meta[a.id]?.favorite;
         const bf = !!org.meta[b.id]?.favorite;
@@ -1697,6 +1764,8 @@ ${description}`);
       if (filterMode === "favorites") show = !!data.favorite;
       else if (filterMode === "unsorted") show = !folder || !configuredFolders.has(folder);
       else if (filterMode.startsWith("folder:")) show = folder === filterMode.slice(7);
+      const query=enabledOption("personaOrgSearch")?cleanText(DS.state.personaPickerSearch).toLowerCase():"";
+      if(query&&show)show=`${item.persona?.name||item.label.textContent} ${fieldEnabled("alias")?data.alias||"":""} ${fieldEnabled("title")?data.title||"":""} ${fieldEnabled("note")?data.note||"":""} ${enabledOption("personaOrgFolders")?folder:""}`.toLowerCase().includes(query);
       const hidden = !show;
       if (item.label.classList.contains("ds-persona-picker-group-hidden") !== hidden) {
         item.label.classList.toggle("ds-persona-picker-group-hidden", hidden);
@@ -1707,20 +1776,25 @@ ${description}`);
   function addPickerMeta(label, id, settings) {
     const existing = label.querySelector(".ds-persona-picker-meta");
     if (!settings.personaShowLocalMetaInPicker) {
+      existing?.remove();clearIdentity(label);
+      return;
+    }
+
+    paintIdentity(label,id,true);
+    const data = visibleMetadata(id);
+    const folder = enabledOption('personaOrgFolders')?cleanText(org.meta[id]?.folder):'';
+    const note = cleanText(data.note);
+    const title = cleanText(data.title);
+    const favorite = enabledOption('personaOrgFavorites')&&!!org.meta[id]?.favorite;
+    const alias=cleanText(data.alias);
+    const showUsage=enabledOption("personaOrgSorting")&&!!usageScope&&USAGE_MODES.has(DS.state.personaPickerSort);
+    const observed=showUsage?usage.get(String(id).toLowerCase()):null;
+    if (!folder && !note && !title && !favorite && !alias && !showUsage) {
       existing?.remove();
       return;
     }
 
-    const data = org.meta[id] || {};
-    const folder = cleanText(data.folder || "");
-    const note = cleanText(data.note || "");
-    const favorite = !!data.favorite;
-    if (!folder && !note && !favorite) {
-      existing?.remove();
-      return;
-    }
-
-    const signature = `${folder}\n${note}\n${favorite}`;
+    const signature = `${folder}\n${note}\n${title}\n${favorite}\n${alias}\n${showUsage?usageLabel(observed):""}`;
     if (existing?.dataset.dsPersonaPickerMetaSignature === signature) return;
     existing?.remove();
 
@@ -1729,6 +1803,10 @@ ${description}`);
     const meta = document.createElement("div");
     meta.className = "ds-persona-picker-meta";
     meta.dataset.dsPersonaPickerMetaSignature = signature;
+    if(title){const line=document.createElement('span');line.className='ds-persona-title';line.textContent=title;line.title=title;meta.append(line);}
+    if(alias){const line=document.createElement('span');line.className='ds-persona-picker-note';line.textContent=label.querySelector('.ds-persona-alias')?'Chat name: '+cleanText(label.querySelector('[data-testid="PersonaCard-Name"]')?.textContent||label.querySelector('img[alt]')?.alt||''):'Display name: '+alias;meta.append(line);}
+
+    if(showUsage){const detail=document.createElement("span");detail.className="ds-persona-picker-note";detail.textContent=usageLabel(observed);detail.title=usageNotice;meta.appendChild(detail);}
     if (favorite) {
       const star = document.createElement("span");
       star.className = "ds-persona-picker-folder";
@@ -1744,7 +1822,7 @@ ${description}`);
     if (note) {
       const noteEl = document.createElement("span");
       noteEl.className = "ds-persona-picker-note";
-      noteEl.textContent = note;
+      noteEl.textContent = "Notes: " + note;
       noteEl.title = note;
       meta.appendChild(noteEl);
     }
@@ -1754,28 +1832,36 @@ ${description}`);
 
   DS.applyPersonaPickerOrganization = async function applyPersonaPickerOrganization() {
     const settings = DS.state?.settings || {};
+    syncOrganizerResources();
     if (!settings.enabled || !settings.enablePersonaOrganizer) {
       cleanupPickerOrganization();
       return;
     }
 
-    await ensureLoaded();
+    const route=location.href, picker=DS.findNativePersonaPicker?.();
+    if(!picker)return;
+    try { await ensureLoaded(); } catch { return; }
+    if (!loaded) return;
     if (!DS.state?.settings?.enabled || !DS.state?.settings?.enablePersonaOrganizer) { cleanupPickerOrganization(); return; }
+    if(location.href!==route||DS.findNativePersonaPicker?.()!==picker)return;
+    if(enabledOption("personaOrgSorting")&&usageScope&&USAGE_MODES.has(DS.state.personaPickerSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){clearUsage();}
+    if(location.href!==route||DS.findNativePersonaPicker?.()!==picker)return;
     const rawItems = pickerLabels();
     if (!rawItems.length) return;
     DS.state.personaOrganizerWasActive = true;
 
+    if(!enabledOption("personaOrgSearch"))DS.state.personaPickerSearch="";
     DS.state.personaPickerFilter ||= "all";
     DS.state.personaPickerSort ||= org.customOrder ? "custom" : "native";
 
     const byParent = new Map();
     for (const item of rawItems) {
       const id = cleanText(item.input.value);
-      const persona = typeof DS.extractPersonaFromModalLabel === "function" ? DS.extractPersonaFromModalLabel(item.label) : null;
+      const persona = item.persona;
       if (!byParent.has(item.label.parentElement)) byParent.set(item.label.parentElement, []);
       const group = byParent.get(item.label.parentElement);
       if (item.label.parentElement.matches('[data-testid="ChoosePersona-PersonaOptions"]') || !item.label.dataset.dsPersonaPickerOriginalIndex) {
-        item.label.dataset.dsPersonaPickerOriginalIndex = String(group.length);
+        if(item.label.dataset.dsPersonaPickerOriginalIndex!==String(group.length))item.label.dataset.dsPersonaPickerOriginalIndex = String(group.length);
       }
       group.push({ ...item, id, persona });
       addPickerMeta(item.label, id, settings);
@@ -1789,16 +1875,19 @@ ${description}`);
   };
 
   DS.sortPersonasByOrganization = function sortPersonasByOrganization(personas) {
-    if (!org.customOrder || !Array.isArray(personas)) return personas;
+    if (!enabledOption("personaOrgSorting") || !org.customOrder || !Array.isArray(personas)) return personas;
     return [...personas].sort((a, b) => rankFor(a?.id) - rankFor(b?.id));
   };
 
   function cleanup() {
+    syncOrganizerResources();
     clearTimeout(personaReconcileTimer);
     personaReconcileTimer = 0;
     document.getElementById("ds-persona-organizer-toolbar")?.remove();
+    document.getElementById("ds-persona-folder-manager")?.remove();
     document.getElementById("ds-persona-local-library-modal")?.remove();
-    document.querySelectorAll(".ds-persona-org-actions, .ds-persona-local-note, .ds-persona-menu-group, #ds-persona-duplicate-notice").forEach(el => el.remove());
+    document.querySelectorAll(".ds-persona-org-actions, .ds-persona-local-note, .ds-persona-menu-group, #ds-persona-duplicate-notice, .ds-persona-metadata-edit, .ds-persona-title, #ds-persona-editor-details, #ds-persona-details-dialog, #ds-persona-chat-profile").forEach(el => el.remove());
+    clearIdentity();
     document.querySelectorAll(".ds-persona-org-hidden, .ds-persona-drop-target, .ds-persona-dragging").forEach(el => {
       el.classList.remove("ds-persona-org-hidden", "ds-persona-drop-target", "ds-persona-dragging");
     });
@@ -1822,15 +1911,22 @@ ${description}`);
 
   DS.applyPersonaOrganizer = async function applyPersonaOrganizer() {
     const settings = DS.state?.settings || {};
-    const onListPage = location.pathname === "/personas" || location.pathname === "/personas/";
-    const onCreatePage = location.pathname === "/personas/create";
+    const onListPage = isListRoute();
+    const onCreatePage = /^\/personas\/create\/?$/.test(localPath());
+    const editorId=editRouteId();
+    if(!editorId)document.getElementById('ds-persona-editor-details')?.remove();
+    if(!onListPage||!hasFields())document.getElementById('ds-persona-details-dialog')?.remove();
+    document.getElementById("ds-persona-details-dialog")?._dsApplyFieldVisibility?.();
+    if(!enabledOption("personaOrgFolders"))document.getElementById("ds-persona-folder-manager")?.remove();
+    if(!enabledOption("personaOrgLibrary"))document.getElementById("ds-persona-local-library-modal")?.remove();
+    if(!DS.isSingleChatPage?.())clearChatPersonaLink();
+    const route = location.href;
+    syncOrganizerResources();
 
     if (!settings.enabled || !settings.enablePersonaOrganizer) {
       if (DS.state.personaOrganizerWasActive) cleanup();
       return;
     }
-
-    if (onListPage) bindPersonaMenuTracking();
 
     // SpicyChat can be interacted with before QoL has finished initializing.
     // If its native Persona menu is already open, leave the card DOM completely
@@ -1838,11 +1934,12 @@ ${description}`);
     // can attach QoL into a transient React layout and shift the whole card UI.
     if (onListPage && personaNativeMenuOpen()) {
       const trigger = openPersonaMenuTrigger();
-      const link = trigger?.closest("div[tabindex='-1'][class*='rounded-large'], div[tabindex='-1']")
+      const link = trigger?.closest(NATIVE_CARD)
         ?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']");
       const id = personaId(link);
       if (id) activePersonaMenuId = id;
       DS.state.personaOrganizerWasActive = true;
+      if(loaded)ensurePersonaMenuItems(parseFolders(settings));
       schedulePersonaReconcile(160);
       return;
     }
@@ -1855,8 +1952,9 @@ ${description}`);
       return;
     }
 
-    await ensureLoaded();
+    try { await ensureLoaded(); } catch { return; }
 
+    if (!loaded || !organizerEnabled() || location.href!==route) return;
     if (onCreatePage) {
       DS.state.personaOrganizerWasActive = true;
       await applyDuplicateDraft();
@@ -1864,6 +1962,9 @@ ${description}`);
     }
 
     if (!onListPage) {
+      DS.state.personaOrganizerWasActive=true;
+      if(editorId){applyEditorDetails(editorId);return;}
+      syncChatPersonaNames(true);
       await DS.applyPersonaPickerOrganization?.();
       return;
     }
@@ -1874,8 +1975,12 @@ ${description}`);
 
     const folders = parseFolders(settings);
     const entries = entriesOnPage();
-    await ensureOrder(entries);
+    if(enabledOption("personaOrgSorting"))await ensureOrder(entries);
+    if(!enabledOption("personaOrgSearch"))DS.state.personaOrgLocalSearch="";
+    if (!organizerEnabled() || location.href!==route) return;
 
+    if(enabledOption("personaOrgSorting")&&usageScope&&USAGE_MODES.has(DS.state.personaOrgSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){clearUsage();}
+    if(!organizerEnabled()||location.href!==route)return;
     entries.forEach(entry => ensureCardControls(entry, folders));
     ensureToolbar(folders);
     applySort(entries);
@@ -1886,15 +1991,7 @@ ${description}`);
   DS.removePersonaPickerOrganization = cleanupPickerOrganization;
   DS.removePersonaOrganizer = cleanup;
 
-  try {
-    chrome.storage.onChanged.addListener(changes => {
-      if (!changes[ORG_KEY]) return;
-      org = normalizeOrg(changes[ORG_KEY].newValue);
-      loaded = true;
-      DS.applyPersonaOrganizer?.();
-      DS.applyPersonaPickerOrganization?.();
-    });
-  } catch {}
+  syncOrganizerResources();
 })();
 
 }

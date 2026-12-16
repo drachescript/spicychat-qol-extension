@@ -11,6 +11,12 @@ async function forgetDeletedBotFromQol(idValue) {
   await ensureSavedListsDataLoaded();
   const id = String(idValue || "").trim().toLowerCase();
   if (!BOT_ID_RE.test(id)) return false;
+  const feedback = await storageGetChecked([QUICK_DISLIKE_BULK_STATE_KEY]);
+  if (!feedback.ok || blockedBulkDislikeRunning ||
+      feedback.data?.[QUICK_DISLIKE_BULK_STATE_KEY]?.status === "running") {
+    showSettingsToast("Stop Bulk Dislike before forgetting a bot; its native result may still be pending.");
+    return false;
+  }
 
   const archive = normalizeBotArchive(botArchiveState).meta[id] || null;
   const availability = normalizeBotAvailability(botAvailabilityState).meta[id] || null;

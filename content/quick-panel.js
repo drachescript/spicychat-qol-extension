@@ -1216,7 +1216,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "quickPanelShowScanVisible", "quickPanelShowLoadAll", "showChatSearch", "chatSearchShowPanel", "enableFocusMode",
     "enableCharacterQolProfiles", "enableSavedTextSnippets", "enableContextKeeper", "enableStoryDayTracker", "storyDayTrackerShowQuickPanel", "enableRpStateTracker", "rpStateShowQuickPanel", "quickPanelShowAutoVoice", "autoPairAsterisks",
     "quickPanelShowAutoAsterisk", "enableTranslation", "quickPanelShowTranslation", "translationAutoAi", "enableSoundscapes",
-    "quickPanelShowSoundscapes", "quickPanelShowContextKeeper", "quickPanelShowFocusMode", "quickPanelShowCharacterProfile", "quickPanelShowSavedSnippets", "quickPanelShowCustomPictures", "quickPanelShowCreatorPreview", "quickPanelShowImageGenerator", "quickPanelShowRulebookDiagnostics", "showChatExportButton", "quickPanelShowExport", "chatListSortMode", "chatListOpenedFilter",
+    "quickPanelShowSoundscapes", "quickPanelShowContextKeeper", "quickPanelShowFocusMode", "quickPanelShowCharacterProfile", "quickPanelShowSavedSnippets", "quickPanelShowCustomPictures", "quickPanelShowCreatorPreview", "quickPanelShowImageGenerator", "quickPanelShowRulebookDiagnostics", "showChatExportButton", "showChatCopyButton", "quickPanelShowExport", "chatListSortMode", "chatListOpenedFilter",
     "chatListMessageFilter", "chatListSavedFilter", "chatListBlockedFilter", "chatPerformanceMode", "enableSmartFilterPresets",
     "quickPanelShowSmartFilterPins", "quickPanelWidth", "quickPanelUiScale", "qolInterfaceScale", "quickPanelMaxHeightPercent",
     "quickPanelPlacement", "quickPanelCustomXPercent", "quickPanelCustomYPercent", "quickPanelDraggable"
@@ -1434,6 +1434,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : 0;
 
     if (DS.isSingleChatPage?.()) {
+      if(settings?.showChatCopyButton===true&&settings?.showChatExportButton!==true)count++;
       const metadataEnabled = !!(
         settings?.showGenerationMetadata ||
         settings?.showMessageTimestamps ||

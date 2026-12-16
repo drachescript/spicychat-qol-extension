@@ -1,6 +1,6 @@
 {
   "schema": "sqol-custom-feature-catalog/v1",
-  "version": "0.3.20",
+  "version": "0.3.29",
   "sourceBranch": "qol-custom",
   "status": "experimental-unverified",
   "featureCount": 141,
@@ -1267,15 +1267,23 @@
         "capabilities": [
           {
             "id": "auto-images",
-            "name": "Automatic conversation images",
-            "description": "Compact Start/Stop and interval controls click the actual native Generate Image button after completed new AI replies in the current foreground chat. No custom backgrounds, portraits or chat text.",
-            "aliases": [],
+            "name": "Auto Image Generation",
+            "description": "Generate a native image after every new AI reply, choose an interval, request one image or start a finite image queue from the chat composer. Normal image allowances apply. Group chats require manual participant selection.",
+            "aliases": [
+              "auto img",
+              "automatic conversation images",
+              "auto image generation",
+              "image queue",
+              "generate picture every post",
+              "picture after every reply",
+              "automatic image button"
+            ],
             "settings": [
               "show Auto Image Inline Button",
               "auto Image Every Reply"
             ],
             "category": "Chat Tools",
-            "target": null,
+            "target": "showAutoImageInlineButton",
             "platform": null,
             "requires": [],
             "maturity": null
@@ -1312,9 +1320,16 @@
         "auto Image Every Reply",
         "showAutoImageInlineButton",
         "autoImageEveryReply",
-        "Automatic conversation images",
-        "Compact Start/Stop and interval controls click the actual native Generate Image button after completed new AI replies in the current foreground chat. No custom backgrounds, portraits or chat text.",
-        "Chat Tools"
+        "Auto Image Generation",
+        "Generate a native image after every new AI reply, choose an interval, request one image or start a finite image queue from the chat composer. Normal image allowances apply. Group chats require manual participant selection.",
+        "Chat Tools",
+        "auto img",
+        "automatic conversation images",
+        "auto image generation",
+        "image queue",
+        "generate picture every post",
+        "picture after every reply",
+        "automatic image button"
       ]
     },
     {
@@ -2494,8 +2509,7 @@
               "card Density Mode",
               "card Click Behavior",
               "show Recently Seen Button",
-              "recently Seen Limit",
-              "sc Creators Compatibility"
+              "recently Seen Limit"
             ],
             "category": "Card & Listing Tools",
             "target": null,
@@ -3602,7 +3616,11 @@
         "chatExportIncludeImageLinks",
         "chatExportDefaultFormat",
         "chatExportHtmlLayout",
-        "chatExportIncludeNativeMemories"
+        "chatExportIncludeNativeMemories",
+        "chatExportIncludeRulebookState",
+        "showChatCopyButton",
+        "showChatSummaryButton",
+        "chatExportHistoryMode"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -3623,10 +3641,12 @@
             "description": "Download a conversation as text, Markdown, HTML or JSON. Full exports can fetch older history without mounting it in chat, and optionally include a separate native Memory snapshot.",
             "aliases": [],
             "settings": [
-              "show Chat Export Button"
+              "show Chat Export Button",
+              "show Chat Copy Button",
+              "show Chat Summary Button"
             ],
             "category": "Chat Tools",
-            "target": null,
+            "target": "showChatExportButton",
             "platform": null,
             "requires": [],
             "maturity": null
@@ -3667,7 +3687,10 @@
           "chat Export Default Format",
           "chat Export Html Layout",
           "chat Export Include Native Memories",
-          "chat Export Include Rulebook State"
+          "chat Export Include Rulebook State",
+          "show Chat Copy Button",
+          "show Chat Summary Button",
+          "chat Export History Mode"
         ],
         "where": "Chat and writing tools",
         "guide": {
@@ -3701,6 +3724,9 @@
         "chat Export Html Layout",
         "chat Export Include Native Memories",
         "chat Export Include Rulebook State",
+        "show Chat Copy Button",
+        "show Chat Summary Button",
+        "chat Export History Mode",
         "showChatExportButton",
         "chatExportIncludeBotInfo",
         "chatExportIncludeRulebook",
@@ -3713,6 +3739,9 @@
         "chatExportHtmlLayout",
         "chatExportIncludeNativeMemories",
         "chatExportIncludeRulebookState",
+        "showChatCopyButton",
+        "showChatSummaryButton",
+        "chatExportHistoryMode",
         "Rulebook chat export",
         "Optional Rulebook HUD snapshot and separate Story Moments / Story Time status updates from currently mounted chat messages. Visible-only, partial coverage; not a full Rulebook backup.",
         "rulebook snapshot",
@@ -5379,7 +5408,11 @@
       "settingsScripts": [],
       "backgroundFiles": [],
       "backgroundServices": [],
-      "settingKeys": [],
+      "settingKeys": [
+        "enableChatKeyboardShortcuts",
+        "chatKeyboardShortcuts",
+        "hideChatAdvancedMenu"
+      ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
       "blockers": [
@@ -5400,6 +5433,7 @@
             "aliases": [],
             "settings": [
               "hide Chat Plus Button",
+              "hide Chat Advanced Menu",
               "hide Chat Image Button",
               "hide Chat Voice Button",
               "replace Chat Image With Ooc Button"
@@ -5428,6 +5462,25 @@
             "platform": null,
             "requires": [],
             "maturity": null
+          },
+          {
+            "id": "chat-keyboard-shortcuts",
+            "name": "Chat keyboard shortcuts",
+            "description": "Choose keys to browse reply alternatives, continue, regenerate and use chat controls. Disabled while editing or typing.",
+            "aliases": [
+              "hotkeys",
+              "arrow keys",
+              "keyboard controls",
+              "shortcuts"
+            ],
+            "settings": [
+              "enable Chat Keyboard Shortcuts"
+            ],
+            "category": "Chat Tools",
+            "target": "chatKeyboardShortcutsCard",
+            "platform": null,
+            "requires": [],
+            "maturity": null
           }
         ],
         "settingsSections": [
@@ -5435,6 +5488,9 @@
           "Chat Tools"
         ],
         "settingsNames": [
+          "enable Chat Keyboard Shortcuts",
+          "chat Keyboard Shortcuts",
+          "hide Chat Advanced Menu",
           "hide Chat Plus Button",
           "hide Chat Image Button",
           "hide Chat Voice Button",
@@ -5460,6 +5516,12 @@
         "Chat Ui",
         "Chat Tools",
         "Adjust native composer buttons, Enter behavior, asterisk auto-pairing and chat shortcuts.",
+        "enable Chat Keyboard Shortcuts",
+        "chat Keyboard Shortcuts",
+        "hide Chat Advanced Menu",
+        "enableChatKeyboardShortcuts",
+        "chatKeyboardShortcuts",
+        "hideChatAdvancedMenu",
         "Composer cleanup",
         "Hide individual composer buttons or upsells you do not want.",
         "Interface Cleanup",
@@ -5474,7 +5536,13 @@
         "new line",
         "newline",
         "shift enter",
-        "send key"
+        "send key",
+        "Chat keyboard shortcuts",
+        "Choose keys to browse reply alternatives, continue, regenerate and use chat controls. Disabled while editing or typing.",
+        "hotkeys",
+        "arrow keys",
+        "keyboard controls",
+        "shortcuts"
       ]
     },
     {
@@ -6999,7 +7067,9 @@
       "description": "Remember favorite bots seen on SpicyChat, then search/sort/filter them by creator, opened/blocked state, Later relationship and organizer folder.",
       "section": "Organization",
       "group": "listings",
-      "requiredFeatures": [],
+      "requiredFeatures": [
+        "later-bots"
+      ],
       "runtimeScripts": [
         "content/favorite-bots.js"
       ],
@@ -7059,7 +7129,9 @@
           "Independent browser and package behavior has not been verified."
         ],
         "examples": [],
-        "dependencyReasons": {},
+        "dependencyReasons": {
+          "later-bots": "Required by the upstream Favorites contract for shared Later-list operations."
+        },
         "metadataSource": "feature-registry + reviewed package mapping"
       },
       "searchTerms": [
@@ -7069,13 +7141,15 @@
         "Remember favorite bots seen on SpicyChat, then search/sort/filter them by creator, opened/blocked state, Later relationship and organizer folder.",
         "Favorite bot history",
         "Saved Lists & Bot Discovery",
-        "track Favorite Bots"
+        "track Favorite Bots",
+        "later-bots",
+        "Later Bot List"
       ]
     },
     {
       "id": "favorites-recovery",
       "label": "Favorites Recovery",
-      "description": "Copy current and previously remembered favorites into Later, then optionally unfavorite selected loaded cards after verifying the Later save.",
+      "description": "Recover saved or observed favorite IDs and copy them into Later or QoL folders. Review native collection assignments before each write; a limited Favorites display is not proof of removal.",
       "section": "Discovery",
       "group": "listings",
       "requiredFeatures": [
@@ -7091,7 +7165,8 @@
       "backgroundFiles": [],
       "backgroundServices": [],
       "settingKeys": [
-        "enableFavoritesRecovery"
+        "enableFavoritesRecovery",
+        "enableFavoritesCollectionManager"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -7109,15 +7184,38 @@
           {
             "id": "favorites-recovery",
             "name": "Favorites → Later recovery",
-            "description": "Copy current and previously remembered favorites into Later, then optionally unfavorite selected loaded cards after verifying the Later save.",
+            "description": "Recover saved or observed favorite IDs and copy them into Later or QoL folders. Review native collection assignments before each write; a limited Favorites display is not proof of removal.",
             "aliases": [
               "bulk unfavorite",
               "recover removed favorites",
               "favorites 2000 limit",
-              "move favorites to later"
+              "move favorites to later",
+              "native collections",
+              "favorites migration",
+              "save to collection"
             ],
             "settings": [
               "enable Favorites Recovery"
+            ],
+            "category": "Saved Lists & Bot Discovery",
+            "target": null,
+            "platform": null,
+            "requires": [],
+            "maturity": null
+          },
+          {
+            "id": "favorites-collection-manager",
+            "name": "Favorites collection manager",
+            "description": "Review collection suggestions, sorting rules and assignments on Favorites without enabling Favorites recovery.",
+            "aliases": [
+              "manage collections",
+              "category sorting",
+              "collection sorting",
+              "main read",
+              "genuine favorites"
+            ],
+            "settings": [
+              "enable Favorites Collection Manager"
             ],
             "category": "Saved Lists & Bot Discovery",
             "target": null,
@@ -7130,7 +7228,8 @@
           "Saved Lists & Bot Discovery"
         ],
         "settingsNames": [
-          "enable Favorites Recovery"
+          "enable Favorites Recovery",
+          "enable Favorites Collection Manager"
         ],
         "where": "Discovery and bot listings",
         "guide": {
@@ -7151,15 +7250,27 @@
         "favorites-recovery",
         "Favorites Recovery",
         "Discovery",
-        "Copy current and previously remembered favorites into Later, then optionally unfavorite selected loaded cards after verifying the Later save.",
+        "Recover saved or observed favorite IDs and copy them into Later or QoL folders. Review native collection assignments before each write; a limited Favorites display is not proof of removal.",
         "enable Favorites Recovery",
+        "enable Favorites Collection Manager",
         "enableFavoritesRecovery",
+        "enableFavoritesCollectionManager",
         "Favorites → Later recovery",
         "Saved Lists & Bot Discovery",
         "bulk unfavorite",
         "recover removed favorites",
         "favorites 2000 limit",
         "move favorites to later",
+        "native collections",
+        "favorites migration",
+        "save to collection",
+        "Favorites collection manager",
+        "Review collection suggestions, sorting rules and assignments on Favorites without enabling Favorites recovery.",
+        "manage collections",
+        "category sorting",
+        "collection sorting",
+        "main read",
+        "genuine favorites",
         "favorite-bots",
         "later-bots",
         "Favorite Bot Tools",
@@ -7440,7 +7551,13 @@
         "contextWarningShowMeter",
         "contextWarningThreshold",
         "contextWarningManualLimit",
-        "contextWarningBrowserNotifications"
+        "contextWarningBrowserNotifications",
+        "contextMeterDisplay",
+        "contextMeterPlacement",
+        "contextMeterDesktop",
+        "contextMeterMobile",
+        "contextMeterYellowThreshold",
+        "showMessageTokenEstimate"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -7475,7 +7592,7 @@
           {
             "id": "context-window-warning",
             "name": "RP context-full warning",
-            "description": "Show a context-limit warning and optional estimate meter. QoL cannot tell exactly which message the AI forgot.",
+            "description": "Show an independent context indicator and optional warnings using last captured prompt evidence. Saved Memories are separate. Exact recall and cutoff remain unknown.",
             "aliases": [
               "max tokens",
               "context tokens",
@@ -7484,10 +7601,11 @@
               "rp memory warning"
             ],
             "settings": [
-              "enable Context Window Warning"
+              "enable Context Window Warning",
+              "context Warning Show Meter"
             ],
             "category": "Chat Tools",
-            "target": null,
+            "target": "contextWarningShowMeter",
             "platform": null,
             "requires": [],
             "maturity": null
@@ -7511,6 +7629,11 @@
           "context Warning Threshold",
           "context Warning Manual Limit",
           "context Warning Browser Notifications",
+          "context Meter Display",
+          "context Meter Placement",
+          "context Meter Desktop",
+          "context Meter Mobile",
+          "context Meter Yellow Threshold",
           "show Message Token Estimate"
         ],
         "where": "Chat and writing tools",
@@ -7550,6 +7673,11 @@
         "context Warning Threshold",
         "context Warning Manual Limit",
         "context Warning Browser Notifications",
+        "context Meter Display",
+        "context Meter Placement",
+        "context Meter Desktop",
+        "context Meter Mobile",
+        "context Meter Yellow Threshold",
         "show Message Token Estimate",
         "showGenerationMetadata",
         "showMessageTimestamps",
@@ -7565,10 +7693,15 @@
         "contextWarningThreshold",
         "contextWarningManualLimit",
         "contextWarningBrowserNotifications",
+        "contextMeterDisplay",
+        "contextMeterPlacement",
+        "contextMeterDesktop",
+        "contextMeterMobile",
+        "contextMeterYellowThreshold",
         "showMessageTokenEstimate",
         "Timestamps & generation details",
         "RP context-full warning",
-        "Show a context-limit warning and optional estimate meter. QoL cannot tell exactly which message the AI forgot.",
+        "Show an independent context indicator and optional warnings using last captured prompt evidence. Saved Memories are separate. Exact recall and cutoff remain unknown.",
         "max tokens",
         "context tokens",
         "context full",
@@ -7744,7 +7877,7 @@
     {
       "id": "language-filter",
       "label": "Language Filter",
-      "description": "Show only selected languages or hide selected languages on bot cards, with optional Lorebook and Rulebook filtering. Unknown languages stay visible; detection uses readable titles and descriptions.",
+      "description": "Show or hide bots by 39 languages, with optional Lorebook and Rulebook filtering. Unknown or uncertain languages stay visible; detection uses visible titles and text.",
       "section": "Filtering",
       "group": "listings",
       "requiredFeatures": [],
@@ -7786,7 +7919,7 @@
           {
             "id": "language-filter",
             "name": "Language filter",
-            "description": "Show only selected languages or hide selected languages on bot cards, with optional Lorebook and Rulebook filtering. Unknown languages stay visible; detection uses readable titles and descriptions.",
+            "description": "Show or hide bots by 39 languages, with optional Lorebook and Rulebook filtering. Unknown or uncertain languages stay visible; detection uses visible titles and text.",
             "aliases": [
               "auto language",
               "untagged language",
@@ -7836,7 +7969,7 @@
         "language-filter",
         "Language Filter",
         "Filtering",
-        "Show only selected languages or hide selected languages on bot cards, with optional Lorebook and Rulebook filtering. Unknown languages stay visible; detection uses readable titles and descriptions.",
+        "Show or hide bots by 39 languages, with optional Lorebook and Rulebook filtering. Unknown or uncertain languages stay visible; detection uses visible titles and text.",
         "enable Language Filter",
         "language Filter Lorebooks",
         "language Filter Rulebooks",
@@ -8900,7 +9033,7 @@
     {
       "id": "lorebook-workflow",
       "label": "Lorebook Workflow",
-      "description": "Manage Lorebook entry drafts, sorting, quick actions, reviewed loaded-entry keyword overlaps and bulk copy/paste between owned Lorebooks.",
+      "description": "Manage Lorebook entry drafts, sorting, quick actions, reviewed loaded-entry keyword overlaps, colored entry folders and bulk copy/paste between owned Lorebooks.",
       "section": "Lorebooks",
       "group": "lorebook",
       "requiredFeatures": [],
@@ -8917,7 +9050,8 @@
         "lorebookEditShortcuts",
         "lorebookEntryManager",
         "lorebookProtectEntryDrafts",
-        "lorebookRememberEntrySort"
+        "lorebookRememberEntrySort",
+        "lorebookEntryOrganizer"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -8935,8 +9069,10 @@
           {
             "id": "lorebook-workflow",
             "name": "Lorebook workflow & entry manager",
-            "description": "Manage Lorebook entry drafts, sorting, quick actions, reviewed loaded-entry keyword overlaps and bulk copy/paste between owned Lorebooks.",
+            "description": "Manage Lorebook entry drafts, sorting, quick actions, reviewed loaded-entry keyword overlaps, colored entry folders and bulk copy/paste between owned Lorebooks.",
             "aliases": [
+              "lorebook folders",
+              "color code entries",
               "lorebook draft",
               "edit lorebook",
               "entry manager",
@@ -8953,7 +9089,8 @@
               "lorebook Remember Entry Sort",
               "lorebook Protect Entry Drafts",
               "lorebook Edit Shortcuts",
-              "lorebook Entry Manager"
+              "lorebook Entry Manager",
+              "lorebook Entry Organizer"
             ],
             "category": "Creation Tools",
             "target": null,
@@ -8970,7 +9107,8 @@
           "lorebook Edit Shortcuts",
           "lorebook Entry Manager",
           "lorebook Protect Entry Drafts",
-          "lorebook Remember Entry Sort"
+          "lorebook Remember Entry Sort",
+          "lorebook Entry Organizer"
         ],
         "where": "Lorebook pages and editors",
         "guide": {
@@ -8991,19 +9129,23 @@
         "lorebook-workflow",
         "Lorebook Workflow",
         "Lorebooks",
-        "Manage Lorebook entry drafts, sorting, quick actions, reviewed loaded-entry keyword overlaps and bulk copy/paste between owned Lorebooks.",
+        "Manage Lorebook entry drafts, sorting, quick actions, reviewed loaded-entry keyword overlaps, colored entry folders and bulk copy/paste between owned Lorebooks.",
         "lorebook Default Entries Tab",
         "lorebook Edit Shortcuts",
         "lorebook Entry Manager",
         "lorebook Protect Entry Drafts",
         "lorebook Remember Entry Sort",
+        "lorebook Entry Organizer",
         "lorebookDefaultEntriesTab",
         "lorebookEditShortcuts",
         "lorebookEntryManager",
         "lorebookProtectEntryDrafts",
         "lorebookRememberEntrySort",
+        "lorebookEntryOrganizer",
         "Lorebook workflow & entry manager",
         "Creation Tools",
+        "lorebook folders",
+        "color code entries",
         "lorebook draft",
         "edit lorebook",
         "entry manager",
@@ -9621,7 +9763,7 @@
     {
       "id": "moderation-warnings",
       "label": "Moderation Warnings",
-      "description": "Show advisory community-reported wording warnings in Lorebooks and optionally chatbot editor fields without blocking or rewriting text.",
+      "description": "Show unverified community wording reports and custom local terms in Lorebooks and chatbot editors. Not an official blacklist or a moderation diagnosis.",
       "section": "Creator Tools",
       "group": "creator",
       "requiredFeatures": [],
@@ -9636,7 +9778,11 @@
       "backgroundFiles": [],
       "backgroundServices": [],
       "settingKeys": [
-        "creatorModerationWarnings"
+        "creatorModerationWarnings",
+        "creatorModerationWarningsChatbots",
+        "creatorModerationWarningMode",
+        "creatorModerationWarningIgnoredTerms",
+        "creatorModerationWarningCustomTerms"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -9654,7 +9800,7 @@
           {
             "id": "moderation-warnings",
             "name": "Creator wording warnings",
-            "description": "Show advisory community-reported wording warnings in Lorebooks and optionally chatbot editor fields without blocking or rewriting text.",
+            "description": "Show unverified community wording reports and custom local terms in Lorebooks and chatbot editors. Not an official blacklist or a moderation diagnosis.",
             "aliases": [],
             "settings": [
               "creator Moderation Warnings"
@@ -9670,7 +9816,11 @@
           "Creation Tools"
         ],
         "settingsNames": [
-          "creator Moderation Warnings"
+          "creator Moderation Warnings",
+          "creator Moderation Warnings Chatbots",
+          "creator Moderation Warning Mode",
+          "creator Moderation Warning Ignored Terms",
+          "creator Moderation Warning Custom Terms"
         ],
         "where": "My Creations and editors",
         "guide": {
@@ -9691,9 +9841,17 @@
         "moderation-warnings",
         "Moderation Warnings",
         "Creator Tools",
-        "Show advisory community-reported wording warnings in Lorebooks and optionally chatbot editor fields without blocking or rewriting text.",
+        "Show unverified community wording reports and custom local terms in Lorebooks and chatbot editors. Not an official blacklist or a moderation diagnosis.",
         "creator Moderation Warnings",
+        "creator Moderation Warnings Chatbots",
+        "creator Moderation Warning Mode",
+        "creator Moderation Warning Ignored Terms",
+        "creator Moderation Warning Custom Terms",
         "creatorModerationWarnings",
+        "creatorModerationWarningsChatbots",
+        "creatorModerationWarningMode",
+        "creatorModerationWarningIgnoredTerms",
+        "creatorModerationWarningCustomTerms",
         "Creator wording warnings",
         "Creation Tools"
       ]
@@ -10155,7 +10313,7 @@
     {
       "id": "native-memory-probe",
       "label": "Native Memory Quality Probe",
-      "description": "Experimental: read-only checks for native Memory changes and possible quality issues. Works without Context Keeper.",
+      "description": "Experimental: separate saved Memory count and read-only quality checks; count-only mode refreshes manually. No saved capacity is assumed.",
       "section": "Chat Tools",
       "group": "chat",
       "requiredFeatures": [
@@ -10174,7 +10332,9 @@
       ],
       "backgroundServices": [],
       "settingKeys": [
-        "nativeMemoryQualityProbe"
+        "nativeMemoryQualityProbe",
+        "nativeMemoryProbeEveryReplies",
+        "showSavedMemoryIndicator"
       ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
@@ -10192,7 +10352,7 @@
           {
             "id": "native-memory-probe",
             "name": "Native Memory Improvements",
-            "description": "Experimental: read-only checks for native Memory changes and possible quality issues. Works without Context Keeper.",
+            "description": "Experimental: separate saved Memory count and read-only quality checks; count-only mode refreshes manually. No saved capacity is assumed.",
             "aliases": [
               "native memory",
               "memory quality",
@@ -10200,10 +10360,11 @@
               "memory checker"
             ],
             "settings": [
-              "native Memory Quality Probe"
+              "native Memory Quality Probe",
+              "show Saved Memory Indicator"
             ],
             "category": "Chat Tools",
-            "target": null,
+            "target": "showSavedMemoryIndicator",
             "platform": null,
             "requires": [],
             "maturity": null
@@ -10214,7 +10375,8 @@
         ],
         "settingsNames": [
           "native Memory Quality Probe",
-          "native Memory Probe Every Replies"
+          "native Memory Probe Every Replies",
+          "show Saved Memory Indicator"
         ],
         "where": "Chat and writing tools",
         "guide": {
@@ -10235,11 +10397,13 @@
         "native-memory-probe",
         "Native Memory Quality Probe",
         "Chat Tools",
-        "Experimental: read-only checks for native Memory changes and possible quality issues. Works without Context Keeper.",
+        "Experimental: separate saved Memory count and read-only quality checks; count-only mode refreshes manually. No saved capacity is assumed.",
         "native Memory Quality Probe",
         "native Memory Probe Every Replies",
+        "show Saved Memory Indicator",
         "nativeMemoryQualityProbe",
         "nativeMemoryProbeEveryReplies",
+        "showSavedMemoryIndicator",
         "Native Memory Improvements",
         "native memory",
         "memory quality",
@@ -10727,18 +10891,20 @@
       "description": "Manually export current Personas with accessible avatars, full Highlights and separate Rulebook/Lorebook attachment observations. Missing IDs or unresolved attachments are reported.",
       "section": "Organization",
       "group": "personas",
-      "requiredFeatures": [
-        "persona-organizer"
-      ],
+      "requiredFeatures": [],
       "runtimeScripts": [
         "content/persona-full-backup.js"
       ],
-      "requiredHelpers": [],
+      "requiredHelpers": [
+        "content/persona-reader.js"
+      ],
       "cssFiles": [],
       "settingsScripts": [],
       "backgroundFiles": [],
       "backgroundServices": [],
-      "settingKeys": [],
+      "settingKeys": [
+        "personaFullBackupEnabled"
+      ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
       "blockers": [
@@ -10753,32 +10919,43 @@
       "details": {
         "capabilities": [
           {
-            "id": null,
-            "name": "Persona Full Backup",
-            "description": "Manually export current Personas with accessible avatars, full Highlights and separate Rulebook/Lorebook attachment observations. Missing IDs or unresolved attachments are reported.",
-            "aliases": [],
-            "settings": [],
-            "category": "My Personas and Persona picker",
-            "target": null,
+            "id": "persona-full-backup",
+            "name": "Full Persona Backup",
+            "description": "Download current Persona names, highlights, avatars and observed Lorebook and Rulebook attachments. Missing or uncertain information is marked in the backup.",
+            "aliases": [
+              "backup all personas",
+              "export personas",
+              "persona zip"
+            ],
+            "settings": [
+              "persona Full Backup Enabled"
+            ],
+            "category": "Data & Backup",
+            "target": "personaFullBackupEnabled",
             "platform": null,
             "requires": [],
             "maturity": null
           }
         ],
         "settingsSections": [
-          "My Personas and Persona picker"
+          "Data & Backup"
         ],
-        "settingsNames": [],
+        "settingsNames": [
+          "persona Full Backup Enabled"
+        ],
         "where": "My Personas and Persona picker",
         "guide": {
           "path": "features.md",
           "anchor": "chat-tools"
         },
-        "optionalRelated": [],
+        "optionalRelated": [
+          "persona-organizer",
+          "personas"
+        ],
         "nativeRequirements": "Requires accessible native Persona editors. No bypass of Persona limits or automatic attachment restore.",
         "platformNotes": [],
         "limitations": [
-          "Export is not automatic native restoration. Persona Organizer supplies the live editor reader; the Organizer interface need not be enabled.",
+          "Export is not automatic native restoration. The independent shared Persona reader is included; Persona Organizer and automatic assignment are not required.",
           "Independent browser and package behavior has not been verified."
         ],
         "examples": [
@@ -10786,44 +10963,60 @@
           "restore a persona",
           "export persona"
         ],
-        "dependencyReasons": {
-          "persona-organizer": "Provides the live editor reader; the Organizer interface does not need to be enabled."
-        },
-        "metadataSource": "reviewed source/guide exception"
+        "dependencyReasons": {},
+        "metadataSource": "feature-registry + reviewed package mapping"
       },
       "searchTerms": [
         "persona-full-backup",
         "Persona Full Backup",
         "Organization",
         "Manually export current Personas with accessible avatars, full Highlights and separate Rulebook/Lorebook attachment observations. Missing IDs or unresolved attachments are reported.",
-        "My Personas and Persona picker",
+        "persona Full Backup Enabled",
+        "personaFullBackupEnabled",
+        "Full Persona Backup",
+        "Download current Persona names, highlights, avatars and observed Lorebook and Rulebook attachments. Missing or uncertain information is marked in the backup.",
+        "Data & Backup",
+        "backup all personas",
+        "export personas",
+        "persona zip",
         "back up personas",
         "restore a persona",
-        "export persona",
-        "persona-organizer",
-        "Persona Organizer"
+        "export persona"
       ]
     },
     {
       "id": "persona-organizer",
       "label": "Persona Organizer",
-      "description": "Save and organize local Persona copies with folders, favorites, notes and refresh tools. Supplies the current-editor reader used by Full Persona Backup.",
+      "description": "Save and organize local Persona copies with display names, titles, notes, folders, favorites, search and refresh tools. Uses the shared native Persona reader independently of Persona Backup or automatic assignment.",
       "section": "Organization",
       "group": "personas",
-      "requiredFeatures": [
-        "personas"
-      ],
+      "requiredFeatures": [],
       "runtimeScripts": [
         "content/persona-organizer.js"
       ],
-      "requiredHelpers": [],
+      "requiredHelpers": [
+        "content/persona-reader.js"
+      ],
       "cssFiles": [
         "content/styles/persona-manager.css"
       ],
       "settingsScripts": [],
       "backgroundFiles": [],
       "backgroundServices": [],
-      "settingKeys": [],
+      "settingKeys": [
+        "personaOrgDisplayNames",
+        "personaOrgTitles",
+        "personaOrgNotes",
+        "personaOrgSorting",
+        "personaOrgSearch",
+        "personaOrgFavorites",
+        "personaOrgFolders",
+        "personaOrgLibrary",
+        "personaOrgDuplicate",
+        "personaOrgProfileLinks",
+        "personaOrgChatNameMode",
+        "enablePersonaOrganizer"
+      ],
       "customBuildStatus": "experimental-unverified",
       "fullRuntimeStatus": "lifecycle-gated",
       "blockers": [
@@ -10837,6 +11030,24 @@
       },
       "details": {
         "capabilities": [
+          {
+            "id": "persona-organizer",
+            "name": "Persona Organizer",
+            "description": "Organize Personas with private display names, titles, notes, folders and favorites, and restore local copies when available.",
+            "aliases": [
+              "persona folders",
+              "sort personas",
+              "persona manager"
+            ],
+            "settings": [
+              "enable Persona Organizer"
+            ],
+            "category": "Chat Tools",
+            "target": "enablePersonaOrganizer",
+            "platform": null,
+            "requires": [],
+            "maturity": null
+          },
           {
             "id": "persona-manager",
             "name": "Persona saving & Persona Manager",
@@ -10866,8 +11077,19 @@
           "Chat Tools"
         ],
         "settingsNames": [
-          "save Personas From Pages",
+          "persona Org Display Names",
+          "persona Org Titles",
+          "persona Org Notes",
+          "persona Org Sorting",
+          "persona Org Search",
+          "persona Org Favorites",
+          "persona Org Folders",
+          "persona Org Library",
+          "persona Org Duplicate",
+          "persona Org Profile Links",
+          "persona Org Chat Name Mode",
           "enable Persona Organizer",
+          "save Personas From Pages",
           "show Persona Quick Switch"
         ],
         "where": "My Personas and Persona picker",
@@ -10876,44 +11098,67 @@
           "anchor": "chat-tools"
         },
         "optionalRelated": [
-          "persona-full-backup"
+          "persona-full-backup",
+          "personas"
         ],
         "nativeRequirements": "Specific native controls and account access may be required; no subscription entitlement is promised.",
         "platformNotes": [],
         "limitations": [
-          "Current-editor refresh uses native Persona background messages; the Personas module must be installed. Native account limits still apply.",
+          "Native account limits still apply; editor observations may be incomplete.",
           "Independent browser and package behavior has not been verified."
         ],
         "examples": [
           "restore a persona",
           "persona library"
         ],
-        "dependencyReasons": {
-          "personas": "Owns the rendered Persona editor snapshot and approved avatar-fetch background message routes."
-        },
+        "dependencyReasons": {},
         "metadataSource": "feature-registry + reviewed package mapping"
       },
       "searchTerms": [
         "persona-organizer",
         "Persona Organizer",
         "Organization",
-        "Save and organize local Persona copies with folders, favorites, notes and refresh tools. Supplies the current-editor reader used by Full Persona Backup.",
+        "Save and organize local Persona copies with display names, titles, notes, folders, favorites, search and refresh tools. Uses the shared native Persona reader independently of Persona Backup or automatic assignment.",
+        "persona Org Display Names",
+        "persona Org Titles",
+        "persona Org Notes",
+        "persona Org Sorting",
+        "persona Org Search",
+        "persona Org Favorites",
+        "persona Org Folders",
+        "persona Org Library",
+        "persona Org Duplicate",
+        "persona Org Profile Links",
+        "persona Org Chat Name Mode",
+        "enable Persona Organizer",
+        "personaOrgDisplayNames",
+        "personaOrgTitles",
+        "personaOrgNotes",
+        "personaOrgSorting",
+        "personaOrgSearch",
+        "personaOrgFavorites",
+        "personaOrgFolders",
+        "personaOrgLibrary",
+        "personaOrgDuplicate",
+        "personaOrgProfileLinks",
+        "personaOrgChatNameMode",
+        "enablePersonaOrganizer",
+        "Organize Personas with private display names, titles, notes, folders and favorites, and restore local copies when available.",
+        "Chat Tools",
+        "persona folders",
+        "sort personas",
+        "persona manager",
         "Persona saving & Persona Manager",
         "Keep local persona copies and organize them with folders, favorites and notes.",
-        "Chat Tools",
         "persona library",
         "restore persona",
         "persona avatar",
         "persona backup",
         "refresh persona",
         "persona groups",
-        "persona folders",
         "save Personas From Pages",
-        "enable Persona Organizer",
         "show Persona Quick Switch",
-        "restore a persona",
-        "personas",
-        "Personas"
+        "restore a persona"
       ]
     },
     {
@@ -11011,7 +11256,8 @@
         "content/personas.js"
       ],
       "requiredHelpers": [
-        "shared/persona-rules.js"
+        "shared/persona-rules.js",
+        "content/persona-reader.js"
       ],
       "cssFiles": [],
       "settingsScripts": [
@@ -14684,14 +14930,14 @@
   "disclaimer": "Individual feature builds remain experimental. Shared Settings and background code are not fully separated.",
   "metadata": {
     "schema": "sqol-custom-feature-details/v1",
-    "sourceVersion": "0.3.20",
+    "sourceVersion": "0.3.29",
     "packagePlatforms": [
       "Chrome",
       "Brave"
     ],
     "guidePath": "features.md",
     "browserStatus": "experimental-unverified",
-    "registryCount": 167,
+    "registryCount": 172,
     "descriptionCount": 141,
     "sharedCore": "Shared settings, storage, lifecycle and safety infrastructure plus other not-yet-isolated assets. Included does not mean enabled."
   }

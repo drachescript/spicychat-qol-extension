@@ -6,6 +6,7 @@ function readSettingsFromPage() {
     enabled: checked("enabled"),
     enableReportLinkCollector: checked("enableReportLinkCollector"),
     saiToolkitCompatibility: checked("saiToolkitCompatibility", false),
+    scCreatorsCompatibility: checked("scCreatorsCompatibility", true),
     globalNsfwMode: value("globalNsfwMode", "ignore"),
 
 
@@ -58,6 +59,7 @@ function readSettingsFromPage() {
     lorebookProtectEntryDrafts: checked("lorebookProtectEntryDrafts", false),
     lorebookEditShortcuts: checked("lorebookEditShortcuts", false),
     lorebookEntryManager: checked("lorebookEntryManager", false),
+    lorebookEntryOrganizer: checked("lorebookEntryOrganizer", false),
     lorebookMultiEntryWorkspace: checked("lorebookMultiEntryWorkspace", false),
     lorebookEntrySelectionCheckbox: checked("lorebookEntrySelectionCheckbox", true),
     lorebookEntryShowTokenCount: checked("lorebookEntryShowTokenCount", true),
@@ -189,6 +191,7 @@ function readSettingsFromPage() {
     showFavoritesScanButton: checked("showFavoritesScanButton", true),
     showFavoriteHistoryButton: checked("showFavoriteHistoryButton"),
     enableFavoritesRecovery: checked("enableFavoritesRecovery"),
+    enableFavoritesCollectionManager: checked("enableFavoritesCollectionManager"),
     favoriteBotSortMode: value("favoriteBotSortMode", "newest"),
     favoriteBotRelationFilter: value("favoriteBotRelationFilter", "all"),
     favoriteBotFolderFilter: value("favoriteBotFolderFilter", "all"),
@@ -221,11 +224,14 @@ function readSettingsFromPage() {
 
 
     hideChatPlusButton: checked("hideChatPlusButton"),
+    hideChatAdvancedMenu: checked("hideChatAdvancedMenu"),
     hideNativeChatQuickFormatting: checked("hideNativeChatQuickFormatting"),
     hideChatImageButton: checked("hideChatImageButton"),
     replaceChatImageWithOocButton: checked("replaceChatImageWithOocButton"),
     showAsteriskButton: false,
     composerShortcutPlacement: ["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right",
+    enableChatKeyboardShortcuts: checked("enableChatKeyboardShortcuts"),
+    chatKeyboardShortcuts: normalizeChatKeyboardBindings(value("chatKeyboardShortcuts", '{"previous":"ArrowLeft","next":"ArrowRight"}')),
     chatEnterKeyBehavior: ["site-default", "send", "newline"].includes(value("chatEnterKeyBehavior")) ? value("chatEnterKeyBehavior") : "site-default",
     autoPairAsterisks: checked("autoPairAsterisks"),
     showFormattingToolbar: checked("showFormattingToolbar"),
@@ -383,6 +389,17 @@ function readSettingsFromPage() {
     enablePersonaOrganizer: checked("enablePersonaOrganizer"),
     personaFolders: value("personaFolders", ""),
     personaShowLocalMetaInPicker: checked("personaShowLocalMetaInPicker"),
+    personaOrgDisplayNames: checked("personaOrgDisplayNames", true),
+    personaOrgTitles: checked("personaOrgTitles", true),
+    personaOrgNotes: checked("personaOrgNotes", true),
+    personaOrgSorting: checked("personaOrgSorting", true),
+    personaOrgSearch: checked("personaOrgSearch", true),
+    personaOrgFavorites: checked("personaOrgFavorites", true),
+    personaOrgFolders: checked("personaOrgFolders", true),
+    personaOrgLibrary: checked("personaOrgLibrary", true),
+    personaOrgDuplicate: checked("personaOrgDuplicate", true),
+    personaOrgProfileLinks: checked("personaOrgProfileLinks", true),
+    personaOrgChatNameMode: ["alias","title"].includes(value("personaOrgChatNameMode")) ? value("personaOrgChatNameMode") : "native",
     showPersonaQuickSwitch: checked("showPersonaQuickSwitch"),
     autoAcceptPersonaChange: checked("autoAcceptPersonaChange"),
     personaQuickSwitchLimit: Math.max(1, Math.min(12, Number(value("personaQuickSwitchLimit", "6")) || 6)),
@@ -541,6 +558,7 @@ function readSingleSettingFromPage(settingKey) {
     case "enabled": return (checked("enabled"));
     case "enableReportLinkCollector": return checked("enableReportLinkCollector");
     case "saiToolkitCompatibility": return (checked("saiToolkitCompatibility", false));
+    case "scCreatorsCompatibility": return checked("scCreatorsCompatibility", true);
     case "globalNsfwMode": return (value("globalNsfwMode", "ignore"));
 
 
@@ -590,6 +608,7 @@ function readSingleSettingFromPage(settingKey) {
     case "lorebookRememberEntrySort": return (checked("lorebookRememberEntrySort", false));
     case "lorebookProtectEntryDrafts": return (checked("lorebookProtectEntryDrafts", false));
     case "lorebookEditShortcuts": return (checked("lorebookEditShortcuts", false));
+    case "lorebookEntryOrganizer": return checked("lorebookEntryOrganizer", false);
     case "lorebookEntryManager": return (checked("lorebookEntryManager", false));
     case "lorebookMultiEntryWorkspace": return (checked("lorebookMultiEntryWorkspace", false));
     case "lorebookEntrySelectionCheckbox": return (checked("lorebookEntrySelectionCheckbox", true));
@@ -717,6 +736,7 @@ function readSingleSettingFromPage(settingKey) {
     case "showFavoritesScanButton": return (checked("showFavoritesScanButton", true));
     case "showFavoriteHistoryButton": return (checked("showFavoriteHistoryButton"));
     case "enableFavoritesRecovery": return (checked("enableFavoritesRecovery"));
+    case "enableFavoritesCollectionManager": return (checked("enableFavoritesCollectionManager"));
     case "favoriteBotSortMode": return (value("favoriteBotSortMode", "newest"));
     case "favoriteBotRelationFilter": return (value("favoriteBotRelationFilter", "all"));
     case "favoriteBotFolderFilter": return (value("favoriteBotFolderFilter", "all"));
@@ -745,11 +765,14 @@ function readSingleSettingFromPage(settingKey) {
 
 
     case "hideChatPlusButton": return (checked("hideChatPlusButton"));
+    case "hideChatAdvancedMenu": return (checked("hideChatAdvancedMenu"));
     case "hideNativeChatQuickFormatting": return (checked("hideNativeChatQuickFormatting"));
     case "hideChatImageButton": return (checked("hideChatImageButton"));
     case "replaceChatImageWithOocButton": return (checked("replaceChatImageWithOocButton"));
     case "showAsteriskButton": return false;
     case "composerShortcutPlacement": return (["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right");
+    case "enableChatKeyboardShortcuts": return checked("enableChatKeyboardShortcuts");
+    case "chatKeyboardShortcuts": return normalizeChatKeyboardBindings(value("chatKeyboardShortcuts"));
     case "chatEnterKeyBehavior": return (["site-default", "send", "newline"].includes(value("chatEnterKeyBehavior")) ? value("chatEnterKeyBehavior") : "site-default");
     case "autoPairAsterisks": return (checked("autoPairAsterisks"));
     case "showFormattingToolbar": return (checked("showFormattingToolbar"));
@@ -790,6 +813,9 @@ function readSingleSettingFromPage(settingKey) {
     case "enableCustomPersonaPictures": return checked("enableCustomPersonaPictures");
     case "enableCustomPictureLibrary": return checked("enableCustomPictureLibrary");
     case "chatSceneGalleriesEnabled": return (checked("chatSceneGalleriesEnabled"));
+    case "chatBackgroundUseAvatar": return checked("chatBackgroundUseAvatar");
+    case "chatBackgroundAnimateAvatar": return checked("chatBackgroundAnimateAvatar");
+    case "chatBackgroundBubbleOpacity": return Math.max(25, Math.min(100, Number(value("chatBackgroundBubbleOpacity", "100")) || 100));
     case "chatBackgroundDim": return (Math.min(90, Math.max(0, Number(value("chatBackgroundDim", "45")) || 0)));
     case "chatBackgroundBlur": return (Math.min(30, Math.max(0, Number(value("chatBackgroundBlur", "0")) || 0)));
     case "chatBackgroundFit": return (["cover", "contain", "tile"].includes(value("chatBackgroundFit", "cover")) ? value("chatBackgroundFit", "cover") : "cover");
@@ -902,6 +928,17 @@ function readSingleSettingFromPage(settingKey) {
     case "enablePersonaOrganizer": return (checked("enablePersonaOrganizer"));
     case "personaFolders": return (value("personaFolders", ""));
     case "personaShowLocalMetaInPicker": return (checked("personaShowLocalMetaInPicker"));
+    case "personaOrgDisplayNames": return checked("personaOrgDisplayNames", true);
+    case "personaOrgTitles": return checked("personaOrgTitles", true);
+    case "personaOrgNotes": return checked("personaOrgNotes", true);
+    case "personaOrgSorting": return checked("personaOrgSorting", true);
+    case "personaOrgSearch": return checked("personaOrgSearch", true);
+    case "personaOrgFavorites": return checked("personaOrgFavorites", true);
+    case "personaOrgFolders": return checked("personaOrgFolders", true);
+    case "personaOrgLibrary": return checked("personaOrgLibrary", true);
+    case "personaOrgDuplicate": return checked("personaOrgDuplicate", true);
+    case "personaOrgProfileLinks": return checked("personaOrgProfileLinks", true);
+    case "personaOrgChatNameMode": return ["alias","title"].includes(value("personaOrgChatNameMode")) ? value("personaOrgChatNameMode") : "native";
     case "showPersonaQuickSwitch": return (checked("showPersonaQuickSwitch"));
     case "autoAcceptPersonaChange": return (checked("autoAcceptPersonaChange"));
     case "personaQuickSwitchLimit": return (Math.max(1, Math.min(12, Number(value("personaQuickSwitchLimit", "6")) || 6)));
@@ -1032,6 +1069,8 @@ function autosaveSettingKeysForControl(control) {
   const id = String(control.id || "").trim();
   if (!id) return [];
   if (id === "quickDislikeOnBlock") return ["quickDislikeIdleEnabled"];
+  // Materialize the inherited Copy choice before changing the old combined switch.
+  if (id === "showChatExportButton" && typeof loadedSettingsSnapshot.showChatCopyButton !== "boolean" && document.getElementById("showChatCopyButton")) return ["showChatCopyButton", id];
   if (id === "chatBubbleAiActionMode" || id === "chatBubbleUserActionMode") return [id, "chatBubblePreserveActionColors"];
   return readSingleSettingFromPage(id) === SETTINGS_AUTOSAVE_MISSING ? [] : [id];
 }
@@ -1130,17 +1169,27 @@ async function persistGranularSettingsPatch(patch, previous = {}, { verify = fal
     at: Date.now(),
     previous: Object.fromEntries(entries.map(([name]) => [name, previous[name]]))
   };
+  if (verify && nativeAndroidOptionsStorage() && (indexChanged || !granularSettingsMigrationSeen)) {
+    try {
+      const current = await chromeLocalGetDirect([GRANULAR_SETTINGS_INDEX_KEY]);
+      if (current[GRANULAR_SETTINGS_INDEX_KEY] !== undefined && !Array.isArray(current[GRANULAR_SETTINGS_INDEX_KEY])) return false;
+      const fresh = new Set(normalizeGranularSettingsIndex(current[GRANULAR_SETTINGS_INDEX_KEY]));
+      for (const [name] of entries) fresh.add(name);
+      payload[GRANULAR_SETTINGS_INDEX_KEY] = [...fresh].sort();
+      granularSettingsIndexCache = fresh;
+    } catch { return false; }
+  }
   const ok = await rawStorageSet(payload);
   if (!ok) return false;
   granularSettingsMigrationSeen = true;
   if (!verify) { recordSettingsPreferenceChanges(patch, previous); return true; }
   const keys = entries.map(([name]) => granularSettingStorageKey(name));
-  const readback = await new Promise(resolve => {
-    try { chrome.storage.local.get(keys, result => resolve(chrome.runtime.lastError ? {} : (result || {}))); }
-    catch { resolve({}); }
-  });
-  const verified = entries.every(([name, expected]) => storageValueMatches(readback[granularSettingStorageKey(name)], expected));
+  let readback;
+  try { readback = await chromeLocalGetDirect([...keys, GRANULAR_SETTINGS_INDEX_KEY]); } catch { return false; }
+  const index = normalizeGranularSettingsIndex(readback[GRANULAR_SETTINGS_INDEX_KEY]);
+  const verified = entries.every(([name, expected]) => index.includes(name) && storageValueMatches(readback[granularSettingStorageKey(name)], expected));
   if (verified) recordSettingsPreferenceChanges(patch, previous);
+  else for (const [name] of entries) if (!index.includes(name)) granularSettingsIndexCache.delete(name);
   return verified;
 }
 
@@ -1171,7 +1220,8 @@ async function flushSettingsAutosave({ force = false } = {}) {
   });
   settingsAutosaveFlushPromise = (async () => {
     setAutosaveStatus(force ? "Saving now…" : "Saving automatically…", "saving");
-    const ok = await persistGranularSettingsPatch(patch, previous, { verify: force });
+    const pictureToggle = ["enableChatBackgrounds", "chatBackgroundUseAvatar", "enableCustomCharacterPictures", "enableCustomPersonaPictures"].some(key => Object.hasOwn(patch,key));
+    const ok = await persistGranularSettingsPatch(patch, previous, { verify: force || pictureToggle });
     if (!ok) {
       for (const [key, value] of Object.entries(patch)) {
         if (settingsAutosavePending.has(key)) {
@@ -1265,6 +1315,11 @@ function setupSettingsAutosave() {
     if (!target) return;
     if (target.id === "creatorBotDiscordWebhookEnabled" || target.id === "creatorBotDiscordWebhookUrl") { queueAuxiliaryOptionsSave("creatorWebhook", 80); return; }
     queueSettingsAutosaveForControl(target, "change");
+    if (nativeAndroidOptionsStorage() && ['enableChatBackgrounds','chatBackgroundUseAvatar','enableCustomCharacterPictures','enableCustomPersonaPictures'].includes(target.id)) {
+      // Start saving on the change event rather than waiting for debounce
+      // while the native Options activity may be closing.
+      void flushSettingsAutosave({ force: true }).catch(() => {});
+    }
     // Some parent controls programmatically toggle a dependent checkbox. Recheck
     // only this Settings card after the event instead of rescanning the page.
     const card = target.closest?.(".card");
@@ -1297,7 +1352,10 @@ function setupSettingsAutosave() {
       // issued immediately with the tiny pending patch.
       const patch = Object.fromEntries(settingsAutosavePending);
       const previous = Object.fromEntries([...settingsAutosavePending.keys()].map(key => [key, settingsAutosavePrevious.get(key)]));
-      persistGranularSettingsPatch(patch, previous).catch(() => {});
+      if (settingsAutosaveFlushPromise) {
+        // Do not let an older in-flight write overwrite a newer toggle.
+        void settingsAutosaveFlushPromise.then(() => persistGranularSettingsPatch(patch, previous)).catch(() => {});
+      } else persistGranularSettingsPatch(patch, previous).catch(() => {});
       settingsAutosavePending.clear();
       settingsAutosavePrevious.clear();
     }
