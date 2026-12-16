@@ -881,9 +881,12 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
     if(action==='recovery-begin'){
       const firstIds=message.firstIds,headLinks=message.headLinks,limit=Number(message.limit),count=Number(message.expectedCount||0);
       if(!Array.isArray(firstIds)||!firstIds.length||firstIds.length>200||firstIds.some(id=>typeof id!=='string'||!id)||new Set(firstIds).size!==firstIds.length||!Array.isArray(headLinks)||headLinks.length!==firstIds.length||headLinks.some(link=>link!==null&&typeof link!=='string')||!Number.isInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(count)||count<0)throw Error('Invalid recovery head');
-      if(current&&stage.limit===limit&&JSON.stringify(stage.firstIds)===JSON.stringify(firstIds)&&JSON.stringify(stage.headLinks)===JSON.stringify(headLinks)&&(!count||!stage.lastReportedCount||count===stage.lastReportedCount)){respond({recovery:stage,resumed:true});return;}
+      if(!message.restart&&current&&stage.limit===limit&&JSON.stringify(stage.firstIds)===JSON.stringify(firstIds)&&JSON.stringify(stage.headLinks)===JSON.stringify(headLinks)&&(!count||!stage.lastReportedCount||count===stage.lastReportedCount)){respond({recovery:stage,resumed:true});return;}
       // Never implicitly discard a staged capture when the native head changes.
-      if(stage)throw Error('Recovery head or base changed; staged recovery and previous capture retained.');
+      if(stage){
+        if(stage.pages||stage.rawUniqueCount||message.restart!==true||stage.jobId!==message.priorRecoveryId||stage.revision!==message.priorRecoveryRevision)throw Error('Recovery head or base changed; staged recovery and previous capture retained.');
+        pages.delete(dsqExportPageRange(dsqExportPageKey(scope,stage)));
+      }
       const next={jobId:crypto.randomUUID(),branchStorage:true,baseJobId:old.jobId,baseRevision:old.revision,revision:0,pages:0,rawUniqueCount:0,linksChecked:0,lastExpectedPrev:'',lastHasLink:false,cursor:'',firstIds,headLinks,cursorHistory:[],headIds:firstIds.slice(0,20),limit,expectedCount:count,lastReportedCount:count,allActiveCount:0,standardCount:0,bytes:0,reason:'branch-recovery',checkpointAt:Date.now(),persona:message.persona?{name:String(message.persona.name||'').slice(0,2000),avatar_url:String(message.persona.avatar_url||'').slice(0,4000)}:null};
       jobs.put(next,key);respond({recovery:next,restarted:!!stage});return;
     }
@@ -1065,7 +1068,7 @@ async function dsqChatExportCheckpoint(message, sender) {
     }));
   }
   const db = await dsqOpenChatExportDatabase();
-  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short' || action==='replace-branch' || ['recovery-begin','recovery-commit','recovery-finish'].includes(action);
+  const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short' || action==='replace-short-graph' || action==='replace-branch' || ['recovery-begin','recovery-commit','recovery-finish'].includes(action);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['jobs','pages'], write ? 'readwrite' : 'readonly');
     const jobs = tx.objectStore('jobs'), pages = tx.objectStore('pages');
@@ -1131,6 +1134,25 @@ async function dsqChatExportCheckpoint(message, sender) {
           if (!old || old.jobId !== message.jobId || old.revision !== message.revision) throw Error('Checkpoint changed; reopen export before clearing');
           pages.delete(dsqExportPageRange(pageKey));
           dsqExportDiscardRecovery(scope,jobs,pages,()=>{jobs.delete(scope.key);result={};});return;
+        }
+        if(action==='replace-short-graph'){
+          const next=message.job,page=message.page,mounted=message.mountedIds;
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||old.rawUniqueCount>200||!next||typeof next.jobId!=='string'||!next.jobId||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||next.pages!==1||next.rawUniqueCount>200||next.rawUniqueCount<1||!['api-chain-start','api-exhausted'].includes(next.reason)||next.cursor||next.lastExpectedPrev||next.headChanged||next.countChanged||next.incrementalSnapshot||next.pageSegments||next.duplicateRawRows||next.missingRawIds||!Array.isArray(mounted)||!mounted.length||mounted.length>200||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length||new TextEncoder().encode(JSON.stringify(page)).length>8*1024*1024)throw Error('Invalid or stale fresh capture');
+          const audit=dsqCreateSavedGraphAudit(next,mounted);
+          if(!audit.add(1,{...page,jobId:next.jobId}))throw Error('Fresh graph page rejected; previous capture retained');
+          const {report,offBranchIds}=audit.finish();
+          if(!report.graphVerified||report.structuralIssues||report.mounted.status!=='matched'||report.linksChecked!==next.linksChecked||report.contradictions!==next.chainBreaks)throw Error('Fresh history graph could not be verified; previous capture retained');
+          const publish=()=>{
+            const committed={...next,branchStorage:false,checkpointAt:Date.now(),complete:true,mountedEvidence:report.mounted};
+            pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put(committed,scope.key);
+            dsqExportDiscardRecovery(scope,jobs,pages);result={job:committed,report,offBranchIds};
+          };
+          // If the prior capture established a terminal root, preserve that
+          // proof for endpoint-inferred roots; a partial old job has no root.
+          if(next.reason==='api-exhausted'&&['api-chain-start','api-exhausted'].includes(old.reason)){
+            const read=pages.get([pageKey,old.pageSegments?.[0]?.last||old.pages]);
+            read.onsuccess=()=>{try{if(read.result?.jobId!==old.jobId||read.result.rawIds?.at(-1)!==page.rawIds.at(-1))throw Error('Fresh history root differs from saved capture');publish();}catch(error){abort(error);}};
+          }else publish();return;
         }
         if(action==='replace-branch'){
           const next=message.job,batch=message.replacePages;

@@ -2918,6 +2918,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(record)rememberPage(record);
         emit(reason==='fetching'?'Fetching':'Verifying history');
       }
+      // A short native response can contain siblings from regeneration. Check
+      // the endpoint and the entire head again, then let the worker validate
+      // all parent paths and publish atomically. Never drop a sibling merely
+      // to make the adjacent list look linear.
+      async function replaceShortGraph(stored,first,limit){
+        if(!stored||stored.rawUniqueCount>200||!first.messages.length||first.messages.length>Math.min(limit,200))return false;
+        const guard=()=>{routeGuard();if(runLock.stopReason||runLock.cancelled||DS.canStartForegroundWork?.()===false)throw Error('Fresh capture stopped; previous capture retained.');};
+        const page=buildPage(first,'',new Set(),{lastExpectedPrev:'',persona:stored.persona});
+        if(page.missing||page.duplicates||page.lastExpectedPrev||!page.rawIds.length)return false;
+        if(first.messages.some(r=>explicitApiParent(r)===undefined&&(Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId'))))throw Error('Conflicting predecessor fields; previous capture retained.');
+        // Missing or ambiguous parents are left for the worker graph audit.
+        // A missing oldest parent alone is permitted after endpoint exhaustion.
+        const oldest=page.rawIds.at(-1),explicitRoot=apiRowStartsConversation(page.oldest);
+        const reported=Math.max(0,Number(first.num_messages||0));
+        const signature=d=>JSON.stringify([Number(d.num_messages||0),d.messages.map(r=>[String(r?.id||'').trim(),explicitApiParent(r),Object.hasOwn(r||{},'prev_id'),Object.hasOwn(r||{},'prevId')])]);
+        guard();panel.update({phaseLabel:'Checking fresh history end',count:page.rawIds.length,rawUniqueCount:page.rawIds.length,pages:1,elapsedMs:elapsed()});
+        const end=await fetchPage(oldest,limit);guard();
+        if(!Array.isArray(end.messages)||end.messages.length||reported&&Number(end.num_messages||0)&&Number(end.num_messages)!==reported)return false;
+        const head=await fetchPage('',limit);guard();
+        if(!Array.isArray(head.messages)||signature(head)!==signature(first))throw Error('Conversation changed during fresh capture; previous capture retained.');
+        // Use the last authenticated response so same-ID edits cannot reuse
+        // older message bodies from the first read.
+        if(head.messages.some(r=>explicitApiParent(r)===undefined&&(Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId'))))throw Error('Conflicting predecessor fields; previous capture retained.');
+        const confirmed=buildPage(head,'',new Set(),{lastExpectedPrev:'',persona:stored.persona});
+        const record={rawIds:confirmed.rawIds,messages:confirmed.messages,cursorBefore:'',cursorAfter:oldest,rawRows:confirmed.rawRows,duplicates:confirmed.duplicates,missing:confirmed.missing,chainBreaks:confirmed.chainBreaks,linksChecked:confirmed.linksChecked,lastReportedCount:reported,linkEvidence:confirmed.linkEvidence};
+        const next={jobId:crypto.randomUUID(),revision:stored.revision+1,pages:1,limit,cursor:'',reason:explicitRoot?'api-chain-start':'api-exhausted',rootEvidence:explicitRoot?'explicit-root':'endpoint-exhausted',expectedCount:reported,lastReportedCount:reported,rawUniqueCount:record.rawIds.length,rawRowsSeen:record.rawRows,duplicateRawRows:0,missingRawIds:0,chainBreaks:record.chainBreaks,linksChecked:record.linksChecked,lastExpectedPrev:'',headIds:confirmed.headIds,persona:head.userPersona?{name:head.userPersona.name,avatar_url:head.userPersona.avatar_url||head.userPersona.avatarUrl}:null,countChanged:false,headChanged:false,allActiveCount:record.messages.length,standardCount:record.messages.filter(m=>exportMessageAllowed(m,{})).length,options:config,elapsedMs:Math.round(performance.now()-started),requestMs:Math.round(metrics.requestMs),networkMs:Math.round(metrics.networkMs),retries:metrics.retries,authRefreshes:metrics.authRefreshes,lastRequestAt:Date.now()};
+        guard();const mounted=mountedExportIds(ids);
+        const result=await exportCheckpointCall(ids,'replace-short-graph',{jobId:stored.jobId,revision:stored.revision,job:next,page:record,mountedIds:mounted});
+        routeGuard();
+        if(!result.job||result.job.jobId!==next.jobId||result.report?.graphVerified!==true)throw Error('Fresh capture confirmation unavailable; reopen Export.');
+        job=graphAuditStatus(result.job,{report:{...result.report,jobId:next.jobId,revision:next.revision},offBranchIds:result.offBranchIds});
+        verified=true;restoreComplete=true;diskOnly=true;messages=[];rawIds=new Set();retrievalStarted=null;
+        job.currentSessionTimings={cachedMessagesReused:0,newlyRetrievedMessages:next.rawUniqueCount,currentRetrievalMs:Math.round(metrics.requestMs),currentVerificationMs:Math.max(0,Math.round(performance.now()-started-metrics.requestMs)),currentRestoreMs:0,currentRunMs:Math.round(performance.now()-started)};
+        recoveryState=null;emit('Fresh history verified',true);return true;
+      }
       // Recovery is a separate durable, unpublished scan. Normal Export continues
       // across 25-page/8-MiB batches after authenticated head and revision checks.
       // Advanced can explicitly request a single bounded batch.
@@ -2978,8 +3013,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(!head.firstIds.length)stop('branch-recovery-head-unavailable','Fresh history has no head; previous saved capture retained.');
           stage=(await exportCheckpointCall(ids,'recovery-get',prior)).recovery;
           if(autoFinishStage&&(!stage||stage.jobId!==autoFinishStage.jobId||stage.revision!==autoFinishStage.revision||stage.cursor!==autoFinishStage.cursor||stage.pages!==autoFinishStage.pages))stop('branch-recovery-stage-changed','Saved recovery changed after the local audit. Reopen Export; both captures retained.');
-          if(stage){if(stage.limit!==limit)stop('branch-recovery-head-changed','Recovery page size changed; both saved captures retained.');assertHead(first);}
-          const initial=await exportCheckpointCall(ids,'recovery-begin',{...prior,...head,limit,persona:first.userPersona?{name:first.userPersona.name,avatar_url:first.userPersona.avatar_url||first.userPersona.avatarUrl}:null});
+          if(stage&&stage.pages){if(stage.limit!==limit)stop('branch-recovery-head-changed','Recovery page size changed; both saved captures retained.');assertHead(first);}
+          const initial=await exportCheckpointCall(ids,'recovery-begin',{...prior,...head,limit,restart:!!stage&&!stage.pages,priorRecoveryId:stage?.jobId,priorRecoveryRevision:stage?.revision,persona:first.userPersona?{name:first.userPersona.name,avatar_url:first.userPersona.avatar_url||first.userPersona.avatarUrl}:null});
           stage=initial.recovery;initialRows=stage.rawUniqueCount||0;recoveryBatches++;guard();rememberState({restarted:!!initial.restarted});
           progress(initial.restarted?'History changed — new recovery stage':stage.pages?'Resuming saved branch recovery':'Preparing branch recovery');
           let explicitRoot=!!stage.pages&&stage.lastHasLink&&!stage.lastExpectedPrev;
@@ -3109,7 +3144,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         let stored=(await exportCheckpointCall(ids,'get')).job;
         const localStage=stored&&!forceNew?(await exportCheckpointCall(ids,'recovery-get',{jobId:stored.jobId,revision:stored.revision})).recovery:null;
         if(recoveryBoundaryOnly&&!localStage){const e=Error('No saved recovery boundary is available. No history fetched.');e.recoveryKind='branch-recovery-stage-changed';throw e;}
-        if(localStage){
+        if(localStage&&localStage.pages){
           const state={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:localStage.pages,savedRows:localStage.rawUniqueCount,scannedPages:0,pagesSavedThisRun:0,requests:0,batches:0,resumable:true};
           recoveryState=state;
           panel.update({phaseLabel:'Auditing staged history locally',count:0,rawUniqueCount:localStage.rawUniqueCount,pages:localStage.pages,elapsedMs:elapsed()});
@@ -3174,10 +3209,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           DS.diagOperationEnd?.(token,{outcome:review.complete?'saved-graph-reviewed':'saved-graph-unverified',counts:{scanned:stored.rawUniqueCount,changed:0,errors:review.complete?0:1},meta:{pages:stored.pages,rawUniqueCount:stored.rawUniqueCount,headMatches,completeness:review.completeness,originalRetrievalMs:stored.originalRetrievalMs,...review.currentSessionTimings}});
           return review;
         }
-        let requestedFresh=forceNew;
+        const requestedFresh=forceNew;
+        if(stored&&(forceNew||!recoveryBoundaryOnly&&(!localStage||!localStage.pages)&&stored.rawUniqueCount<=200&&recoveryRejectedPageEvidence(first.messages,'','').adjacentMismatches)){
+          // A full short capture can safely supersede an empty or obsolete
+          // stage without deleting the last saved snapshot first.
+          recoveryState={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:localStage?.pages||0,savedRows:localStage?.rawUniqueCount||0,resumable:!!localStage};
+          if(await replaceShortGraph(stored,first,limit))stored=null;
+          else recoveryState=null;
+        }
         if(stored&&forceNew){
-          if(!confirm('Start a new capture? This replaces the saved local checkpoint and any unpublished recovery progress for this conversation only. Save its export first if you need it.')){const e=Error('Fresh capture cancelled; reopen Export to review saved progress.');e.recoveryKind='branch-recovery-paused';throw e;}
-          else {await exportCheckpointCall(ids,'clear',{jobId:stored.jobId,revision:stored.revision});stored=null;}
+          // Keep the existing paginated fresh path (including raw graph audit)
+          // for conversations that do not fit the atomic short replacement.
+          // It is intentionally destructive only after explicit confirmation.
+          if(!confirm('This chat needs a full paginated fresh capture. Starting over replaces its saved local checkpoint and unfinished recovery. Open and save the previous backup first if needed. Continue?')){const e=Error('Fresh capture cancelled; previous capture retained.');e.recoveryKind='branch-recovery-paused';throw e;}
+          routeGuard();if(runLock.cancelled||runLock.stopReason)throw Error('Fresh capture cancelled; previous capture retained.');
+          await exportCheckpointCall(ids,'clear',{jobId:stored.jobId,revision:stored.revision});stored=null;
         }
         const existingRecovery=stored&&!requestedFresh?(await exportCheckpointCall(ids,'recovery-get',{jobId:stored.jobId,revision:stored.revision})).recovery:null;
         if(autoFinishStage&&(!existingRecovery||existingRecovery.jobId!==autoFinishStage.jobId||existingRecovery.revision!==autoFinishStage.revision||runLock.stopReason||runLock.cancelled)){
@@ -4110,7 +4156,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const head=document.createElement('div');head.className='ds-export-head';
     const details=document.createElement('div');const title=document.createElement('h2');title.textContent=status.previousRecoveryBackup?'Previous saved backup — not current history':'Large chat export — saved locally';
     const summary=document.createElement('p');const note=document.createElement('p');
-    note.textContent=status.previousRecoveryBackup?'This is the earlier saved snapshot, not a verified export of the current conversation. Recovery progress remains separate. Download the backup if needed, then continue recovery.':status.localGraphReview?'Saved history reviewed locally after an authenticated head check. No older messages were fetched again. Raw replies, including alternatives, are retained. This does not revalidate older server edits.':'Automatic preview is disabled. Full message pages are stored in this browser’s QoL IndexedDB, excluded from cloud sync. Export can append verified new messages automatically. Start fresh re-fetches the entire history after confirmation.';
+    note.textContent=status.previousRecoveryBackup?'This is the earlier saved snapshot, not a verified export of the current conversation. Recovery progress remains separate. Download the backup if needed, then continue recovery.':status.localGraphReview?'Saved history reviewed locally after an authenticated head check. No older messages were fetched again. Raw replies, including alternatives, are retained. This does not revalidate older server edits.':'Automatic preview is disabled. Full message pages are stored in this browser’s QoL IndexedDB, excluded from cloud sync. Export can append verified new messages automatically. Fresh API capture rechecks short chats before replacing saved data. Full paginated restarts require confirmation.';
     details.append(title,summary,note);const close=makeExportButton('ds-export-large-close','×','Close');head.append(details,close);
     const controls=document.createElement('div');controls.className='ds-export-controls';
     const format=makeExportSelect('ds-export-large-format','Format',[['json.gz','Compressed JSON (.json.gz)'],['json','JSON backup'],['text','Plain text'],['markdown','Markdown'],['html','HTML archive']]);
@@ -4401,6 +4447,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       recoveryBoundaryButton.hidden=!pendingRecovery?.audit?.canResume||pendingRecovery?.audit?.rootStatus==='explicit-root';
       if(pendingRecovery?.audit) count.textContent+=` · Local audit: ${pendingRecovery.audit.rawRows.toLocaleString()} raw rows / ${pendingRecovery.audit.uniqueIdentities.toLocaleString()} unique IDs / ${pendingRecovery.audit.verifiedActiveChainLength.toLocaleString()} head-reachable identities · ${pendingRecovery.audit.structuralIssues} structural issue indicator(s) · ${pendingRecovery.audit.repairAssessment}.`;
       if(pendingRecovery) count.textContent += ` · Recovery: ${Number(pendingRecovery.savedPages||0).toLocaleString()} pages / ${Number(pendingRecovery.savedRows||0).toLocaleString()} staged rows. Previous ${Number(pendingRecovery.priorRows||0).toLocaleString()}-row capture retained separately.${pendingRecovery.restarted?' The head changed; only the unpublished stage restarted.':''}`;
+      const freshPrimary=canUseApiHistory&&!historyAlreadyComplete;
+      if(freshPrimary&&actions.firstElementChild!==refreshApiButton)actions.prepend(refreshApiButton);
+      refreshApiButton.textContent=freshPrimary?'Fresh API capture':'Start fresh API capture…';
       const refreshHidden = !canUseApiHistory;
       if (refreshApiButton.hidden !== refreshHidden) refreshApiButton.hidden = refreshHidden;
       const nativeHidden = status?.source === "dom" && status?.complete === true && !findLoadPreviousMessagesButton();
@@ -4438,7 +4487,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       printButton.disabled = format.value !== "html";
       downloadButton.textContent = `${status?.complete===false ? "Save partial" : "Download"} ${exportExt().toUpperCase()}`;
       if (DS.isNativeAndroidStorage?.() && !status?.checkpoint) countNote.textContent = "Android captures are held in memory; they cannot resume after closing or reloading. SpicyChat’s native count may differ from the active conversation chain.";
-      if (status?.checkpoint) countNote.textContent = "Saved message pages stay local and are not cloud-synced. Export can refresh short captures or append verified new messages automatically. Start fresh explicitly re-fetches the whole history after confirmation.";
+      if (status?.checkpoint) countNote.textContent = "Saved message pages stay local and are not cloud-synced. Export can refresh short captures or append verified new messages automatically. Fresh API capture rechecks short chats before replacing saved data. Full paginated restarts require confirmation.";
       if (status?.checkpoint) count.textContent += " " + exportSessionSummary(status);
       if(memories.checked){const m=memoryExportValue(workingData,opts());count.textContent+=m.status==='retrieved'||m.status==='empty-confirmed'?` · Memories: ${m.items.length} retrieved (separate snapshot).`:m.status==='not-fetched'?' · Memories will be read on export.':` · Memories: ${m.status}${m.reason?' ('+m.reason+')':''}.`;}
       if(status?.paginationRetries)count.textContent+=` · ${status.paginationRetries} smaller-page pagination ${status.paginationRetries===1?'retry':'retries'} (saved capture total).`;
@@ -4620,7 +4669,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         auditCheckpointButton.disabled=historyBusy;
         apiHistoryButton.textContent = pendingRecovery?.resumable ? "Continue recovery until verified" : pendingRecovery ? "Re-audit staged history" : "Retry full chat fetch";
         if(pendingRecovery&&!count.textContent.includes('recovery pages saved'))count.textContent+=` · ${Number(pendingRecovery.savedPages||0).toLocaleString()} recovery pages saved (${Number(pendingRecovery.savedRows||0).toLocaleString()} rows); previous capture retained.`;
-        refreshApiButton.textContent = "Start fresh API capture…";
+        refreshApiButton.textContent = workingData.captureStatus?.complete ? "Start fresh API capture…" : "Fresh API capture";
         nativeHistoryButton.textContent = nativeCapture.clicked && !workingData.captureStatus?.complete
           ? "Resume page compatibility load (very slow)"
           : "Load full chat through page (very slow)";

@@ -2,6 +2,10 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.29
+- Made Fresh API capture the first action after an interrupted export. Short chats are verified before replacing saved captures, without a separate recovery review.
+- Fixed short-chat export recovery rejecting valid alternative replies returned alongside the active message chain. Verified branches are retained and labeled, while missing links, changed history and other genuine conflicts still stop replacement.
+
 ## 0.3.28
 - Added a separate option to hide the advanced composer menu entirely, without hiding Suggest Prompt or the separate OOC shortcut. <!-- qol-setting:hideChatAdvancedMenu -->
 - Fixed page-based chat exports losing ordinary dialogue when a message also contains a native command. The OOC checkbox now controls the command portion independently in this case.
