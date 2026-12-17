@@ -978,12 +978,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { ids: unique([...(store?.ids || [])]), meta: { ...(store?.meta || {}) } };
   }
   async function saveAndVerify(key, store, ids) {
-    const result = await DS.storageSet?.({ [key]: store }, { immediate: true });
+    const token=DS.diagOperationStart?.('favorites','history-save-and-verify',{phase:'storage-commit-readback',items:store.ids?.length||0});let outcome='failed';
+    try{const result = await DS.storageSet?.({ [key]: store }, { immediate: true });
     if (result !== true) throw new Error(`${key} could not be saved`);
     const saved = await getStored(key);
     const savedIds=new Set(saved?.ids||[]);
     if (!Array.isArray(saved?.ids) || ids.some(id => !savedIds.has(id))) throw new Error(`${key} save could not be verified`);
-    return saved;
+    outcome='completed';return saved;}finally{DS.diagOperationEnd?.(token,{outcome});}
   }
   const journalUuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   async function journalIdentity(){
@@ -1699,8 +1700,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (scanEnabled()) {
       if (!scan) { scan = button('Scan Favorites','scan',() => {if(state.scanning){state.cancelScan=true;window.dispatchEvent(new CustomEvent('ds-qol-favorites-account-request-v1',{detail:JSON.stringify({requestId:'dsfav-stop-'+Date.now(),action:'stop-collection-read'})}));}else void scanFavorites();}); scan.id = 'ds-favorites-scan'; host.append(scan); }
       if (!scanStatus) { scanStatus = document.createElement('span'); scanStatus.id = 'ds-favorites-scan-status'; host.append(scanStatus); }
-      scanStatus.textContent = scanStatusLabel(state.status);
-      scanStatus.title = state.status;
+      const label=scanStatusLabel(state.status);if(scanStatus.textContent!==label)scanStatus.textContent=label;
+      if(scanStatus.title!==state.status)scanStatus.title=state.status;
     } else { scan?.remove(); scanStatus?.remove(); }
     let recoverJournal=document.getElementById('ds-favorites-recover-checkpoint');
     if(scanEnabled()&&DS.sharedRuntimeCapability?.("favoritesScanJournal")===true&&navigator.locks?.request){if(!recoverJournal){recoverJournal=button('Recover scan checkpoint','recover-scan-checkpoint',()=>void recoverScanJournal());recoverJournal.id='ds-favorites-recover-checkpoint';recoverJournal.title='Recover locally staged metadata from interrupted scans; no native requests';host.append(recoverJournal);}recoverJournal.disabled=state.scanning||state.busy||state.cleanupRunning;}else recoverJournal?.remove();
@@ -1765,7 +1766,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     state.cleanupLoaded = false;
     if (!state.cleanupRunning) state.cleanupJob = null;
     state.observer?.disconnect(); state.observer = null; state.observerRoot = null;
-    clearTimeout(state.refreshTimer); state.refreshTimer = null;
+    clearTimeout(state.refreshTimer); state.refreshTimer = null;clearTimeout(passiveRefreshTimer);passiveRefreshTimer=null;
+  }
+  let passiveRefreshTimer=null;
+  function schedulePassiveRefresh(){
+    if(passiveRefreshTimer!==null)return;
+    passiveRefreshTimer=setTimeout(()=>{passiveRefreshTimer=null;if(isPage()){renderLauncher();historyControls();if(state.active)selectionCards();void syncVisibleFavorites();}},350);
   }
   function refresh() {
     if (!isPage()) { if (state.observer || state.active || document.getElementById(LAUNCHER)) cleanup(); return; }
@@ -1787,7 +1793,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         let nativeAddition = false;
         for (const mutation of mutations) {
           for (const node of mutation.addedNodes) {
-            if (node instanceof Element && !node.closest?.('[data-ds-owned="1"]')) {
+            if (node instanceof Element && !node.closest?.('[data-ds-owned="1"],#ds-favorites-collection-manager,#ds-favorites-full-panel')) {
               nativeAddition = true;
               break;
             }
@@ -1795,8 +1801,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (nativeAddition) break;
         }
         if (!nativeAddition) return;
-        if (state.refreshTimer) return;
-        state.refreshTimer = setTimeout(() => { state.refreshTimer = null; if (isPage()) { renderLauncher(); historyControls(); if (state.active) selectionCards(); void syncVisibleFavorites(); } }, 300);
+        schedulePassiveRefresh();
       });
       state.observerRoot = root;
       state.observer.observe(root, { childList: true, subtree: true });
@@ -1804,7 +1809,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   document.addEventListener('click', handleCardClick, true);
   window.addEventListener('popstate', () => setTimeout(refresh, 150));
-  document.addEventListener('click', e => { if (e.target.closest?.('a[href]')) setTimeout(refresh, 200); }, true);
+  document.addEventListener('click', e => { if (isPage()&&e.target.closest?.('a[href]')) schedulePassiveRefresh(); }, true);
   // Called by the existing Favorites lifecycle (no permanent polling on other pages).
   DS.refreshFavoritesBulkManager = refresh;
   DS.cancelObsoleteFavoriteSelection = () => { if (!isPage() && (state.active || state.observer)) cleanup(); };

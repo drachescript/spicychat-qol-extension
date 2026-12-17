@@ -184,7 +184,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("remove later buttons", () => DS.removeLaterBotButtons?.());
     DS.removeExcludedTagGrouping?.();
     await runStep("remove tag template button", () => {
-      (DS.qsa?.(".ds-tag-template-button") || []).forEach(button => button.remove());
+      (DS.qsa?.(".ds-tag-template-button,.ds-discovery-default-controls") || []).forEach(button => button.remove());
+      document.getElementById("ds-favorite-only-card-menu-style")?.remove();
     });
     await runStep("remove bot editor snippets", () => DS.removeBotEditorSnippetTools?.());
     await runStep("remove bot editor save actions", () => DS.removeBotEditorSaveActions?.());

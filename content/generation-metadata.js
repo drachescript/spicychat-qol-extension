@@ -19,6 +19,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let records = {};
   let loadPromise = null;
   let saveTimer = null;
+  let displaySaveFailures = 0;
   let metadataRetryTimers = [];
   let initializedRoute = "";
   let lastDisplaySignature = "";
@@ -246,11 +247,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
   function scheduleSave() {
-    if (!pendingRecords.size) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(flushPending,350);
+    if (!pendingRecords.size || saveTimer!==null) return;
+    // Do not debounce indefinitely while history events keep arriving.
+    saveTimer = setTimeout(flushPending,displaySaveFailures?Math.min(5000,350*2**displaySaveFailures):350);
   }
   async function flushPending() {
+    if(saveTimer!==null)clearTimeout(saveTimer);
+    saveTimer=null;
     if(saving||!pendingRecords.size)return;
     saving=true;
     try{
@@ -258,14 +261,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const sentAt=performance.now();
       const result=await sendPatch(batch);
       window.__DSQ_REPORT_MODEL_STORAGE__?.(result,"display",batch.length,performance.now()-sentAt);
-      if(result?.ok){
+      if(result?.ok&&!result.cacheError){
+        displaySaveFailures=0;
         for(const row of batch)if(pendingRecords.get(row.id)===row)pendingRecords.delete(row.id);
         compactRecords();
-        if(pendingRecords.size)scheduleSave();
       }else{
-        // No stale whole-cache fallback. Retry on a future observed event only.
+        // Keep the batch on a cache failure; durable evidence is independent.
+        // Limit automatic retries; subsequent observations can re-arm the lane.
+        displaySaveFailures=Math.min(3,displaySaveFailures+1);
       }
-    }finally{saving=false;}
+    }finally{saving=false;if(pendingRecords.size&&displaySaveFailures<3)scheduleSave();}
   }
 
   function mergeRecord(value) {

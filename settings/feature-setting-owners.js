@@ -29,7 +29,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "character-token-optimizer": ["enableCharacterTokenOptimizer"],
   "recommendation-helpers": ["enableRecommendationHelpers", "recommendationHideFavoriteBots", "recommendationHideOwnBots", "recommendationOnlyUnopened", "recommendationOnlyLorebook", "recommendationSessionHideButtons", "recommendationRandomButton", "recommendationHideLaterBots", "recommendationHideNotInterested", "recommendationPreferFavoriteCreators", "recommendationShowReasonBadges", "recommendationPreferredTags", "recommendationAvoidTags", "recommendationAvoidWords"],
   "saved-snippets": ["enableSavedTextSnippets"],
-  "tags-nsfw": ["autoTags", "showTagTemplateButton", "groupExcludedTags", "includeTags", "excludeTags"],
+  "tags-nsfw": ["defaultDefinitionSizes", "defaultFeatureIncludes", "defaultFeatureExcludes", "favoriteOnlyCardMenu", "autoTags", "showTagTemplateButton", "groupExcludedTags", "includeTags", "excludeTags"],
   "tag-aliases": ["showTagExplanations", "enableTagAliases", "tagAliasRules", "tagAliasShowDisplay"],
   "local-tag-matching": ["localTagMatchEnabled", "localTagMatchRules", "localTagMatchFetchPublic"],
   "archive-blocking-presets": ["archiveBlockingPresetsEnabled", "archiveBlockingPresetsSelection"],

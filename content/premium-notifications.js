@@ -97,11 +97,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return hasManyModelRows;
   }
 
-  function isRealContextLimitPopup(el) {
-    const text = normalizedText(el);
+  function isRealContextLimitPopup(el, text = normalizedText(el)) {
     if (!text) return false;
 
-    if (isModelSelector(el)) return false;
+    if (isModelSelector(el, text)) return false;
 
     const firstPart = text.slice(0, 900);
 
@@ -178,10 +177,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // its fixed wrapper contains "Upgrade Now" even after a native click.
       // Exclude both the wrapper and any broad ancestor of the dedicated X.
       if (el.closest(floatingCtaRootSelector) || el.querySelector(`${floatingCtaRootSelector}, ${floatingCtaCloseSelector}`)) return;
-      if (DS.isProtectedPageShell?.(el) || isSidebarNavigationElement(el) || !isRealContextLimitPopup(el)) return;
+      if (DS.isProtectedPageShell?.(el) || el.closest("#ds-chat-export-modal") || isSidebarNavigationElement(el)) return;
+      // Native message bodies and their fixed containers are not upgrade dialogs.
+      if (el.closest('[data-testid="ChatMessageItem"]') || el.querySelector('[data-testid="ChatMessageItem"]')) return;
+      const text=normalizedText(el);
+      if (!isRealContextLimitPopup(el,text)) return;
       // Only close an explicitly identified context-limit dialog; never
       // click an arbitrary descendant of a broad upgrade-text container.
-      const exactContext = /context limit reached|reached the context limit|conversation is too long|memory limit reached/.test(normalizedText(el).slice(0, 900));
+      const exactContext = /context limit reached|reached the context limit|conversation is too long|memory limit reached/.test(text.slice(0, 900));
       const dialog = el.matches('[role="dialog"], [aria-modal="true"], [aria-labelledby="confirmation modal"]');
       if (exactContext && dialog && tryNativePopupDismiss(el, ':scope > button[aria-label="X-button"], :scope > button[aria-label="Close"]')) return;
       DS.hideElement(el, "premium:floating-context-limit");
@@ -516,6 +519,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ];
 
     DS.qsa(selectors.join(", ")).forEach(el => {
+        if (DS.isProtectedPageShell?.(el) || el.closest("#ds-chat-export-modal")) return;
         if (isSubscriptionPageContent(el)) return;
         if (isSidebarNavigationElement(el)) return;
         if (el.closest("[data-testid='CurrentPlan-PlanCard'], [data-testid='CurrentPlan-PlanCardLink']")) {
@@ -527,10 +531,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
 
     DS.qsa("button, a, [role='dialog'], [class*='modal'], [class*='popup']").forEach(el => {
+      if (DS.isProtectedPageShell?.(el) || el.closest("#ds-chat-export-modal")) return;
       if (isSubscriptionPageContent(el)) return;
       if (isSidebarNavigationElement(el)) return;
       if (el.closest("[data-testid='CurrentPlan-PlanCard'], [data-testid='CurrentPlan-PlanCardLink']")) return;
 
+      if (el.closest('[data-testid="ChatMessageItem"]') || el.querySelector('[data-testid="ChatMessageItem"]')) return;
       const text = normalizedText(el);
       if (!text) return;
 

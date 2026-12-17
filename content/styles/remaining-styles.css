@@ -896,7 +896,19 @@ html[data-ds-card-density="dense"] .ds-card-density-target [class*="gap-4"] {
 
 /* v0.1.9.25: Chat Export v2 + Lorebook tag expansion */
 .ds-lorebook-tags-expanded { align-items:flex-start !important; flex-wrap:wrap; }
-#ds-chat-export-modal .ds-export-dialog-v2 { width:min(900px,94vw); max-height:92vh; }
+#ds-chat-export-modal .ds-export-dialog-v2 {
+  width:min(900px,calc((100vw - 24px) / var(--ds-export-scale, 1)));
+  max-height:calc((100vh - 24px) / var(--ds-export-scale, 1));
+  max-height:calc((100dvh - 24px) / var(--ds-export-scale, 1));
+}
+#ds-chat-export-modal .ds-export-actions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+#ds-chat-export-modal .ds-export-controls select { min-width:0; max-width:100%; }
+@media (max-width:700px), (max-height:600px) {
+  #ds-chat-export-modal .ds-export-dialog { padding:12px; gap:8px; }
+  #ds-chat-export-modal .ds-export-dialog-v2 { height:auto; }
+  #ds-chat-export-modal textarea { flex:0 0 96px; }
+  #ds-chat-export-modal .ds-export-actions { justify-content:flex-start; }
+}
 #ds-chat-export-modal .ds-export-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; padding:10px 0; }
 #ds-chat-export-modal .ds-export-controls label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:rgba(255,255,255,.72); }
 #ds-chat-export-modal .ds-export-controls select { width:100%; padding:7px 9px; border-radius:7px; border:1px solid rgba(255,255,255,.16); background:#111318; color:#fff; }

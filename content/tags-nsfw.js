@@ -8,8 +8,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const page = DS.getPageState?.();
     return page?.routeType === "listing";
   }
+  const gates = {
+    tags: 'TagsCapabilityGate', features: 'FeaturesCapabilityGate', sizes: 'DefinitionSizeCapabilityGate'
+  };
+  const sizeKeys = ['minimal','low','mid','high','very'];
+  const featureKeys = ['lorebook','rulebook','voice','custom_voice'];
+  const homePath = () => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(location.pathname);
+  function gateRoot(kind) { return document.querySelector(`[data-testid="${gates[kind]}"]`); }
+  function gateInput(kind,key,mode='Include') {
+    const root=gateRoot(kind), id=`${gates[kind]}-Option-${key}-${mode}`;
+    const input=document.getElementById(id);
+    return root?.contains(input)&&input?.type==='checkbox'?input:null;
+  }
+  function nativeSelections(kind,mode='Include') {
+    const prefix=gates[kind]+'-Option-',suffix='-'+mode;
+    return [...(gateRoot(kind)?.querySelectorAll('input[type=checkbox]:checked')||[])].map(x=>x.id).filter(id=>id.startsWith(prefix)&&id.endsWith(suffix)).map(id=>id.slice(prefix.length,-suffix.length));
+  }
   function nativeFilterScope() {
     if (!isTagListing()) return null;
+    const modern = gateRoot("tags");
+    if (modern) return modern;
     const header = findTagFilterHeader();
     if (!header) return null;
     for (let root = header, depth = 0; root && depth < 6; root = root.parentElement, depth++) {
@@ -25,8 +43,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.clickCheckboxById = function clickCheckboxById(id, wantedState, scope = nativeFilterScope()) {
-    const input = document.getElementById(id);
-    if (!isTagListing() || !scope?.isConnected || !input || !scope.contains(input) || input.type !== "checkbox" || input.closest?.("form,[role='listbox'],[role='option'],[data-testid*='LorebookPicker' i],[data-testid*='AttachLorebook' i]")) return false;
+    const input = document.getElementById(id) || (id.startsWith("include_") ? gateInput("tags",id.slice(8),"Include") : id.startsWith("exclude_") ? gateInput("tags",id.slice(8),"Exclude") : null);
+    if (!isTagListing() || !scope?.isConnected || !input || !scope.contains(input) || input.type !== "checkbox" || input.disabled || input.closest?.("form,[role='listbox'],[role='option'],[data-testid*='LorebookPicker' i],[data-testid*='AttachLorebook' i]")) return false;
 
     if (input.checked !== wantedState) {
       DS.realClick(input);
@@ -72,6 +90,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.readCurrentTagTemplate = function readCurrentTagTemplate() {
+    if (gateRoot("tags") && isTagListing()) return {includeTags:nativeSelections("tags"),excludeTags:nativeSelections("tags","Exclude")};
     const includeTags = [];
     const excludeTags = [];
 
@@ -99,13 +118,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const settings = {
       ...DS.state.settings,
       includeTags: current.includeTags,
-      excludeTags: current.excludeTags
+      excludeTags: current.excludeTags,
+      ...(homePath()&&gateRoot("sizes")?{defaultDefinitionSizes:nativeSelections("sizes").filter(x=>sizeKeys.includes(x))}:{}),
+      ...(homePath()&&gateRoot("features")?{defaultFeatureIncludes:nativeSelections("features").filter(x=>featureKeys.includes(x)),defaultFeatureExcludes:nativeSelections("features","Exclude").filter(x=>featureKeys.includes(x))}:{})
     };
 
-    DS.state.settings = settings;
-    await DS.storageSet({ settings });
+    if(!await DS.saveSettingsPatch?.({includeTags:settings.includeTags,excludeTags:settings.excludeTags,defaultDefinitionSizes:settings.defaultDefinitionSizes||[],defaultFeatureIncludes:settings.defaultFeatureIncludes||[],defaultFeatureExcludes:settings.defaultFeatureExcludes||[]}))throw Error("Default filters could not be saved");
 
-    return current.includeTags.length + current.excludeTags.length;
+    return current.includeTags.length + current.excludeTags.length+(settings.defaultDefinitionSizes||[]).length+(settings.defaultFeatureIncludes||[]).length+(settings.defaultFeatureExcludes||[]).length;
   };
 
   DS.applySavedTagTemplate = async function applySavedTagTemplate() {
@@ -128,11 +148,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return changed;
   };
 
+  let defaultVisit='', applyingDefaults=false, attemptedDefaults=false, defaultUserRevision=0;
+  document.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.target?.closest?.('[data-testid="TagsCapabilityGate"],[data-testid="FeaturesCapabilityGate"],[data-testid="DefinitionSizeCapabilityGate"]'))defaultUserRevision++;},true);
+  async function applyNativeDefaults(automatic=false) {
+    if(applyingDefaults||!homePath()||!gateRoot('tags'))return 0;
+    const startPath=location.pathname,revision=defaultUserRevision,settings=DS.state.settings;
+    const groups=[['tags',settings.includeTags||[],settings.excludeTags||[]],['features',(settings.defaultFeatureIncludes||[]).filter(x=>featureKeys.includes(x)),(settings.defaultFeatureExcludes||[]).filter(x=>featureKeys.includes(x))],['sizes',(settings.defaultDefinitionSizes||[]).filter(x=>sizeKeys.includes(x)),[]]];
+    let changes=0;applyingDefaults=true;
+    try {
+      for(const [kind,includes,excludes] of groups){
+        // On a fresh visit an explicitly populated facet wins. Manual apply is additive.
+        if(automatic&&(nativeSelections(kind).length||nativeSelections(kind,'Exclude').length))continue;
+        const blocked=new Set(excludes);
+        for(const [mode,keys] of [['Exclude',excludes],['Include',includes.filter(x=>!blocked.has(x))]])for(const key of [...new Set(keys)]){
+          if(location.pathname!==startPath||!DS.state.settings.enabled||defaultUserRevision!==revision||automatic&&!DS.state.settings.autoTags)return changes;
+          if(!gateRoot(kind))continue;
+          const opposite=gateInput(kind,key,mode==='Include'?'Exclude':'Include');
+          if(opposite?.checked){if(automatic||opposite.disabled)continue;opposite.click();await DS.sleep?.(150);}
+          const input=gateInput(kind,key,mode);
+          if(input&&!input.checked&&!input.disabled){input.click();changes++;await DS.sleep?.(150);}
+        }
+      }
+      return changes;
+    }finally{applyingDefaults=false;}
+  }
   DS.applyAutoTags = async function applyAutoTags() {
     const { settings } = DS.state;
     if (!settings.enabled || !settings.autoTags) return;
-
+    if(gateRoot('tags')){
+      if(!homePath()||attemptedDefaults)return;
+      if((settings.defaultDefinitionSizes||[]).length&&!gateRoot('sizes')||(settings.defaultFeatureIncludes||[]).length+(settings.defaultFeatureExcludes||[]).length>0&&!gateRoot('features'))return;
+      attemptedDefaults=true;await applyNativeDefaults(true);return;
+    }
     await DS.applySavedTagTemplate();
+  };
+  DS.syncDiscoveryDefaultVisit = function(){
+    const route=location.pathname;if(route!==defaultVisit){defaultVisit=route;attemptedDefaults=false;}
+    const id='ds-favorite-only-card-menu-style';let style=document.getElementById(id);
+    const hide=DS.state.settings.enabled&&DS.state.settings.favoriteOnlyCardMenu&&!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?favorite-bots\/?$/i.test(route);
+    if(hide&&!style){style=document.createElement('style');style.id=id;style.dataset.dsOwned='1';style.textContent='[data-testid="CharacterCardHeader-MenuTrigger"]{display:none!important}';document.head?.append(style);}else if(!hide)style?.remove();
   };
 
   function findTagFilterHeader() {
@@ -140,6 +194,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // on chats, chat lists, and bot profiles where the header cannot exist.
     if (!isTagListing()) return null;
 
+    const modern= document.querySelector('[data-testid="TagsCapabilityGate-Header"]');
+    if(modern)return modern;
     const direct = document.querySelector("[data-translate-key='chatbotFilters:filterByTag.title']");
     if (direct && !direct.closest("#ds-qol-panel")) {
       return direct.closest("div[class*='justify-between']") || direct.parentElement;
@@ -301,26 +357,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const { settings } = DS.state;
 
     if (!isTagListing() || !settings.enabled || settings.showTagTemplateButton === false) {
-      DS.qsa(".ds-tag-template-button").forEach(button => button.remove());
+      DS.qsa(".ds-tag-template-button,.ds-discovery-default-controls").forEach(button => button.remove());
       return;
     }
 
     // The button is persistent. Avoid rescanning the entire listing/filter DOM
     // on every cosmetic pass once it is already mounted.
-    if (document.querySelector(".ds-tag-template-button")) return;
-
+    if (document.querySelector(".ds-tag-template-button[data-ds-default-action=apply]") && document.querySelector(".ds-tag-template-button[data-ds-default-action=save]")) return;
+    DS.qsa(".ds-tag-template-button,.ds-discovery-default-controls").forEach(button => button.remove());
     const header = findTagFilterHeader();
-    if (!header || header.querySelector(".ds-tag-template-button")) return;
+    if (!header) return;
 
-    const reset = header.querySelector("button[data-role='reset']") ||
+    const reset = header.querySelector('[data-testid="TagsCapabilityGate-Reset"],button[data-role="reset"]') ||
       DS.qsa("button", header).find(button => DS.normalize(button.textContent) === "reset");
 
-    if (!reset) return;
+    if (!reset && !gateRoot("tags")) return;
 
     const button = document.createElement("button");
     button.type = "button";
     button.className = "ds-tag-template-button";
-    button.textContent = "Copy";
+    button.dataset.dsOwned="1";button.dataset.dsDefaultAction="apply";
+    button.textContent = "Apply defaults";
     button.title = "Apply the SpicyChat QoL saved tag template";
     button.setAttribute("aria-label", "Apply saved tag template");
 
@@ -330,21 +387,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       const hasSavedTemplate =
         (DS.state.settings.includeTags || []).length > 0 ||
-        (DS.state.settings.excludeTags || []).length > 0;
+        (DS.state.settings.excludeTags || []).length > 0 || (DS.state.settings.defaultDefinitionSizes||[]).length>0 || (DS.state.settings.defaultFeatureIncludes||[]).length>0 || (DS.state.settings.defaultFeatureExcludes||[]).length>0;
 
       if (!hasSavedTemplate) {
         const saved = await DS.saveCurrentTagTemplate();
         button.textContent = saved ? "Saved" : "No tags";
       } else {
-        const changed = await DS.applySavedTagTemplate();
+        const changed = gateRoot("tags")&&homePath()?await applyNativeDefaults():await DS.applySavedTagTemplate();
         button.textContent = changed ? "Copied" : "No change";
       }
       window.setTimeout(() => {
-        if (button.isConnected) button.textContent = "Copy";
+        if (button.isConnected) button.textContent = "Apply defaults";
       }, 1200);
     });
 
-    reset.insertAdjacentElement("afterend", button);
+    const capture=document.createElement('button');capture.type='button';capture.className='ds-tag-template-button';capture.dataset.dsOwned="1";capture.dataset.dsDefaultAction="save";capture.textContent='Save defaults';capture.title='Save currently selected native filters as defaults';
+    capture.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();if(!confirm('Replace the saved default filters with the current selections?'))return;try{await DS.saveCurrentTagTemplate();capture.textContent='Saved';}catch{capture.textContent='Save failed';}setTimeout(()=>{if(capture.isConnected)capture.textContent='Save defaults';},1200);});
+    if(gateRoot("tags")){const row=document.createElement("div");row.dataset.dsOwned="1";row.className="ds-discovery-default-controls";row.style.cssText="display:flex;gap:6px;flex-wrap:wrap;padding:4px 8px";row.append(button,capture);header.after(row);}else{reset.insertAdjacentElement("afterend", button);button.insertAdjacentElement("afterend",capture);}
   };
 
   DS.findGlobalNsfwLabel = function findGlobalNsfwLabel() {

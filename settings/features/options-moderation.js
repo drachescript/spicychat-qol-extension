@@ -67,21 +67,27 @@ function moderationManagerEntries() {
   });
 }
 
+const MODERATION_PAGE_SIZE = 60;
+let moderationPage = 0, moderationFilterKey = "";
 function renderModerationTermManager() {
   const host = $("moderationTermList");
   if (!host) return;
   const entries = moderationManagerEntries();
   const ignored = new Set(splitLocalTerms(value("creatorModerationWarningIgnoredTerms", "")));
   const search = value("moderationTermSearch", "").trim().toLowerCase();
-  const groupFilter = value("moderationTermCategory", "all");
+  let groupFilter = value("moderationTermCategory", "all");
   const stateFilter = value("moderationTermState", "all");
 
   const categorySelect = $("moderationTermCategory");
   if (categorySelect) {
     const current = categorySelect.value || "all";
     const categories = [...new Set(entries.map(item => item.group))].sort((a, b) => a.localeCompare(b));
-    categorySelect.replaceChildren(makeElement("option", { text: "All categories", attrs: { value: "all" } }), ...categories.map(group => makeElement("option", { text: group, attrs: { value: group } })));
-    categorySelect.value = categories.includes(current) ? current : "all";
+    const desired=["all",...categories];
+    if(JSON.stringify(Array.from(categorySelect.options,o=>o.value))!==JSON.stringify(desired)){
+      categorySelect.replaceChildren(makeElement("option", { text: "All categories", attrs: { value: "all" } }), ...categories.map(group => makeElement("option", { text: group, attrs: { value: group } })));
+      categorySelect.value = categories.includes(current) ? current : "all";
+    }
+    groupFilter = categorySelect.value || "all";
   }
 
   const filtered = entries.filter(item => {
@@ -98,13 +104,18 @@ function renderModerationTermManager() {
   const customCount = entries.filter(item => item.custom).length;
   const ignoredCount = new Set(entries.filter(item => ignored.has(item.word.toLowerCase())).map(item => item.word.toLowerCase())).size;
   const summary = $("moderationTermSummary");
-  if (summary) summary.textContent = `${entries.length} advisory term${entries.length === 1 ? "" : "s"} · ${customCount} custom · ${ignoredCount} ignored locally · showing ${filtered.length}`;
+  const filterKey=JSON.stringify([search,groupFilter,stateFilter]);
+  if(filterKey!==moderationFilterKey){moderationPage=0;moderationFilterKey=filterKey;}
+  const pageCount=Math.max(1,Math.ceil(filtered.length/MODERATION_PAGE_SIZE));
+  moderationPage=Math.max(0,Math.min(moderationPage,pageCount-1));
+  const start=moderationPage*MODERATION_PAGE_SIZE,end=Math.min(filtered.length,start+MODERATION_PAGE_SIZE);
+  if (summary) summary.textContent = `${entries.length} advisory term${entries.length === 1 ? "" : "s"} · ${customCount} custom · ${ignoredCount} ignored locally · ${filtered.length} matches · showing ${filtered.length?start+1:0}–${end}`;
 
   if (!filtered.length) {
     host.replaceChildren(makeElement("div", { className: "bot-manager-empty", text: "No warning terms match these filters." }));
     return;
   }
-  host.replaceChildren(...filtered.map(item => {
+  host.replaceChildren(...filtered.slice(start,end).map(item => {
     const isIgnored = ignored.has(item.word.toLowerCase());
     const row = makeElement("div", { className: `moderation-term-row${isIgnored ? " is-ignored" : ""}` });
     const main = makeElement("div");
@@ -139,6 +150,13 @@ function renderModerationTermManager() {
     row.append(main, actions);
     return row;
   }));
+  if(pageCount>1){
+    const nav=makeElement("div",{className:"moderation-term-actions"});
+    const previous=makeElement("button",{text:"Previous page",attrs:{type:"button"}}),next=makeElement("button",{text:"Next page",attrs:{type:"button"}});
+    previous.disabled=moderationPage===0;next.disabled=moderationPage>=pageCount-1;
+    previous.onclick=()=>{moderationPage--;renderModerationTermManager();};next.onclick=()=>{moderationPage++;renderModerationTermManager();};
+    nav.append(previous,makeElement("span",{text:`Page ${moderationPage+1} / ${pageCount}`}),next);host.append(nav);
+  }
 }
 
 function setupModerationTermManager() {
@@ -171,5 +189,5 @@ function setupModerationTermManager() {
     event.preventDefault();
     $("addModerationCustomTerm")?.click();
   });
-  renderModerationTermManager();
+  // The saved settings loader renders once using the actual settings values.
 }

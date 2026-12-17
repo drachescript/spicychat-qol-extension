@@ -125,14 +125,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   }
 
-  function compactChatHeader() {
-    try { return window.matchMedia?.("(max-width: 700px)")?.matches ?? window.innerWidth <= 700; }
-    catch { return window.innerWidth <= 700; }
-  }
-
   function getTitleActionsContainer(host, profile) {
     if (!host) return null;
 
+    if(topBarPass?.actionsHost===host&&topBarPass.actions?.parentElement===host&&topBarPass.actions.isConnected)return topBarPass.actions;
     let actions = host.querySelector(":scope > .ds-chat-title-buttons");
     if (!actions) {
       actions = document.createElement("span");
@@ -141,6 +137,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       else host.appendChild(actions);
     }
 
+    if(topBarPass){topBarPass.actionsHost=host;topBarPass.actions=actions;}
     return actions;
   }
 
@@ -372,11 +369,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const wantsHistory = !isGroup && !!settings.showPerCharacterChatHistory;
     const wantsNewChat = !isGroup && !!settings.showQuickNewChatButton;
-    // On narrow screens the character name can be heavily truncated by native
-    // and QoL controls. Keep an explicit Profile shortcut in the same stable
-    // action row whenever Chat Top Bar tools are active so the profile remains
-    // reachable even when there is very little title space.
-    const wantsProfile = compactChatHeader() || settings.chatAlwaysShowProfileLink === true;
+    // Explicit preference wins even when the title is truncated on mobile.
+    const wantsProfile = settings.chatAlwaysShowProfileLink === true;
+    if (!wantsProfile) DS.qsa(".ds-chat-profile-button").forEach(button => button.remove());
     const wantsStart = settings.chatJumpToStartShortcut === true;
     const wantsWindow = settings.chatOpenWindowShortcut === true;
     const wantsGeneration = settings.chatGenerationSettingsShortcut === true;

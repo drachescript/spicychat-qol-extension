@@ -305,7 +305,14 @@ html.ds-hide-chat-voice button[aria-label="send-message"] {
   left: 50%;
   top: 50%;
   width: min(900px, calc(100vw - 32px));
-  height: min(720px, calc(100vh - 32px));
+  height: min(720px, calc((100vh - 32px) / var(--ds-export-scale, 1)));
+  height: min(720px, calc((100dvh - 32px) / var(--ds-export-scale, 1)));
+  max-height: calc((100vh - 24px) / var(--ds-export-scale, 1));
+  max-height: calc((100dvh - 24px) / var(--ds-export-scale, 1));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   transform: translate(-50%, -50%);
   background: #111214;
   color: white;
@@ -318,6 +325,13 @@ html.ds-hide-chat-voice button[aria-label="send-message"] {
   gap: 12px;
 }
 
+/* Never shrink controls to fit an undersized preview. The entire dialog scrolls. */
+#ds-chat-export-modal .ds-export-dialog > :not(textarea) {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+#ds-chat-export-modal .ds-export-head > div { min-width: 0; overflow-wrap: anywhere; }
+#ds-chat-export-modal .ds-export-head > button { flex: 0 0 auto; }
 #ds-chat-export-modal .ds-export-head {
   display: flex;
   align-items: flex-start;
@@ -348,7 +362,8 @@ html.ds-hide-chat-voice button[aria-label="send-message"] {
 }
 
 #ds-chat-export-modal textarea {
-  flex: 1;
+  flex: 1 0 96px;
+  min-height: 96px;
   width: 100%;
   box-sizing: border-box;
   resize: none;

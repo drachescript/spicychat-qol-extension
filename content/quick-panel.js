@@ -96,7 +96,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function getPanelScale() {
     const panelScale = panelNumber("quickPanelUiScale", 100, 80, 125) / 100;
-    const accessibilityScale = panelNumber("qolInterfaceScale", 100, 100, 150) / 100;
+    const accessibilityScale = panelNumber("qolInterfaceScale", 100, 80, 150) / 100;
     return panelScale * accessibilityScale;
   }
 

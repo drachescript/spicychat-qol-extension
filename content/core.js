@@ -201,6 +201,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let foregroundChecksStarted = false;
   let foregroundChecksPageHidden = false;
   let foregroundChecksNativeSuspended = false;
+  // A broken optional check must not prevent the page runtime from starting.
+  // Quarantine for this document only; never retry repeatedly on visibility changes.
+  function guardForegroundCheck(task, action) {
+    if (task.failed) return;
+    try { return action(); }
+    catch (error) {
+      if (DS.androidLifecycle?.isRestriction?.(error)) throw error;
+      task.failed = true;
+      try { stopForegroundCheck(task); } catch {}
+      DS.noteRuntimeStartupWarning?.(`foreground-${task.name}`, error);
+    }
+  }
   function foregroundCheckEligible(task) {
     return foregroundChecksStarted && !foregroundChecksPageHidden &&
       !foregroundChecksNativeSuspended && !document.hidden && !DS.isQolPausedForTab?.() &&
@@ -218,26 +230,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     task.timer = setTimeout(() => {
       task.timer = 0;
       task.dueAt = 0;
-      if (!foregroundCheckEligible(task) || task.route !== location.href) {
-        stopForegroundCheck(task);
-        return;
-      }
-      task.lastRunAt = Date.now();
-      try { task.run(); }
-      catch (error) { DS.runtimeLog?.("warn", "foreground-check", task.name, error); }
-      if (task.active && foregroundCheckEligible(task) && task.route === location.href) queueForegroundCheck(task, typeof task.interval === "function" ? task.interval() : task.interval);
-      else stopForegroundCheck(task);
+      guardForegroundCheck(task, () => {
+        if (!foregroundCheckEligible(task) || task.route !== location.href) {
+          stopForegroundCheck(task);
+          return;
+        }
+        task.lastRunAt = Date.now();
+        task.run();
+        if (task.active && foregroundCheckEligible(task) && task.route === location.href) queueForegroundCheck(task, typeof task.interval === "function" ? task.interval() : task.interval);
+        else stopForegroundCheck(task);
+      });
     }, delay);
   }
   DS.syncForegroundChecks = function () {
     for (const task of foregroundChecks.values()) {
-      if (!foregroundCheckEligible(task)) { stopForegroundCheck(task); task.onInactive?.(); continue; }
-      if (task.active && task.route === location.href) continue;
-      stopForegroundCheck(task);
-      task.active = true;
-      task.route = location.href;
-      task.lastRunAt = 0;
-      queueForegroundCheck(task, task.initialDelay);
+      guardForegroundCheck(task, () => {
+        if (!foregroundCheckEligible(task)) { stopForegroundCheck(task); task.onInactive?.(); return; }
+        if (task.active && task.route === location.href) return;
+        stopForegroundCheck(task);
+        task.active = true;
+        task.route = location.href;
+        task.lastRunAt = 0;
+        queueForegroundCheck(task, task.initialDelay);
+      });
     }
   };
   DS.registerForegroundCheck = function (name, config) {
@@ -249,12 +264,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // exceed its original minimum cadence. Reuse the one outstanding timer.
   DS.requestForegroundCheck = function (name, delay) {
     const task = foregroundChecks.get(name);
-    if (!task?.active || !foregroundCheckEligible(task) || task.route !== location.href) return;
-    const now = Date.now();
-    const due = Math.max(now + delay, task.lastRunAt + (task.minInterval || 0));
-    if (task.timer && task.dueAt <= due) return;
-    if (task.timer) clearTimeout(task.timer);
-    queueForegroundCheck(task, due - now);
+    if (!task) return;
+    guardForegroundCheck(task, () => {
+      if (!task.active || !foregroundCheckEligible(task) || task.route !== location.href) return;
+      const now = Date.now();
+      const due = Math.max(now + delay, task.lastRunAt + (task.minInterval || 0));
+      if (task.timer && task.dueAt <= due) return;
+      if (task.timer) clearTimeout(task.timer);
+      queueForegroundCheck(task, due - now);
+    });
   };
   DS.setForegroundChecksSuspended = function (suspended) {
     foregroundChecksNativeSuspended = !!suspended;
@@ -458,6 +476,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     "core-loaded", "waiting-for-modules", "main-registered", "loading-state",
     "state-loaded", "ready", "disabled", "worker", "missing-modules", "error"
   ]);
+  const STARTUP_STEP_NAMES = new Set([
+    "foreground-unsuspend", "foreground-start", "opened-tracker", "chat-menu-guards",
+    "refresh-trackers", "adaptive-lifecycle", "typing-tracker", "performance-presentation",
+    "chat-startup-quiet", "foreground-mobile-listing-layout", "foreground-bot-discovery",
+    "foreground-message-toolbar-repair", "foreground-large-chat-auto-reload"
+  ]);
+  const startupWarnings = new Map();
+  const safeStartupStep = value => STARTUP_STEP_NAMES.has(value) ? value : "";
+  const safeStartupError = value => /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(String(value || "")) ? String(value) : "Error";
+  DS.noteRuntimeStartupWarning = function (step, error) {
+    const name = safeStartupStep(step);
+    if (!name || startupWarnings.has(name)) return;
+    const errorType = safeStartupError(error?.name);
+    startupWarnings.set(name, errorType);
+    try { DS.runtimeLog?.("warn", "startup", `Optional runtime step failed: ${name}`, { errorType }); } catch {}
+  };
   DS.runtimeStartup = {
     stage: "core-loaded", updatedAt: Date.now(), errorType: "", missingModules: []
   };
@@ -468,13 +502,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       updatedAt: Date.now(),
       errorType: /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(String(detail.errorType || "")) ? String(detail.errorType) : "",
       failedPhase: ["loading-state","state-loaded","foreground-checks","page-observer","critical-pass","update-toast"].includes(detail.failedPhase) ? detail.failedPhase : "",
+      failedStep: safeStartupStep(detail.failedStep),
       failureKind: ["storage-busy", "storage-unavailable", "storage-timeout", "settings-projection-incomplete", "foreground-required", "other"].includes(detail.failureKind) ? detail.failureKind : "",
       missingModules: Array.isArray(detail.missingModules)
         ? detail.missingModules.slice(0, 6).map(name => String(name || "").slice(0, 100)) : []
     };
   };
   DS.getRuntimeStartup = () => ({ ...(DS.runtimeStartup || {}),
-    missingModules: [...(DS.runtimeStartup?.missingModules || [])] });
+    missingModules: [...(DS.runtimeStartup?.missingModules || [])],
+    warnings: [...startupWarnings].map(([step, errorType]) => ({step, errorType})) });
   // Positive native activity evidence at an existing action boundary. Absence
   // is not proof that another extension has no pending delayed action.
   DS.nativeGenerationActivityObserved = function() {
@@ -707,6 +743,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (Date.now() - supportLastSnapshot < (androidSupportStore ? 300000 : 45000)) return;
     const runtime = DS.state?.runtimePerformance || {};
     const wanted = ["mutations", "observerBatches", "qolOnlyMutations", "composerOnlyMutationSkips", "runtimeKernelRuns", "messageLaneRuns", "messageLaneScheduleRequests", "messageCacheHits", "messageCacheMisses", "messageCacheInvalidations", "quickPanelUpdateCoalesced", "typingDeferrals", "hiddenSkips", "longTasks", "maxLongTaskMs", "blockedBotMutationSkips", "routeFeatureStepSkips", "disabledFeatureStepSkips"];
+    if(androidSupportStore)wanted.push("longTaskTotalMs","longTasksWithQolOverlap","longTasksWithoutQolOverlap","maxLongTaskWithQolOverlapMs","maxLongTaskWithoutQolOverlapMs","longTasksWithQolMeasuredSyncOverlap","longTasksWithQolWallOnlyOverlap");
     const metrics = {};
     for (const key of wanted) {
       if (Number.isFinite(Number(runtime[key]))) metrics[key] = Number(runtime[key]);

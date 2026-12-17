@@ -101,6 +101,10 @@ DS.ISSUE_OOC_TEMPLATES = [
     duplicateTabKeepMode: "new",
 
     autoTags: false,
+    defaultDefinitionSizes: [],
+    defaultFeatureIncludes: [],
+    defaultFeatureExcludes: [],
+    favoriteOnlyCardMenu: false,
   showTagExplanations: false,
   enableTagAliases: false,
   tagAliasRules: "",
@@ -526,6 +530,7 @@ DS.ISSUE_OOC_TEMPLATES = [
     normalizeEmojis: false,
 
     qolInterfaceScale: 100,
+    mobileCardColumns: "native",
     enableChatWidthControls: false,
     chatStreamWidth: 800,
     chatBubbleMaxWidth: 650,

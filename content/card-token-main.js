@@ -18,6 +18,13 @@ if (!(() => { try {
     return true;
   }
 
+  // Numeric, document-local ownership evidence only. No URL, account or response contents.
+  const ownedAccountCounts={health:0,privateRead:0,stats:0};
+  function noteOwnedAccountRead(kind){
+    if(!Object.hasOwn(ownedAccountCounts,kind))return;
+    try{setRootAttribute('data-dsq-owned-account-'+kind.toLowerCase(),++ownedAccountCounts[kind]);}catch{}
+  }
+
   // Chrome/Brave loads this file directly in MAIN world at document_start.
   // Expose readiness immediately so the isolated-world loader does not race the
   // site's first authenticated history request or inject a redundant copy.
@@ -568,18 +575,19 @@ if (!(() => { try {
   // Official collection limits announced 2026-12-14. Read older/larger evidence
   // without truncation; only guard new writes. Server remains authoritative.
   const NATIVE_COLLECTION_LIMIT=60, NATIVE_COLLECTION_ITEM_LIMIT=2000;
-  async function readCollectionSnapshot(requestId) {
+  async function readCollectionSnapshot(requestId, plan) {
     const send = result => window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...result})}));
     if (!active || !collectionReadRoute() || favoritesReadBusy || favoritesWriteBusy || !isJwt(capturedToken)) {send({ok:false,status:'collection-read-unavailable'});return;}
     const token=capturedToken, identity=quotaBearerIdentity(token);
+    const allowBackground=/^[a-f0-9]{64}$/.test(plan?.backgroundAccountKey||'');
     if (!identity) {send({ok:false,status:'account-unverified'});return;}
     favoritesReadBusy=true;favoritesReadStop=false;
     const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),90000);
     let ids=[], collections=[], collectionIds=[], listComplete=false, membershipComplete=false, status='success';
-    const check=()=>{if(favoritesReadStop)throw Error('scan stopped');if(!active||!collectionReadRoute()||token!==capturedToken||document.hidden||ctl.signal.aborted)throw Error('session or page changed');};
+    const check=()=>{if(favoritesReadStop)throw Error('scan stopped');if(!active||!collectionReadRoute()||(allowBackground?quotaBearerIdentity(capturedToken)!==identity:token!==capturedToken)||(!allowBackground&&document.hidden)||ctl.signal.aborted)throw Error('session or page changed');};
     const read=async path=>{
       check();
-      const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
+      const headers={Accept:'application/json',Authorization:'Bearer '+(allowBackground?capturedToken:token),'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
       const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');
       if(version&&version.length<80)headers['x-app-version']=version;
       if(capturedCountry)headers['x-country']=capturedCountry;
@@ -602,6 +610,7 @@ if (!(() => { try {
     try {
       accountKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-favorites-native-v1:'+identity))),x=>x.toString(16).padStart(2,'0')).join('');
       check();
+      if(allowBackground&&accountKey!==plan.backgroundAccountKey){send({ok:false,status:'account-changed'});return;}
       try {
         const rows=await read('/users/favorite-collections');
         if(!Array.isArray(rows)||rows.length>10000)throw Error('invalid collection list');
@@ -662,7 +671,7 @@ if (!(() => { try {
       status=message(e);
       // Never dispatch account evidence after an account/route change. The
       // caller can retain its previous snapshot and explicitly retry later.
-      if(!accountKey||!active||token!==capturedToken||!collectionReadRoute()||document.hidden){send({ok:false,status:'session-changed'});}
+      if(!accountKey||!active||(allowBackground?quotaBearerIdentity(capturedToken)!==identity:token!==capturedToken)||!collectionReadRoute()||(!allowBackground&&document.hidden)){send({ok:false,status:'session-changed'});}
       else{send({...result(),ok:false});}
     }finally{clearTimeout(timer);favoritesReadBusy=false;favoritesReadStop=false;}
   }
@@ -708,7 +717,7 @@ if (!(() => { try {
   }
   function approvedFavoriteBatch(kind,plan,ids,token){
     const permit=favoriteRunPermit,target=permit?.targets.get(kind==='later'?'':plan.name);
-    if(!permit||permit.runId!==plan.runId||permit.kind!==kind||permit.token!==token||permit.accountKey!==plan.accountKey||kind==='later'&&permit.scopeKey!==plan.scopeKey||!active||!collectionReadRoute()||document.hidden||Date.now()>permit.expires||!target||kind==='collections'&&(target.collectionId!==String(plan.collectionId||'').toLowerCase()||target.maxItems!==plan.maxItems)||ids.some(id=>!target.ids.has(id)))throw Error('Run approval expired or batch differs from reviewed plan; resume explicitly');
+    if(!permit||permit.runId!==plan.runId||permit.kind!==kind||permit.token!==token||permit.accountKey!==plan.accountKey||kind==='later'&&permit.scopeKey!==plan.scopeKey||!active||!collectionReadRoute()||(kind!=='collections'&&document.hidden)||Date.now()>permit.expires||!target||kind==='collections'&&(target.collectionId!==String(plan.collectionId||'').toLowerCase()||target.maxItems!==plan.maxItems)||ids.some(id=>!target.ids.has(id)))throw Error('Run approval expired or batch differs from reviewed plan; resume explicitly');
     permit.expires=Date.now()+180000;return {permit,target};
   }
   function finishFavoriteBatch(approval,ids,collectionId){
@@ -717,7 +726,7 @@ if (!(() => { try {
     for(const id of ids)approval.target.ids.delete(id);
     approval.permit.expires=Date.now()+180000;
   }
-  document.addEventListener('visibilitychange',()=>{if(document.hidden&&favoriteRunPermit){revokeFavoriteRun();favoritesWriteStop=true;}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&favoriteRunPermit&&favoriteRunPermit.kind!=='collections'){revokeFavoriteRun();favoritesWriteStop=true;}});
   async function runNativeCollectionBatch(requestId, plan) {
     const transactionId=plan?.transactionId;
     const send=result=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...(transactionId?{transactionVersion:1,transactionId}:{}),...result})}));
@@ -737,7 +746,7 @@ if (!(() => { try {
     favoritesWriteBusy=true;favoritesWriteStop=false;
     const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),90000);
     const verified=[],notCurrent=[];let collectionId=target,status='success',verifiedAccountKey=null,retryAfterMs=null;
-    const check=()=>{if(!active||!collectionReadRoute()||token!==capturedToken||document.hidden||ctl.signal.aborted)throw Error('account or page changed');};
+    const check=()=>{if(!active||!collectionReadRoute()||token!==capturedToken||(!approval&&document.hidden)||ctl.signal.aborted)throw Error('account or page changed');};
     const request=async(path,body)=>{
       check();const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
       const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');
@@ -804,7 +813,7 @@ if (!(() => { try {
     finally{clearTimeout(timer);favoritesWriteBusy=false;favoritesWriteStop=false;}
     // If the session changed, the saved plan will be reconciled on a later
     // explicit resume rather than accepting results across accounts.
-    if(token!==capturedToken||!collectionReadRoute()||document.hidden){send({ok:false,status:'session changed; resume to verify'});return;}
+    if(token!==capturedToken||!collectionReadRoute()||(!approval&&document.hidden)){send({ok:false,status:'session changed; resume to verify'});return;}
     if(verifiedAccountKey)finishFavoriteBatch(approval,[...verified,...notCurrent],collectionId);
     send({ok:status==='success',status,collectionId,verified,notCurrent,retryAfterMs,...(transactionId&&verifiedAccountKey?{accountKey:verifiedAccountKey}: {})});
   }
@@ -813,9 +822,10 @@ if (!(() => { try {
   async function organizerRead(requestId, action, plan) {
     const send=value=>window.dispatchEvent(new CustomEvent(FAVORITES_ACCOUNT_RESPONSE,{detail:readResponseDetail({requestId,...value})}));
     const token=capturedToken,identity=quotaBearerIdentity(token);
-    if(!active||!collectionReadRoute()||document.hidden||!identity)return send({ok:false,status:'account-unverified'});
+    const readScanIdentity=action==='organizer-account'&&plan?.readScanIdentity===true;
+    if(!active||!collectionReadRoute()||(!readScanIdentity&&document.hidden)||!identity)return send({ok:false,status:'account-unverified'});
     const hash=async prefix=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prefix+identity))),x=>x.toString(16).padStart(2,'0')).join('');
-    const check=()=>{if(!active||!collectionReadRoute()||document.hidden||token!==capturedToken)throw Error('account or page changed');};
+    const check=()=>{if(!active||!collectionReadRoute()||(!readScanIdentity&&document.hidden)||(readScanIdentity?quotaBearerIdentity(capturedToken)!==identity:token!==capturedToken))throw Error('account or page changed');};
     let ownsRead=false, timer=null,retryAfterMs=null;
     try{
       const [accountKey,scopeKey]=await Promise.all([hash('dsq-favorites-native-v1:'),hash('dsq-quota-bearer-v1:')]);check();
@@ -907,7 +917,7 @@ if (!(() => { try {
     if(['organizer-account','organizer-check'].includes(detail.action)){void organizerRead(requestId,detail.action,detail.plan);return;}
     if(detail.action==='authorize-favorite-run'){void authorizeFavoriteRun(requestId,detail.plan);return;}
     if(detail.action==='organizer-add-favorites'){void organizerAddFavorites(requestId,detail.plan);return;}
-    if(detail.action==='read-collections'){void readCollectionSnapshot(requestId);return;}
+    if(detail.action==='read-collections'){void readCollectionSnapshot(requestId,detail.plan);return;}
     if(detail.action==='collection-write'){void runNativeCollectionBatch(requestId,detail.plan);return;}
     if (!['read', 'read-fresh'].includes(String(detail.action || ''))) return;
     if (detail.action === 'read-fresh') {
@@ -1303,6 +1313,7 @@ if (!(() => { try {
       if(version&&version.length<80)headers['x-app-version']=version;
       if(capturedCountry)headers['x-country']=capturedCountry;
       if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
+      noteOwnedAccountRead('health');
       const response=await nativeFetch('https://prod.nd-api.com/v2/users',{method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
       if(token!==capturedToken){send('session-verification-unavailable');return;}
       if(response.status===401){send('authentication-required');return;}
@@ -1353,6 +1364,7 @@ if (!(() => { try {
       if (version && version.length < 80) headers['x-app-version'] = version;
       if (capturedCountry) headers['x-country'] = capturedCountry;
       if (isGuest(capturedGuest)) headers['x-guest-userid'] = capturedGuest;
+      if(path==='/v2/users')noteOwnedAccountRead('privateRead');
       const response = await nativeFetch('https://prod.nd-api.com'+path, {
         method:'GET', credentials:'include', cache:'no-store', headers, signal:ctl.signal
       });
@@ -1872,7 +1884,10 @@ if (!(() => { try {
   const statsAccountId = v => typeof v === 'string' && v.length > 0 && v.length <= 160 && !/[\s\x00-\x1f\x7f]/.test(v);
   window.addEventListener('ds-qol-your-stats-request-v1', async event => {
     const d=bridgeDetail(event), requestId=d.requestId;
-    const speed=d.researchSpeed===true;
+    const speed=d.researchSpeed===true, organizer=d.organizerRead===true;
+    // Explicit Favorites Read-evidence scan, sharing the Speed native endpoints.
+    // The bridge returns only compact identities and positive role evidence.
+    if(organizer&&(speed||!collectionReadRoute()||!['list','history'].includes(d.action)||! /^[a-f0-9]{64}$/.test(d.scopeKey||'')))return;
     if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
     if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata','cachedAccount'].includes(d.action))return;
     const now=()=>typeof performance!=='undefined'?performance.now():Date.now(),handlerAt=now();
@@ -1892,10 +1907,11 @@ if (!(() => { try {
     if(statsBusy){send({ok:false,error:'A native statistics read is already running.',...(speed?{code:'reader-busy'}:{})});return;}
     const token=capturedToken;
     if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}
-    if(d.action!=='account'&&(!statsAccountId(d.accountId)||(d.idleRead!==true&&!['botMetadata','personaMetadata'].includes(d.action)&&!/^\/(?:[a-z]{2}\/)?chats\/?$/i.test(location.pathname)))){send({ok:false,error:'Scanning requires a verified account; manual scans require My Chats.'});return;}
+    if(!organizer&&d.action!=='account'&&(!statsAccountId(d.accountId)||(d.idleRead!==true&&!['botMetadata','personaMetadata'].includes(d.action)&&!/^\/(?:[a-z]{2}\/)?chats\/?$/i.test(location.pathname)))){send({ok:false,error:'Scanning requires a verified account; manual scans require My Chats.'});return;}
     if(d.action==='history'&&(!statsUuid(d.botId)||!statsUuid(d.conversationId))||d.botId&&!statsUuid(d.botId)||d.cursor&&!statsUuid(d.cursor)){send({ok:false,error:'Invalid native read identifiers.'});return;}
     statsBusy=true;let lastReadStatus=0;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
-    const check=()=>{if(!active||token!==capturedToken)throw statsReadError('session-changed','Native session changed. Reconnect and resume.');};
+    const initialBearer=organizer?quotaBearerIdentity(token):null;
+    const check=()=>{if(!active)throw statsReadError('bridge-inactive','Native reader is no longer active. Reopen Favorites and resume.');if(organizer){if(!collectionReadRoute())throw statsReadError('route-changed','Favorites page changed. Reopen and resume.');if(!initialBearer||quotaBearerIdentity(capturedToken)!==initialBearer)throw statsReadError('account-changed','Native account changed or disconnected. Reconnect and resume.');}else if(token!==capturedToken)throw statsReadError('session-changed','Native session changed. Reconnect and resume.');};
     const read=async(path)=>{
       check();lastReadStatus=0;const headers={Accept:'application/json',Authorization:'Bearer '+token,'x-app-id':'spicychat','x-platform':'WEB','x-platform-os':'DESKTOP'};
       const version=clean(capturedAppVersion||document.querySelector('meta[name="app-version"]')?.content||'');if(version&&version.length<80)headers['x-app-version']=version;
@@ -1903,6 +1919,7 @@ if (!(() => { try {
       if(isGuest(capturedGuest))headers['x-guest-userid']=capturedGuest;
       const fetchAt=now();let r,size=0,chunks=[];
       if(speed){timing.nativeRequests++;if(path==='/v2/users')timing.accountRequests++;}
+      if(path==='/v2/users')noteOwnedAccountRead('stats');
       try { r=await nativeFetch('https://prod.nd-api.com'+path,{[Symbol.for('dsq.ownedHistoryRead')]:true,method:'GET',credentials:'include',cache:'no-store',redirect:'error',headers,signal:ctl.signal});
       lastReadStatus=r.status;check();if(!r.ok){if(r.status===401)statsIdentity=null;throw statsReadError('http','Native request HTTP '+r.status+(speed?'.':'; scan stopped without automatic retry.'),r.status);}
       const reader=r.body?.getReader();if(!reader)throw statsReadError('response-unavailable','Native response unavailable.',r.status);
@@ -1912,6 +1929,29 @@ if (!(() => { try {
       try{const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}let json;try{json=JSON.parse(new TextDecoder().decode(bytes));}catch{throw statsReadError('malformed-json','Native response was not valid JSON.',r.status,'invalid-json');}check();return json;}finally{if(speed)timing.decodeMs+=Math.max(0,now()-decodeAt);}
     };
     try{
+      if(organizer){
+        const bearer=quotaBearerIdentity(token);
+        const scope=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-bearer-v1:'+bearer))),x=>x.toString(16).padStart(2,'0')).join('');
+        check();if(scope!==d.scopeKey)throw statsReadError('account-changed','Native account changed.');
+        const params=new URLSearchParams({limit:d.action==='history'?'50':d.botId?'25':'100'});if(d.cursor)params.set('last_id',d.cursor);
+        if(d.action==='list'){
+          params.set('sort','latest');const rows=await read((d.botId?'/v2/characters/'+d.botId+'/conversations':'/v2/conversations')+'?'+params);
+          if(!Array.isArray(rows)||rows.length>100)throw statsReadError('unexpected-structure','Unexpected conversation list.');
+          const compact=rows.map(r=>{
+            const id=String(r?.id||r?.conversation_id||'').toLowerCase(),botId=String(r?.character_id||r?.character?.id||d.botId||'').toLowerCase();
+            if(!statsUuid(id)||!statsUuid(botId)||(d.botId&&botId!==d.botId.toLowerCase()))throw statsReadError('invalid-identity','Invalid conversation identity.');
+            const n=r.num_user_messages??r.user_message_count??r.user_messages_count;
+            const count=(typeof n==='number'||(typeof n==='string'&&/^\d+$/.test(n)))&&Number.isSafeInteger(Number(n))&&Number(n)>0;
+            const last=r.last_text_message||r.last_message;
+            return {id,botId,confirmed:!!(count||(last?.role==='user'&&statsUuid(last.id)))};
+          });
+          check();send({ok:true,organizerRead:true,scopeKey:scope,rows:compact});return;
+        }
+        const data=await read('/characters/'+d.botId+'/messages/'+d.conversationId+'?'+params+'&');
+        const rows=data?.messages;
+        if(!Array.isArray(rows)||rows.length>10000||rows.some(m=>!statsUuid(m?.id)||(m.conversation_id!=null&&String(m.conversation_id).toLowerCase()!==d.conversationId.toLowerCase())))throw statsReadError('invalid-history','Unexpected history identity or structure.');
+        const oldest=rows.at(-1);check();send({ok:true,organizerRead:true,scopeKey:scope,confirmed:rows.some(m=>m.role==='user'),next:oldest?.id?.toLowerCase()||'',terminal:!rows.length||(Object.hasOwn(oldest,'prev_id')&&!oldest.prev_id)});return;
+      }
       // Fresh on account selection; bounded reuse during a scan of the SAME bearer.
       if(d.action==='account'||!statsIdentity||statsIdentity.token!==token||Date.now()-statsIdentity.at>60000){
         const data=await read('/v2/users'),u=data?.user||data?.data?.user||data?.data||data;
@@ -1967,7 +2007,8 @@ if (!(() => { try {
         const code=structured?e.code:(e.name==='AbortError'?'timeout':e instanceof TypeError?'network-error':'native-read-failure');
         // Only categorical, bounded metadata crosses the diagnostic boundary.
         send({ok:false,error:structured?e.message:'Native read failed ('+code+').',code,httpStatus:e.httpStatus||lastReadStatus||0,observedStructure:e.observedStructure||'unknown',observedRows:Number.isSafeInteger(e.observedRows)?e.observedRows:null});
-      }else send({ok:false,error:String(e.message||e).slice(0,200)});
+      }else if(organizer){const code=e.code||(e.name==='AbortError'?'timeout':e instanceof TypeError?'network-error':'native-read-failure');send({ok:false,organizerRead:true,code,error:e.code?String(e.message||e).slice(0,160):'Native Read request failed ('+code+').',httpStatus:e.httpStatus||lastReadStatus||0});}
+      else send({ok:false,error:String(e.message||e).slice(0,200)});
     }finally{clearTimeout(timer);statsBusy=false;}
   });
 

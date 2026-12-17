@@ -22,7 +22,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function allowedScale(value, fallback = 100) {
     const number = Number(value);
-    return [100, 110, 125, 150].includes(number) ? number : fallback;
+    return [80, 90, 100, 110, 125, 150].includes(number) ? number : fallback;
   }
 
   function lineHeightFor(value) {
@@ -40,7 +40,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? settings.chatLineSpacing
       : "native";
     const lineHeight = lineHeightFor(lineMode);
-    const signature = `${uiScale}|${chatScale}|${lineMode}`;
+    const compactCards = enabled && settings.mobileCardColumns === "two";
+    const signature = `${uiScale}|${chatScale}|${lineMode}|${compactCards}`;
 
     if (DS.state.accessibilityStyleSignature === signature && document.getElementById(STYLE_ID)) return false;
     DS.state.accessibilityStyleSignature = signature;
@@ -94,7 +95,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
     `;
 
-    style.textContent = `${chatRules.join("\n")}\n${uiRule}`;
+    // Match only known native card grids; never change global site zoom or
+    // the native message/composer layout. CSS handles future mounted cards.
+    const cardRule = compactCards ? `
+      @media (max-width: 700px) {
+        div.grid[style*="grid-template-columns"]:has(> [data-testid="Hits-HitCard"] [data-testid="CharacterCard"]),
+        div.grid[style*="grid-template-columns"]:has(> [data-testid="CharacterCard"]) {
+          grid-template-columns: repeat(2,minmax(0,1fr)) !important;
+        }
+      }
+    ` : "";
+    style.textContent = `${chatRules.join("\n")}\n${uiRule}\n${cardRule}\n#ds-chat-export-modal .ds-export-dialog { --ds-export-scale: ${uiScale / 100}; }`;
     return true;
   };
 })();

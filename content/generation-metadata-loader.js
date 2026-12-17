@@ -106,6 +106,7 @@ if (!(() => { try {
     add('generationMetadataAccepted',reply.accepted??0);add('generationMetadataEvicted',reply.evicted??0);add('generationMetadataLedgerSaved',reply.ledgerSaved??0);
     if(Number.isSafeInteger(reply.modelBearing)&&reply.modelBearing>=0)m.generationMetadataModelBearing=reply.modelBearing;
     if(reply.ledgerError)add('generationMetadataLedgerFailures');
+    if(reply.cacheError)add('generationMetadataCacheWriteFailures');
   };
   const liveWrites = new Map();
   const modelFields = ["requestedModel", "responseEngine", "actualModel", "serverModel"];
@@ -237,7 +238,13 @@ if (!(() => { try {
       const data=await recoveryStorage('get',[key]);if(!data||typeof data!=='object'||Array.isArray(data)||data.ok===false)throw Error('Invalid recovery read');
       const saved=data[key];if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid recovery queue');
       const entries={...(saved||{})};
-      return fn(entries,async()=>{await recoveryStorage('set',{[key]:entries});});
+      return fn(entries,async()=>{
+        await recoveryStorage('set',{[key]:entries});
+        // Failure-only outbox: verify the exact scoped record before claiming
+        // it is saved, or before declaring a recovery queue drained.
+        const readback=await recoveryStorage('get',[key]);
+        if(!readback||typeof readback!=='object'||JSON.stringify(readback[key])!==JSON.stringify(entries))throw Error('Recovery storage readback mismatch');
+      });
     });
   }
   async function queueRecovery(row){

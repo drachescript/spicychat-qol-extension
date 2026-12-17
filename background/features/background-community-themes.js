@@ -126,7 +126,7 @@
   const COLLECTION_URL='https://data.spicychatarchive.drache.uk/indexes/collection-recommendations.json';
   const DIRECTORY_URL='https://spicychatarchive.drache.uk/data/statistics-directory.json';
   const COLLECTION_LIMIT=512*1024;
-  async function boundedPublication(url){
+  async function boundedPublication(url,raw=false){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
     try{
       const response=await fetch(url,{method:'GET',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-cache',headers:{Accept:'application/json'},signal:controller.signal});
@@ -134,7 +134,8 @@
       const reader=response.body?.getReader();if(!reader)throw Error('Streaming response unavailable');
       let size=0;const chunks=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>COLLECTION_LIMIT){void reader.cancel();throw Error('Decoded publication exceeds 512 KiB');}chunks.push(value);}}finally{try{reader.releaseLock();}catch{}}
       const bytes=new Uint8Array(size);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.byteLength;}
-      const json=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+      const decoded=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      const json=raw?decoded:JSON.parse(decoded);
       const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
       return {json,size,sha256};
     }finally{clearTimeout(timer);}
@@ -163,6 +164,28 @@
     const pairKeys=new Set();for(const p of pairs){if(!p||!Array.isArray(p.tags)||p.tags.length!==2||p.tags[0]===p.tags[1]||!p.tags.every(t=>official.has(t))||!count(p.globalCount)||p.globalCount>c.taggedBots||p.taggedBaselineBots!==c.taggedBots||!metric(p.lift))throw Error('Invalid tag pair');const key=p.tags.slice().sort().join('\0');if(pairKeys.has(key))throw Error('Duplicate tag pair');pairKeys.add(key);}
     return {generatedAt:data.generatedAt,schemaVersion:1,analysisVersion:1,contract:data.contract,coverage:{indexedBots:c.indexedBots,textEvidenceBots:c.textEvidenceBots,taggedBots:c.taggedBots,taggedTextBots:c.taggedTextBots},officialTags:tags.length,textRows:rows.length,tagPairs:pairs.length};
   }
+  const TAKEDOWN_URL='https://spicychatarchive.drache.uk/assets/takedowns.js';
+  async function readTakedowns(){
+    const raw=await boundedPublication(TAKEDOWN_URL,true);
+    const match=/const TAKEDOWN_HASHES = new Set\((\[[^\]]*\])\);/.exec(raw.json);
+    if(!match)throw Error('Takedown registry unavailable');
+    const hashes=JSON.parse(match[1]);
+    if(!Array.isArray(hashes)||hashes.length>5000||hashes.some(h=>typeof h!=='string'||!/^[a-f0-9]{64}$/.test(h))||new Set(hashes).size!==hashes.length)throw Error('Invalid takedown registry');
+    return hashes.sort();
+  }
+  let cataloguePromise=null;
+  dsqRegisterBackgroundMessageHandler('DS_ARCHIVE_COLLECTION_PREVIEW','archive-community-themes',(msg,sender,respond)=>{
+    if(!permitted(sender)||Object.keys(msg||{}).some(k=>k!=='type')){respond({ok:false,error:'Invalid catalogue request'});return false;}
+    if(!cataloguePromise)cataloguePromise=(async()=>{
+      const before=await readTakedowns();
+      const publication=await boundedPublication(COLLECTION_URL),receipt=validateCollectionPublication(publication.json);
+      const after=await readTakedowns();
+      if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Takedown registry changed; retry after publication');
+      const d=publication.json;
+      return {ok:true,receipt:{...receipt,bytes:publication.size,sha256:publication.sha256},hashes:after,definitions:{officialTags:d.officialTags.filter(t=>!t.historicalOnly).map(t=>({label:t.label,globalCount:t.globalCount})),text:d.recommendations.map(r=>({label:r.label,term:r.term,aliases:r.aliases.map(a=>a.term),globalCount:r.globalCount,relatedTerms:r.relatedTerms,relatedKeywords:r.relatedKeywords.map(k=>k.term)})),pairs:d.tagPairs.map(r=>({tags:r.tags,globalCount:r.globalCount}))}};
+    })().finally(()=>{cataloguePromise=null;});
+    cataloguePromise.then(respond).catch(e=>respond({ok:false,error:String(e?.message||e).slice(0,150)}));return true;
+  });
   let publicationPromise=null;
   dsqRegisterBackgroundMessageHandler('DS_ARCHIVE_COLLECTION_VERIFY','archive-community-themes',(msg,sender,respond)=>{
     if(!permitted(sender)||Object.keys(msg||{}).some(k=>k!=='type')){respond({ok:false,error:'Invalid publication verification request'});return false;}

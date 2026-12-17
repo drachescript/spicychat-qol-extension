@@ -1120,7 +1120,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const scope=row.scopeKey,bot=row.botId,configKey='dsqCollectionOrganizerV1:'+scope,key='dsqCollectionReadV1:'+scope;
       void navigator.locks.request('dsq-collection-read:'+scope,async()=>{
         const config=(await DS.storageGet([configKey],{strict:true}))?.[configKey];
-        if(config?.version!==1||config.scopeKey!==scope||!Array.isArray(config.pairs)||!config.pairs.length)return;
+        if(config?.version!==1||config.scopeKey!==scope||!Array.isArray(config.pairs)||(!config.pairs.length&&config.readFallback!==true))return;
         const old=(await DS.storageGet([key],{strict:true}))?.[key];
         if(old!=null&&(!Array.isArray(old)||old.some(id=>!openedUuid.test(id))))return;
         const ids=new Set(old||[]);if(ids.has(bot)||ids.size>=150000)return;

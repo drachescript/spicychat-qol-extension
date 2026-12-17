@@ -2046,6 +2046,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await applyCardHidingPass(next);
         // Coalesce already requested passes after a genuine filter change.
         // Keep input/paint yields and the immediate blocked-remount fast path.
+        if(cardHidingRetryReason==='filter-revision-changed'&&!cardHidingQueued&&DS.state.settings.enabled&&!cardFilterShouldSuspend()&&DS.canStartForegroundWork()){
+          // A language/profile/storage revision can arrive without a second
+          // caller. Preserve dirty state and let the existing scheduler coalesce.
+          DS.scheduleRun?.({priority:"normal",source:"card-filter-revision-retry"});
+        }
         if(cardHidingQueued&&cardHidingRetryReason==='filter-revision-changed'){
           const start=performance.now();let revision=cardFilterKey();
           for(let i=0;i<3;i++){
@@ -2368,8 +2373,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.diagError?.('card-filtering', 'hide-cards', error, { phase: 'filter-and-hide', parentOperationId: traceToken?.id || '' });
       throw error;
     } finally {
-      DS.endCardLanguageBatch?.(languageBatch, traceOutcome === 'completed' && !passStale());
+      // Do not let a second stale check overwrite the cancellation reason
+      // recorded at the exact point where the pass was interrupted.
       if(traceOutcome==='cancelled')cardHidingRetryReason=cancelReason;
+      DS.endCardLanguageBatch?.(languageBatch, traceOutcome === 'completed' && !passStale());
       if (traceToken) DS.diagOperationEnd?.(traceToken, {
         outcome: traceOutcome,
         counts: { scanned: cards.length, changed: traceHidden, skipped: traceSkipped,

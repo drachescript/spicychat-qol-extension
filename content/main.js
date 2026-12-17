@@ -1242,7 +1242,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.startMainRuntime = function startMainRuntime() {
     if (mainStartPromise) return mainStartPromise;
     mainStartPromise = (async () => {
-    let failedPhase = "loading-state";
+    let failedPhase = "loading-state", failedStep = "";
+    const startupStep = (name, action, optional = false) => {
+      failedStep = name;
+      try { action(); }
+      catch (error) {
+        if (!optional || DS.androidLifecycle?.isRestriction?.(error)) throw error;
+        DS.noteRuntimeStartupWarning?.(name, error);
+      }
+      failedStep = "";
+    };
     DS.markRuntimeStartup?.("loading-state");
     try {
     if (DS.isQolPausedForTab?.() && !DS.isQolWorkerTab?.()) {
@@ -1299,15 +1308,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     failedPhase = "foreground-checks";
-    DS.setForegroundChecksSuspended?.(false);
-    DS.startForegroundChecks?.();
-    DS.installOpenedClickTracker?.();
-    installChatMenuGuards();
-    installRefreshTrackers();
-    DS.syncAdaptiveTabLifecycle?.("startup");
-    installTypingPerformanceTracker();
-    applyRuntimePerformancePresentation();
-    if (DS.isSingleChatPage?.()) startChatStartupQuietWindow("startup");
+    startupStep("foreground-unsuspend", () => DS.setForegroundChecksSuspended?.(false), true);
+    startupStep("foreground-start", () => DS.startForegroundChecks?.(), true);
+    startupStep("opened-tracker", () => DS.installOpenedClickTracker?.(), true);
+    startupStep("chat-menu-guards", installChatMenuGuards, true);
+    // Core refresh/route tracking must succeed; do not misreport partial startup.
+    startupStep("refresh-trackers", installRefreshTrackers);
+    startupStep("adaptive-lifecycle", () => DS.syncAdaptiveTabLifecycle?.("startup"), true);
+    startupStep("typing-tracker", installTypingPerformanceTracker, true);
+    startupStep("performance-presentation", applyRuntimePerformancePresentation, true);
+    startupStep("chat-startup-quiet", () => { if (DS.isSingleChatPage?.()) startChatStartupQuietWindow("startup"); }, true);
     failedPhase = "page-observer";
     DS.observePage();
     DS.scheduleAutomaticPersonaAssignment?.();
@@ -1338,7 +1348,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Report only an error class, never chat or account content.
       const message = String(error?.message || "");
       const failureKind = /projection[- ]busy/i.test(message) ? "storage-busy" : /storage.*timed out/i.test(message) ? "storage-timeout" : /Incomplete settings projection/i.test(message) ? "settings-projection-incomplete" : /storage.*unavailable/i.test(message) ? "storage-unavailable" : /foreground-tab-required/i.test(message) ? "foreground-required" : "other";
-      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error"), failedPhase, failureKind });
+      DS.markRuntimeStartup?.("error", { errorType: String(error?.name || "Error"), failedPhase, failedStep, failureKind });
       DS.runtimeLog?.("error", "startup", "QoL content runtime failed to start", {
         errorType: String(error?.name || "Error")
       });

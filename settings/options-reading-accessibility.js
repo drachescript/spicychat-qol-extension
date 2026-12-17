@@ -39,7 +39,7 @@ function settingsReadingValuesFromControls() {
   };
 }
 function applyOptionsAccessibilityPreview(settings = {}) {
-  const baseScale = SETTINGS_READING_SIZES.includes(Number(settings.qolInterfaceScale))
+  const baseScale = [80, 90, ...SETTINGS_READING_SIZES].includes(Number(settings.qolInterfaceScale))
     ? Number(settings.qolInterfaceScale) : 100;
   const settingsScale = SETTINGS_READING_SIZES.includes(Number(settings.settingsReadingSize))
     ? Number(settings.settingsReadingSize) : 100;

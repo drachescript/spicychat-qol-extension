@@ -26,3 +26,11 @@ This is a local follow-up record for the supplied reports, not a replacement for
 ## December 16 — Cerespirin: mixed command export
 
 Reported ordinary message text missing when a native `/cmd` directive is attached. Confirmed the page-based extractor classified the enclosing content wrapper as a directive using its descendant aside. Saved native HTML includes a mixed message and a standalone command. Both page extractors now read the native command aside separately from ordinary message text. API export already preserved the tested raw user message; reporter-specific API behavior and live verification remain outstanding. The advanced menu also gains a separate full-hide setting, preserving the compact preference.
+
+## December 16 — Sama and Lily: mobile layout
+
+Sama reported fetching 2678 unique API rows versus 3596 native reported, with an unverified chain conflict and exhausted endpoint. Download controls were outside the viewport. The dialog now scrolls, including at larger QoL interface scales. The chain conflict remains a separate Android in-memory export investigation; no verification was relaxed. Preserve partial data and offer fresh capture without falsely claiming completeness.
+
+The maintainer reported Profile despite the shortcut being disabled; removed the automatic narrow-viewport override, retaining the native title link. Lily/Lilith Rose reported one oversized native card per row on a Kyocera DuraForce Pro E7200, in Chrome and the APK. Chrome 90% zoom restored two columns. This suggests a native grid sizing threshold; exact Home markup on that device has not been captured. Optional two-column CSS targets known native grid structure only, without loading desktop card workflow. Smaller QoL and chat text sizes are independent. Actual site-wide page zoom in the standalone APK is a separate native-app request.
+
+Maintainer APK 0.1.84+162 / QoL 0.3.29: three low-memory app exits across the recording (background importance), one update exit, one user-requested/legacy-update exit, no reported renderer exits. Peak sampled app-only PSS 588.7 MiB, prior support history maximum long task 31326 ms, current /chats runtime ready, Options 11903 nodes and storage 16.3 MB. No causal attribution of renderer memory, stalls or OOM to QoL. Continue APK memory/acknowledgement investigation separately.

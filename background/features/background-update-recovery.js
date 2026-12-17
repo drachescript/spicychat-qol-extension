@@ -286,6 +286,8 @@ async function getReachableDiagnosticContext() {
     lightStartupStage: String(lights.find(row => row.light?.ok)?.light?.startup?.stage || "unknown").slice(0, 32),
     lightStartupFailedPhase: String(lights.find(row => row.light?.ok)?.light?.startup?.failedPhase || "").replace(/[^a-z-]/g, "").slice(0, 32),
     lightStartupErrorType: String(lights.find(row => row.light?.ok)?.light?.startup?.errorType || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 64),
+    lightStartupFailedStep: String(lights.find(row => row.light?.ok)?.light?.startup?.failedStep || "").replace(/[^a-z-]/g, "").slice(0, 48),
+    lightStartupWarnings: (Array.isArray(lights.find(row => row.light?.ok)?.light?.startup?.warnings) ? lights.find(row => row.light?.ok).light.startup.warnings : []).slice(0, 16).map(row => ({step: String(row?.step || "").replace(/[^a-z-]/g, "").slice(0, 48), errorType: String(row?.errorType || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 64)})),
     probeScope: "read-only; two current-version snapshots maximum"
   };
   const winner = snapshots.find(row => row.pageDiagnostics?.ok);

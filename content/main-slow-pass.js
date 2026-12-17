@@ -321,6 +321,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       await runRoutedFeatureStep(plan, "listings", "public personality control", () => !!document.querySelector('[data-testid="FeaturesCapabilityGate-Header"]'), () => DS.syncPublicPersonalityControl?.());
       await runRoutedFeatureStep(plan, "listings", "favorite history", () => !!settings.showFavoriteHistoryButton || !!settings.enableFavoritesRecovery || !!settings.enableFavoritesCollectionManager || !!settings.favoritePageFoldersEnabled || !!settings.favoritePageSortEnabled || !!document.querySelector("[data-ds-favorite-history],#ds-favorite-history,#ds-favorite-qol-controls,#ds-favorites-collection-manager-button,#ds-favorites-collection-manager,#ds-favorites-full-open"), () => DS.applyFavoriteHistoryButton?.());
       await runRoutedFeatureStep(plan, "listings", "NSFW toggle", String(settings.globalNsfwMode || "ignore") !== "ignore", () => DS.setGlobalNsfwSwitch?.());
+      DS.syncDiscoveryDefaultVisit?.();
       await runRoutedFeatureStep(plan, "listings", "tag template", !!settings.autoTags, () => DS.applyAutoTags?.());
       await runRoutedFeatureStep(plan, "listings", "excluded tag grouping", () => !!settings.groupExcludedTags || !!DS.hasGroupedExcludedTags?.(), () => DS.applyExcludedTagGrouping?.());
       await runRoutedFeatureStep(plan, "listings", "tag template button", () => !!settings.showTagTemplateButton || !!document.querySelector(".ds-tag-template-button"), () => DS.addTagTemplateButton?.());

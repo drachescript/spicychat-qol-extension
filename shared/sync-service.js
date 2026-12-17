@@ -200,7 +200,9 @@
   }
   async function readListLedger() {
     const r = await strictStorageGet([LIST_LEDGER_KEY]);
-    return normalizeListLedger(r[LIST_LEDGER_KEY]);
+    const raw=r[LIST_LEDGER_KEY];
+    if(raw!==undefined&&(!raw||typeof raw!=='object'||Array.isArray(raw)||raw.version!==1||['local','cloud','lastIds','dirty'].some(key=>!raw[key]||typeof raw[key]!=='object'||Array.isArray(raw[key]))))throw Error('Invalid Cloud Sync ledger; local data retained');
+    return normalizeListLedger(raw);
   }
   async function writeListLedger(ledger) {
     if (!await storageSet({ [LIST_LEDGER_KEY]: ledger })) throw new Error("Could not save the local sync ledger");
@@ -678,33 +680,72 @@
   // ID-only list sync avoids copying private chat content, archived bot copies,
   // images, or entire bot records to the settings server. The per-device journal
   // has one latest operation per ID, so repeated refreshes don't add duplicates.
-  async function initializeSelectedLists(prefs) {
-    const ledger = await readListLedger();
-    let modified = false;
-    for (const [scope, info] of Object.entries(LIST_SOURCES)) {
-      if (prefs.listModes[scope] === "off") continue;
-      if (Array.isArray(ledger.lastIds[scope])) continue;
-      const row = await strictStorageGet([info.storage]);
-      const ids = listIds(row[info.storage], scope);
-      ledger.local[scope] = ledger.local[scope] || {};
-      ledger.dirty[scope] = ledger.dirty[scope] || [];
-      for (const id of ids) {
-        ledger.local[scope][id] = [1, 1];
-        const shard = listShard(id);
-        if (!ledger.dirty[scope].includes(shard)) ledger.dirty[scope].push(shard);
+  function requireLocalListShape(scope,value,allowMissing=false) {
+    if(value===undefined&&allowMissing)return;
+    if(scope==='openedChats'?!Array.isArray(value):!value||typeof value!=='object'||!Array.isArray(value.ids)||(scope==='blockedBots'&&value.names!==undefined&&!Array.isArray(value.names)))throw Error(`Invalid ${scope} list projection; local data retained`);
+    const raw=scope==='openedChats'?value:value.ids;
+    if(raw.some(id=>typeof id!=='string'||!(/^[0-9a-f-]{20,80}$/i.test(id.trim()))))throw Error(`Invalid ${scope} list member; local data retained`);
+    if(scope==='blockedBots'&&(value.names||[]).some(name=>typeof name!=='string'||!name.trim()||name.trim().length>120||/[\x00-\x1f]/.test(name)))throw Error('Invalid blocked name; local data retained');
+  }
+  // Recover missed additions without manufacturing a recent unblock/reblock.
+  // Missing members or a known newer tombstone require explicit reconciliation.
+  function reconcileListJournal(ledger, scope, ids) {
+    const prior=ledger.lastIds[scope];
+    const known=Array.isArray(prior);
+    const current=new Set(ids), before=new Set(known?prior:[]);
+    const ops=ledger.local[scope]||{}, best=new Map(Object.entries(ops));
+    const valid=op=>Array.isArray(op)&&Number.isFinite(Number(op[0]))&&Number(op[0])>0&&(op[1]===0||op[1]===1);
+    for (const [key,snapshot] of Object.entries(ledger.cloud||{})) {
+      if (parseListDataKey(key)?.scope!==scope||!Array.isArray(snapshot?.entries)) continue;
+      for(const [id,stamp,enabled] of snapshot.entries) {
+        if(validListMember(id)&&valid([stamp,enabled])) best.set(id,chooseListOp(best.get(id),[stamp,enabled]));
       }
-      ledger.lastIds[scope] = ids;
-      if (listMayUpload(prefs, scope) && ledger.dirty[scope].length) ledger.due[scope] = now() + prefs.listUploadDelayMinutes[scope]*60000;
-      modified = true;
     }
-    if (modified) await writeListLedger(ledger);
-    return { ok: true };
+    // A recorded tombstone may have been applied just before the process
+    // stopped. Accept that known removal, never create a new one from absence.
+    if(known&&prior.some(id=>!current.has(id)&&(!valid(best.get(id))||best.get(id)[1]!==0))) {
+      throw Error(`Cloud sync retained ${scope}: local removals are not journaled. Review the local list before retrying.`);
+    }
+    const recovered=[];
+    for (const id of ids) {
+      const op=best.get(id);
+      if(op!==undefined&&!valid(op)) throw Error(`Invalid ${scope} journal operation; local data retained`);
+      if(known&&!before.has(id)&&op?.[1]===0) throw Error(`Cloud sync retained ${scope}: a new local member conflicts with a recorded removal. Re-block explicitly to reconcile.`);
+      if(op===undefined) recovered.push(id);
+    }
+    if(known&&!recovered.length&&ids.length===prior.length&&ids.every(id=>before.has(id))) return false;
+    ledger.local[scope]=ops;
+    const dirty=new Set(ledger.dirty[scope]||[]);
+    for(const id of recovered){ops[id]=[1,1];dirty.add(listShard(id));}
+    ledger.dirty[scope]=[...dirty];
+    ledger.lastIds[scope]=ids;
+    return true;
+  }
+  async function initializeSelectedLists(prefs) {
+    const ledger=await readListLedger();
+    let modified=false;
+    for(const [scope,info] of Object.entries(LIST_SOURCES)){
+      if(prefs.listModes[scope]==='off')continue;
+      const row=await strictStorageGet([info.storage]);
+      requireLocalListShape(scope,row[info.storage],!ledger.lastIds[scope]?.length);
+      if(reconcileListJournal(ledger,scope,listIds(row[info.storage],scope))){
+        if(listMayUpload(prefs,scope)&&ledger.dirty[scope].length&&!ledger.due[scope])ledger.due[scope]=now()+prefs.listUploadDelayMinutes[scope]*60000;
+        modified=true;
+      }
+    }
+    if(modified)await writeListLedger(ledger);
+    return {ok:true};
   }
 
   async function recordLocalListChange(scope, value) {
     const { prefs } = await getSyncContext();
     if (prefs.listModes[scope] === "off") return;
+    requireLocalListShape(scope,value);
     const next = listIds(value, scope);
+    const storageKey=LIST_SOURCES[scope].storage;
+    const actual=await strictStorageGet([storageKey]);
+    requireLocalListShape(scope,actual[storageKey]);
+    if(JSON.stringify(next)!==JSON.stringify(listIds(actual[storageKey],scope)))throw Error("Stale saved-list notification; no removal journaled");
     const expected = expectedListWrites.get(scope);
     if (expected && JSON.stringify(next) === expected) {
       expectedListWrites.delete(scope);
@@ -1047,6 +1088,8 @@
       await saveStatePatch({ lastReceipt: receipt, lastSyncAt: receipt.at,
         lastSyncAttemptAt: receipt.at, lastError: "", lastErrorAt: 0 });
       return { ...result, receipt };
+    } catch(error) {
+      return recordFailure(error,"Saved-list or settings sync failed");
     } finally {
       activeSyncReceipt = null;
     }
@@ -1518,7 +1561,7 @@
 
     if (Object.keys(ops).length || localRevision) queued(() => recordPendingPatch(ops, localRevision, previousRevision)).catch(() => {});
     for (const [scope, info] of Object.entries(LIST_SOURCES)) {
-      if (changes?.[info.storage]) queued(() => recordLocalListChange(scope, changes[info.storage].newValue)).catch(() => {});
+      if (changes?.[info.storage]) queued(async()=>{try{await recordLocalListChange(scope,changes[info.storage].newValue);}catch(error){await recordFailure(error,"Saved-list change not journaled");}}).catch(()=>{});
     }
   });
 
@@ -1528,7 +1571,14 @@
   });
 
   chrome.runtime.onStartup.addListener(() => {
-    queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); }).catch(() => {});
+    queued(async () => {
+      await ensureSyncAlarm();
+      const {state,auth,prefs}=await getSyncContext();
+      if(state.accountId&&auth.token&&state.automatic&&!state.paused&&await cloudProviderSelected()){
+        try{await initializeSelectedLists(prefs);}catch(error){await recordFailure(error,"Saved-list startup reconciliation failed");}
+      }
+      await schedulePendingAlarms();
+    }).catch(()=>{});
   });
 
   chrome.runtime.onInstalled.addListener(() => {

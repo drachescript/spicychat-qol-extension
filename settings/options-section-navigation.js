@@ -724,6 +724,7 @@ function applySettingsSectionDefault(settings = {}) {
       sum + panels.filter(panel => panel.dataset.dsqLazyLoaded !== "1").length, 0);
   };
   const additionalDeferredControls = Object.freeze({
+    defaultDefinitionSizes:"blocking",defaultFeatureIncludes:"blocking",defaultFeatureExcludes:"blocking",favoriteOnlyCardMenu:"blocking",
     archiveBlockingPresetsEnabled: "blocking",
     archiveBlockingPresetsSelection: "blocking",
     enableContextLorebookSuggestions: "personas-memory",

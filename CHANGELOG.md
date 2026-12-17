@@ -2,6 +2,34 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.30
+- Added configurable native Home discovery defaults for tags, definition sizes and features, plus an optional Favorites-only native card menu. Existing settings remain unchanged; explicit native selections win over automatic defaults.
+- Keep explicitly approved collection additions running when switching tabs on the same account and Favorites page, followed by a verified scan. Reduced repeated manager renders and passive Favorites reconciliation; yield during large metadata merges.
+- Fixed Read scanning to use the native per-character saved-chat endpoint instead of expensive global discovery. Retain completed checks on interruption for 24 hours, support restarting unknown checks, distinguish account changes from tab visibility, and allow explicitly started read-only scans to continue in background tabs. Explicitly approved collection additions can continue in background tabs; other native management actions retain their foreground restrictions.
+- Added an explicit previous-chat API scan for Read fallback and Main/Read pairs using Speed Export’s native conversation discovery and bounded history probes. Save positive account-scoped evidence only, preserve progress on interruption, and do not fetch or persist full chat exports. Existing membership changes remain a separate reviewed sort.
+- Added opt-in Read fallback for previously chatted, otherwise unassigned Favorites after theme rules; only confirmed user-message evidence counts. Older local evidence requires account review.
+- Added existing-collection maintenance previews, verified preservation copies and guarded native rename, selection and empty-delete menu handoffs. Refresh and compare Favorites on reopening the manager; native removal semantics remain unverified and no automatic removal is performed.
+- Automatically refresh native Favorites and collection membership once after the full assignment queue completes. The post-write scan does not start new sorting rules or recommendation previews; interrupted queues retain their saved progress.
+- Made Favorites planning backups self-describing for offline AI-assisted rule planning, including matching semantics, built-in tag catalogue, local tag counts, import format, limits and privacy safeguards. No additional network requests.
+- Added portable JSON import/export for saved collection sorting rules with merge or replace, exact destination validation, first-match preview and separate save/apply steps. Existing Favorites memberships are never changed by importing rules.
+- Added explicit Archive collection recommendation previews with local matching and current suppression checks. Related terms remain advisory; native writes are not automatic.
+- Made the collection manager a larger scrollable dialog with persistent header, collapsed advanced tools, and a private Favorites planning export including available bot metadata, collections and saved rules.
+- Initialize route-performance scope before optional refresh tracker installation and keep document identity stable.
+- Count QoL-owned account reads by health, private account and stats lanes in local diagnostics; leave native account and queue requests untouched. Reuse chat title action hosts within a pass and the sidebar navigation root during stable checks.
+- Separated durable generation evidence receipts from display-cache failures. Failed display writes remain queued with bounded retries; local recovery storage is checked before claiming it retained evidence.
+- Reconcile cancelled card-filter passes through the existing scheduler when a revision changes without another caller. Retained revision and foreground safety checks.
+- Paginated the Settings moderation-warning term manager to reduce mounted rows and avoid duplicate initialization. Search and editing still cover the full list.
+- Improved local chat summaries for current-scene-only selections, sparse categories and multiline OOC attribution. Clarified the fresh API capture fallback.
+- Improved saved collection keyword matching across separate name, title and subtitle fields, Unicode word boundaries and collectively established sorting rules. Established suggestions render only when expanded.
+- Added graph-based recovery for Android in-memory API captures with regenerated replies, including head verification and previous-capture preservation on failed retries.
+- Reduced automatic large-export previews on Android and excluded export dialogs from premium-popup scanning. Download limits are unchanged.
+- Preserved additional numeric long-task overlap measurements in existing Android support history.
+- Added safe reconciliation of missed saved-list additions before sync and clearer reporting of journal errors. Existing removal records are respected; unrecorded removals are not inferred.
+- Fixed the optional Profile shortcut appearing on mobile even when disabled.
+- Made chat export dialogs scrollable on small screens and with larger accessibility settings, keeping recovery and partial download actions reachable.
+- Added 80% and 90% text and QoL interface scales, plus an optional compact two-column layout for supported mobile bot grids. <!-- qol-setting:mobileCardColumns -->
+- Isolated failed optional runtime checks so they cannot block unrelated QoL startup work. Support reports now identify the failed startup step and any unavailable optional checks without including private page content.
+
 ## 0.3.29
 - Made Fresh API capture the first action after an interrupted export. Short chats are verified before replacing saved captures, without a separate recovery review.
 - Fixed short-chat export recovery rejecting valid alternative replies returned alongside the active message chain. Verified branches are retained and labeled, while missing links, changed history and other genuine conflicts still stop replacement.

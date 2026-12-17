@@ -100,6 +100,10 @@ const DEFAULT_SETTINGS = {
   tabCleanupProtectPinnedOnClose: true,
 
   autoTags: false,
+    defaultDefinitionSizes: [],
+    defaultFeatureIncludes: [],
+    defaultFeatureExcludes: [],
+    favoriteOnlyCardMenu: false,
   showTagExplanations: false,
   enableTagAliases: false,
   tagAliasRules: "",
@@ -529,6 +533,7 @@ const DEFAULT_SETTINGS = {
   normalizeEmojis: false,
 
   qolInterfaceScale: 100,
+  mobileCardColumns: "native",
   enableChatWidthControls: false,
   chatStreamWidth: 800,
   chatBubbleMaxWidth: 650,

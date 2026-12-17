@@ -924,9 +924,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function selectedRuntimeCounters() {
     const perf = {...(DS.state?.runtimePerformance || {}),...(window.__DSQ_MODEL_STORAGE_METRICS__ || {})};
+    for(const [key,attr] of [['ownedAccountHealthReads','health'],['ownedAccountPrivateReads','privateread'],['ownedAccountStatsReads','stats']]){
+      const raw=document.documentElement?.getAttribute('data-dsq-owned-account-'+attr);
+      if(raw!==null&&raw!==undefined&&/^\d+$/.test(raw)&&Number.isSafeInteger(Number(raw)))perf[key]=Number(raw);
+    }
     const measuredOverlap = new Set(["longTasksWithQolMeasuredSyncOverlap", "longTasksWithQolWallOnlyOverlap"]);
     const pick = (names, measuredOnly = false) => Object.fromEntries(names.filter(name =>
-      measuredOverlap.has(name) || name==="adaptiveLifecyclePhase"&&v2State.peerSupportsV2 ? Object.hasOwn(perf,name) && Number.isSafeInteger(perf[name]) && perf[name]>=0
+      measuredOverlap.has(name) || name.startsWith("ownedAccount") || name==="adaptiveLifecyclePhase"&&v2State.peerSupportsV2 ? Object.hasOwn(perf,name) && Number.isSafeInteger(perf[name]) && perf[name]>=0
         : !measuredOnly || Object.hasOwn(perf, name)).map(name => [name, Number(perf[name] || 0)]));
     const livePhase=DS.getAdaptiveLifecyclePhase?.();
     if(Number.isInteger(livePhase)&&livePhase>=0&&livePhase<=4)perf.adaptiveLifecyclePhase=livePhase;
@@ -947,6 +951,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "listingNonCardCriticalSkips", "listingScheduleDeferrals", "slowStepThrottleSkips", "throttledStepRuns",
         "cardHidingStablePassSkips", "blockedBotMutationSkips", "blockedBotRefreshDeferrals", "blockedBotRefreshFlushes",
         "cardTokenBackgroundAuthSkips", "cardTokenHiddenQueuePauses",
+        "ownedAccountHealthReads", "ownedAccountPrivateReads", "ownedAccountStatsReads",
         "cardCollectionCacheHits", "discoveryCardCollectionCacheHits", "discoveryFullCollections", "discoveryIncrementalCollections",
         "discoveryCollectionInvalidations", "discoveryRowsReused", "discoveryCardAdditions", "discoveryCardReplacements", "discoveryCardRemovals",
         "discoveryCardInstances", "discoveryBotCardInstances", "discoveryChatCardInstances", "discoveryUniqueBots", "discoveryTagCardReads", "discoveryTagContainersFound", "discoveryTagContainersMissing", "discoveryTagLabelsRead",
@@ -976,7 +981,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         "storageWriteRequests", "storageWriteBatches", "storageWriteKeys", "storageWriteMergedKeys",
         "storageWriteImmediateFlushes",
         "generationMetadataAccepted", "generationMetadataModelBearing", "generationMetadataEvicted",
-        "generationMetadataSaveFailures", "generationMetadataLedgerSaved", "generationMetadataLedgerFailures",
+        "generationMetadataSaveFailures", "generationMetadataLedgerSaved", "generationMetadataLedgerFailures", "generationMetadataCacheWriteFailures",
         "generationMetadataWriteAttempts", "generationMetadataWriteSamples", "generationMetadataWriteDurationMs",
         "generationMetadataLastWriteMs", "generationMetadataMaxWriteMs",
         "generationMetadataCollectorReady", "generationMetadataDisplayUnchangedSkipped", "generationMetadataLiveCaptured", "generationMetadataLiveUnscoped", "generationMetadataLiveAttempts", "generationMetadataDisplayAttempts", "generationMetadataSubmitted", "generationMetadataRetained", "generationMetadataRetries", "generationMetadataTerminalFailures", "generationMetadataPendingDropped",

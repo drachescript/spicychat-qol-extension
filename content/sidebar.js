@@ -978,7 +978,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // without replacing nav itself. Check only the two relevant links when
     // this user explicitly enabled the move; avoid a broad sidebar scan.
     if (!sidebarDirty && settings.enabled && settings.restorePersonasSidebarPosition && !settings.redesignedSidebarEnabled) {
-      const nav = getNav();
+      const nav = observedSidebarNav;
       const chats = nav?.querySelector("a[href$='/chats'],a[href*='/chats?']");
       const personas = nav?.querySelector("a[href$='/personas'],a[href*='/personas?']");
       const chatsRow = nativeSidebarRow(chats, nav);
