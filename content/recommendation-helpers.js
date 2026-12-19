@@ -261,10 +261,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return out;
   };
   const weightPresets = Object.freeze({balanced:{review:4,favorite:2,usage:2,collection:1,later:.6},reviews:{review:6,favorite:1,usage:1,collection:.5,later:.3},usage:{review:3,favorite:1,usage:5,collection:.5,later:.3},favorites:{review:3,favorite:5,usage:1,collection:2,later:.6},collections:{review:3,favorite:1,usage:1,collection:5,later:.5},discovery:{review:2,favorite:1,usage:1,collection:.5,later:.2}});
-  const defaultProfile = () => ({name:'Global',interests:'',dislikes:'',preset:'balanced',learn:true,legacy:false,excludeSeen:true,feedback:{},facetFeedback:{},excluded:{},createdAt:Date.now()});
+  const defaultProfile = () => ({personaId:'',exploration:0,creatorCap:2,name:'Global',interests:'',dislikes:'',preset:'balanced',learn:true,legacy:false,excludeSeen:true,feedback:{},facetFeedback:{},excluded:{},createdAt:Date.now()});
   function profileWeights(p) {
     const base=weightPresets[p.preset]||weightPresets.balanced;
-    return Object.fromEntries(Object.entries(base).map(([k,v])=>[k,Number.isFinite(p.weights?.[k])?Math.max(0,Math.min(10,p.weights[k])):v]));
+    return Object.fromEntries(Object.entries({...base,feedback:4,manualBlock:3}).map(([k,v])=>[k,Number.isFinite(p.weights?.[k])?Math.max(0,Math.min(10,p.weights[k])):v]));
   }
   function preferenceCorrections(p) {
     const corrections=new Map();
@@ -275,30 +275,30 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return corrections;
   }
   function deriveTaste(rows, p) {
-    const weights=profileWeights(p), taste=new Map(), why=new Map();
+    const weights=profileWeights(p), taste=new Map(), why=new Map(), evidence=new Map();
     function add(key,value,reason){if(!value)return;taste.set(key,(taste.get(key)||0)+value);if(!why.has(key))why.set(key,new Set());why.get(key).add(reason);}
     if(p.learn!==false) for(const r of rows){
       if(!validBot(r.id)||p.excluded?.[r.id]||/\b(?:counter bot|test driver|automated test)\b/i.test(r.name||''))continue;
       let signal=0, reasons=[];
-      const review=r.review?.learn!==false?r.review:null;
+      const review=weights.review>0&&r.review?.learn!==false?r.review:null;
       if(review&&Number.isInteger(review.rating)&&review.rating>=1&&review.rating<=5){
         signal=(review.rating-3)/2*weights.review;reasons.push('personal review');
       }
       if(review?.feedback==='negative')signal=Math.min(signal,-weights.review);
       if(review?.feedback==='positive')signal=Math.max(signal,weights.review*.75);
       const feedback=p.feedback?.[r.id];
-      if(feedback==='more'){signal=Math.max(signal,4);reasons.push('more like this');}
-      if(feedback==='less'){signal=Math.min(signal,-4);reasons.push('less like this');}
-      if(r.manualBlocked){signal=Math.min(signal,-3);reasons.push('manual block');}
+      if(feedback==='more'&&weights.feedback>0){signal=Math.max(signal,weights.feedback);reasons.push('more like this');}
+      if(feedback==='less'&&weights.feedback>0){signal=Math.min(signal,-weights.feedback);reasons.push('less like this');}
+      if(r.manualBlocked&&weights.manualBlock>0){signal=Math.min(signal,-weights.manualBlock);reasons.push('manual block');}
       else if(r.blocked)continue; // unknown + automatic blocks exclude, never teach
       const inferred=Math.min(5,(r.favorite?weights.favorite:0)+(r.collection?weights.collection:0)+(r.later?weights.later:0)+(r.userMessageCount>0?Math.min(1,Math.log1p(r.userMessageCount)/Math.log(101))*weights.usage:0));
-      if(signal>=0&&!(review&&review.rating<=3)&&feedback!=='less'&&!r.manualBlocked){
+      if(signal>=0&&!(review&&review.rating<=3)&&!(feedback==='less'&&weights.feedback>0)&&!r.manualBlocked){
         signal+=inferred;
         if(r.favorite)reasons.push('favorites');if(r.collection)reasons.push('collection');if(r.later)reasons.push('Later');if(r.userMessageCount>0)reasons.push('confirmed use');
       }
       if(!signal)continue;
       const fs=facets(r), scale=Math.max(1,Math.sqrt(fs.size));
-      for(const [key,w] of fs)add(key,Math.max(-6,Math.min(6,signal))*w/scale,reasons.join(', ')||'explicit feedback');
+      for(const [key,w] of fs){add(key,Math.max(-6,Math.min(6,signal))*w/scale,reasons.join(', ')||'explicit feedback');evidence.set(key,(evidence.get(key)||0)+1);}
     }
     // Saturating accumulated evidence by facet bounds repeated similar bots.
     for(const [k,v] of taste)taste.set(k,Math.sign(v)*Math.log1p(Math.abs(v)));
@@ -311,7 +311,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     for(const t of terms(p.interests))add('explicit:'+t,4,'explicit interest');
     for(const t of terms(p.dislikes))add('explicit:'+t,-4,'explicit dislike');
-    return {taste,why,inferredTaste};
+    return {taste,why,inferredTaste,evidence};
   }
   function rankPersonalCandidates(candidates, model, profile, excluded, limit=24) {
     const seen=new Set(), ranked=[], explicit=[...model.taste].filter(([key])=>key.startsWith("explicit:"));
@@ -332,9 +332,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ranked.push({...row,id,score:score/Math.max(1,Math.sqrt(fs.size)),reasons:reasons.sort((a,b)=>b.value-a.value).slice(0,3)});
     }
     ranked.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
+    const cap=Number.isInteger(profile.creatorCap)?Math.min(12,Math.max(1,profile.creatorCap)):2;
     const creators=new Map(), out=[], deferred=[];
-    for(const row of ranked){const key=norm(row.creator)||row.id,count=creators.get(key)||0;if(count>=2){deferred.push(row);continue;}creators.set(key,count+1);out.push(row);if(out.length===limit)break;}
-    return out.concat(deferred).slice(0,limit);
+    for(const row of ranked){const key=norm(row.creator)||row.id,count=creators.get(key)||0;if(count>=cap){deferred.push(row);continue;}creators.set(key,count+1);out.push(row);if(out.length===limit)break;}
+    const result=out.concat(deferred).slice(0,limit),explore=Math.min(0.5,Math.max(0,Number(profile.exploration)||0));
+    const slots=Math.min(Math.floor(limit*explore),result.length),remaining=ranked.filter(r=>!result.some(x=>x.id===r.id)&&r.score>=0&&!r.reasons.length);
+    // Explicitly allocate only neutral, unfamiliar candidates; never override hard exclusions.
+    for(let i=0;i<slots&&remaining.length;i++){const position=result.length-1-i;const used=new Set(result.filter((_,j)=>j!==position).map(r=>norm(r.creator)||r.id));const ix=remaining.findIndex(r=>!used.has(norm(r.creator)||r.id));if(ix<0)break;const row=remaining.splice(ix,1)[0];result[position]={...row,exploration:true};}
+    return result;
   }
   DS.personalForYouEngine = Object.freeze({deriveTaste,rankPersonalCandidates,defaultProfile,profileWeights});
   const personalEnabled = () => DS.state?.settings?.enabled === true && ['both','home','recommendations'].includes(DS.state?.settings?.personalForYouPlacement) && !DS.isQolPausedForTab?.() && DS.canStartForegroundWork?.()!==false;
@@ -372,12 +377,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return raw;
   }
   function reviewRows(raw){if(raw===undefined)return [];if(raw?.version!==1||!raw.records||typeof raw.records!=='object'||Array.isArray(raw.records))throw Error('Invalid review store; data retained.');return Object.values(raw.records).filter(r=>r?.kind==='chatbot'&&validBot(r.id));}
+  function mergePersonaUse(a,b){const out={};for(const source of [a,b])for(const [id,n] of Object.entries(source||{}))if(validBot(id)&&Number.isSafeInteger(n)&&n>0&&(Object.hasOwn(out,id.toLowerCase())||Object.keys(out).length<100)){const key=id.toLowerCase();out[key]=Math.max(out[key]||0,n);}return out;}
+  function personaUsageCount(row,profile){return validBot(profile.personaId)?mergePersonaUse(row.personaUse)[profile.personaId.toLowerCase()]||0:row.userMessageCount;}
   function historicalRows(reviews,coverage,verifiedFavorites,p,usage,sharedCollections,sharedMetadata) {
     const rows=new Map();
     const add=(id,meta={},signal={})=>{if(!validBot(id))return;id=id.toLowerCase();if(!rows.has(id)&&rows.size>=6000&&!signal.review)return;const prior=rows.get(id)||{id};const next={...prior,...meta,...signal,id};if(!meta.tags?.length&&prior.tags?.length)next.tags=prior.tags;rows.set(id,next);};
     const state=DS.state||{};
     for(const row of reviews){const {id,name,tags,creator,rating,dimensions,feedback,learn}=row;add(id,{name,tags,creator},{review:{rating,dimensions,feedback,learn}});}
-    for(const row of usage?.version===1&&Array.isArray(usage.bots)?usage.bots:[])if(Number.isSafeInteger(row.userMessageCount)&&row.userMessageCount>0)add(row.id,{name:row.name,title:row.title,tags:row.tags,creator:row.creator},{userMessageCount:row.userMessageCount});
+    for(const row of usage?.version===1&&Array.isArray(usage.bots)?usage.bots:[]){const n=personaUsageCount(row,p);if(Number.isSafeInteger(n)&&n>0)add(row.id,{name:row.name,title:row.title,tags:row.tags,creator:row.creator},{userMessageCount:n});}
     const favorites=new Set([...(coverage?.apiIds||[]),...(verifiedFavorites?.ids||[])]);
     for(const id of favorites){if(rows.size>=6000&&!rows.has(id))continue;add(id,state.favoriteBots?.meta?.[id],{favorite:true});}
     for(const collection of coverage?.nativeCollections||[])if(Array.isArray(collection.ids)&&collection.ids.length===collection.itemCount)for(const id of collection.ids)add(id,state.favoriteBots?.meta?.[id],{favorite:true,collection:true});
@@ -385,7 +392,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(p.legacy===true){
       for(const id of state.favoriteBots?.ids||[])add(id,state.favoriteBots.meta?.[id],{favorite:true});
       for(const id of state.laterBots?.ids||[])add(id,state.laterBots.meta?.[id],{later:true});
-      for(const [id,row] of Object.entries(state.openedChatMeta||{}))if(row.hasConfirmedUserMessage===true||Number(row.userMessageCount)>0)add(id,row,{userMessageCount:Math.max(1,Number(row.userMessageCount)||1)});
+      for(const [id,row] of Object.entries(state.openedChatMeta||{}))if(!validBot(p.personaId)&&(row.hasConfirmedUserMessage===true||Number(row.userMessageCount)>0))add(id,row,{userMessageCount:Math.max(1,Number(row.userMessageCount)||1)});
     }
     for(const [id,meta] of Object.entries(p.feedbackMeta||{}))if(['more','less'].includes(p.feedback?.[id]))add(id,meta);
     // Current hard exclusions always take priority. Explicit manual provenance
@@ -476,6 +483,44 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(chrome.runtime.lastError||!r?.ok)reject(Error(r?.message||'Private QoL Sync unavailable'));else resolve(r);
         });
       });
+      const autoTransport=(action,extra={})=>new Promise((resolve,reject)=>{
+        chrome.runtime.sendMessage({type:'DS_QOL_SYNC_PRIVATE_FOR_YOU_AUTO',scope:a.key,action,...extra},r=>{
+          if(chrome.runtime.lastError||!r?.ok)reject(Error(r?.message||chrome.runtime.lastError?.message||'Automatic private sync unavailable'));else resolve(r);
+        });
+      });
+      let autoState=null,autoTimer=null,autoRunning=false,autoLine=null;
+      const paintAuto=()=>{if(autoLine)autoLine.textContent=(autoState?.enabled?'Automatic private sync enabled · '+autoState.interval+' min':'Automatic private sync is off')+(autoState?.lastSuccessAt?' · Last success '+new Date(autoState.lastSuccessAt).toLocaleString():'')+(autoState?.message?' · '+autoState.message:'');};
+      const refreshAuto=async()=>{try{autoState=await autoTransport('status');paintAuto();}catch{autoState=null;paintAuto();}};
+      async function autoReconcile(force=false){
+        if(!current()||!autoState?.enabled||autoRunning||(!force&&(busy||activePersonal===dialog)))return;
+        if(!force&&autoState.lastCheckAt&&Date.now()-autoState.lastCheckAt<autoState.interval*60000)return;
+        if(!navigator.locks?.request)return;
+        autoRunning=true;
+        try{
+          await navigator.locks.request('dsq-recommendation:'+a.key,{ifAvailable:true},lock=>lock&&navigator.locks.request('dsq-private-reviews:'+a.key,{ifAvailable:true},async reviewLock=>{
+            if(!reviewLock||!current()||(await personalAccount()).key!==a.key||!current())return;
+            const local=await DS.storageGet([key,reviewKey,syncConsentKey],{strict:true});if(local[syncConsentKey]!==true)return;
+            reviewRows(local[reviewKey]);
+            const records=Object.fromEntries(Object.entries(local[reviewKey]?.records||{}).filter(([id,r])=>r.kind==='chatbot'&&validBot(r.id)&&id==='chatbot:'+r.id));
+            const profiles=local[key]===undefined?{version:1,selected:'global',profiles:{global:{...defaultProfile(),createdAt:0}}}:preferenceStore(local[key]);
+            const snapshot=local[key]===undefined&&!Object.keys(records).length?null:{version:1,account:a.key,profiles,reviews:{version:1,records}};
+            const r=await autoTransport('reconcile',{snapshot,force});
+            if(r.download){
+              if(!current()||(await personalAccount()).key!==a.key||!current())return;
+              preferenceStore(r.download.profiles);reviewRows(r.download.reviews);
+              if(r.download.account!==a.key||Object.entries(r.download.reviews.records).some(([id,row])=>row.kind!=='chatbot'||!validBot(row.id)||id!=='chatbot:'+row.id))throw Error('Invalid received account snapshot.');
+              const check=await DS.storageGet([key,reviewKey,syncConsentKey],{strict:true});
+              if(check[syncConsentKey]!==true||JSON.stringify(check[key]??null)!==JSON.stringify(local[key]??null)||JSON.stringify(check[reviewKey]??null)!==JSON.stringify(local[reviewKey]??null))throw Error('Local data changed; received snapshot not applied.');
+              const other=Object.fromEntries(Object.entries(check[reviewKey]?.records||{}).filter(([,row])=>row.kind!=='chatbot')),merged={version:1,records:{...other,...r.download.reviews.records}};
+              if(Object.keys(merged.records).length>5000)throw Error('Review limit exceeded; local data retained.');
+              if(await DS.storageSet({[key]:r.download.profiles,[reviewKey]:merged},{immediate:true})!==true)throw Error('Local snapshot save could not be confirmed.');
+              await autoTransport('ack',{digest:r.digest});data[key]=r.download.profiles;data[reviewKey]=merged;store=data[key];original=JSON.stringify(store);if(current()&&activePersonal!==dialog){controlsRender();render();}
+            }
+            if(current()&&r.message)status.textContent=r.message;
+          }));
+        }catch(e){if(current())status.textContent=String(e.message||e).slice(0,200);}
+        finally{autoRunning=false;await refreshAuto();}
+      }
       const b64=bytes=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''));
       const un64=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
       const derive=async(pass,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -527,7 +572,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const bots=Array.isArray(u?.bots)?u.bots:[],meta=Object.values(m?.rows||{}),collections=Array.isArray(c?.rows)?c.rows.filter(r=>r.verified===true):[];
         if(bots.length>50000||meta.length>150000||collections.length>10000||[...bots,...meta].some(r=>!validBot(r?.id)))throw Error('Scanner projection exceeded its identity bounds');
         return {version:1,account:a.key,exportedAt:Date.now(),
-          usage:u?{version:1,checkedAt:count(u.checkedAt),complete:u.complete===true,rows:count(u.rows),bots:bots.map(r=>({...cleanBot(r),userMessageCount:count(r.userMessageCount),conversationCount:count(r.conversationCount),confirmedUse:count(r.confirmedUse)}))}:null,
+          usage:u?{version:1,checkedAt:count(u.checkedAt),complete:u.complete===true,rows:count(u.rows),bots:bots.map(r=>({...cleanBot(r),userMessageCount:count(r.userMessageCount),conversationCount:count(r.conversationCount),confirmedUse:count(r.confirmedUse),personaUse:mergePersonaUse(r.personaUse)}))}:null,
           favorites:f?{version:1,checkedAt:count(f.checkedAt),ids:cleanIds(f.ids)}:null,
           collections:c?{version:2,checkedAt:count(c.checkedAt),complete:c.complete===true,rows:collections.map(r=>{if(!validBot(r.id)||r.itemCount!==r.ids?.length)throw Error('Invalid collection membership');return {id:r.id,name:str(r.name,200),itemCount:r.itemCount,ids:cleanIds(r.ids),verified:true};})}:null,
           metadata:m?{version:2,checkedAt:count(m.checkedAt),rows:Object.fromEntries(meta.filter(r=>count(r.nativeVerifiedAt)).map(r=>[r.id,{...cleanBot(r),nativeVerifiedAt:count(r.nativeVerifiedAt)}]))}:null,
@@ -580,7 +625,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(imported?.account!==a.key)return {usage:data[usageKey],favorites:data[idleKey],collections:data[collectionsKey],metadata:data[metadataKey]};
         const newer=(local,remote)=>!local||remote&&remote.checkedAt>local.checkedAt?remote:local;
         const rows=new Map((imported.usage?.bots||[]).map(r=>[r.id,r]));
-        for(const r of data[usageKey]?.bots||[]){const prior=rows.get(r.id)||{};rows.set(r.id,{...prior,...r,userMessageCount:Math.max(prior.userMessageCount||0,r.userMessageCount||0)});}
+        for(const r of data[usageKey]?.bots||[]){const prior=rows.get(r.id)||{};rows.set(r.id,{...prior,...r,userMessageCount:Math.max(prior.userMessageCount||0,r.userMessageCount||0),personaUse:mergePersonaUse(prior.personaUse,r.personaUse)});}
         const localMeta=data[metadataKey],remoteMeta=imported.metadata,meta={...(remoteMeta?.rows||{})};
         for(const [id,row] of Object.entries(localMeta?.rows||{}))if(!meta[id]||row.nativeVerifiedAt>=meta[id].nativeVerifiedAt)meta[id]=row;
         const localColl=data[collectionsKey],remoteColl=imported.collections;
@@ -595,23 +640,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const p=profile();
         function field(label,value,type='text'){const wrap=el('label',label+' '),input=el('input');input.type=type;if(type==='checkbox')input.checked=value;else input.value=value;input.style.maxWidth='100%';wrap.style.cssText='display:block;margin:6px 0';wrap.append(input);controls.append(wrap);return input;}
         const name=field('Name',p.name), interests=field('Interests (comma separated)',p.interests), dislikes=field('Dislikes (comma separated)',p.dislikes);
+        const persona=field('Associate with native Persona UUID (optional)',p.personaId||'');
+        const list=el('datalist');list.id='ds-personal-profile-personas';persona.setAttribute('list',list.id);
+        const known=new Map((DS.state?.savedPersonas||[]).filter(r=>validBot(r.id)).map(r=>[r.id.toLowerCase(),r]));
+        for(const row of mergedScannerEvidence().usage?.bots||[])for(const id of Object.keys(row.personaUse||{}))if(validBot(id)&&!known.has(id))known.set(id,{id,name:''});
+        for(const [id,r] of known){const option=el('option');option.value=id;option.label=(r.name||'Observed Persona')+' · '+(globalThis.DSQPersonaRules?.miniId(id,[...known.values()])||id);list.append(option);}controls.append(list);
+        controls.append(el('small','Persona association scopes verified usage signals; Favorites and reviews remain account-wide. Native conversation associations do not prove message authorship.'));
+        const exploration=field('Exploration (0–50% neutral discoveries)',Math.round((p.exploration||0)*100),'number');exploration.min='0';exploration.max='50';exploration.step='5';
+        const creatorCap=field('Preferred maximum cards per creator (1–12)',p.creatorCap||2,'number');creatorCap.min='1';creatorCap.max='12';creatorCap.step='1';
         const preset=el('select');for(const k of Object.keys(weightPresets))preset.append(new Option(k,k));preset.value=p.preset;controls.append(el('label','Signal preset '),preset);
         const learn=field('Learn from saved interactions and private reviews',p.learn!==false,'checkbox'),legacy=field('Include browser-wide legacy Favorites, Later, Opened usage and manual blocks (may contain other accounts)',p.legacy===true,'checkbox'),unseen=field('Prioritize unseen (exclude known Favorites, Opened, Later, reviews and recently seen)',p.excludeSeen!==false,'checkbox');
         const weights=el('details');weights.append(el('summary','Advanced signal weights'));const weightInputs={};
         for(const [k,v] of Object.entries(profileWeights(p))){const label=el('label',k+' '),input=el('input');input.type='number';input.min='0';input.max='10';input.step='.25';input.value=v;input.style.width='72px';label.append(input);weights.append(label);weightInputs[k]=input;}
-        preset.onchange=()=>{for(const [k,v] of Object.entries(weightPresets[preset.value]||weightPresets.balanced))weightInputs[k].value=v;};
+        preset.onchange=()=>{for(const [k,v] of Object.entries({...weightPresets[preset.value]||weightPresets.balanced,feedback:4,manualBlock:3}))weightInputs[k].value=v;};
         controls.append(weights);
         const exclusions=field('Exclude chatbot IDs from learning (comma separated)',Object.keys(p.excluded||{}).filter(k=>p.excluded[k]).join(', '));
         controls.append(button('Save learning exclusions',handle(async()=>{p.excluded=Object.fromEntries(exclusions.value.split(/[\s,;]+/).filter(validBot).map(id=>[id.toLowerCase(),true]));await save();render();}))); 
         if(store.selected!=='global')controls.append(button('Delete profile',handle(async()=>{if(!confirm('Delete this profile only?'))return;delete store.profiles[store.selected];store.selected='global';await save();controlsRender();render();})));
-        controls.append(button('Save profile',handle(async()=>{Object.assign(p,{name:name.value.trim().slice(0,80)||'Profile',interests:interests.value.slice(0,2000),dislikes:dislikes.value.slice(0,2000),preset:preset.value,weights:Object.fromEntries(Object.entries(weightInputs).map(([k,v])=>[k,Math.min(10,Math.max(0,Number(v.value)||0))])),learn:learn.checked,legacy:legacy.checked,excludeSeen:unseen.checked});await save();controlsRender();render();})),button('Reset profile',handle(async()=>{if(!confirm('Reset this recommendation profile? Reviews, Favorites and blocks remain.'))return;store.profiles[store.selected]={...defaultProfile(),name:p.name};await save();controlsRender();render();})),button('Export private preference backup',handle(async()=>{const backup={format:'dsq-personal-preferences-v1',account:a.key,exportedAt:new Date().toISOString(),profiles:store,reviews:data[reviewKey]||{version:1,records:{}}};const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));const link=el('a');link.href=url;link.download='qol-private-preferences.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);})),button('Refresh native candidates',()=>void session.refresh?.()));
+        controls.append(button('Save profile',handle(async()=>{if(persona.value.trim()&&!validBot(persona.value.trim()))throw Error('Enter a native Persona UUID or leave it empty.');Object.assign(p,{personaId:persona.value.trim().toLowerCase(),exploration:Math.max(0,Math.min(.5,Number(exploration.value)/100||0)),creatorCap:Math.max(1,Math.min(12,Math.round(Number(creatorCap.value)||2))),name:name.value.trim().slice(0,80)||'Profile',interests:interests.value.slice(0,2000),dislikes:dislikes.value.slice(0,2000),preset:preset.value,weights:Object.fromEntries(Object.entries(weightInputs).map(([k,v])=>[k,Math.min(10,Math.max(0,Number(v.value)||0))])),learn:learn.checked,legacy:legacy.checked,excludeSeen:unseen.checked});await save();controlsRender();render();})),button('Reset profile',handle(async()=>{if(!confirm('Reset this recommendation profile? Reviews, Favorites and blocks remain.'))return;store.profiles[store.selected]={...defaultProfile(),name:p.name};await save();controlsRender();render();})),button('Export private preference backup',handle(async()=>{const backup={format:'dsq-personal-preferences-v1',account:a.key,exportedAt:new Date().toISOString(),profiles:store,reviews:data[reviewKey]||{version:1,records:{}}};const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));const link=el('a');link.href=url;link.download='qol-private-preferences.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);})),button('Refresh native candidates',()=>void session.refresh?.()));
         const sync=el('details');sync.append(el('summary','New: Private For You sync (optional)'));
-        sync.append(el('p','Manual encrypted snapshots through QoL Cloud Sync, never Archive. Includes saved profiles, interests and chatbot reviews/feedback. Off by default on each device. Disabling does not erase a previously uploaded snapshot. Keep your shared passphrase; it cannot be recovered.'));
+        sync.append(el('p','Encrypted snapshots through QoL Cloud Sync, never Archive. Manual transfer is available; automatic reconciliation is separately enabled below. Includes saved profiles, interests and chatbot reviews/feedback. Off by default on each device. Disabling does not erase a previously uploaded snapshot. Keep your shared passphrase; it cannot be recovered.'));
         const consent=el('input');consent.type='checkbox';consent.disabled=true;const consentLabel=el('label','Enable private sync on this device ');consentLabel.append(consent);sync.append(consentLabel);
         const pass=el('input');pass.type='password';pass.placeholder='Shared sync passphrase';pass.autocomplete='off';sync.append(pass);
         DS.storageGet([syncConsentKey],{strict:true}).then(r=>{consent.checked=r[syncConsentKey]===true;consent.disabled=false;}).catch(()=>{});
-        consent.onchange=handle(async()=>{if(await DS.storageSet({[syncConsentKey]:consent.checked},{immediate:true})!==true)throw Error('Consent could not be saved.');});
+        consent.onchange=handle(async()=>{if(await DS.storageSet({[syncConsentKey]:consent.checked},{immediate:true})!==true)throw Error('Consent could not be saved.');if(!consent.checked)await autoTransport('disable');await refreshAuto();});
         for(const [label,direction] of [['Upload encrypted snapshot','upload'],['Download encrypted snapshot','download']])sync.append(button(label,handle(async()=>{const secret=pass.value;pass.value='';await privateSync(direction,secret);})));
+        const auto=el('details');auto.append(el('summary','Automatic private For You sync (experimental)'),el('p','Separate opt-in. Runs on a signed-in QoL For You page at the selected interval; not when the page is closed. Concurrent edits stop automatic reconciliation rather than guessing. Use manual transfer to resolve a conflict. The passphrase is not stored as text.'));
+        const autoMode=el('select');for(const [v,l] of [['both','Upload and receive'],['upload','Upload only'],['receive','Receive only']])autoMode.append(new Option(l,v));autoMode.value=autoState?.mode||'both';
+        const interval=el('select');for(const n of [5,15,30,60,180,720])interval.append(new Option(n+' minutes',String(n)));interval.value=String(autoState?.interval||30);
+        autoLine=el('p');autoLine.setAttribute('role','status');auto.append(el('label','Direction '),autoMode,el('label','Interval '),interval,autoLine);paintAuto();
+        auto.append(button('Enable / update automatic private sync',handle(async()=>{if(!consent.checked)throw Error('Enable private sync on this device first.');const secret=pass.value;pass.value='';autoState=await autoTransport('configure',{mode:autoMode.value,interval:Number(interval.value),passphrase:secret});await refreshAuto();paintAuto();})),button('Disable automatic private sync',handle(async()=>{await autoTransport('disable');await refreshAuto();paintAuto();})),button('Sync private data now',handle(async()=>{await autoReconcile(true);if(current()){controlsRender();render();}})));
+        sync.append(auto);
         sync.append(el('p','For automatic sharing, open QoL Settings → Account & Sync → Private scanner sync. Choose PC: scan + share or Phone: receive only. Manual encrypted transfer is still available below. Includes compact chatbot usage evidence, Favorites, verified Collections and public metadata; no message contents, raw conversation IDs, browser-wide blocks or scan checkpoints. Keep scanning disabled/manual on devices that should only consume results.'));
         for(const [label,direction] of [['Upload scanner results','upload'],['Download scanner results','download']])sync.append(button(label,handle(async()=>{const secret=pass.value;pass.value='';await scannerSync(direction,secret);})));
         controls.append(sync);
@@ -665,7 +724,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const row=el('div');row.style.cssText='padding:8px;border:1px solid #64748b66;border-radius:8px;display:grid;gap:4px';
           row.append(el('strong',kind==='creator'?'You seem to like bots by '+value:kind==='tag'?'You seem to enjoy the '+value+' tag':'You seem to enjoy bots related to '+value));
           row.append(el('small',(correction.verdict==='agree'?'Confirmed':correction.verdict==='disagree'?'Marked wrong':'Inferred')+' · '+(correction.priority===2?'High':correction.priority===.5?'Low':'Normal')+' priority'));
-          const reasons=[...(model.why.get(key)||[])].slice(0,3);if(reasons.length)row.append(el('small',reasons.join('; ')));
+          const reasons=[...(model.why.get(key)||[])].slice(0,3);if(reasons.length)row.append(el('small',reasons.join('; ')));const samples=model.evidence?.get(key)||0;if(samples)row.append(el('small',samples+' contributing chatbot'+(samples===1?'':'s')+' · '+(samples>=5?'broader evidence':samples>=2?'some evidence':'limited evidence')+' (not a calibrated probability)'));
           const actions=el('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:4px';
           const action=(label,change,pressed=false,disabled=false)=>{
             const b=button(label,handle(async()=>{
@@ -695,7 +754,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const eligibleCandidates=mergePersonalCandidates(candidates,independent);
         for(const id of suppressedPublicIds)exclude.add(id);
         for(const row of eligibleCandidates)if(DS.personalCandidateBlocked?.(row)||row.archiveAssisted===true&&Date.now()-row.nativeVerifiedAt>600000)exclude.add(row.id);
-        let categoryRows=eligibleCandidates;
+        let categoryRows=eligibleCandidates;if(category==='exploration')categoryRows=eligibleCandidates.filter(r=>[...facets(r)].every(([k])=>!(model.taste.get(k)||0)));
         if(category==='reviews'||category==='favorites'||category==='usage'||category==='collections'){
           const seeds=rows.filter(r=>category==='reviews'?r.review?.rating>=4:category==='favorites'?r.favorite:category==='usage'?r.userMessageCount>0:r.collection);
           const categoryModel=deriveTaste(seeds,{...p,interests:'',dislikes:''});
@@ -708,7 +767,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!ranked.length)ranked=rankPersonalCandidates(categoryRows,model,p,exclude,12);
         session.lastRows=ranked;
         results.replaceChildren();
-        const categorySelect=el('select');categorySelect.setAttribute('aria-label','Recommendation category');for(const [v,l] of [['all','For You'],['reviews','Because You Liked'],['favorites','Based on Favorites'],['usage','Based on Usage'],['collections','Based on Collections']])categorySelect.append(new Option(l,v));categorySelect.value=category;categorySelect.onchange=()=>{category=categorySelect.value;render();};results.append(categorySelect);
+        const categorySelect=el('select');categorySelect.setAttribute('aria-label','Recommendation category');for(const [v,l] of [['all','For You'],['reviews','Because You Liked'],['favorites','Based on Favorites'],['usage','Based on Usage'],['collections','Based on Collections'],['exploration','Explore unfamiliar bots']])categorySelect.append(new Option(l,v));categorySelect.value=category;categorySelect.onchange=()=>{category=categorySelect.value;render();};results.append(categorySelect);
         if(!ranked.length)results.append(el('p','No eligible candidates in this sample. Refresh the public sample or adjust the exclusions.'));
         const grid=el('div');grid.className='ds-personal-card-grid';grid.dataset.dsOwned='1';grid.style.cssText='display:grid;gap:12px;margin-top:6px;align-items:stretch';grid.style.gridTemplateColumns=listingGrid.style.gridTemplateColumns||'repeat(auto-fill,minmax(min(100%,160px),1fr))';grid.style.gap=listingGrid.style.gap||'12px';results.append(grid);
         for(const row of ranked){
@@ -787,7 +846,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const mirror=typeof MutationObserver==='function'?new MutationObserver(()=>{dialogStatus.textContent=status.textContent;}):null;
       mirror?.observe(status,{childList:true,characterData:true,subtree:true});
       globalThis.chrome?.storage?.onChanged?.addListener(onStorage);
-      session.dispose=()=>{clearTimeout(updateTimer);mirror?.disconnect();globalThis.chrome?.storage?.onChanged?.removeListener(onStorage);};
+      void refreshAuto().then(()=>autoReconcile());autoTimer=setInterval(()=>{if(current())void autoReconcile();},60000);
+      session.dispose=()=>{clearTimeout(updateTimer);clearInterval(autoTimer);mirror?.disconnect();globalThis.chrome?.storage?.onChanged?.removeListener(onStorage);};
       controlsRender();render();preferences.disabled=false;setStatus('Personalized locally · '+store.profiles[store.selected].name);
       void refreshRows(false);
     }catch(e){if(current()){setStatus('Waiting for a verified SpicyChat session. '+String(e.message||e).slice(0,180));session.retryAt=Date.now()+15000;}}

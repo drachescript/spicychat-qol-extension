@@ -407,12 +407,91 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     );
   }
 
+  // Read-only navigation. Only native targets inside the verified editor form;
+  // never auto-open advanced controls, edit fields, or submit the form.
+  const navId='ds-bot-editor-section-nav';
+  const targetSelector='[data-field-name], input[name], textarea[name], select[name], input[type="file"], [data-testid*="Section"], [data-translate-key="chatbot:form.advancedButton"], h2, h3, h4, legend';
+  const navLabels={name:'Basic information',title:'Basic information',description:'Basic information',avatar:'Avatar',avatarurl:'Avatar',image:'Avatar',greeting:'Greeting',personality:'Personality',scenario:'Scenario',exampledialogues:'Example dialogue',exampledialogue:'Example dialogue',examples:'Example dialogue',tags:'Tags',lorebook:'Lorebooks',lorebooks:'Lorebooks',advanced:'Advanced settings'};
+  const normalizedSection=v=>String(v||'').toLowerCase().replace(/[^a-z]/g,'');
+  const knownSection=v=>navLabels[normalizedSection(v)]||'';
+  let navInputAbort=null,nav=null,navForm=null,navRoute='',navTargets=[],navObserver=null,navFrame=0,navDetectTimer=0,navSelect=null,navStatus=null,navCollapsed=window.innerWidth<700;
+  function ownOrDialog(el){return el.closest('#'+navId+', [data-ds-owned], [data-ds-qol-owned], #ds-qol-panel, [role="dialog"], #ds-sct-integration');}
+  function discoverSections(form){
+    const found=new Map(), put=(label,target)=>{if(!label||!target||!target.getClientRects().length||ownOrDialog(target)||found.has(label))return;found.set(label,target);};
+    for(const node of form.querySelectorAll(targetSelector)){
+      if(ownOrDialog(node))continue;
+      const field=node.getAttribute('data-field-name')||node.getAttribute('name');
+      let label=knownSection(field),target=node.closest('[data-field-name]')||node.closest('label')||node;
+      const test=node.getAttribute('data-testid')||'';
+      if(!label&&/section/i.test(test)){
+        const match=test.match(/(?:^|[-_])(Avatar|Greeting|Personality|Scenario|ExampleDialogues?|Tags|Lorebook|Advanced)(?:Section|[-_]|$)/i)||test.match(/(Avatar|Greeting|Personality|Scenario|ExampleDialogues?|Tags|Lorebook|Advanced)Section/i);
+        if(match)label=knownSection(match[1]);
+      }
+      if(node.matches('[data-translate-key="chatbot:form.advancedButton"]')){label='Advanced settings';target=node.closest('button')||node;}
+      if(node.matches('h2,h3,h4,legend')){
+        const value=clean(node.textContent); label=knownSection(value)||(/^[^\n]{2,75}$/.test(value)?value:'');target=node;
+      }
+      if(!label&&node.matches('input[type="file"]'))label='Avatar';
+      if(!label&&field&&/^[a-z][a-z0-9_-]{1,40}$/i.test(field)&&node.matches('[data-field-name]')){
+        label=field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ');label=label[0].toUpperCase()+label.slice(1);
+      }
+      put(label,target);
+    }
+    return [...found].map(([label,target])=>({label,target}));
+  }
+  function navAllowed(){return DS.state?.settings?.enabled===true&&DS.state.settings.botEditorQuickNavigation===true&&!DS.isQolPausedForTab?.()&&!!editorInfo();}
+  function clearNav(){navInputAbort?.abort();navInputAbort=null;navObserver?.disconnect();navObserver=null;clearTimeout(navDetectTimer);navDetectTimer=0;if(navFrame)cancelAnimationFrame(navFrame);navFrame=0;window.removeEventListener('scroll',queueNavActive,true);window.removeEventListener('resize',queueNavActive);nav?.remove();nav=null;navForm=null;navRoute='';navTargets=[];navSelect=null;navStatus=null;}
+  function queueNavActive(){if(!nav||navFrame)return;navFrame=requestAnimationFrame(()=>{navFrame=0;if(!navAllowed()||!nav?.isConnected)return;let best=null,score=Infinity;
+    for(const section of navTargets){if(!section.target.isConnected||!section.target.getClientRects().length)continue;const rect=section.target.getBoundingClientRect();const y=rect.top;const distance=Math.abs(y-110)+(y>innerHeight||rect.bottom<0?innerHeight:0);if(distance<score){score=distance;best=section;}}
+    if(best&&navSelect.value!==best.label)navSelect.value=best.label;
+    if(best){const control=best.target.matches('input,textarea')?best.target:best.target.querySelector('textarea,input:not([type=file])');let msg='';
+      if(DS.state.settings.botEditorNavCounts&&control){if(control.maxLength>0)msg=control.value.length+' / '+control.maxLength+' characters';if(control.required&&!control.value.trim())msg+=(msg?' · ':'')+'Required field empty';}
+      if(navStatus.textContent!==msg)navStatus.textContent=msg;}
+  });}
+  function detectNav(){if(!navAllowed()||!navForm?.isConnected){clearNav();return;}const targets=discoverSections(navForm);
+    if(targets.length===navTargets.length&&targets.every((v,i)=>v.target===navTargets[i].target&&v.label===navTargets[i].label)){queueNavActive();return;}
+    const last=navSelect.value;navTargets=targets;navSelect.replaceChildren();for(const t of targets){const o=document.createElement('option');o.value=t.label;o.textContent=t.label;navSelect.append(o);}if(targets.some(t=>t.label===last))navSelect.value=last;
+    nav.hidden=!targets.length;queueNavActive();}
+  function scheduleNavDetect(){clearTimeout(navDetectTimer);navDetectTimer=setTimeout(detectNav,120);}
+  function ensureSectionNav(){
+    if(!navAllowed()){clearNav();return;}const form=editorForm(),route=editorInfo()?.path;
+    // Optional cross-extension cooperation marker, not a dependency on SCT.
+    if(document.querySelector('[data-sct-editor-section-navigator],[data-creator-tools-editor-navigation]')){clearNav();return;}
+    if(!form){clearNav();return;}
+    if(nav?.isConnected&&navForm===form&&navRoute===route){nav.style.left=DS.state.settings.botEditorNavLeft?'12px':'auto';nav.style.right=DS.state.settings.botEditorNavLeft?'auto':'12px';return;}
+    clearNav();navForm=form;navRoute=route;
+    nav=document.createElement('nav');nav.id=navId;nav.dataset.dsOwned='1';nav.setAttribute('aria-label','Chatbot editor sections');
+    nav.style.cssText='position:fixed;top:clamp(75px,14vh,120px);z-index:90;max-width:min(245px,calc(100vw - 24px));padding:7px;background:var(--ds-qol-panel-bg,#202124);color:var(--ds-qol-panel-text,#eee);border:1px solid #777;border-radius:10px;box-shadow:0 2px 9px #0005;font-size:13px;';
+    nav.style.left=DS.state.settings.botEditorNavLeft?'12px':'auto';nav.style.right=DS.state.settings.botEditorNavLeft?'auto':'12px';
+    const header=document.createElement('div');header.style.cssText='display:flex;align-items:center;gap:5px;flex-wrap:wrap;';
+    const title=document.createElement('strong');title.textContent=innerWidth<700?'Sections':'Editor sections';
+    const toggle=document.createElement('button');toggle.type='button';toggle.textContent=navCollapsed?'Expand':'Collapse';toggle.setAttribute('aria-expanded',String(!navCollapsed));
+    toggle.onclick=()=>{navCollapsed=!navCollapsed;toggle.textContent=navCollapsed?'Expand':'Collapse';toggle.setAttribute('aria-expanded',String(!navCollapsed));navSelect.hidden=navCollapsed;navStatus.hidden=navCollapsed;navStatus.style.display=navCollapsed?'none':'block';};
+    const move=document.createElement('button');move.type='button';move.textContent='⇆';move.title='Move navigator to other side';move.setAttribute('aria-label',move.title);move.onclick=async()=>{const left=!DS.state.settings.botEditorNavLeft;const current=nav;if(await DS.saveSettingsPatch?.({botEditorNavLeft:left},{immediate:true})===true&&nav===current){nav.style.left=left?'12px':'auto';nav.style.right=left?'auto':'12px';}};
+    header.append(title,toggle,move);navSelect=document.createElement('select');navSelect.setAttribute('aria-label','Jump to editor section');navSelect.style.cssText='width:100%;max-width:100%;padding:6px;background:#292929;color:#eee;border:1px solid #777;border-radius:5px;margin-top:5px;';navSelect.hidden=navCollapsed;
+    const jump=()=>{const target=navTargets.find(t=>t.label===navSelect.value)?.target;if(!navAllowed()||!target?.isConnected)return;target.scrollIntoView({behavior:DS.state.settings.botEditorNavSmooth&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'auto',block:'center'});};navSelect.onchange=jump;
+    const go=document.createElement('button');go.type='button';go.textContent='Go';go.setAttribute('aria-label','Go to selected editor section');go.onclick=jump;go.hidden=navCollapsed;
+    const originalToggle=toggle.onclick;toggle.onclick=()=>{originalToggle();go.hidden=navCollapsed;};
+    navStatus=document.createElement('small');navStatus.style.display=navCollapsed?'none':'block';navStatus.hidden=navCollapsed;nav.append(header,navSelect,go,navStatus);document.body.append(nav);
+    navObserver=new MutationObserver(records=>{if(records.some(r=>!ownOrDialog(r.target)&& (r.type==='attributes'||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&!ownOrDialog(n)&&(n.matches?.(targetSelector)||n.querySelector?.(targetSelector))))))scheduleNavDetect();});
+    navObserver.observe(form,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});
+    window.addEventListener('scroll',queueNavActive,{capture:true,passive:true});window.addEventListener('resize',queueNavActive,{passive:true});
+    navInputAbort=new AbortController();const signal=navInputAbort.signal;
+    form.addEventListener('input',queueNavActive,{passive:true,signal});
+    // A native button/details can toggle a section via classes alone. Recheck
+    // after that event instead of watching every class mutation in the form.
+    form.addEventListener('click',e=>{if(e.target.closest?.('button,[role="button"]')&&!ownOrDialog(e.target))scheduleNavDetect();},{passive:true,signal});
+    form.addEventListener('toggle',scheduleNavDetect,{capture:true,signal});
+    detectNav();
+  }
+
   DS.applyBotEditorSaveActions = function applyBotEditorSaveActions() {
     finishPendingAction();
     ensureToolbar();
+    ensureSectionNav();
   };
 
-  DS.removeBotEditorSaveActions = removeToolbar;
+  DS.removeBotEditorSaveActions = () => {removeToolbar();clearNav();};
 })();
 
 }

@@ -136,6 +136,11 @@ DS.ISSUE_OOC_TEMPLATES = [
     botEditorAutoOpenAdvanced: false,
     rememberBotImagePrompt: false,
     botEditorSaveActions: false,
+    botEditorQuickNavigation: false,
+    botEditorNavSmooth: false,
+    botEditorNavLeft: false,
+    botEditorNavCounts: false,
+
     botEditorSaveChatNewTab: false,
     enableBotEditorDraftHistory: false,
     botEditorDraftHistoryLimit: 8,
@@ -589,6 +594,9 @@ DS.ISSUE_OOC_TEMPLATES = [
     quickPanelShowScanVisible: false,
     quickPanelShowLoadAll: false,
     enableChatIndex: false,
+    enablePersonaChatHistory: false,
+    personaHistoryIncludePrevious: false,
+
     chatIndexEnhanceNativeSearch: false,
     chatIndexStandaloneLauncher: false,
     quickPanelShowOoc: false,

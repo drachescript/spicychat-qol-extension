@@ -3,7 +3,10 @@
   "primary": "content/chat-index.js",
   "type": "content",
   "dependencies": [],
-  "settingsKeys": [],
+  "settingsKeys": [
+    "enablePersonaChatHistory",
+    "personaHistoryIncludePrevious"
+  ],
   "requiredHelpers": [],
   "settingsIsolated": false,
   "stylesIsolated": false,

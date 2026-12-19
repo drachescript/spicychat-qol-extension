@@ -15,7 +15,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     if (!page.isBotEditor) {
       if (document.querySelector(".ds-bot-editor-history-tools")) { DS.removeBotEditorDraftHistory?.(); changed = true; }
-      if (document.querySelector(".ds-bot-editor-save-actions")) { DS.removeBotEditorSaveActions?.(); changed = true; }
+      if (document.querySelector(".ds-bot-editor-save-actions,#ds-bot-editor-section-nav")) { DS.removeBotEditorSaveActions?.(); changed = true; }
       if (document.getElementById("ds-bot-backup-tools")) { DS.removeBotBackupTools?.(); changed = true; }
     }
 

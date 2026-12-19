@@ -135,6 +135,11 @@ const DEFAULT_SETTINGS = {
   botEditorAutoOpenAdvanced: false,
   rememberBotImagePrompt: false,
   botEditorSaveActions: false,
+    botEditorQuickNavigation: false,
+    botEditorNavSmooth: false,
+    botEditorNavLeft: false,
+    botEditorNavCounts: false,
+
   botEditorSaveChatNewTab: false,
   enableBotEditorDraftHistory: false,
   botEditorDraftHistoryLimit: 8,
@@ -598,6 +603,9 @@ const DEFAULT_SETTINGS = {
   quickPanelShowScanVisible: false,
   quickPanelShowLoadAll: false,
   enableChatIndex: false,
+    enablePersonaChatHistory: false,
+    personaHistoryIncludePrevious: false,
+
   chatIndexEnhanceNativeSearch: false,
   chatIndexStandaloneLauncher: false,
   quickPanelShowOoc: false,

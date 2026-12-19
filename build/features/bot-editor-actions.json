@@ -3,7 +3,12 @@
   "primary": "content/bot-editor-actions.js",
   "type": "content",
   "dependencies": [],
-  "settingsKeys": [],
+  "settingsKeys": [
+    "botEditorQuickNavigation",
+    "botEditorNavSmooth",
+    "botEditorNavLeft",
+    "botEditorNavCounts"
+  ],
   "requiredHelpers": [],
   "settingsIsolated": false,
   "stylesIsolated": false,

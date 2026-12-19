@@ -191,7 +191,7 @@ if (!(() => { try {
         for(const r of rows.values()){
           const old=group.rows[r.conversation];if(old&&old.bot!==r.bot)continue;
           if(!old&&(size>=4000||total>=4000)){if(!group.limited){group.limited=true;changed=true;}countPersona('nativePersonaHistoryLimit');continue;}
-          const next=mergePersonaRow(old,r);if(old&&JSON.stringify({...old,at:0})===JSON.stringify({...next,at:0}))continue;
+          const next=mergePersonaRow(old,r);if(old&&old.persona===next.persona&&old.lastAt===next.lastAt&&old.userAt===next.userAt&&old.name===next.name&&old.title===next.title&&old.conflict===next.conflict&&old.source===next.source&&old.latestConfirmed?.id===next.latestConfirmed?.id&&Math.abs(next.at-old.at)<60000)continue;if(old&&JSON.stringify({...old,at:0})===JSON.stringify({...next,at:0}))continue;
           if(!old){size++;total++;}group.rows[r.conversation]=next;changed=true;
         }
       }
@@ -199,13 +199,16 @@ if (!(() => { try {
     }).catch(()=>countPersona('nativePersonaHistoryStorageUnavailable')).finally(()=>{personaSaving=false;if(personaPending.size&&personaHistory&&!personaFlush)personaFlush=setTimeout(flushPersonaHistory,500);});
   }
   function mergePersonaRow(old,r){
-    if(!old)return {...r,conflict:!!r.conflict};
+    if(!old)return {...r,observedPersonas:r.observedPersonas||(r.persona?[{id:r.persona,at:r.at}]:[]),latestConfirmed:Object.hasOwn(r,"latestConfirmed")?r.latestConfirmed:r.persona?{id:r.persona,at:r.at}:null,conflict:!!r.conflict};
     if(old.bot!==r.bot)return old;
     // Out-of-order responses cannot replace newer observed association. Preserve
     // a changed or unknown association as uncertainty rather than ordering by arrival.
     const newer=r.at>=old.at?r:old,prior=newer===r?old:r;
     const same=newer.persona===prior.persona;
-    return {...newer,name:newer.name||prior.name||'',title:newer.title||prior.title||'',lastAt:Math.max(newer.lastAt||0,prior.lastAt||0)||null,userAt:same?Math.max(newer.userAt||0,prior.userAt||0)||null:newer.userAt,conflict:!!(old.conflict||r.conflict||!same)};
+    const seen=new Map();for(const row of [old,r])for(const v of [...(row.observedPersonas||[]),...(row.persona?[{id:row.persona,at:row.at}]:[]),...(row.latestConfirmed?[row.latestConfirmed]:[])])if(idPattern.test(v?.id||'')&&Number.isSafeInteger(v.at))seen.set(v.id,Math.max(seen.get(v.id)||0,v.at));
+    const observedPersonas=[...seen].map(([id,at])=>({id,at})).sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).slice(0,32);
+    const best=observedPersonas[0],latestConfirmed=best&&observedPersonas[1]?.at!==best.at?best:null;
+    return {...newer,observedPersonas,latestConfirmed,name:newer.name||prior.name||'',title:newer.title||prior.title||'',lastAt:Math.max(newer.lastAt||0,prior.lastAt||0)||null,userAt:same?Math.max(newer.userAt||0,prior.userAt||0)||null:newer.userAt,conflict:!!(old.conflict||r.conflict||!same)};
   }
   window.addEventListener('ds-qol-native-persona-history-v1',event=>{
     if(!personaHistory||window.__DSQ_TAB_GATE__?.paused||window.top!==window||lifecycle?.canStart()===false)return;
@@ -391,7 +394,7 @@ if (!(() => { try {
   function applySettings(settings) {
     // Capture generation responses whenever QoL requests metadata or context
     // diagnostics, regardless of which extension draws the visual statistics.
-    const nextPersona=!!settings?.enabled&&settings?.rememberLastPersonaPerBot===true;const changedPersona=nextPersona!==personaHistory;if(changedPersona)personaSaveEpoch++;personaHistory=nextPersona;if(!personaHistory){clearTimeout(personaFlush);personaFlush=null;personaPending.clear();}
+    const nextPersona=!!settings?.enabled&&(settings?.rememberLastPersonaPerBot===true||settings?.enablePersonaChatHistory===true);const changedPersona=nextPersona!==personaHistory;if(changedPersona)personaSaveEpoch++;personaHistory=nextPersona;if(!personaHistory){clearTimeout(personaFlush);personaFlush=null;personaPending.clear();}
     const nextOpened=!!settings?.enabled&&settings?.trackOpenedChats===true;
     const changedOpened=nextOpened!==openedTracking;openedTracking=nextOpened;
     const nextDesktop=!!settings?.enabled&&((settings?.adaptiveTabLifecycle===true&&settings?.pauseQolInHiddenTabs===true)||settings?.autoAfkEnabled===true||settings?.lowMemoryProtectionEnabled===true||settings?.duplicateTabGuardEnabled===true)&&!lifecycle?.managed&&!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"");
@@ -419,7 +422,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "enablePersonaChatHistory", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }

@@ -71,6 +71,123 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (/^\/?avatars\//i.test(image)) return `https://cdn.nd-api.com/${image.replace(/^\/+/, "")}`;
     return "";
   };
+  // Account-bound Persona view of the existing Chat Index. The ordinary
+  // legacy index is intentionally never treated as verified Persona evidence.
+  const PERSONA_HISTORY_KEY='dsqNativePersonaHistoryV1';
+  const PERSONA_OVERRIDE_PREFIX='dsqPersonaHistoryCorrectionsV1:';
+  const PERSONA_IMPORTED_PREFIX='dsqPersonaHistoryCorrectionsImportedV1:';
+  let personaMode=false,personaAccount=null,personaEntries=[],personaPeople=[],personaLabels=new Map(),personaQuery='',personaGroup='none',personaPrevious=DS.state?.settings?.personaHistoryIncludePrevious===true,personaReadSerial=0,personaHint='',personaEntryMap=new Map(),personaRoster=[],personaLinkHandled='';
+  const personaEnabled=()=>DS.state?.settings?.enabled===true&&DS.state.settings.enablePersonaChatHistory===true&&!DS.isQolPausedForTab?.();
+  function canonical(v){return goodId(v)?String(v).toLowerCase():null;}
+  function dateValue(v){const n=typeof v==='number'||typeof v==='string'&&/^\d{12,13}$/.test(v)?Number(v):Date.parse(v);return Number.isFinite(n)&&n>0?n:0;}
+  function mergedCorrections(local,remote){
+    const rows={...(local?.rows||{})};
+    const order=v=>v.reset===true?"~":v.personaId||"";
+    for(const [id,r] of Object.entries(remote?.rows||{})){
+      if(!canonical(id)||!canonical(r?.botId)||!Number.isSafeInteger(r.at)||r.at<=0||!(r.reset===true||r.personaId===null||canonical(r.personaId)))continue;
+      const old=rows[id];if(old&&old.botId!==r.botId)continue;
+      if(!old||r.at>old.at||r.at===old.at&&order(r)>order(old))rows[id]=r;
+    }
+    return rows;
+  }
+  function historyRows(inventory,nativeRows,overrides){
+    const rows=new Map(),conflicts=new Set();
+    const add=(r,source)=>{
+      const id=canonical(r?.conversation),bot=canonical(r?.bot);if(!id||!bot||conflicts.has(id))return;
+      const old=rows.get(id);if(old&&old.botId!==bot){rows.delete(id);conflicts.add(id);return;}
+      const o=old||{conversationId:id,botId:bot,name:'',messageCount:null,observations:new Map(),lastActivity:0,indexRunAt:0};
+      o.name=String(r.name||o.name||'').slice(0,200);o.lastActivity=Math.max(o.lastActivity,dateValue(r.lastAt));o.indexRunAt=Math.max(o.indexRunAt,dateValue(r.at)); 
+      if(source==='scanner'&&Number.isSafeInteger(r.messageCount)&&r.messageCount>=0)o.messageCount=r.messageCount;
+      for(const v of [...(Array.isArray(r.observedPersonas)?r.observedPersonas:[]),...(r.latestConfirmed?[r.latestConfirmed]:[]),...(r.persona?[{id:r.persona,at:r.at}]:[])]){
+        const pid=canonical(v?.id),at=dateValue(v?.at);if(pid&&at)o.observations.set(pid,Math.max(o.observations.get(pid)||0,at));
+      }
+      rows.set(id,o);
+    };
+    for(const [conversation,bot] of Object.entries(inventory?.conversations||{})){const r=inventory?.bots?.[bot];add({conversation,bot,name:r?.name},'identity');}
+    for(const r of Object.values(inventory?.personaRows||{})){const bot=inventory?.bots?.[r.bot];add({...r,name:r.name||bot?.name},'scanner');}
+    for(const r of Object.values(nativeRows||{}))add(r,'native');
+    for(const [conversation,fix] of Object.entries(overrides||{}))if(!fix?.reset&&!rows.has(conversation)&&canonical(conversation)&&canonical(fix?.botId))add({conversation,bot:fix.botId},'identity');
+    for(const row of rows.values()){
+      const observed=[...row.observations].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+      row.nativePersona=observed[0]&&observed[0][1]!==observed[1]?.[1]?observed[0][0]:null;
+      row.previousPersonas=observed.map(v=>v[0]);row.personaId=row.nativePersona;row.manual=false;
+      const fix=overrides?.[row.conversationId];if(!fix?.reset&&fix?.botId===row.botId&&(fix.personaId===null||canonical(fix.personaId))){row.personaId=canonical(fix.personaId);row.manual=true;}
+      row.nativeConflict=!!observed.length&&!row.nativePersona;delete row.observations;row.name||=row.botId;
+    }
+    return [...rows.values()];
+  }
+  function directoryFor(rows,roster){
+    const ids=new Set(rows.flatMap(r=>[r.personaId,...r.previousPersonas].filter(Boolean)));
+    const names=new Map((roster||[]).filter(p=>canonical(p?.id)).map(p=>[canonical(p.id),String(p.name||'').slice(0,100)]));
+    for(const id of names.keys())ids.add(id);return [...ids].sort().map(id=>({id,name:names.get(id)||''}));
+  }
+  function personaTargets(query,people){
+    if(!query.trim())return {ids:null,error:''};
+    const ids=new Set();for(const part of query.split(/[,;\n]/).map(v=>v.trim()).filter(Boolean)){
+      if(/^(unknown|unassigned)$/i.test(part)){ids.add('unknown');continue;}
+      const id=canonical(part);if(id){ids.add(id);continue;}
+      const found=globalThis.DSQPersonaRules?.resolvePersonaTarget(part,people);
+      if(found?.status!=='resolved')return {ids:new Set(),error:found?.status==='ambiguous'?'Ambiguous Persona; use its full UUID or extended Mini ID: '+part:'Unknown Persona reference: '+part};
+      ids.add(found.id);
+    }return {ids,error:''};
+  }
+  function personaMatches(row,ids,previous){if(!ids)return true;if(ids.has(row.personaId||'unknown'))return true;return previous&&row.previousPersonas.some(id=>ids.has(id));}
+  function buildPersonaLabels(people){const engine=globalThis.DSQPersonaRules,bases=new Map();for(const p of people){const base=engine?.miniBase(p.id)||p.id;bases.set(base,(bases.get(base)||0)+1);}
+    return new Map(people.map(p=>{const base=engine?.miniBase(p.id)||p.id,mini=bases.get(base)>1?base+'-'+p.id.replace(/-/g,'').toUpperCase():base;return [p.id,(p.name||'Unavailable Persona')+' · '+mini];}));}
+  function personaLabel(id){return id?personaLabels.get(id)||('Unavailable Persona · '+id):'Unknown / Unassigned';}
+  function historyStats(rows){return {conversations:rows.length,bots:new Set(rows.map(r=>r.botId)).size,lastActivity:rows.reduce((max,r)=>Math.max(max,r.lastActivity||0),0)};}
+  // Testable pure functions; no network or saved data modified here.
+  DS.personaChatHistoryEngine=Object.freeze({historyRows,directoryFor,personaTargets,personaMatches,historyStats,mergedCorrections});
+  function resetPersonaView(){personaReadSerial++;personaAccount=null;personaEntries=[];personaPeople=[];personaEntryMap.clear();personaLabels.clear();personaRoster=[];personaHint='';}
+  async function verifyPersonaAccount(explicit){
+    const id=await DS.readPersonaHistoryAccount?.({cachedOnly:!explicit});if(typeof id!=='string'||!id||id.length>160||/[\s\x00-\x1f]/.test(id))throw Error('Verify the current native account to view private Persona history.');
+    const scope=(await DS.readObservedAccountScope?.())?.scope;
+    if(!/^[a-f0-9]{64}$/.test(scope||''))throw Error('Verified native account scope unavailable.');
+    const key=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+(canonical(id)||id)))),b=>b.toString(16).padStart(2,'0')).join('');
+    return {id,scope,key};
+  }
+  function personaStateCurrent(serial,epoch){return personaEnabled()&&personaMode&&viewOpen&&viewEpoch===epoch&&personaReadSerial===serial&&isRoute();}
+  async function readPersonaView(explicit=false){
+    const serial=++personaReadSerial,epoch=viewEpoch,expected=personaAccount;personaHint='Checking saved Persona history…';if(explicit){personaEntries=[];personaPeople=[];personaEntryMap.clear();}scheduleRender(0);
+    try{
+      const a=await verifyPersonaAccount(explicit);if(!personaStateCurrent(serial,epoch))return;
+      if(expected&&expected.key!==a.key){resetPersonaView();personaHint='Account changed. Reopen Persona history.';scheduleRender(0);return;}
+      let roster=personaRoster;if(explicit){try{roster=await DS.readPersonaHistoryRoster?.(a.id)||[];}catch{roster=[];}}
+      if(!personaStateCurrent(serial,epoch))return;
+      const inventoryKey='dsqScannerInventoryV2:'+a.key,fixKey=PERSONA_OVERRIDE_PREFIX+a.key,importedKey=PERSONA_IMPORTED_PREFIX+a.key;
+      const data=await DS.storageGet([inventoryKey,fixKey,importedKey,PERSONA_HISTORY_KEY],{strict:true});
+      if(!personaStateCurrent(serial,epoch))return; if((await DS.readObservedAccountScope?.())?.scope!==a.scope)throw Error("Account changed during read.");if(!personaStateCurrent(serial,epoch))return;
+      const group=data[PERSONA_HISTORY_KEY]?.accounts?.[a.scope],inv=data[inventoryKey];
+      personaEntries=historyRows(inv,group?.rows,mergedCorrections(data[fixKey],data[importedKey]?.account===a.key?data[importedKey]:null));personaEntryMap=new Map(personaEntries.map(r=>[r.conversationId,r]));
+      personaRoster=roster;personaPeople=directoryFor(personaEntries,personaRoster);personaLabels=buildPersonaLabels(personaPeople);personaAccount=a;
+      personaHint=personaEntries.length+' account-verified saved conversation identities · '+(inv?.finished?'scanner inventory completed at '+new Date(inv.checkedAt).toLocaleString():'partial inventory')+(group?.limited?' · native observation limit reached':'')+(personaRoster.length?'':' · Persona roster unavailable (IDs only)')+'. Last observed associations only; original Persona and message-level authorship unknown.';
+      populatePersonaPicker();scheduleRender(0);
+    }catch(e){if(personaStateCurrent(serial,epoch)){resetPersonaView();personaHint=e.message||'Persona history unavailable.';scheduleRender(0);}}
+  }
+  function populatePersonaPicker(){
+    const select=uiRoot()?.querySelector('#ds-qol-ci-persona-picker');if(!select)return;select.replaceChildren();
+    const add=(value,label)=>{const o=el('option','',label);o.value=value;select.append(o);};add('','Add Persona to filter…');add('unknown','Unknown / Unassigned');
+    for(const p of personaPeople.slice(0,500))add(p.id,personaLabel(p.id));if(personaPeople.length>500)add("","More Personas: type a name or ID");
+  }
+  async function correctPersona(entry){
+    const a=personaAccount,epoch=viewEpoch;if(!a||!personaEnabled()||!personaMode||!navigator.locks?.request)return;
+    const raw=prompt('Persona history correction (shared only if private correction sync is enabled). Enter a full native Persona UUID, a unique Mini ID, "unknown", or "reset" to restore native evidence. This does not change SpicyChat, automatic assignment or For You.',entry.personaId||'unknown');if(raw===null)return;
+    const value=raw.trim(),reset=/^reset$/i.test(value);let id=null;
+    if(!reset&&!/^(unknown|unassigned)$/i.test(value)){id=canonical(value);if(!id){const found=globalThis.DSQPersonaRules?.resolvePersonaTarget(value,personaPeople,{allowNames:false});if(found?.status!=='resolved'){alert('Enter an unambiguous native or QoL Persona ID.');return;}id=found.id;}}
+    const key=PERSONA_OVERRIDE_PREFIX+a.key,still=()=>viewOpen&&viewEpoch===epoch&&personaMode&&personaEnabled()&&personaAccount===a&&personaEntryMap.get(entry.conversationId)?.botId===entry.botId;
+    try{
+      await navigator.locks.request(key,async()=>{
+        if(!still()||(await verifyPersonaAccount(true)).key!==a.key||!still())throw Error('Account or view changed.');
+        const importedKey=PERSONA_IMPORTED_PREFIX+a.key,data=await DS.storageGet([key,importedKey],{strict:true}),old=data[key];if(old!==undefined&&(old?.version!==1||!old.rows||typeof old.rows!=='object'||Array.isArray(old.rows)))throw Error('Correction storage unavailable; no changes made.');
+        const rows={...(old?.rows||{})},last=mergedCorrections(old,data[importedKey]?.account===a.key?data[importedKey]:null)[entry.conversationId];
+        rows[entry.conversationId]={botId:entry.botId,at:Math.max(Date.now(),(last?.at||0)+1),...(reset?{reset:true}:{personaId:id})};
+        if(Object.keys(rows).length>50000)throw Error('Correction limit reached.');
+        if(!still()||(await DS.readObservedAccountScope?.())?.scope!==a.scope||!still())throw Error('Account or view changed.');
+        if(await DS.storageSet({[key]:{version:1,rows}},{immediate:true})!==true)throw Error('Could not confirm correction storage.');
+      });await readPersonaView(false);
+    }catch(e){if(still()){personaHint=e.message;scheduleRender(0);}}
+  }
+
   const newIndex = () => ({ version: 1, entries: {}, lastFullScanAt: 0, lastRefreshAt: 0, lastScanOutcome: "never", updatedAt: 0 });
 
   function normalizeIndex(value) {
@@ -287,7 +404,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // These hooks attach to the existing Load all chats API importer. They NEVER
   // issue duplicate conversation API requests and never mount native chat cards.
   DS.chatIndexImportStart = async function chatIndexImportStart() {
-    if (DS.state?.settings?.enabled !== true || (!isEnabled() && DS.state?.settings?.showChatListTools !== true)) return;
+    if (DS.state?.settings?.enabled !== true || (DS.state?.settings?.enableChatIndex !== true && DS.state?.settings?.showChatListTools !== true)) return;
     await loadIndex();
     indexActive = true;
     pendingPages = 0;
@@ -300,7 +417,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.chatIndexCaptureRows = async function chatIndexCaptureRows(rows) {
     if (!indexActive) return;
-    if (DS.state?.settings?.enabled !== true || (!isEnabled() && DS.state?.settings?.showChatListTools !== true)) {
+    if (DS.state?.settings?.enabled !== true || (DS.state?.settings?.enableChatIndex !== true && DS.state?.settings?.showChatListTools !== true)) {
       // Preserve buffered pages, then stop if both optional list features
       // are turned off while the manual API import continues.
       await DS.chatIndexImportFinish?.({ complete: false, full: false });
@@ -385,7 +502,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function isEnabled() {
     return DS.state?.settings?.enabled === true
-      && DS.state?.settings?.enableChatIndex === true
+      && (DS.state?.settings?.enableChatIndex === true || personaEnabled())
       && !DS.isQolPausedForTab?.();
   }
   function uiRoot() { return host; }
@@ -550,7 +667,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     host = el("div", "ds-qol-ci");
     host.id = "ds-qol-chat-index";
     host.dataset.dsQolOwned = "1";
-    const launch = button("Chat index", () => setOpen(!viewOpen, "standalone"), "Open the saved Chat Index");
+    const launch = button(DS.state.settings.enableChatIndex?"Chat index":"Persona chat history", () => {if(!viewOpen&&personaEnabled()&&!DS.state.settings.enableChatIndex){personaMode=true;searchMode="conversations";}void setOpen(!viewOpen, "standalone");}, "Open the saved Chat Index");
     launch.classList.add("ds-qol-ci-launch");
     launch.setAttribute("aria-controls", "ds-qol-ci-panel");
     host.append(launch);
@@ -571,6 +688,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       host?.remove(); host = null;
       createHost(toolbar);
     }
+    const deep=location.hash.match(/^#dsq-persona-history=([a-f0-9-]{36})$/i);if(personaEnabled()&&deep&&goodId(deep[1])&&personaLinkHandled!==location.href){personaLinkHandled=location.href;personaMode=true;searchMode="conversations";searchText="";filter="all";multiChatOnly=false;personaQuery=deep[1].toLowerCase();void setOpen(true,"standalone");}
   }
 
   function scheduleHostCheck() {
@@ -584,7 +702,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     previousRoot?.querySelector("#ds-qol-ci-panel")?.remove();
     previousRoot?.querySelector(".ds-qol-ci-backdrop")?.remove();
     viewOpen = !!next; viewEpoch++;
+    if(next)personaPrevious=DS.state?.settings?.personaHistoryIncludePrevious===true;
     if (!viewOpen) {
+      resetPersonaView();personaMode=false;
       textScanCancel = true;
       textSearchSequence++; clearTimeout(textSearchTimer); textSearchRunning = false;
       sampleReadSerial++; sampleCache.clear(); expandedSampleId = "";
@@ -618,6 +738,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     conversationMode.dataset.dsCiMode = "conversations";
     messageMode.dataset.dsCiMode = "messages";
     modes.append(conversationMode, messageMode);
+    if(personaEnabled()){const personMode=button("Persona history",()=>{personaMode=true;searchMode="conversations";limit=PAGE_SIZE;void readPersonaView(true);});personMode.dataset.dsCiMode="personas";modes.append(personMode);}
+    if(!DS.state.settings.enableChatIndex){conversationMode.hidden=true;messageMode.hidden=true;personaMode=personaEnabled();}
+
     panel.append(modes);
     const actions = el("div", "ds-qol-ci-actions");
     actions.append(
@@ -625,13 +748,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       button("Full rescan", async () => { await runScan(true); }, "Reread available history; old index entries are retained"),
       button("Stop", () => DS.stopLoadAllChats?.(), "Stop the current API import")
     );
-    panel.append(actions);
+    actions.id="ds-qol-ci-index-actions";panel.append(actions);
     const status = el("p", "ds-qol-ci-status", "Loading saved index…"); status.id = "ds-qol-ci-status";
     panel.append(status);
     const controls = el("div", "ds-qol-ci-filters");
     const search = el("input"); search.type = "search"; search.placeholder = searchMode === "messages" ? "Search saved message text" : "Search bot or ID";
     search.value = searchText; search.setAttribute("aria-label", "Search imported chats");
-    search.addEventListener("input", () => { searchText = search.value.normalize("NFKC").toLocaleLowerCase().trim(); limit = PAGE_SIZE; scheduleTextSearch(); scheduleRender(); });
+    search.addEventListener("input", () => { searchText = search.value.normalize("NFKC").toLocaleLowerCase().trim(); limit = PAGE_SIZE; if(!personaMode)scheduleTextSearch(); scheduleRender(); });
     const select = el("select"); select.setAttribute("aria-label", "Filter chats");
     for (const [value, label] of [["all", "All chats"], ["favorite", "Favorite chats"], ["blocked", "Blocked bot chats"], ["unavailable", "Confirmed unavailable"], ["restricted", "Private / restricted"], ["unknown", "Not checked"], ["available", "Available"]]) {
       const option = el("option", "", label); option.value = value; select.append(option);
@@ -651,6 +774,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     duplicates.append(duplicateToggle, document.createTextNode(" Multiple chats per bot only"));
     controls.append(search, select, sorting, duplicates);
     panel.append(controls);
+    if(personaEnabled()){
+      const pc=el('div','ds-qol-ci-filters');pc.id='ds-qol-ci-persona-controls';pc.hidden=!personaMode;
+      const picker=el('select');picker.id='ds-qol-ci-persona-picker';picker.setAttribute('aria-label','Add Persona to filter');picker.onchange=()=>{if(!picker.value)return;const parts=personaQuery.split(/[,;\n]/).map(v=>v.trim()).filter(Boolean);if(!parts.includes(picker.value))parts.push(picker.value);personaQuery=parts.join(', ');query.value=personaQuery;picker.value='';limit=PAGE_SIZE;scheduleRender(0);};
+      const query=el('input');query.type='search';query.value=personaQuery;query.placeholder='Persona UUID, Mini ID or name (comma-separated)';query.setAttribute('aria-label','Filter by Personas');query.oninput=()=>{personaQuery=query.value;limit=PAGE_SIZE;scheduleRender();};
+      const prev=el('label','ds-qol-ci-hint');const cb=el('input');cb.type='checkbox';cb.checked=personaPrevious;cb.onchange=()=>{personaPrevious=cb.checked;limit=PAGE_SIZE;scheduleRender(0);};prev.append(cb,document.createTextNode(' Include previously observed Personas'));
+      const grouping=el('select');grouping.setAttribute('aria-label','Group Persona chat history');for(const [v,t] of [['none','No grouping'],['persona','Group by Persona'],['bot','Group by chatbot']]){const opt=el('option','',t);opt.value=v;grouping.append(opt);}grouping.value=personaGroup;grouping.onchange=()=>{personaGroup=grouping.value;limit=PAGE_SIZE;scheduleRender(0);};
+      pc.append(picker,query,prev,grouping,button('Refresh saved Persona evidence',()=>void readPersonaView(true)),button('Shared scanner settings',()=>DS.openOptionsTarget?.('for-you',{search:'Shared QoL Scanner'})),el('p','ds-qol-ci-hint','Uses existing native observations and shared scanner inventory, not message downloads. Corrections are local to this view. Unknown is not a guessed Persona.'));panel.append(pc);
+    }
+
     const textTools = el("div", "ds-qol-ci-actions");
     const textToggle = el("label", "ds-qol-ci-hint");
     const textCheckbox = el("input"); textCheckbox.type = "checkbox"; textCheckbox.checked = textSearchEnabled;
@@ -692,7 +824,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
     const help = el("p", "ds-qol-ci-hint", "Message search starts when you choose to index. Index or refresh up to 300 recent messages per conversation (not full history). Each locally saved message excerpt is limited to 450 characters. Open the conversation for its complete messages. No background requests. Avoid indexing private chats on shared devices.");
     textTools.append(textToggle, batchSelect, nextButton, refreshButton, stopButton, clearButton);
-    panel.append(textTools, help);
+    textTools.id="ds-qol-ci-text-tools";help.id="ds-qol-ci-text-help";panel.append(textTools, help);
     const results = el("div", "ds-qol-ci-results"); results.id = "ds-qol-ci-results"; panel.append(results);
     const footer = el("div", "ds-qol-ci-footer");
     footer.append(button("Refresh bot statuses", async () => { await loadAvailability(); scheduleRender(); }, "Reread existing Bot Status results"),
@@ -700,11 +832,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     panel.append(footer, el("p", "ds-qol-ci-hint", "Unknown = not checked or inconclusive. Missing conversations are not treated as deleted."));
     target.querySelector("#ds-qol-ci-panel")?.remove();
     target.append(panel);
-    await Promise.all([loadIndex(), loadFavorites(), loadAvailability(), loadTextIndex()]);
+    await Promise.all([loadIndex(), loadFavorites(), loadAvailability(), ...(personaMode?[]:[loadTextIndex()])]);
+    if (viewOpen&&personaMode) {populatePersonaPicker();void readPersonaView(true);}
     if (viewOpen) scheduleRender();
   }
 
   function chooseSearchMode(mode) {
+    if(!DS.state.settings.enableChatIndex)return;personaMode=false;resetPersonaView();
     searchMode = mode === "messages" ? "messages" : "conversations";
     if (searchMode === "messages") textSearchEnabled = true; // Explicit user action, not a default.
     const panel = uiRoot()?.querySelector("#ds-qol-ci-panel");
@@ -720,7 +854,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Launch a dedicated local message-search view only after its installed and
   // enabled Chat Index parent and an explicit user action. Never auto-fetch.
   DS.openChatIndexMessages = async function openChatIndexMessages() {
-    if (!isRoute() || !isEnabled()) return false;
+    if (!isRoute() || !isEnabled() || DS.state.settings.enableChatIndex!==true) return false;
     ensureHost();
     if (!host?.isConnected) return false;
     if (!viewOpen) await setOpen(true, "standalone");
@@ -827,11 +961,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root = rootNode.querySelector("#ds-qol-ci-results");
     if (!root) return;
     for (const tab of rootNode.querySelectorAll("[data-ds-ci-mode]")) {
-      const selected = tab.dataset.dsCiMode === searchMode;
+      const selected = tab.dataset.dsCiMode === (personaMode?"personas":searchMode);
       tab.setAttribute("aria-pressed", String(selected));
       tab.classList.toggle("is-active", selected);
     }
-    const allEntries = Object.values(snapshot.entries);
+    if(!personaMode&&!DS.state.settings.enableChatIndex&&personaEnabled()){personaMode=true;searchMode="conversations";}
+    if(personaMode&&!personaEnabled()){personaMode=false;resetPersonaView();if(!DS.state.settings.enableChatIndex){void setOpen(false);return;}}
+    for(const id of ['ds-qol-ci-index-actions','ds-qol-ci-text-tools','ds-qol-ci-text-help']){const el=rootNode.querySelector('#'+id);if(el){el.hidden=personaMode;el.style.display=personaMode?"none":"";}}
+    const pc=rootNode.querySelector('#ds-qol-ci-persona-controls');if(pc){pc.hidden=!personaMode;pc.style.display=personaMode?"":"none";}
+    if(personaMode&&status)status.textContent=personaHint||"Choose Refresh saved Persona evidence to verify this account.";
+    const targets=personaMode?personaTargets(personaQuery,personaPeople):{ids:null,error:''};
+    const allEntries = personaMode?personaEntries:Object.values(snapshot.entries);
     const perBotCounts = new Map();
     for (const item of allEntries) {
       if (!goodId(item?.botId) || !goodId(item?.conversationId)) continue;
@@ -839,6 +979,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const entries = allEntries.filter(entry => {
       if (!goodId(entry?.conversationId) || !goodId(entry?.botId)) return false;
+      if(personaMode&&!personaMatches(entry,targets.ids,personaPrevious))return false;
       if (multiChatOnly && Number(perBotCounts.get(entry.botId) || 0) <= 1) return false;
       if (filter === "blocked" && !DS.state?.blockedBotIdSet?.has?.(entry.botId)) return false;
       if (filter === "favorite" && !chatFavorites?.has(entry.conversationId)) return false;
@@ -848,8 +989,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (!textIndex?.entries?.[entry.conversationId]) return false;
         if (searchText && !textMatches(entry, searchText)?.count) return false;
       } else if (searchText) {
-        const nameMatch = `${entry.name} ${DS.state?.openedChatMeta?.[entry.botId]?.name || ''} ${entry.botId} ${entry.conversationId}`.normalize("NFKC").toLocaleLowerCase().includes(searchText);
-        if (!nameMatch && !(textSearchEnabled && textMatches(entry, searchText)?.count)) return false;
+        const nameMatch = `${entry.name} ${personaMode?personaLabel(entry.personaId)+' '+(entry.personaId||''):DS.state?.openedChatMeta?.[entry.botId]?.name||''} ${entry.botId} ${entry.conversationId}`.normalize("NFKC").toLocaleLowerCase().includes(searchText);
+        if (!nameMatch && !(!personaMode&&textSearchEnabled && textMatches(entry, searchText)?.count)) return false;
       }
       return true;
     });
@@ -857,6 +998,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Old rows remain visible after incomplete/limited scans, but sort last.
     entries.sort((a, b) => {
       if (indexSort === "messages-desc" || indexSort === "messages-asc") {
+        if(personaMode&&(a.messageCount==null||b.messageCount==null)&&a.messageCount!==b.messageCount)return a.messageCount==null?1:-1;
         const diff = (Number(b.messageCount || 0) - Number(a.messageCount || 0)) * (indexSort === "messages-desc" ? 1 : -1);
         if (diff) return diff;
       } else if (indexSort === "alpha-asc" || indexSort === "alpha-desc") {
@@ -867,11 +1009,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         Number(a.indexRank ?? 9999999) - Number(b.indexRank ?? 9999999) ||
         String(a.name || "").localeCompare(String(b.name || ""));
     });
+    const groupLabel=entry=>personaGroup==='persona'?personaLabel(entry.personaId):entry.name+' · '+entry.botId;
+    if(personaMode&&personaGroup!=='none')entries.sort((a,b)=>groupLabel(a).localeCompare(groupLabel(b)));
     root.replaceChildren();
+    if(personaMode&&targets.error)root.append(el('p','ds-qol-ci-hint',targets.error));
+    if(personaMode){const stats=historyStats(entries);root.append(el('p','ds-qol-ci-count',stats.conversations+' matching conversations · '+stats.bots+' unique chatbots'+(stats.lastActivity?' · last known activity '+new Date(stats.lastActivity).toLocaleString():'')));}
+    let lastGroup=null;
     const multiBotCount = [...perBotCounts.values()].filter(n => n > 1).length;
     const line = el("p", "ds-qol-ci-count", `Showing ${Math.min(limit, entries.length).toLocaleString()} of ${entries.length.toLocaleString()} matches · ${perBotCounts.size.toLocaleString()} unique bots · ${multiBotCount.toLocaleString()} with multiple conversations`);
     root.append(line);
     for (const entry of entries.slice(0, limit)) {
+      if(personaMode&&personaGroup!=='none'){const group=groupLabel(entry);if(group!==lastGroup){lastGroup=group;root.append(el('h4','ds-qol-ci-count',group));}}
       const row = el("article", "ds-qol-ci-entry");
       if (entry.image) {
         const img = el("img"); img.src = entry.image; img.alt = ""; img.loading = "lazy"; row.append(img);
@@ -880,27 +1028,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const title = el("a", "ds-qol-ci-title", entry.name || entry.botId);
       title.href = `${location.origin}/chat/${entry.botId}/${entry.conversationId}`;
       title.title = "Open this conversation";
+      if(personaMode)title.addEventListener('click',async e=>{e.preventDefault();const a=personaAccount;if(!a||!personaMode||!personaEnabled())return;const current=(await DS.readObservedAccountScope?.())?.scope;if(current===a.scope&&personaAccount===a&&personaMode&&viewOpen&&personaEnabled())location.assign(title.href);else{resetPersonaView();personaHint='Account changed or unavailable. Refresh saved Persona evidence.';scheduleRender(0);}});
       const stateName = statusFor(entry);
-      const details = el("span", "ds-qol-ci-meta", `${Number(entry.messageCount || 0).toLocaleString()} messages · ${stateName === "unavailable" ? "confirmed unavailable" : stateName === "unknown" ? "not checked" : stateName}`);
+      const details = el("span", "ds-qol-ci-meta", `${personaMode?(entry.messageCount==null?"Message count unknown":entry.messageCount.toLocaleString()+" reported messages"):Number(entry.messageCount||0).toLocaleString()+" messages"} · ${stateName === "unavailable" ? "confirmed unavailable" : stateName === "unknown" ? "not checked" : stateName}`);
       const act = el("div", "ds-qol-ci-entry-actions");
-      act.append(
+      if(!personaMode)act.append(
         button(chatFavorites?.has(entry.conversationId) ? "★ Chat" : "☆ Chat", () => toggleChatFavorite(entry.conversationId), "Save this exact chat locally in QoL"),
         button(DS.state.favoriteBotIdSet?.has(entry.botId) ? "♥ Bot" : "♡ Bot", () => toggleBotFavorite(entry), "Add or remove bot from local QoL Favorites")
       );
-      if (textSearchEnabled && searchText) {
+      if(personaMode){const detail=el('span','ds-qol-ci-meta',personaLabel(entry.personaId)+(entry.manual?' · manual correction':entry.personaId?' · last confirmed':'')+(entry.nativeConflict?' · conflicting evidence':''));
+        if(entry.previousPersonas.some(id=>id!==entry.personaId)){const prior=el('small','ds-qol-ci-hint','Previously observed: '+entry.previousPersonas.filter(id=>id!==entry.personaId).map(personaLabel).join('; '));body.append(prior);}
+        body.append(detail);act.append(button('Correct Persona',()=>void correctPersona(entry)));
+      }
+      if (!personaMode&&textSearchEnabled && searchText) {
         const matches = textMatches(entry, searchText);
         if (matches?.count) {
           const snippet = el("p", "ds-qol-ci-hint", `${matches.count} indexed message match${matches.count === 1 ? "" : "es"}: ${matches.first}`);
           body.append(snippet);
         }
       }
-      if (textSearchEnabled && textIndex?.entries?.[entry.conversationId]?.partial) body.append(el("span", "ds-qol-ci-hint", "Partial: recent messages only"));
+      if (!personaMode&&textSearchEnabled && textIndex?.entries?.[entry.conversationId]?.partial) body.append(el("span", "ds-qol-ci-hint", "Partial: recent messages only"));
       const sample = textIndex?.entries?.[entry.conversationId];
-      if (textSearchEnabled && sample && Number(sample.messageCountAtIndex || 0) > 0
+      if (!personaMode&&textSearchEnabled && sample && Number(sample.messageCountAtIndex || 0) > 0
         && Number(entry.messageCount || 0) > Number(sample.messageCountAtIndex)) {
         body.append(el("span", "ds-qol-ci-hint", "Conversation has newer messages than this saved sample — refresh manually"));
       }
-      if (sample && (textSearchEnabled || searchMode === "messages")) {
+      if (!personaMode&&sample && (textSearchEnabled || searchMode === "messages")) {
         const expanded = expandedSampleId === entry.conversationId;
         act.append(button(expanded ? "Hide excerpts" : "View saved excerpts", () => {
           expandedSampleId = expanded ? "" : entry.conversationId;
@@ -946,6 +1099,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (viewOpen) void setOpen(false);
     expandedSampleId = ""; sampleCache.clear();
     clearNativeResults();
+    personaLinkHandled="";
     scheduleHostCheck();
     return result;
   };
@@ -953,6 +1107,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
+      if(personaMode&&viewOpen&&personaAccount&&(changes[PERSONA_HISTORY_KEY]||changes["dsqScannerInventoryV2:"+personaAccount.key]||changes[PERSONA_OVERRIDE_PREFIX+personaAccount.key]||changes[PERSONA_IMPORTED_PREFIX+personaAccount.key])){if(!personaHint.includes("newer saved evidence"))personaHint+=" · newer saved evidence available; refresh to load";scheduleRender(0);}
       if (changes[INDEX_KEY] && !indexActive && changes[INDEX_KEY].newValue && nativePanel) {
         snapshot = normalizeIndex(changes[INDEX_KEY].newValue);
         scheduleNativeResults(80, false);
@@ -986,6 +1141,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     scheduleHostCheck();
     return result;
   };
+  async function checkPersonaViewScope(){if(!viewOpen||!personaMode||!personaAccount)return;const a=personaAccount,epoch=viewEpoch;const scope=(await DS.readObservedAccountScope?.())?.scope;if(viewOpen&&personaMode&&viewEpoch===epoch&&personaAccount===a&&scope!==a.scope){resetPersonaView();personaHint='Native account changed or unavailable. Refresh saved Persona evidence.';scheduleRender(0);}}
+  window.addEventListener('focus',()=>{if(personaMode&&viewOpen)void checkPersonaViewScope();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&personaMode&&viewOpen)void checkPersonaViewScope();});
   window.addEventListener("popstate", () => { clearNativeResults(); scheduleHostCheck(); });
   window.addEventListener("hashchange", () => { clearNativeResults(); scheduleHostCheck(); });
   document.addEventListener("DOMContentLoaded", scheduleHostCheck, { once: true });

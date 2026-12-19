@@ -54,6 +54,12 @@ async function inventory(j,read,guard){
  const k=scoped('dsqScannerInventoryV2',j.key),old=await get(k);let s=old?.jobId===j.id?old:{version:2,jobId:j.id,outer:'',seeds:null,i:0,inner:'',outerSeen:[],innerSeen:[],bots:{},conversations:{},visited:0,finished:false};
  // Persist only compact identities, timestamps and counters. No message text.
  const normalize=(r,b)=>{const id=String(r?.id||'').toLowerCase(),bot=String(r?.character_id||b||'').toLowerCase();if(!uuid(id)||!uuid(bot)||(b&&b!==bot))throw Error('Invalid conversation identity');return {...r,id,character_id:bot};};
+ const setting=await chrome.storage.local.get(['settings','dsSettingV1:enablePersonaChatHistory']);
+ const collectPersona=(setting['dsSettingV1:enablePersonaChatHistory']??setting.settings?.enablePersonaChatHistory)===true;
+ // Keep previously confirmed associations even if a new run is interrupted.
+ if(collectPersona&&!s.personaRows)s.personaRows=old?.personaRows&&typeof old.personaRows==='object'?old.personaRows:{};
+ if(!collectPersona&&old?.personaRows&&!s.personaRows)s.personaRows=old.personaRows;
+ let personaRowCount=Object.keys(s.personaRows||{}).length;
  const save=async()=>{s.checkedAt=Date.now();await put(k,s);await progress(j,'inventory',{done:s.visited,bots:Object.keys(s.bots).length,note:s.finished?'Native inventory complete':'Conversation identities discovered; message contents not read'});};
  const pageBudget=j.manual?12:5;let slicePages=0;while(!s.finished&&slicePages<pageBudget){await guard();
   if(!s.seeds){slicePages++;const r=await read('list',{cursor:s.outer});if(!Array.isArray(r.rows)||r.rows.length>100)throw Error('Invalid conversation inventory page');s.seeds=r.rows.map(r=>normalize(r));s.i=0;if(!s.seeds.length){s.finished=true;break;}await save();}
@@ -62,10 +68,25 @@ async function inventory(j,read,guard){
   if(s.bots[bot]?.complete){s.i++;s.inner='';s.innerSeen=[];await save();continue;}
   let entry=s.bots[bot]||{id:bot,conversationCount:0,userMessageCount:0,userCountKnown:0,confirmedUse:0,name:seed.botName||'',title:seed.botTitle||'',avatar:seed.botAvatar||'',complete:false};
   if(slicePages>=pageBudget)break;slicePages++;const r=await read('list',{botId:bot,cursor:s.inner});if(!Array.isArray(r.rows)||r.rows.length>100)throw Error('Invalid per-chatbot conversation list');
-  for(const raw of r.rows){const row=normalize(raw,bot);if(s.conversations[row.id]&&s.conversations[row.id]!==bot)throw Error('Conversation identity conflict');if(s.conversations[row.id])continue;
+  for(const raw of r.rows){const row=normalize(raw,bot);if(s.conversations[row.id]&&s.conversations[row.id]!==bot)throw Error('Conversation identity conflict');if(collectPersona){
+      const at=Date.now(),oldRow=s.personaRows[row.id],pid=uuid(row.user_persona_id)?row.user_persona_id.toLowerCase():null;
+      if((!oldRow||oldRow.bot===bot)&&(oldRow||personaRowCount<50000)){
+        const obs=new Map((oldRow?.observedPersonas||[]).filter(v=>uuid(v?.id)&&Number.isSafeInteger(v.at)).map(v=>[v.id,v.at]));
+        if(pid)obs.set(pid,at);
+        const observedPersonas=[...obs].map(([id,at])=>({id,at})).sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).slice(0,32);
+        const count=row.num_messages??row.message_count;const n=count!==null&&count!==undefined&&count!==''&&Number.isSafeInteger(Number(count))&&Number(count)>=0?Number(count):null;
+        if(!oldRow)personaRowCount++;
+        s.personaRows[row.id]={bot,conversation:row.id,at,persona:pid,observedPersonas,latestConfirmed:observedPersonas[0]&&observedPersonas[0].at!==observedPersonas[1]?.at?observedPersonas[0]:null,source:'native-list',name:row.botName||oldRow?.name||'',title:row.botTitle||oldRow?.title||'',lastAt:row.updatedAt||oldRow?.lastAt||null,messageCount:n??oldRow?.messageCount??null};
+      }
+    }
+    if(s.conversations[row.id])continue;
     if(s.visited>=50000)throw Error('Inventory safety cap reached (50,000 conversation IDs)');s.conversations[row.id]=bot;s.visited++;entry.conversationCount++;
     if(Number.isSafeInteger(row.userMessageCount)&&row.userMessageCount>=0){entry.userCountKnown++;entry.userMessageCount=Math.max(entry.userMessageCount,row.userMessageCount);if(row.userMessageCount>0)entry.confirmedUse++;}
     else if(row.hasConfirmedUserMessage===true){entry.confirmedUse++;entry.userMessageCount=Math.max(entry.userMessageCount,1);}
+    if(uuid(row.user_persona_id)){
+      const id=row.user_persona_id.toLowerCase(),n=Number.isSafeInteger(row.userMessageCount)&&row.userMessageCount>0?row.userMessageCount:row.hasConfirmedUserMessage===true?1:0;
+      if(n>0){entry.personaUse||={};if(Object.hasOwn(entry.personaUse,id)||Object.keys(entry.personaUse).length<100)entry.personaUse[id]=Math.max(entry.personaUse[id]||0,n);}
+    }
     entry.name||=row.botName||'';entry.title||=row.botTitle||'';entry.avatar||=row.botAvatar||'';if(row.updatedAt&&String(row.updatedAt)>String(entry.lastActivity||''))entry.lastActivity=String(row.updatedAt).slice(0,80);
   }
   s.bots[bot]=entry;
@@ -111,16 +132,17 @@ async function metadata(j,guard,request){
  }
  s.checkedAt=Date.now();await put(k,s);if(s.index<cap){setTask(j,'metadata',{state:'pending',done:s.index,total:s.ids.length,note:'Metadata checkpoint saved.'});return;}setTask(j,'metadata',{state:cap===s.ids.length?'complete':'partial',done:cap,total:s.ids.length,note:'Public metadata checked; missing/private rows remain unknown.',cacheHits:s.cacheHits,found:s.found});
 }
+function mergePersonaUse(a,b){const out={};for(const source of [a,b])for(const [id,n] of Object.entries(source||{}))if(uuid(id)&&Number.isSafeInteger(n)&&n>0&&(Object.hasOwn(out,id)||Object.keys(out).length<100))out[id]=Math.max(out[id]||0,n);return out;}
 async function publishInventoryUsage(key){
  const inv=await get(scoped('dsqScannerInventoryV2',key));if(!inv)return;
  const meta=await get(scoped('dsqScannerMetadataV2',key)),usageKey=scoped('dsqForYouUsageV1',key),prior=await get(usageKey);if(prior?.inventoryCheckedAt===inv.checkedAt&&prior?.metadataCheckedAt===(meta?.checkedAt||0))return;const map=new Map((prior?.bots||[]).filter(r=>uuid(r.id)).map(r=>[r.id,r]));
- for(const r of Object.values(inv.bots||{})){const old=map.get(r.id)||{},m=meta?.rows?.[r.id]||{};map.set(r.id,{...old,id:r.id,name:m.name||r.name||old.name,title:m.title||r.title||old.title,creator:m.creator||old.creator,tags:m.tags||old.tags,userMessageCount:Math.max(old.userMessageCount||0,r.userMessageCount||0),conversationCount:r.conversationCount,confirmedUse:r.confirmedUse,usageEvidence:'native inventory lower bound'});}
+ for(const r of Object.values(inv.bots||{})){const old=map.get(r.id)||{},m=meta?.rows?.[r.id]||{};map.set(r.id,{...old,id:r.id,name:m.name||r.name||old.name,title:m.title||r.title||old.title,creator:m.creator||old.creator,tags:m.tags||old.tags,userMessageCount:Math.max(old.userMessageCount||0,r.userMessageCount||0),conversationCount:r.conversationCount,confirmedUse:r.confirmedUse,personaUse:mergePersonaUse(old.personaUse,r.personaUse),usageEvidence:'native inventory lower bound'});}
  await put(usageKey,{version:1,checkedAt:Date.now(),complete:inv.finished===true,inventoryCheckedAt:inv.checkedAt,metadataCheckedAt:meta?.checkedAt||0,rows:inv.visited||0,bots:[...map.values()]});
 }
 async function publishUsage(key,guard){
  const inv=await get(scoped('dsqScannerInventoryV2',key)),metadata=await get(scoped('dsqScannerMetadataV2',key)),usageKey=scoped('dsqForYouUsageV1',key),old=await get(usageKey),map=new Map();
  for(const r of old?.bots||[])if(uuid(r.id))map.set(r.id,r);
- for(const r of Object.values(inv?.bots||{})){if(!uuid(r.id))continue;const meta=metadata?.rows?.[r.id]||{},prior=map.get(r.id)||{};map.set(r.id,{...prior,id:r.id,name:meta.name||r.name||prior.name,title:meta.title||r.title||prior.title,tags:meta.tags||prior.tags||[],creator:meta.creator||prior.creator||'',userMessageCount:Math.max(prior.userMessageCount||0,r.userMessageCount||0),conversationCount:r.conversationCount,confirmedUse:r.confirmedUse,usageEvidence:'native-inventory lower bound'});}
+ for(const r of Object.values(inv?.bots||{})){if(!uuid(r.id))continue;const meta=metadata?.rows?.[r.id]||{},prior=map.get(r.id)||{};map.set(r.id,{...prior,id:r.id,name:meta.name||r.name||prior.name,title:meta.title||r.title||prior.title,tags:meta.tags||prior.tags||[],creator:meta.creator||prior.creator||'',userMessageCount:Math.max(prior.userMessageCount||0,r.userMessageCount||0),conversationCount:r.conversationCount,confirmedUse:r.confirmedUse,personaUse:mergePersonaUse(prior.personaUse,r.personaUse),usageEvidence:'native-inventory lower bound'});}
  let store;try{store=await DSQYourStatsStorage.open({enabled:true,accountKey:key});let after=null;for(let i=0;i<100;i++){await guard();const page=await store.page({after,limit:64});for(const row of page.rows){const snap=row.complete;if(!snap||snap.attribution!=='verified-native'||!uuid(snap.botId))continue;const prev=map.get(snap.botId)||{id:snap.botId},n=Number(snap.totals?.user);if(!Number.isSafeInteger(n)||n<0)continue;map.set(snap.botId,{...prev,name:snap.botName||prev.name,title:snap.botTitle||prev.title,userMessageCount:Math.max(prev.userMessageCount||0,n)});}after=page.next;if(!after)break;}}catch(e){if(e.scanPause)throw e;}finally{store?.close();}
  await guard();await put(usageKey,{version:1,checkedAt:Date.now(),complete:inv?.finished===true,rows:inv?.visited||0,bots:[...map.values()]});
 }
@@ -138,8 +160,11 @@ async function tick(){
   if(await receiverOnly())return;
   let c=await get(CONFIG);j=await get(JOB);
   if(c&&automatic(c)&&!valid(c.key)&&await allowed(c,false)){
-   const receipt=await get(RECEIPT),tabs=await candidates(receipt?.key),choices=valid(receipt?.key)?tabs.filter(t=>t.id===receipt.tab):tabs.filter(t=>t.active);
-   if(choices.length===1){const probe={requests:0};const a=await qualify(choices[0],{...c,key:receipt?.key},probe,async()=>{if(!await allowed(c,false)||await researchBusy())throw waiting('Account enrollment deferred.');});if(a&&(!valid(receipt?.key)||a.key===receipt.key)){const current=await get(CONFIG);if(current&&!valid(current.key)&&automatic(current)){c={...current,key:a.key};await put(CONFIG,c);await put(RECEIPT,{key:a.key,tab:a.tab,label:a.label,checkedAt:Date.now()});return;}}}
+   const receipt=await get(RECEIPT),tabs=await candidates(receipt?.key),active=tabs.filter(t=>t.active);
+   // A verified scope from Home need not contain a tab ID. Confirm it against live readers.
+   // Without a verified scope, never guess between multiple active accounts.
+   const choices=valid(receipt?.key)?tabs.slice(0,4):active.length===1?active:tabs.length===1?tabs:[];
+   for(const candidate of choices){const probe={requests:0};const a=await qualify(candidate,{...c,key:receipt?.key},probe,async()=>{if(!await allowed(c,false)||await researchBusy())throw waiting('Account enrollment deferred.');}).catch(e=>{if(e.scanPause||/HTTP (429|5\d\d)/i.test(e.message))throw e;return null;});if(a&&(!valid(receipt?.key)||a.key===receipt.key)){const current=await get(CONFIG);if(current&&!valid(current.key)&&automatic(current)){c={...current,key:a.key};await put(CONFIG,c);await put(RECEIPT,{key:a.key,tab:a.tab,label:a.label,checkedAt:Date.now()});return;}}}
   }
   if(j&&valid(c?.key)&&j.key!==c.key)j=null;
   if(j&&['paused','cancelled'].includes(j.phase))return;

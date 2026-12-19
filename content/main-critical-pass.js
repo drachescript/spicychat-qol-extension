@@ -218,7 +218,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       // Save & Stay / Save & Chat also needs to run just after SpicyChat
       // navigates away from a create/edit page so a pending save action can finish.
-      await runFeatureStep("bot editor save actions", !!settings.botEditorSaveActions || !!document.querySelector("[data-ds-bot-editor-save-action]"), () => DS.applyBotEditorSaveActions?.());
+      await runFeatureStep("bot editor save actions", !!settings.botEditorSaveActions || !!settings.botEditorQuickNavigation || !!document.querySelector("[data-ds-bot-editor-save-action],#ds-bot-editor-section-nav"), () => DS.applyBotEditorSaveActions?.());
       await runRoutedFeatureStep(plan, "botEditor", "bot editor draft history", () => !!settings.enableBotEditorDraftHistory || !!document.querySelector("[data-ds-bot-editor-history]"), () => DS.applyBotEditorDraftHistory?.());
       if (settings.botArchiveOnChatOpen && singleChat) {
         const warmupMs = chatStartupWarmupRemainingMs();

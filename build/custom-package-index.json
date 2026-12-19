@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.31",
+  "sourceVersion": "0.3.32",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -315,7 +315,12 @@
       "styles": [],
       "background": [],
       "helpers": [],
-      "settingsKeys": [],
+      "settingsKeys": [
+        "botEditorQuickNavigation",
+        "botEditorNavSmooth",
+        "botEditorNavLeft",
+        "botEditorNavCounts"
+      ],
       "fullyIndependent": false
     },
     {
@@ -726,7 +731,10 @@
       ],
       "background": [],
       "helpers": [],
-      "settingsKeys": [],
+      "settingsKeys": [
+        "enablePersonaChatHistory",
+        "personaHistoryIncludePrevious"
+      ],
       "fullyIndependent": false
     },
     {

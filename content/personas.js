@@ -212,7 +212,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (direct && cleanText(direct.textContent).length > 20) return direct;
 
     return DS.qsa("span", card)
-      .filter(el => !el.classList.contains("font-bold"))
+      .filter(el => !el.classList.contains("font-bold") && !el.closest?.(".ds-persona-id-panel"))
       .filter(el => cleanText(el.textContent).length > 40)
       .sort((a, b) => cleanText(b.textContent).length - cleanText(a.textContent).length)[0] || null;
   }
@@ -642,8 +642,40 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     sync();
   };
 
+  function renderPersonaIdPanel(host,id,people){
+    const engine=globalThis.DSQPersonaRules;if(!host||!engine?.uuid.test(id||''))return;
+    const mini=engine.miniId(id,people),native=id.toLowerCase(),signature=mini+'|'+native;
+    let panel=host.querySelector(':scope > .ds-persona-id-panel');
+    if(panel?.dataset.signature===signature)return;
+    panel?.remove();panel=document.createElement('div');panel.className='ds-persona-id-panel';panel.dataset.dsOwned='1';panel.dataset.signature=signature;
+    panel.style.cssText='display:flex;flex-direction:column;gap:3px;max-width:100%;min-width:0;grid-column:1 / -1;overflow-wrap:anywhere;font-size:12px;margin:6px 0';
+    for(const [label,value] of [['QoL ID',mini],['Native ID',native]]){
+      const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0';
+      const text=document.createElement('span');text.textContent=label+': '+value;text.style.cssText='overflow-wrap:anywhere;min-width:0';
+      const copy=document.createElement('button');copy.type='button';copy.textContent='Copy';copy.setAttribute('aria-label','Copy '+label);
+      copy.onclick=async event=>{event.preventDefault();event.stopPropagation();try{await navigator.clipboard.writeText(value);DS.setQuickStatus?.(label+' copied.');}catch{DS.setQuickStatus?.('Clipboard unavailable; select the ID to copy it.');}};
+      row.append(text,copy);panel.append(row);
+    }
+    host.append(panel);
+  }
+  function applyPersonaIdPanels(){
+    const engine=globalThis.DSQPersonaRules;if(!engine?.miniId||!DS.state.settings.enabled)return;
+    const roster=[...(DS.state.savedPersonas||[])];
+    if(isPersonasListPage()){
+      const links=[...document.querySelectorAll("a[aria-label='edit-persona'][href*='/personas/edit/']")];
+      for(const link of links){const p=DS.extractPersonaFromPersonasCard(link);if(p)roster.push(p);}
+      for(const link of links){const id=link.getAttribute('href')?.match(/\/personas\/edit\/([^/?#]+)/i)?.[1];if(engine.uuid.test(id||''))renderPersonaIdPanel(findPersonaCard(link),id,roster);}
+    }else{
+      const id=location.pathname.match(/^\/personas\/edit\/([^/]+)\/?$/i)?.[1];
+      const form=document.querySelector('[data-testid="PersonaForm-Form"]');
+      if(engine.uuid.test(id||'')&&form?.querySelector('[data-testid="PersonaForm-NameInput"]'))renderPersonaIdPanel(form,id,roster);
+    }
+  }
+
   DS.applyPersonaPageTools = async function applyPersonaPageTools() {
     DS.syncPersonaEditorTitle?.();
+    applyPersonaIdPanels();
+    maybeMigrateVisiblePersonaList();
     await DS.applyPersonaLimitIndicator?.();
     DS.applyPersonaDescriptionExpansion?.();
 
@@ -660,7 +692,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (directText.length > 20) return directText;
 
     const descriptions = DS.qsa("span, p, div", card)
-      .filter(el => !el.closest?.(".ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-metadata-edit, .ds-persona-metadata-panel") && !el.querySelector?.(".ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-metadata-edit, .ds-persona-metadata-panel"))
+      .filter(el => !el.closest?.(".ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-metadata-edit, .ds-persona-metadata-panel, .ds-persona-id-panel") && !el.querySelector?.(".ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-metadata-edit, .ds-persona-metadata-panel, .ds-persona-id-panel"))
       .map(el => cleanText(el.textContent))
       .filter(text => text.length > 70)
       .sort((a, b) => b.length - a.length);
@@ -685,7 +717,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     );
 
     const nameCandidates = DS.qsa("span, p, h2, h3", label)
-      .filter(el => !el.closest?.(".ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-local-note"))
+      .filter(el => !el.closest?.(".ds-persona-picker-meta, .ds-persona-title, .ds-persona-alias, .ds-persona-local-note, .ds-persona-id-panel"))
       .map(el => cleanPersonaName(el.textContent))
       .filter(personaNameLooksGood)
       .filter(text => !text.includes("\n"));
@@ -725,11 +757,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const img = card.querySelector("img[alt]");
       const nameFromImg = cleanPersonaName(img?.getAttribute("alt") || "");
       const nameFromText = DS.qsa("span, p, h2, h3", card)
-        .filter(el => !el.closest?.(".ds-persona-title, .ds-persona-alias, .ds-persona-local-note, .ds-persona-picker-meta"))
+        .filter(el => !el.closest?.(".ds-persona-title, .ds-persona-alias, .ds-persona-local-note, .ds-persona-picker-meta, .ds-persona-id-panel"))
         .map(el => cleanPersonaName(el.textContent))
         .find(personaNameLooksGood);
 
+      const nativeName = cleanPersonaName(card.querySelector('[data-testid="PersonaCard-Name"]')?.textContent || "");
       const name =
+        (personaNameLooksGood(nativeName) ? nativeName : "") ||
         (personaNameLooksGood(nameFromImg) ? nameFromImg : "") ||
         nameFromText ||
         "";
@@ -841,6 +875,46 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       meta: { hasText: !!nextDescription, hasLocalAvatar: !!avatarDataUrl } });
     return nextPersona;
   };
+
+  // Read current persisted rules before converting aliases. Never overwrite
+  // a different edit arriving from Options or account sync.
+  let personaMigrationBusy=false;
+  async function migrateLivePersonaRules(people, stillCurrent=()=>true){
+    const engine=globalThis.DSQPersonaRules, original=DS.state?.settings?.autoPersonaRules;
+    if(personaMigrationBusy||!engine?.migratePersonaTargets||!original||!stillCurrent()||!DS.state?.persistedSettingsReady)return;
+    const result=engine.migratePersonaTargets(original,people);
+    if(!result.ok||!result.changed)return;
+    personaMigrationBusy=true;
+    try{
+      const saved=await DS.storageGet(["settings"],{strict:true});
+      if(!stillCurrent()||DS.state.settings.autoPersonaRules!==original||saved?.settings?.autoPersonaRules!==original)return;
+      await DS.saveSettingsPatch?.({autoPersonaRules:result.text},{immediate:true});
+    }catch{}finally{personaMigrationBusy=false;}
+  }
+  function livePersonaRoster(picker){
+    if(!picker?.isConnected||picker.getAttribute('data-testid')!=='ChoosePersona'||picker.querySelector('[aria-busy="true"],[data-testid*="LoadMore"],[data-testid*="Loading"],[data-testid*="Pagination"]'))return null;
+    const labels=[...picker.querySelectorAll('label')].filter(label=>label.querySelector('input[type="radio"][value]'));
+    const people=labels.map(label=>DS.extractPersonaFromModalLabel(label)).filter(p=>personaAssignmentUUID.test(p?.id||''));
+    // No migration from a partial or filtered set of native Persona choices.
+    if(!people.length||labels.some(label=>{const input=label.querySelector('input[type="radio"][value]');return personaAssignmentUUID.test(input?.value||'')&&!people.some(p=>ruleNorm(p.id)===ruleNorm(input.value));}))return null;
+    return people;
+  }
+  let lastMigrationList=null;
+  function maybeMigrateVisiblePersonaList(){
+    if(!DS.state.settings.enabled||!isPersonasListPage()||document.querySelector('[aria-busy="true"],[data-testid*="LoadMore"],[data-testid*="Pagination"],[data-testid*="Loading"]')){lastMigrationList=null;return;}
+    const links=[...document.querySelectorAll("a[aria-label='edit-persona'][href*='/personas/edit/']")];
+    const people=links.map(link=>DS.extractPersonaFromPersonasCard(link)).filter(p=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p?.id||''));
+    if(!links.length||people.length!==links.length){lastMigrationList=null;return;}
+    const signature=location.href+'|'+JSON.stringify(people.map(p=>[p.id,p.name]).sort());
+    if(lastMigrationList?.signature!==signature){lastMigrationList={signature,at:Date.now()};return;}
+    if(Date.now()-lastMigrationList.at<200)return;
+    // Older cached native records with the same name but a different ID make
+    // uniqueness uncertain; defer to the native picker rather than guessing.
+    const cached=DS.state.savedPersonas||[];
+    const roster=[...people,...cached.filter(p=>!people.some(x=>ruleNorm(x.id)===ruleNorm(p.id))&&people.some(x=>ruleNorm(x.name)===ruleNorm(p.name)))];
+    const href=location.href;
+    void migrateLivePersonaRules(roster,()=>location.href===href&&isPersonasListPage());
+  }
 
   DS.scanPersonasFromPage = async function scanPersonasFromPage() {
     const { settings } = DS.state;
@@ -1222,13 +1296,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let picker=initialPicker;
       if (!picker) {
         if (!freshGreetingScope(botId) || automaticPicker()) {outcome='surface-changed';return;}
-        const active=DS.readNativeActivePersona?.();
-        const wantedId=personaAssignmentUUID.test(rule.persona);
         const saved=(DS.state.savedPersonas||[]).filter(p=>ruleNorm(p.id)===ruleNorm(rule.persona));
-        const targetName=wantedId?(saved.length===1?saved[0].name:''):rule.persona;
-        // A name-only native pill cannot prove which same-name Persona is active.
-        const sameName=(DS.state.savedPersonas||[]).filter(p=>ruleNorm(p.name)===ruleNorm(targetName));
-        if (targetName && active && ruleNorm(active.name)===ruleNorm(targetName) && !wantedId && sameName.length===1) {outcome='already-active';return;}
+        // Even a matching native pill name cannot establish identity; open the picker.
         if (historyFallback && saved.length===1 && rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(saved[0].id),ruleNorm(saved[0].name)].includes(ruleNorm(r.persona)))) return;
         stage='menu';
         const menu=document.querySelector('[data-testid="ChatTopMenu-MoreButton"][aria-label="chat-dropdown"]');
@@ -1252,12 +1321,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // Read directly from this native picker, including mobile rows outside
       // the viewport. Do not depend on a previously cached desktop picker.
       const choices=[...picker.querySelectorAll('label')].filter(label=>label.getClientRects().length&&label.querySelector('input[type=radio][value]')).map(label=>({label,persona:DS.extractPersonaFromModalLabel(label)})).filter(item=>item.persona);
-      const exactId=personaAssignmentUUID.test(rule.persona);
-      const matching=choices.filter(item=>ruleNorm(exactId?item.persona.id:item.persona.name)===ruleNorm(rule.persona));
+      const roster=livePersonaRoster(picker);
+      const resolved=engine.resolvePersonaTarget(rule.persona,roster||choices.map(x=>x.persona),{allowNames:!!roster});
+      // A short alias needs an unfiltered native roster; a UUID may be matched directly.
+      if(resolved.status!=='resolved'||(!roster&&!personaAssignmentUUID.test(rule.persona))){outcome='target-not-unique-or-unavailable';DS.setQuickStatus?.('Automatic Persona: target is ambiguous or unavailable. Review the rule using the native Persona ID.');return;}
+      const matching=choices.filter(item=>ruleNorm(item.persona.id)===resolved.id);
       if(matching.length!==1){outcome='target-not-unique-or-unavailable';return;}
       const target=matching[0];
+      // Persist canonical IDs after native identity resolution, without
+      // changing the existing rule order or advancing the chat.
+      if(roster)await migrateLivePersonaRules(roster,()=>valid()&&automaticPicker()===picker);
+      if(!valid()||!stillInitial()||automaticPicker()!==picker)return;
       if(nativeHistoryScope){const current=await DS.readObservedAccountScope?.();if(current?.scope!==nativeHistoryScope||!valid()||!stillInitial()||automaticPicker()!==picker)return;}
-      if(historyFallback&&rules.some(r=>r.field!=='fallback-id'&&[ruleNorm(target.persona.id),ruleNorm(target.persona.name)].includes(ruleNorm(r.persona))))return;
+      if(historyFallback&&rules.some(r=>r.field!=='fallback-id'&&engine.resolvePersonaTarget(r.persona,roster||choices.map(x=>x.persona)).id===resolved.id))return;
       const input=target.label.querySelector('input[type="radio"]');
       if(!input||input.disabled||!valid()){outcome='target-not-ready';return;}
       const targetValue=input.value;
@@ -1281,7 +1357,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(automaticPicker())return null;
         const active=DS.readNativeActivePersona?.();
         const sameName=choices.filter(item=>ruleNorm(item.persona.name)===ruleNorm(target.persona.name));
-        return active&&sameName.length===1&&ruleNorm(active.name)===ruleNorm(target.persona.name)?active:null;
+        if(!active||ruleNorm(active.name)!==ruleNorm(target.persona.name))return null;
+        if(sameName.length===1)return active;
+        const avatarKey=value=>{if(!value)return '';try{const u=new URL(value,location.href);return u.origin+u.pathname;}catch{return '';}};
+        const key=avatarKey(active.avatar),matches=sameName.filter(item=>avatarKey(item.persona.avatar)===key);
+        return key&&matches.length===1&&ruleNorm(matches[0].persona.id)===resolved.id?active:null;
       },7000,150);
       outcome=completed&&!completed.aborted?'verified':'submitted-unverified';
     } catch {outcome='error';} finally {

@@ -2,6 +2,19 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.32
+- Added an optional section navigator for creating and editing chatbots. Jump to visible fields and headings, follow the current section while scrolling, and choose instant or smooth scrolling, left or right placement, and a collapsible mobile menu. Optional required-field and character-limit hints use native information. <!-- qol-setting:botEditorQuickNavigation -->
+- The navigator leaves drafts and native validation untouched. Advanced fields appear when opened; Creator Tools can take over navigation through the integration marker.
+- Added optional Persona filters and grouping in Chat Index, with multiple Persona selection, native UUID and Mini ID search, Unknown/Unassigned, previous observed associations, exact chat links and conversation counts. Persona Organizer links directly to matching chats. <!-- qol-setting:enablePersonaChatHistory --> <!-- qol-setting:personaHistoryIncludePrevious -->
+- Added manual Persona history corrections and optional encrypted correction sync under Account & Sync. Corrections and resets follow the device’s private scanner sharing direction and do not change native Personas or automatic assignments.
+- Retain verified Persona associations from existing history and scanner data, including deleted or unavailable Persona IDs. Unknown history and original or message-level Persona identities are not guessed.
+- Added deterministic Persona Mini IDs, individual copy actions, duplicate-name disambiguation and safe migration of unique legacy assignment names. Native UUIDs remain authoritative.
+- Restored the 10,000-character private Persona notes field with counters, guarded autosave and manual recovery. Existing longer notes are preserved.
+- Added optional Persona-linked recommendation profiles, configurable signal weights, verified usage evidence, feedback, manual-block weighting, creator diversity and discovery exploration.
+- Improved shared scanner account detection and Persona usage lower bounds; cloned history is not summed as new activity.
+- Added separate opt-in encrypted For You profile and review synchronization with configurable interval and direction through QoL Cloud Sync. Local and cloud conflicts retain both copies for manual resolution. Automatic checks run from the active Home recommendation workspace.
+- Added dynamic conversation title tokens `{bot}`, `{persona}`, `{date}` and `{time}`. Missing evidence leaves native titles unchanged, and manual input and native clone confirmation remain intact.
+
 ## 0.3.31
 - Chat Copy / Export: canonical saved-conversation routes (including localized paths and harmless URL changes), separate route epochs and exact per-operation checkpoint leases. Bounded retries for explicitly rejected, pre-transaction checkpoint authorization; never replay an uncertain write. Confirm returned message conversation IDs when present. Preserve older captures and stop genuine conversation/account changes.
 - Speed Research Export: persist staged-history progress and terminal receipts, recover verified pending ZIPs atomically, expose the last durable run status on reopening, and require confirmation before repeating a completed snapshot. Finalize whole-conversation parts at up to 500 conversations or existing archive size/entry limits; retain staged histories and distinguish staged from ZIP-verified work. Give slow native history pages a longer bounded response deadline.

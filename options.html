@@ -451,7 +451,7 @@ Testing"></textarea></label>
 <p class="hint">Organize individual chats manually on Chats → Add to folder, or use Select chats → Folder… for multiple conversations. Create a folder first. Smart Folders are optional and do not replace manual organization. SpicyChat conversations stay unchanged.</p>
 <h3>Conversation &amp; Clone Defaults</h3>
 <label>Default new conversation title<input id="conversationDefaultTitle" maxlength="50" placeholder="Native default"/></label>
-<label>Default clone title<input id="conversationCloneTitle" maxlength="50" placeholder="Native default"/></label>
+<label>Default clone title<input id="conversationCloneTitle" maxlength="50" placeholder="Native default"/></label><p class="hint">Optional title templates: {date}, {time}, {bot}, {persona}. Bot and Persona are only filled when known from the current native chat. Missing values leave the native default; final titles are limited to 50 characters.</p>
 <label>Default clone mode<select id="conversationCloneMode"><option value="native">Native default</option><option value="full">Clone Fully</option><option value="partial">Clone Partially</option></select></label>
 <p class="hint">Blank titles preserve native behavior. Defaults only prefill recognized creation dialogs; confirmation remains required.</p>
 <label class="row"><input id="showSavedChatQuickActions" type="checkbox"/><span>Show Change Title, Clone, and Remove quick actions on saved conversations</span></label>
@@ -496,6 +496,9 @@ Testing"></textarea></label>
 </label>
 <section class="sub-card" id="chatIndexSettingsCard">
 <h3>Chat Index</h3>
+<label class="row"><input id="enablePersonaChatHistory" type="checkbox"/><span>Enable Persona-specific Chat History (off by default)</span></label>
+<label class="row"><input id="personaHistoryIncludePrevious" type="checkbox"/><span>Include previously observed Personas by default</span></label>
+<p class="hint">Adds a Persona history view using verified native conversation IDs and shared scanner metadata. Observes native conversation associations locally; no message text is saved by this feature. Unknown stays unknown, and manual corrections affect only this view.</p>
 <label class="row"><input id="enableChatIndex" type="checkbox"/><span>Enable Chat Index on the chat list (off by default)</span></label>
 <label class="row"><input id="chatIndexEnhanceNativeSearch" type="checkbox"/><span>Show additional Chat Index matches under SpicyChat's native History search (off by default)</span></label>
 <p class="hint">Search locally saved chat names and IDs without loading the chats. Message-text search is a separate manual index.</p>
@@ -1518,6 +1521,11 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="lorebookExpandTags" type="checkbox"/><span>Expand collapsed Lorebook tag / keyword lists</span></label>
 <p class="hint">Show all known public Lorebook tags and entry keywords. QoL only expands +N when it has the full list.</p>
 <label class="row"><input id="botTagBulkPaste" type="checkbox"/><span>Add an Insert copied button for chatbot tags</span></label>
+<label class="row"><input id="botEditorQuickNavigation" type="checkbox"/><span>Chatbot editor quick section navigation (create and edit)</span></label>
+<label class="row"><input id="botEditorNavSmooth" type="checkbox"/><span>Use smooth scrolling (respects reduced motion)</span></label>
+<label class="row"><input id="botEditorNavLeft" type="checkbox"/><span>Place editor navigator on the left instead of right</span></label>
+<label class="row"><input id="botEditorNavCounts" type="checkbox"/><span>Show native character limits and missing required fields when available</span></label>
+<p class="hint">Read-only navigation to available native fields. Collapsible on mobile; no editor data is changed or submitted.</p>
 <label class="row"><input id="botEditorSaveActions" type="checkbox"/><span>Add Save &amp; Stay and Save &amp; Chat buttons to the chatbot editor</span></label>
 <label class="row"><input id="botEditorSaveChatNewTab" type="checkbox"/><span>Make Save &amp; Chat open the chat in a new tab and keep the editor available</span></label>
 <label class="row"><input id="enableBotEditorDraftHistory" type="checkbox"/><span>Keep local chatbot-editor draft snapshots with restore controls</span></label>
@@ -1945,9 +1953,10 @@ step sister" spellcheck="false"></textarea></label>
 <label>Shared scanner passphrase (once per device) <input type="password" id="accountSyncScannerPass" autocomplete="new-password" placeholder="At least 12 characters" maxlength="1024"/></label>
 <p class="hint">Use the same passphrase on each linked device. Only a non-exportable encryption key is saved in this browser. Nothing is sent to Archive, and raw conversation/message contents are not shared.</p>
 <label>Check for scanner updates <select id="accountSyncScannerInterval"><option value="5">Every 5 minutes</option><option value="15" selected>Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="720">Every 12 hours</option></select></label>
+<label><input type="checkbox" id="accountSyncPersonaCorrections"/> Sync private Persona history corrections</label><p class="hint">Optional. Uses the scanner encryption passphrase and this device’s sharing direction. Receive-only devices never upload corrections. Reset corrections also sync.</p>
 <div class="button-row" id="accountSyncScannerPresets"><button type="button" data-scanner-role="producer">PC: scan + share</button><button type="button" data-scanner-role="receiver">Phone: receive only</button><button type="button" data-scanner-role="both">Scan + receive + share</button><button type="button" data-scanner-role="local">Scan locally only</button><button type="button" data-scanner-role="off">Disable scanner + sharing</button></div>
 <p class="hint">Presets apply immediately to this device only. Sharing devices upload after lightweight results settle and again when optional deep scans finish; receive-only devices do not run scanner jobs or upload results. Local results are kept when disabled.</p>
-<div class="button-row"><button type="button" id="accountSyncScannerSave">Apply interval / unlock again</button><button type="button" id="accountSyncScannerNow">Sync scanner now</button><button type="button" id="accountSyncScannerRefresh">Refresh status</button></div>
+<div class="button-row"><button type="button" id="accountSyncScannerSave">Apply sync preferences / unlock again</button><button type="button" id="accountSyncScannerNow">Sync scanner now</button><button type="button" id="accountSyncScannerRefresh">Refresh status</button></div>
 <p id="accountSyncScannerMode" class="hint" role="status"></p><p id="accountSyncScannerStatus" class="hint" role="status" aria-live="polite"></p>
 </section>
 <div class="sub-card" id="accountSyncDevicesCard">

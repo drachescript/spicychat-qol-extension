@@ -238,6 +238,10 @@ async function load() {
   setChecked("botEditorAutoOpenAdvanced", !!settings.botEditorAutoOpenAdvanced);
   setChecked("rememberBotImagePrompt", !!settings.rememberBotImagePrompt);
   setChecked("botEditorSaveActions", !!settings.botEditorSaveActions);
+  setChecked("botEditorNavCounts", settings.botEditorNavCounts === true);
+  setChecked("botEditorNavLeft", settings.botEditorNavLeft === true);
+  setChecked("botEditorNavSmooth", settings.botEditorNavSmooth === true);
+  setChecked("botEditorQuickNavigation", settings.botEditorQuickNavigation === true);
   setChecked("botEditorSaveChatNewTab", !!settings.botEditorSaveChatNewTab);
   setChecked("enableBotEditorDraftHistory", !!settings.enableBotEditorDraftHistory);
   setValue("botEditorDraftHistoryLimit", Math.max(3, Math.min(20, Number(settings.botEditorDraftHistoryLimit) || 8)));
@@ -395,6 +399,8 @@ async function load() {
 
 
   setChecked("enableChatIndex", settings.enableChatIndex === true);
+  setChecked("personaHistoryIncludePrevious", settings.personaHistoryIncludePrevious === true);
+  setChecked("enablePersonaChatHistory", settings.enablePersonaChatHistory === true);
   setChecked("chatIndexEnhanceNativeSearch", settings.chatIndexEnhanceNativeSearch === true);
   setChecked("chatIndexStandaloneLauncher", settings.chatIndexStandaloneLauncher === true);
 

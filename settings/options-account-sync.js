@@ -590,18 +590,37 @@ function renderAccountSyncCloudAudit(result) {
 function setupPrivateScannerSyncUi() {
   const host=$("accountSyncScannerCard"); if(!host||host.dataset.bound)return;host.dataset.bound="1";
   const labels={producer:"PC: scan + share",receiver:"Phone: receive only",both:"Scan + receive + share",local:"Scan locally only",off:"Disabled"};
-  let state=null,busy=false,epoch=0,intervalDirty=false,pendingRole=null;
+  let state=null,busy=false,epoch=0,intervalDirty=false,pendingRole=null,serviceReady=false;
   const line=message=>{$("accountSyncScannerStatus").textContent=message;};
   function buttons(){
-    for(const b of host.querySelectorAll("button"))b.disabled=busy;
+    for(const b of host.querySelectorAll("button"))b.disabled=busy||(!serviceReady&&b.id!=="accountSyncScannerRefresh");
     $("accountSyncScannerNow").disabled=busy||!state?.unlocked||state?.paused||!["producer","receiver","both"].includes(state?.role);
     for(const b of host.querySelectorAll("[data-scanner-role]"))b.setAttribute("aria-pressed",String(b.dataset.scannerRole===state?.role));
   }
   async function refresh(){
     if(busy)return;const i=++epoch;
-    const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_STATUS"},8000);
+    const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_STATUS"},8000).catch(()=>null);
     if(i!==epoch||busy)return;
-    if(!r?.ok){line(r?.message||"Scanner sync service unavailable on this device.");return;}
+    if(!r?.ok){
+      serviceReady=false;state=null;
+      const unsupported=r?.error==="unknown_sync_action"||/unknown QoL sync action/i.test(r?.message||"");
+      $("accountSyncScannerAccount").textContent="Account verification unavailable: scanner sync service not ready.";
+      $("accountSyncScannerMode").textContent="Device role not verified; existing settings unchanged.";
+      line(unsupported?"This device's sync bridge does not support scanner synchronization yet. Update the Android app or extension runtime, then refresh status.":r?.message||"Scanner sync service unavailable. Refresh status to retry.");
+      buttons();return;
+    }
+    serviceReady=true;
+    if(r.linked&&!host.querySelector('[data-dsq-private-feature-notice]')){
+      const noticeKey="dsqPrivateFeatureNotice031V1",noticeState=await storageGet([noticeKey]);
+      if(i!==epoch||busy)return;
+      if(noticeState?.[noticeKey]!==true){
+        const notice=document.createElement("div");notice.dataset.dsqPrivateFeatureNotice="1";notice.className="sub-card";
+        const heading=document.createElement("strong");heading.textContent="New optional private sync features";
+        const message=document.createElement("p");message.textContent="QoL can share compact scanner data and encrypted For You profiles, learned corrections and chatbot reviews. These are separate opt-ins, not enabled by your existing settings sync. Configure scanner device roles below; configure private recommendation sync from QoL For You → Preferences.";
+        const dismiss=document.createElement("button");dismiss.type="button";dismiss.textContent="Dismiss";dismiss.onclick=async()=>{if(await storageSet({[noticeKey]:true}))notice.remove();};
+        notice.append(heading,message,dismiss);host.prepend(notice);
+      }
+    }
     state=r;if(!intervalDirty)$("accountSyncScannerInterval").value=String(r.interval||15);
     $("accountSyncScannerAccount").textContent=(r.scope&&r.label?"Enrolled account: "+r.label+" · ":"")+(r.receipt?.label?"Verified SpicyChat account: "+r.receipt.label:"Open SpicyChat or Your Stats to verify the account before enabling sharing.")+(r.scope&&r.receipt?.key&&r.scope!==r.receipt.key?" · Different account detected; existing sharing remains pinned to the enrolled account.":"");
     const share=["producer","receiver","both"].includes(r.role);
@@ -629,7 +648,7 @@ function setupPrivateScannerSyncUi() {
     const d=await storageGet(["dsqScannerVerifiedSessionV1"]);return d.dsqScannerVerifiedSessionV1?.key||state?.scope||null;
   }
   async function apply(role){
-    if(busy||!labels[role])return;pendingRole=role;busy=true;epoch++;buttons();line("Saving "+labels[role]+"…");
+    if(busy||!serviceReady||!labels[role])return;pendingRole=role;busy=true;epoch++;buttons();line("Saving "+labels[role]+"…");
     const input=$("accountSyncScannerPass"),passphrase=input.value;let failure=null;
     try{
       if(["producer","both","local"].includes(role))try{await chrome.permissions.request({permissions:["idle"]});}catch{}
@@ -644,12 +663,13 @@ function setupPrivateScannerSyncUi() {
   $("accountSyncScannerInterval").addEventListener("change",()=>{intervalDirty=true;});
   $("accountSyncScannerSave").addEventListener("click",()=>void apply(pendingRole||state?.role||"local"));
   $("accountSyncScannerRefresh").addEventListener("click",()=>void refresh());
-  $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(failure);}});
+  $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy||!serviceReady)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(failure);}});
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&(changes.dsqScannerSyncConfigV1||changes.dsqScannerSyncStatusV1||changes.dsqScannerVerifiedSessionV1||changes.qolSyncStateV1)&&!busy&&!document.hidden&&host.getClientRects().length)void refresh().catch(()=>{});});
   // Also refresh after switching to the Account tab; no private network request is made here.
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh().catch(()=>{});});
   // The card may be mounted while hidden. Refresh its local status when it becomes visible.
   if(typeof IntersectionObserver==="function"){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))void refresh().catch(()=>{});});observer.observe(host);window.addEventListener("pagehide",()=>observer.disconnect(),{once:true});}
+  buttons();
   void refresh().catch(()=>{});
 }
 

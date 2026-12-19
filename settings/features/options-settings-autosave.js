@@ -45,6 +45,10 @@ function readSettingsFromPage() {
     botEditorAutoOpenAdvanced: checked("botEditorAutoOpenAdvanced"),
     rememberBotImagePrompt: checked("rememberBotImagePrompt"),
     botEditorSaveActions: checked("botEditorSaveActions"),
+    botEditorNavCounts: checked("botEditorNavCounts"),
+    botEditorNavLeft: checked("botEditorNavLeft"),
+    botEditorNavSmooth: checked("botEditorNavSmooth"),
+    botEditorQuickNavigation: checked("botEditorQuickNavigation"),
     botEditorSaveChatNewTab: checked("botEditorSaveChatNewTab"),
     enableBotEditorDraftHistory: checked("enableBotEditorDraftHistory"),
     botEditorDraftHistoryLimit: Math.max(3, Math.min(20, Number(value("botEditorDraftHistoryLimit", "8")) || 8)),
@@ -169,6 +173,8 @@ function readSettingsFromPage() {
 
 
     enableChatIndex: checked("enableChatIndex"),
+    personaHistoryIncludePrevious: checked("personaHistoryIncludePrevious"),
+    enablePersonaChatHistory: checked("enablePersonaChatHistory"),
     chatIndexEnhanceNativeSearch: checked("chatIndexEnhanceNativeSearch"),
     chatIndexStandaloneLauncher: checked("chatIndexStandaloneLauncher"),
 
@@ -602,6 +608,10 @@ function readSingleSettingFromPage(settingKey) {
 
     case "botEditorAutoOpenAdvanced": return (checked("botEditorAutoOpenAdvanced"));
     case "rememberBotImagePrompt": return (checked("rememberBotImagePrompt"));
+    case "botEditorQuickNavigation": return checked("botEditorQuickNavigation");
+    case "botEditorNavSmooth": return checked("botEditorNavSmooth");
+    case "botEditorNavLeft": return checked("botEditorNavLeft");
+    case "botEditorNavCounts": return checked("botEditorNavCounts");
     case "botEditorSaveActions": return (checked("botEditorSaveActions"));
     case "botEditorSaveChatNewTab": return (checked("botEditorSaveChatNewTab"));
     case "enableBotEditorDraftHistory": return (checked("enableBotEditorDraftHistory"));
@@ -721,6 +731,8 @@ function readSingleSettingFromPage(settingKey) {
 
 
 
+    case "enablePersonaChatHistory": return checked("enablePersonaChatHistory");
+    case "personaHistoryIncludePrevious": return checked("personaHistoryIncludePrevious");
     case "enableChatIndex": return checked("enableChatIndex");
     case "chatIndexEnhanceNativeSearch": return checked("chatIndexEnhanceNativeSearch");
     case "chatIndexStandaloneLauncher": return checked("chatIndexStandaloneLauncher");

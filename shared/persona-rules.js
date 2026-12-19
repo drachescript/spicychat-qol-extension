@@ -3,6 +3,55 @@
   "use strict";
   const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const normalize=value=>String(value??'').normalize('NFKC').trim().toLowerCase();
+  // Mini IDs are display/entry aliases only. Persist canonical native UUIDs.
+  const miniPattern=/^P-[0-9A-F]{8}(?:-[0-9A-F]{32})?$/i;
+  function miniBase(id){
+    if(!uuid.test(String(id||'')))return '';
+    const parts=id.toUpperCase().split('-');
+    return 'P-'+parts.slice(0,4).map(p=>p[0]).join('')+parts[4].slice(-4);
+  }
+  function personaDirectory(people){
+    const byId=new Map();
+    for(const p of people||[])if(uuid.test(p?.id||'')){
+      const id=p.id.toLowerCase();const prior=byId.get(id);
+      if(!prior||p.name)byId.set(id,{id,name:String(p.name||prior?.name||'')});
+    }
+    return [...byId.values()];
+  }
+  function miniId(id,people=[]){
+    const base=miniBase(id);if(!base)return '';
+    const key=id.toLowerCase();
+    const colliders=personaDirectory([...people,{id}]).filter(p=>miniBase(p.id)===base);
+    return colliders.length>1?base+'-'+key.replace(/-/g,'').toUpperCase():base;
+  }
+  function resolvePersonaTarget(target,people,{allowNames=true}={}){
+    const value=String(target||'').trim(),directory=personaDirectory(people);
+    if(uuid.test(value)){const id=value.toLowerCase();return {status:directory.some(p=>p.id===id)?'resolved':'unavailable',id};}
+    let matches=[];
+    if(miniPattern.test(value)){
+      const upper=value.toUpperCase(),base=upper.slice(0,10);
+      matches=directory.filter(p=>miniBase(p.id)===base&&(upper.length===10||upper===base+'-'+p.id.replace(/-/g,'').toUpperCase()));
+    }else if(/^P-/i.test(value)){return {status:'invalid'};}
+    else if(allowNames)matches=directory.filter(p=>normalize(p.name)===normalize(value));
+    else return {status:'unverified'};
+    return matches.length===1?{status:'resolved',id:matches[0].id}: {status:matches.length?'ambiguous':'unavailable',matches:matches.map(p=>p.id)};
+  }
+  function migratePersonaTargets(text,people,{allowNames=true}={}){
+    const source=String(text??''),validation=validate(source);
+    if(!validation.ok)return {ok:false,text:source,changed:0,issues:[]};
+    let changed=0;const issues=[];
+    const output=source.split(/(\r?\n)/).map((line,index)=>{
+      if(index%2||!line.trim())return line;
+      const pipe=line.indexOf('|'),raw=line.slice(0,pipe),target=raw.trim();
+      if(uuid.test(target))return line;
+      const result=resolvePersonaTarget(target,people,{allowNames});
+      if(result.status!=='resolved'){issues.push({line:Math.floor(index/2)+1,target,status:result.status});return line;}
+      changed++;return raw.replace(target,result.id)+line.slice(pipe);
+    }).join('');
+    // Canonicalization must not create a conflicting fallback or invalid text.
+    if(!validate(output).ok)return {ok:false,text:source,changed:0,issues};
+    return {ok:true,text:output,changed,issues};
+  }
   // Native CharacterTags menu, SpicyChat web 4.13.4, captured 2026-12-03. Advisory only.
   const officialTags=Object.freeze(["NSFW", "Male", "Female", "Trans", "Non-Binary", "LGBTQ+", "MalePOV", "FemalePOV", "AI Assistant", "Action", "Adventure", "Age Play", "Anal", "Anime", "Anthro", "Bondage", "CNC", "Cheating", "Chubby", "Comedy", "Corruption", "Crossdressing", "Dominant", "Drama", "English", "Fantasy", "Fat", "Feet", "Femboy", "Fictional Media", "Flatulence", "Friend", "Furry", "Futanari", "Game", "Gentle Dom", "Giant", "Gothic", "Hero", "Historical", "Horror", "Impregnation", "Inanimate", "Inflation", "Lactation", "Low Quality", "MILF", "MLM", "Magic", "Married Partner", "Masochistic", "Mature", "Mind Control", "Monster", "Multiple Characters", "Muscle", "Mystery", "Mythological", "NTR", "Nature", "Non-English", "Omegaverse", "Oral", "Original Character", "Partner", "Pregnant", "RPG", "Real", "Romantic", "Roommate", "Sadistic", "Scenario", "Sci-Fi", "Servant", "Simulator", "Size Difference", "Slave", "Smell", "Submissive", "Supernatural", "Switch", "Tomboy", "Transformation", "Tsundere", "Villain", "Vore", "WLW", "Watersport", "Wholesome", "Yandere"]);
   const officialTagSet=new Set(officialTags.map(normalize));
@@ -218,7 +267,7 @@
       if(missing)counts.unresolved++;if(hasArchive)counts.matchedArchive++;
     }return counts;
   }
-  const api=Object.freeze({parse,validate,isValid,resolve,match,simulate,engagementDefaults,engagementNames,validEngagementThresholds,engagementClass,engagementSnapshot,merge,normalize,uuid,limits,officialTags,isKnownTag,nativeHistoryChoice,nativeHistorySuggestions,nativePersonaUsageRanking,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard,suggestionCoverage});
+  const api=Object.freeze({miniBase,miniId,personaDirectory,resolvePersonaTarget,migratePersonaTargets,parse,validate,isValid,resolve,match,simulate,engagementDefaults,engagementNames,validEngagementThresholds,engagementClass,engagementSnapshot,merge,normalize,uuid,limits,officialTags,isKnownTag,nativeHistoryChoice,nativeHistorySuggestions,nativePersonaUsageRanking,suggestionCandidates,archiveSuggestionFields,classify,shardFor,compactFields,readCompactShard,suggestionCoverage});
   if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQPersonaRules=api;
 })();
 

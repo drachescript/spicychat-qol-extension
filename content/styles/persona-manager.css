@@ -321,3 +321,5 @@ html[data-ds-persona-chat-links] [data-testid="ChatBubbleHeader-AvatarName"] [da
 /* Keep native identity in the DOM for Persona matching and native actions. */
 .ds-persona-option-hidden, .ds-persona-chat-native-hidden { display:none!important; }
 .ds-persona-chat-name-alias, .ds-persona-chat-visible-name { min-width:0; overflow-wrap:anywhere; }
+
+.ds-persona-history-link { display:inline-block; padding:5px 8px; border:1px solid #777; border-radius:7px; font-size:12px; text-decoration:none; margin-inline-start:4px; }

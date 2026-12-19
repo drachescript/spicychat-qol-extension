@@ -94,3 +94,10 @@
 .ds-qol-ci-modes > button[aria-pressed="true"] { border-color: #9db6ff; background: #383d63; }
 .ds-qol-ci-excerpts { margin-top: 6px; padding: 8px; border: 1px solid #62616e; border-radius: 7px; background: #202027; max-height: 290px; overflow-y: auto; }
 .ds-qol-ci-excerpt { margin: 6px 0; padding: 7px; border-bottom: 1px solid #464650; color: #eee; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Persona history uses the existing viewer, keeping controls reachable on narrow screens. */
+#ds-qol-ci-persona-controls[hidden],#ds-qol-ci-index-actions[hidden],#ds-qol-ci-text-tools[hidden],#ds-qol-ci-text-help[hidden],.ds-qol-ci-modes button[hidden]{display:none!important;}
+#ds-qol-ci-persona-controls{border:1px solid #4b4a58;border-radius:8px;padding:6px;max-height:34dvh;overflow:auto;flex-shrink:0;}
+#ds-qol-ci-persona-controls .ds-qol-ci-hint{flex-basis:100%;overflow-wrap:anywhere;}
+#ds-qol-ci-persona-controls input,#ds-qol-ci-persona-controls select{max-width:100%;min-width:0;}
+@media(max-width:700px){.ds-qol-ci > .ds-qol-ci-panel:has(#ds-qol-ci-persona-controls:not([hidden])){gap:7px;}.ds-qol-ci > .ds-qol-ci-panel:has(#ds-qol-ci-persona-controls:not([hidden])) .ds-qol-ci-entry-actions button{min-height:36px;}}

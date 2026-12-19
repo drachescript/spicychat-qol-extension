@@ -323,7 +323,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     add("pagination-tools", listingOrProfile);
     // Local link collection only needs image cards, not chat/Settings startup.
     add("report-link-collector", settings.enableReportLinkCollector === true && REPORT_LISTING.test(path));
-    add("bot-editor-actions", botEditor && s.botEditorSaveActions === true);
+    add("bot-editor-actions", botEditor && (s.botEditorSaveActions === true || s.botEditorQuickNavigation === true));
     add("bot-editor-memory", botEditor || myCreations);
     // Keep these independent feature engines out of every page's eager
     // content-script graph. Their DS methods are installed before the normal
