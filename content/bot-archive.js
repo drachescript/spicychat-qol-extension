@@ -822,7 +822,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const guard = DS.makeRouteWorkGuard?.();
     const timing = profileTimingEnabled();
     const extractAt = timing ? performance.now() : null;
-    let snapshot = extract(document, id, "Profile visit");
+    const readOriginalProfile = () => extract(document, id, "Profile visit");
+    let snapshot = DS.withOriginalProfileText ? DS.withOriginalProfileText(readOriginalProfile) : readOriginalProfile();
     profilePhase("DOM extraction", extractAt);
 
     // Greeting is public on normal bot profiles. If React has not exposed it in
@@ -979,7 +980,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const restricted = ["this chatbot is private", "this character is private", "you do not have access", "access denied"];
     if (restricted.some(text => bodyText.includes(text))) return { ok: true, ready: true, status: "restricted" };
 
-    let snapshot = extract(document, id, "Bot Status helper");
+    const readOriginalProfile = () => extract(document, id, "Bot Status helper");
+    let snapshot = DS.withOriginalProfileText ? DS.withOriginalProfileText(readOriginalProfile) : readOriginalProfile();
     if (typeof DS.fetchPublicCharacterFields === "function") {
       try {
         const api = await DS.fetchPublicCharacterFields(id);

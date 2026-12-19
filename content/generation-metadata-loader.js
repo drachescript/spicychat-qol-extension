@@ -293,8 +293,8 @@ if (!(() => { try {
       const dropped=()=>{storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;};
       if(row.accountScope&&modelFields.some(k=>!!row[k])&&overflowRecoveryWrites<8){
         overflowRecoveryWrites++;
-        void queueRecovery(row).then(()=>recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row))).catch(()=>{dropped();recoveryStatus('QoL generation evidence could not be confirmed in local recovery storage. Keep this tab open.','unconfirmed');}).finally(()=>overflowRecoveryWrites--);
-      }else{dropped();recoveryStatus('QoL generation evidence could not be confirmed in local recovery storage. Keep this tab open.','unconfirmed');}return;
+        void queueRecovery(row).then(()=>recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row))).catch(()=>{dropped();recoveryStatus('QoL generation statistics could not be confirmed in local recovery storage. This warning does not indicate lost chat messages. Keep this tab open.','unconfirmed');}).finally(()=>overflowRecoveryWrites--);
+      }else{dropped();recoveryStatus('QoL generation statistics could not be confirmed in local recovery storage. This warning does not indicate lost chat messages. Keep this tab open.','unconfirmed');}return;
     }
     const requiresLedger=!!row.accountScope&&modelFields.some(k=>!!row[k]);
     const job={attempts:0,queued:false};liveWrites.set(key,job);
@@ -314,7 +314,7 @@ if (!(() => { try {
         countRecovery('generationMetadataTerminalFailures');liveWrites.delete(key);
         const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);
         if(job.queued)recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row));
-        else recoveryStatus('QoL generation evidence could not be confirmed in local recovery storage. Keep this tab open.','unconfirmed');}
+        else recoveryStatus('QoL generation statistics could not be confirmed in local recovery storage. This warning does not indicate lost chat messages. Keep this tab open.','unconfirmed');}
       try{chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows:[row]},reply=>finish(chrome.runtime.lastError?null:reply));}catch{finish(null);}
     }attempt();
   }

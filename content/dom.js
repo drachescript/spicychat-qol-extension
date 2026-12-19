@@ -912,7 +912,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     now=Math.max(now,(prior?.updatedAt||0)+1);
     const oldHistory=Array.isArray(prior?.history)?prior.history.filter(r=>stars(r?.rating)!==null&&Number.isFinite(r.at)).slice(-39):[];
     if(rating!==null&&(!prior||prior.rating!==rating))oldHistory.push({rating,at:now});
-    return {kind:record.kind,id:record.id,name:short(record.name,200),creator:short(record.creator,160),tags:Array.isArray(record.tags)?record.tags.filter(x=>typeof x==='string').slice(0,12).map(x=>x.slice(0,100)):[],rating,dimensions,...(typeof record.publicScore==='number'&&Number.isFinite(record.publicScore)?{publicScore:record.publicScore}:typeof prior?.publicScore==='number'&&Number.isFinite(prior.publicScore)?{publicScore:prior.publicScore}:{}),review:short(input.review,8000),model:short(input.model,160),profile:short(input.profile,160),createdAt:Number.isFinite(prior?.createdAt)?prior.createdAt:now,updatedAt:now,history:oldHistory,
+    return {kind:record.kind,id:record.id,name:short(record.name||prior?.name,200),creator:short(record.creator||prior?.creator,160),tags:Array.isArray(record.tags)&&record.tags.length?record.tags.filter(x=>typeof x==='string').slice(0,12).map(x=>x.slice(0,100)):(prior?.tags||[]),rating,dimensions,...(typeof record.publicScore==='number'&&Number.isFinite(record.publicScore)?{publicScore:record.publicScore}:typeof prior?.publicScore==='number'&&Number.isFinite(prior.publicScore)?{publicScore:prior.publicScore}:{}),review:short(input.review,8000),learn:input.learn!==false,model:short(input.model,160),profile:short(input.profile,160),createdAt:Number.isFinite(prior?.createdAt)?prior.createdAt:now,updatedAt:now,history:oldHistory,
       feedback:['positive','negative','neutral'].includes(input.feedback)?input.feedback:'',savedForLater:record.kind!=='chatbot'&&input.savedForLater===true,folder:short(input.folder,120),personalTags:short(input.personalTags,600).split(',').map(x=>x.trim()).filter(Boolean).slice(0,24),note:short(input.note,2000)};
   }
   DS.openPrivateReview=async function openPrivateReview(record,guard=()=>true){
@@ -943,6 +943,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const overall=rate('Overall personal rating',prior?.rating);overall.required=record.kind==='chatbot';
       const dimensions={};if(record.kind==='chatbot')for(const [k,label] of reviewDimensions)dimensions[k]=rate(label,prior?.dimensions?.[k]);
       const review=input('Written review',prior?.review,8000,true),model=record.kind==='chatbot'?input('AI model (if known)',prior?.model,160):null,profile=record.kind==='chatbot'?input('Generation profile (if known)',prior?.profile,160):null;
+      const learn=node('input');learn.type='checkbox';learn.checked=prior?.learn!==false;if(record.kind==='chatbot')field('Include in QoL recommendation learning',learn);
       const feedback=node('select');for(const [v,t] of [['','No explicit preference'],['positive','More like this'],['negative','Less like this'],['neutral','Neutral']])feedback.append(new Option(t,v));feedback.value=prior?.feedback||'';field('Preference feedback (does not block or vote)',feedback);
       const later=node('input');later.type='checkbox';later.checked=prior?.savedForLater===true;if(record.kind!=='chatbot')field('Save for Later (private)',later);
       const folder=record.kind!=='chatbot'?input('Personal folder',prior?.folder,120):null,personalTags=record.kind!=='chatbot'?input('Personal tags (comma separated)',prior?.personalTags?.join(', '),600):null,note=record.kind!=='chatbot'?input('Private note',prior?.note,2000,true):null;
@@ -959,7 +960,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const previous=latest.records[rid];if((previous?.updatedAt??null)!==version)throw Error('Review changed in another tab. Reopen to edit the latest version.');
           if(remove)delete latest.records[rid];else{
             if(!previous&&Object.keys(latest.records).length>=5000)throw Error('Private review limit reached.');
-            latest.records[rid]=cleanReview({rating:Number(overall.value),dimensions:Object.fromEntries(Object.entries(dimensions).map(([k,v])=>[k,Number(v.value)])),review:review.value,model:model?.value,profile:profile?.value,feedback:feedback.value,savedForLater:later.checked,folder:folder?.value,personalTags:personalTags?.value,note:note?.value},previous,record);
+            latest.records[rid]=cleanReview({rating:Number(overall.value),dimensions:Object.fromEntries(Object.entries(dimensions).map(([k,v])=>[k,Number(v.value)])),review:review.value,learn:learn.checked,model:model?.value,profile:profile?.value,feedback:feedback.value,savedForLater:later.checked,folder:folder?.value,personalTags:personalTags?.value,note:note?.value},previous,record);
           }
           if(!current()||await DS.storageSet({[key]:latest},{immediate:true})!==true)throw Error('Could not confirm review storage.');
         });if(current()){DS.setQuickStatus?.(remove?'Private review deleted.':'Private review saved.');session.close();}}

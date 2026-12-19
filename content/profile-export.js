@@ -94,7 +94,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function download(text, name, type) { DS.downloadTextFile?.(text, name, type, { requestPermission: true }); }
   function open() {
     document.getElementById(MODAL_ID)?.remove();
-    const d=collect(); const modal=document.createElement("div"); modal.id=MODAL_ID;
+    const d=DS.withOriginalProfileText ? DS.withOriginalProfileText(collect) : collect(); const modal=document.createElement("div"); modal.id=MODAL_ID;
     Object.assign(modal.style,{position:"fixed",inset:"0",zIndex:"1000000",background:"rgba(0,0,0,.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:"16px"});
     DS.setSafeMarkup?.(modal, `<div style="width:min(760px,96vw);max-height:90vh;overflow:auto;background:#17181b;color:#f5f5f5;border:1px solid #444;border-radius:14px;padding:18px;font:14px system-ui"><div style="display:flex;justify-content:space-between;gap:10px"><div><h2 style="margin:0 0 6px">Export ${d.type === "group" ? "group" : "bot"} profile</h2><div style="opacity:.75">Exports only fields SpicyChat exposes on this profile. Hidden/private definition fields are not guessed.</div></div><button data-close>×</button></div><p data-summary></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button data-json>JSON</button><button data-md>Markdown</button><button data-html>HTML archive</button><button data-copy>Copy Markdown</button></div><pre data-preview style="white-space:pre-wrap;max-height:45vh;overflow:auto;border:1px solid #333;padding:10px;border-radius:8px"></pre></div>`);
     const summary = modal.querySelector("[data-summary]");

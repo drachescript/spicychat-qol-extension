@@ -178,6 +178,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("listing refill button cleanup", () => DS.removeListingRefillButton?.());
     await runStep("listing sort cleanup", () => DS.removeListingSortTools?.());
     await runStep("card description native restore", () => DS.applyCardDescriptionExpansion?.());
+    DS.restoreProfileDisplayNormalization?.();
     await runStep("remove creator buttons", () => DS.removeCreatorFavoriteButtons?.());
     await runStep("remove creator follow buttons", () => DS.removeCreatorFollowButtons?.());
     await runStep("remove favorite history", () => DS.removeFavoriteHistoryButton?.());

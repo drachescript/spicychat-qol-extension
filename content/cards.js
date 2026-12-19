@@ -166,7 +166,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return cards;
   }
   DS.getCardFromChatLink = function getCardFromChatLink(anchor) {
-    if (DS.isNativePickerSurface?.(anchor)) return null;
+    if (anchor?.closest?.('#ds-personal-for-you-listing') || DS.isNativePickerSurface?.(anchor)) return null;
     const discovery = anchor?.closest?.(`${discoveryBotSelector},${discoveryChatSelector}`);
     if (discovery) return discoveryEntry(discovery)?.card || null;
     return (
@@ -406,6 +406,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     preparedMetadataCache.set(card, { context, nativeText, fields });
     return fields;
   }
+  // Public recommendation candidates use the same prepared blocking rules.
+  // Unknown fields cannot prove a match, so with an active corresponding
+  // rule a candidate lacking that metadata is not recommended.
+  DS.personalCandidateBlocked = function(row) {
+    const settings = DS.state?.settings || {}, matchers = DS.state?.preparedMatchers || {};
+    const id = String(row.id || "").toLowerCase();
+    if (DS.state?.blockedBotIdSet?.has(id)) return true;
+    if (settings.globalNsfwMode === "off" && !row.nativeCard && row.nsfwKnown !== true) return true;
+    if (settings.globalNsfwMode === "off" && row.isNsfw === true) return true;
+    const prepare = v => String(DS.searchableTextForMatching?.(v || "") || DS.normalize(v || "") || "").toLocaleLowerCase();
+    const variants = v => [prepare(v),prepare(String(v || "").replace(/([\p{L}\p{N}])['’]s\b/giu,"$1"))].filter(Boolean);
+    const names = [...variants(row.name),...variants(row.title)];
+    // Explicit stored name blocks apply independently of the Card filter toggle.
+    if ([...(DS.state?.blockedBots?.names || []),...(settings.blockedBotNames || [])].some(n=>names.includes(prepare(n)))) return true;
+    const words=matchers.blockedWords||[], tags=matchers.blockedTags||[], creators=matchers.blockedCreators||[];
+    if ((settings.blockedWords||[]).length && !words.length || (settings.blockedTags||[]).length && !tags.length || (settings.blockedCreators||[]).length && !creators.length) return true;
+    if (words.length && (!names.length || !row.nativeCard && typeof row.description !== "string")) return true;
+    if (tags.length && (!Array.isArray(row.tags) || !row.nativeCard && row.tagsKnown !== true)) return true;
+    if (creators.length && !row.creator) return true;
+    return !!(findPreparedMatchInFields([...names,...variants(row.description)],words)||findUnorderedNameMatch(names,words)||findPreparedMatchInFields((row.tags||[]).flatMap(variants),tags)||findPreparedMatchInFields(variants(String(row.creator||"").replace(/^@+/,"")),creators));
+  };
   function preparedCardFields(card, fallbackPreparedText = "") {
     // Keep both spellings for blocked-word matching. A user who blocks
     // "TF141" or "TF 141" should match "TF141's Omega", while a rule that
@@ -1162,7 +1183,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (!changedCard?.isConnected) continue;
         const anchor = changedCard.matches?.("a[href*='/chat/'], a[href*='/chatbot/']") ? changedCard :
           changedCard.querySelector?.("a[href*='/chat/'], a[href*='/chatbot/']");
-        if (!anchor || !anchor.isConnected || anchor.closest?.('#ds-favorites-later-panel')) continue;
+        if (!anchor || !anchor.isConnected || anchor.closest?.('#ds-favorites-later-panel, #ds-personal-for-you-listing')) continue;
         const id = DS.botIdFromHref?.(anchor.href) || DS.chatIdFromHref?.(anchor.href);
         if (!id) continue;
         const card = DS.getCardFromChatLink(anchor);
@@ -1231,7 +1252,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const seen = new Set();
 
     DS.qsa("a[href*='/chat/'], a[href*='/chatbot/']").forEach(anchor => {
-      if (anchor.closest('#ds-favorites-later-panel')) return; // Not a native listing card.
+      if (anchor.closest('#ds-favorites-later-panel, #ds-personal-for-you-listing')) return; // Not a native listing card.
       const id = DS.botIdFromHref?.(anchor.href) || DS.chatIdFromHref(anchor.href);
       if (!id) return;
 
@@ -1432,6 +1453,91 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (leaves.length) leaves.forEach(el => normalizeCardDisplayElement(el, config));
         else normalizeCardDisplayElement(descriptionBlock, config);
       }
+    }
+  };
+
+  // Public profile text is display-only. Keep the exact original per text
+  // node (not in DOM attributes or storage), without flattening rich markup.
+  const profileTextEdits = new Map();
+  let profileTextRoute = "";
+  const profileTextLabels = new Set(["description", "visible intro", "intro", "greeting", "alternate greetings", "personality", "definition", "personality / definition", "background/personality", "scenario", "example dialogue", "example dialogues"]);
+  const profileTextExcluded = "button,input,textarea,select,script,style,code,pre,a,[contenteditable],[role=button],[role=dialog],[data-ds-owned],nav,footer";
+  function restoreProfileTextNode(node, entry) {
+    // A native update takes ownership. Never replace its newer content.
+    if (node.nodeValue === entry.applied) node.nodeValue = entry.original;
+  }
+  DS.restoreProfileDisplayNormalization = function () {
+    for (const [node, entry] of profileTextEdits) restoreProfileTextNode(node, entry);
+    profileTextEdits.clear();
+    profileTextRoute = "";
+  };
+  DS.hasProfileDisplayNormalization = () => profileTextEdits.size > 0;
+  // Export/backup readers are synchronous. Restore only for their read, then
+  // reapply without yielding or persisting a normalized replacement.
+  DS.withOriginalProfileText = function (read) {
+    const restored = [];
+    for (const [node, entry] of profileTextEdits) {
+      if (node.isConnected && node.nodeValue === entry.applied) {
+        node.nodeValue = entry.original;
+        restored.push([node, entry]);
+      }
+    }
+    try { return read(); }
+    finally {
+      for (const [node, entry] of restored) {
+        if (node.isConnected && node.nodeValue === entry.original) node.nodeValue = entry.applied;
+      }
+    }
+  };
+  DS.applyProfileDisplayNormalization = function () {
+    const settings = DS.state?.settings || {};
+    const path = DS.normalizedRoutePath?.() || location.pathname;
+    const route = /^\/chatbot\/[0-9a-f-]{36}\/?$/i.test(path) ? path : "";
+    if (route !== profileTextRoute) DS.restoreProfileDisplayNormalization();
+    if (!route || DS.isQolPausedForTab?.() || !settings.enabled || !settings.textNormalizationEnabled || !settings.normalizeFancyUnicode || !DS.normalizeProfileFancyText) {
+      DS.restoreProfileDisplayNormalization();
+      return;
+    }
+    profileTextRoute = route;
+    const root = document.querySelector('#root [data-testid="AppLayout"]') || document.getElementById("root");
+    if (!root) { DS.restoreProfileDisplayNormalization(); return; }
+    const fields = new Set();
+    const title = root.querySelector("h1");
+    if (title) fields.add(title);
+    const tags = root.querySelector('[data-testid="TagSuggestion"]');
+    if (tags) {
+      for (let sibling = tags.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (sibling.matches("p") && sibling.textContent.trim()) { fields.add(sibling); break; }
+      }
+    }
+    // Mirrors the existing public-profile archive reader: a section label
+    // followed by a sibling body containing prose paragraphs. No generic
+    // document-wide replacement and no editor, chat, or hidden data access.
+    for (const label of root.querySelectorAll("p,h2,h3,h4")) {
+      if (label.closest(profileTextExcluded) || !profileTextLabels.has(label.textContent.trim().toLowerCase())) continue;
+      const body = label.nextElementSibling;
+      if (!body || body.matches(profileTextExcluded)) continue;
+      if (body.matches("p")) fields.add(body);
+      else for (const paragraph of body.querySelectorAll("p")) fields.add(paragraph);
+    }
+    const visited = new Set();
+    for (const field of fields) {
+      if (field.closest(profileTextExcluded)) continue;
+      const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (visited.has(node) || node.parentElement?.closest(profileTextExcluded)) continue;
+        visited.add(node);
+        const current = node.nodeValue || "";
+        const previous = profileTextEdits.get(node);
+        if (previous?.applied === current) continue;
+        const normalized = DS.normalizeProfileFancyText(current);
+        if (current === normalized) { profileTextEdits.delete(node); continue; }
+        profileTextEdits.set(node, { original: current, applied: normalized });
+        node.nodeValue = normalized;
+      }
+    }
+    for (const [node, entry] of profileTextEdits) {
+      if (!visited.has(node)) { restoreProfileTextNode(node, entry); profileTextEdits.delete(node); }
     }
   };
 

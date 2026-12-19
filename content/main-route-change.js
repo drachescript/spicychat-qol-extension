@@ -16,6 +16,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.handleChatSearchRouteChange?.();
     DS.syncAdaptiveTabLifecycle?.("route-change");
     DS.state.routeWorkEpoch = Number(DS.state.routeWorkEpoch || 0) + 1;
+    DS.handleChatExportRouteChange?.();
+    DS.releasePersonaEditorTitle?.();
     clearTimeout(DS.state.androidOptionalChatSettleTimer); DS.state.androidOptionalChatSettleTimer=0; DS.state.androidOptionalChatStepTimes={};
     DS.cancelObsoleteArchiveRouteWork?.();
     DS.cancelObsoleteAnimationWork?.();

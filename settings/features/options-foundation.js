@@ -427,7 +427,7 @@ async function storageGetChecked(keys) {
     // FIRST request. The authoritative index is still read every time, and
     // newly added keys are fetched separately if the index has changed.
     const prefetchedGranularKeys = wantsSettings && requested !== null
-      ? [...granularSettingsIndexCache].map(granularSettingStorageKey)
+      ? [...new Set([...granularSettingsIndexCache, ...(!nativeAndroidOptionsStorage() && !granularSettingsIndexCache.size ? Object.keys(DEFAULT_SETTINGS) : [])])].map(granularSettingStorageKey)
       : [];
     const firstKeys = requested === null
       ? null
@@ -438,6 +438,7 @@ async function storageGetChecked(keys) {
     stages.localMs += Math.max(0, clock() - localStarted);
     const shouldSynthesize = wantsSettings || requested === null;
     if (shouldSynthesize) {
+      if (Object.hasOwn(data, "settings") && (!data.settings || typeof data.settings !== "object" || Array.isArray(data.settings))) throw Error("Invalid saved settings");
       let index = normalizeGranularSettingsIndex(data[GRANULAR_SETTINGS_INDEX_KEY]);
       if(!nativeAndroidOptionsStorage()&&((data[GRANULAR_SETTINGS_MIGRATION_KEY]===true||Object.hasOwn(data,GRANULAR_SETTINGS_INDEX_KEY))&&!Array.isArray(data[GRANULAR_SETTINGS_INDEX_KEY]))){
         const all=await chromeLocalGetDirect(null);if(!all||typeof all!=='object'||Array.isArray(all))throw Error('Saved settings unavailable');
@@ -458,7 +459,7 @@ async function storageGetChecked(keys) {
         granular = { ...data, ...extra };
       }
 
-      if (nativeAndroidOptionsStorage() && (((data[GRANULAR_SETTINGS_MIGRATION_KEY] === true || Object.hasOwn(data, GRANULAR_SETTINGS_INDEX_KEY)) && !Array.isArray(data[GRANULAR_SETTINGS_INDEX_KEY])) || granularKeys.some(key => !Object.hasOwn(granular, key)))) throw new Error('Incomplete saved settings; previous values retained');
+      if (granularKeys.some(key => !Object.hasOwn(granular, key)) || (nativeAndroidOptionsStorage() && (data[GRANULAR_SETTINGS_MIGRATION_KEY] === true || Object.hasOwn(data, GRANULAR_SETTINGS_INDEX_KEY)) && !Array.isArray(data[GRANULAR_SETTINGS_INDEX_KEY]))) throw new Error('Incomplete saved settings; previous values retained');
       const hadLegacy = Object.prototype.hasOwnProperty.call(data, "settings") && data.settings && typeof data.settings === "object" && !Array.isArray(data.settings);
       const merged = hadLegacy ? { ...(data.settings || {}) } : {};
       let granularFound = false;
@@ -638,8 +639,16 @@ async function ensureGranularSettingsMigration(rawSettings) {
   if (granularSettingsMigrationSeen) return true;
   const source = rawSettings && typeof rawSettings === "object" && !Array.isArray(rawSettings) ? rawSettings : {};
   const payload = {};
+  // Recheck actual values just before migrating. The legacy object is not
+  // authoritative for settings another context has already migrated.
+  let current;
+  try { current = await chromeLocalGetDirect([GRANULAR_SETTINGS_INDEX_KEY, GRANULAR_SETTINGS_MIGRATION_KEY, ...Object.keys(source).map(granularSettingStorageKey)]); }
+  catch { return false; }
+  if (current[GRANULAR_SETTINGS_MIGRATION_KEY] === true) { granularSettingsMigrationSeen = true; return true; }
+  if (Object.hasOwn(current, GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(current[GRANULAR_SETTINGS_INDEX_KEY])) return false;
+  for (const name of normalizeGranularSettingsIndex(current[GRANULAR_SETTINGS_INDEX_KEY])) granularSettingsIndexCache.add(name);
   for (const [name, value] of Object.entries(source)) {
-    payload[granularSettingStorageKey(name)] = value;
+    if (!Object.hasOwn(current, granularSettingStorageKey(name))) payload[granularSettingStorageKey(name)] = value;
     granularSettingsIndexCache.add(name);
   }
   payload[GRANULAR_SETTINGS_INDEX_KEY] = [...granularSettingsIndexCache].sort();
@@ -2486,6 +2495,8 @@ function setSettingsSearchExpanded(expanded, { focus = false } = {}) {
 
 function setupSettingsSearch() {
   const SEARCH_ALIASES = {
+    personalForYouPlacement: "qol for you recommendations personalization profiles preference manager",
+    personalForYouArchiveEnabled: "qol for you archive public candidate discovery",
     autoFillListings: "refill fill page listing autofill hidden cards",
     paginationTopJumpBox: "page number jump go top chatbot listing pagination 20000",
     paginationQuickJumpMenu: "pagination page jump dropdown random page quick menu ellipsis dots 20000",
@@ -2849,6 +2860,7 @@ function setupSettingsSearch() {
 
   const scoreMatch = (item, query, terms) => {
     let score = 0;
+    if (item.featureId === "personal-for-you" && /^(?:qol )?for you$/.test(query)) score += 3000;
     if (item.targetText === query) score += 1000;
     else if (item.targetText.startsWith(query)) score += 700;
     else if (item.targetText.includes(query)) score += 500;
@@ -3188,13 +3200,16 @@ async function applyPreset(name) {
   return saved;
 }
 
-async function applyOptInBaseline({ showStatus = false } = {}) {
+async function applyOptInBaseline({ showStatus = false, onlyMissing = false } = {}) {
   // Explicit reset/first run, not a migration of existing preferences.
   if (!settingsAutosaveReady) throw new Error("Settings are still loading.");
   const environment = PLATFORM_API?.detectEnvironment?.();
   const baseline = new Set(BASELINE_SAFETY_ON_KEYS);
+  const persisted = onlyMissing ? await storageGetChecked(["settings"]) : null;
+  if (persisted && !persisted.ok) throw Error("Saved settings unavailable; setup left unchanged.");
   for (const key of new Set([...OPTIONAL_FEATURE_KEYS, ...baseline, "enabled"])) {
     if (typeof DEFAULT_SETTINGS[key] !== "boolean" || isSettingOwnedByExcludedFeature(key)) continue;
+    if (onlyMissing && Object.hasOwn(persisted.data.settings || {}, key)) continue;
     const next = key === "enabled" || baseline.has(key);
     if (PLATFORM_API?.settingCompatibility?.(key, environment)?.supported === false) continue;
     setPageSetting(key, next);
@@ -3249,7 +3264,7 @@ async function showFirstRunSetupDialog({ manual = false } = {}) {
     // just because their parent feature has sensible historical defaults. Save
     // a clean opt-in baseline once; the user's wizard choice is applied after.
     if (state[FIRST_RUN_OPT_IN_DEFAULTS_KEY] !== true) {
-      await applyOptInBaseline();
+      await applyOptInBaseline({ onlyMissing: true });
       await storageSet({ [FIRST_RUN_OPT_IN_DEFAULTS_KEY]: true });
     }
   }

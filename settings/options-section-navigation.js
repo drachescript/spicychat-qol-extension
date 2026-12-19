@@ -603,6 +603,7 @@ function applySettingsSectionDefault(settings = {}) {
       }
     }
     const panels=groupedPanels.get(tab)||[];
+    if(tab==='for-you')return groupedPanels.get('blocking')?.filter(s=>s.getAttribute('src')?.endsWith('/recommendation-helpers.js'))||[];
     if(tab==='memory-context')return [...new Set([...panels,...(groupedPanels.get('writing')||[]).filter(s=>s.getAttribute('src')?.endsWith('/generation-metadata.js'))])];
     return panels;
   }

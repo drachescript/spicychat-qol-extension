@@ -1537,7 +1537,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // storage request. Re-read the authoritative index, then request only new
     // keys absent from that first reply (e.g. another tab added a feature).
     const prefetchedSettingsKeys = wantsSettings && keys != null
-      ? [...(DS.state.settingsIndex || [])].map(DS.settingStorageKey)
+      ? [...new Set([...(DS.state.settingsIndex || []), ...(!lifecycle?.managed && !DS.state.settingsIndex?.size ? Object.keys(DS.DEFAULT_SETTINGS || {}) : [])])].map(DS.settingStorageKey)
       : [];
     const firstKeys = keys == null
       ? null
@@ -2068,6 +2068,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return text;
   };
 
+  // Profile prose needs a narrower display conversion than discovery matching:
+  // preserve whitespace, emoji sequences, punctuation, Greek/Cyrillic and other
+  // real writing systems. Use the existing Android fallback for styled Latin.
+  DS.normalizeProfileFancyText = function normalizeProfileFancyText(value) {
+    return String(value ?? "").replace(/[\u2102\u210a-\u210e\u2110-\u2113\u2115\u2119-\u211d\u2124\u2128\u212c-\u212d\u212f-\u2131\u2133-\u2134\u2145-\u2149\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\u{1d400}-\u{1d7ff}](?![\ufe0e\ufe0f])/gu, char => {
+      let plain = char;
+      try { plain = char.normalize("NFKC"); } catch {}
+      if (plain === char) plain = normalizeMathematicalLatinFallback(char);
+      return /^[A-Za-z0-9]$/.test(plain) ? plain : char;
+    });
+  };
+
   DS.normalizeTextForDisplay = function normalizeTextForDisplay(value) {
     return DS.normalizeTextForMatching(value)
       .replace(/\s+/g, " ")
@@ -2265,7 +2277,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     const migrationPayload = {};
 
     if (result.chatExportPanelMigrationV0217 !== true) {
-      if (settings.showChatExportButton && settings.quickPanelShowExport === false) {
+      if (!Object.hasOwn(rawSettings, "quickPanelShowExport") && settings.showChatExportButton && settings.quickPanelShowExport === false) {
         settings.quickPanelShowExport = true;
         shouldSaveMigratedSettings = true;
       }
@@ -2273,14 +2285,13 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     }
 
     // v0.2.30: the old recommended performance defaults were 500 mounted
-    // messages and 5 awake SpicyChat tabs. Move only those exact old defaults
-    // to the new measured recommendations; non-default custom values are kept.
+    // messages and 5 awake SpicyChat tabs. Only fill absent values: a persisted old default may be an explicit user choice.
     if (result.performanceDefaultsMigrationV0230 !== true) {
-      if (!("largeChatPerformanceThreshold" in rawSettings) || Number(rawSettings.largeChatPerformanceThreshold) === 500) {
+      if (!("largeChatPerformanceThreshold" in rawSettings)) {
         settings.largeChatPerformanceThreshold = 300;
         shouldSaveMigratedSettings = true;
       }
-      if (!("maxAwakeSpicyTabs" in rawSettings) || Number(rawSettings.maxAwakeSpicyTabs) === 5) {
+      if (!("maxAwakeSpicyTabs" in rawSettings)) {
         settings.maxAwakeSpicyTabs = 3;
         shouldSaveMigratedSettings = true;
       }
@@ -2291,11 +2302,11 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     // Reset the prerelease test controls once so development installs also
     // get the intended OFF defaults before the .31 feature ships.
     if (result.lorebookPublicOptInMigrationV031 !== true) {
-      settings.lorebookBlockingEnabled = false;
-      settings.applyBotBlockingToLorebooks = false;
-      settings.showLorebookBlockButtons = false;
-      settings.lorebookTrackHistory = false;
-      settings.lorebookPublicToolsEnabled = false; // legacy prerelease master switch
+      if (!Object.hasOwn(rawSettings, "lorebookBlockingEnabled")) settings.lorebookBlockingEnabled = false;
+      if (!Object.hasOwn(rawSettings, "applyBotBlockingToLorebooks")) settings.applyBotBlockingToLorebooks = false;
+      if (!Object.hasOwn(rawSettings, "showLorebookBlockButtons")) settings.showLorebookBlockButtons = false;
+      if (!Object.hasOwn(rawSettings, "lorebookTrackHistory")) settings.lorebookTrackHistory = false;
+      if (!Object.hasOwn(rawSettings, "lorebookPublicToolsEnabled")) settings.lorebookPublicToolsEnabled = false; // legacy prerelease master switch
       shouldSaveMigratedSettings = true;
       migrationPayload.lorebookPublicOptInMigrationV031 = true;
     }
@@ -2304,7 +2315,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     // idle-aware queue. Keeping the legacy key false prevents older blocking
     // code from starting helper tabs immediately after every block.
     if (!("quickDislikeIdleEnabled" in rawSettings)) {
-      settings.quickDislikeIdleEnabled = !!rawSettings.quickDislikeOnBlock;
+      settings.quickDislikeIdleEnabled = false; // legacy immediate flag is not consent for queued native dislikes
       shouldSaveMigratedSettings = true;
     }
     if (settings.quickDislikeOnBlock) {
@@ -2316,20 +2327,20 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     // Turn any previously persisted automatic state off once on upgrade so it
     // cannot keep running just because an older build/preset enabled it.
     if (result.quickDislikeOptInMigrationV019119 !== true) {
-      settings.quickDislikeIdleEnabled = false;
+      if (!Object.hasOwn(rawSettings, "quickDislikeIdleEnabled")) settings.quickDislikeIdleEnabled = false;
       settings.quickDislikeOnBlock = false;
       shouldSaveMigratedSettings = true;
       migrationPayload.quickDislikeOptInMigrationV019119 = true;
     }
 
     if (result.backupOptInMigrationV01990 !== true) {
-      settings.botArchiveRememberSeenPublic = false;
-      settings.botBackupToolsEnabled = false;
-      settings.botArchiveOwnEditorBackups = false;
-      settings.botArchiveOnProfileVisit = false;
-      settings.botArchiveOnChatOpen = false;
-      settings.lorebookBackupToolsEnabled = false;
-      settings.lorebookBackupsEnabled = false;
+      if (!Object.hasOwn(rawSettings, "botArchiveRememberSeenPublic")) settings.botArchiveRememberSeenPublic = false;
+      if (!Object.hasOwn(rawSettings, "botBackupToolsEnabled")) settings.botBackupToolsEnabled = false;
+      if (!Object.hasOwn(rawSettings, "botArchiveOwnEditorBackups")) settings.botArchiveOwnEditorBackups = false;
+      if (!Object.hasOwn(rawSettings, "botArchiveOnProfileVisit")) settings.botArchiveOnProfileVisit = false;
+      if (!Object.hasOwn(rawSettings, "botArchiveOnChatOpen")) settings.botArchiveOnChatOpen = false;
+      if (!Object.hasOwn(rawSettings, "lorebookBackupToolsEnabled")) settings.lorebookBackupToolsEnabled = false;
+      if (!Object.hasOwn(rawSettings, "lorebookBackupsEnabled")) settings.lorebookBackupsEnabled = false;
       shouldSaveMigratedSettings = true;
       migrationPayload.backupOptInMigrationV01990 = true;
     }
@@ -2354,14 +2365,14 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
         settings.showGenerationSettings
       );
       if (!settings.showGenerationMetadata && !hasIndividualMetadataChoice) {
-        settings.showMessageTimestamps = false;
-        settings.messageTimestamp24Hour = false;
-        settings.messageTimestampDateFirst = false;
-        settings.messageTimestampShowSeconds = false;
-        settings.showGenerationModel = false;
-        settings.showGenerationElapsed = false;
-        settings.showGenerationSettings = false;
-        settings.compactGenerationMetadata = false;
+        if (!Object.hasOwn(rawSettings, "showMessageTimestamps")) settings.showMessageTimestamps = false;
+        if (!Object.hasOwn(rawSettings, "messageTimestamp24Hour")) settings.messageTimestamp24Hour = false;
+        if (!Object.hasOwn(rawSettings, "messageTimestampDateFirst")) settings.messageTimestampDateFirst = false;
+        if (!Object.hasOwn(rawSettings, "messageTimestampShowSeconds")) settings.messageTimestampShowSeconds = false;
+        if (!Object.hasOwn(rawSettings, "showGenerationModel")) settings.showGenerationModel = false;
+        if (!Object.hasOwn(rawSettings, "showGenerationElapsed")) settings.showGenerationElapsed = false;
+        if (!Object.hasOwn(rawSettings, "showGenerationSettings")) settings.showGenerationSettings = false;
+        if (!Object.hasOwn(rawSettings, "compactGenerationMetadata")) settings.compactGenerationMetadata = false;
         shouldSaveMigratedSettings = true;
       }
       migrationPayload.generationMetadataDefaultsMigrationV01841 = true;

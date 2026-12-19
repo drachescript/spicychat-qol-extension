@@ -56,7 +56,7 @@ const MODERATION_MANAGER_CONTEXT_ONLY = [
 
 const SETTINGS_BACKUP_GROUPS = {
   settingsGeneral: { label: "General & Control Center", pages: ["general", "control", "features"] },
-  settingsDiscovery: { label: "Discovery & Filters", pages: ["blocking"] },
+  settingsDiscovery: { label: "Discovery & Filters", pages: ["blocking", "for-you"] },
   settingsSavedBots: { label: "Saved Bots & Lists", pages: ["saved"] },
   settingsChatList: { label: "Chat List", pages: ["chat-list"] },
   settingsChat: { label: "Chat", pages: ["chat-ui"] },

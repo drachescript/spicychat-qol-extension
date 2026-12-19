@@ -978,13 +978,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { ids: unique([...(store?.ids || [])]), meta: { ...(store?.meta || {}) } };
   }
   async function saveAndVerify(key, store, ids) {
-    const token=DS.diagOperationStart?.('favorites','history-save-and-verify',{phase:'storage-commit-readback',items:store.ids?.length||0});let outcome='failed';
-    try{const result = await DS.storageSet?.({ [key]: store }, { immediate: true });
+    const token=DS.diagOperationStart?.('favorites','history-save-and-verify',{phase:'storage-commit-readback',items:store.ids?.length||0});let outcome='failed',writeMs=0,readbackMs=0,validationMs=0;
+    try{let started=performance.now();const result = await DS.storageSet?.({ [key]: store }, { immediate: true });
+    writeMs=Math.round(performance.now()-started);
     if (result !== true) throw new Error(`${key} could not be saved`);
-    const saved = await getStored(key);
+    started=performance.now();const saved = await getStored(key);readbackMs=Math.round(performance.now()-started);started=performance.now();
     const savedIds=new Set(saved?.ids||[]);
     if (!Array.isArray(saved?.ids) || ids.some(id => !savedIds.has(id))) throw new Error(`${key} save could not be verified`);
-    outcome='completed';return saved;}finally{DS.diagOperationEnd?.(token,{outcome});}
+    validationMs=Math.round(performance.now()-started);outcome='completed';return saved;}finally{DS.diagOperationEnd?.(token,{outcome,meta:{writeMs,readbackMs,validationMs}});}
   }
   const journalUuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   async function journalIdentity(){

@@ -8,19 +8,20 @@
   chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(!['DSQ_YOUR_STATS_NATIVE','DSQ_YOUR_STATS_IDLE_NATIVE'].includes(m?.type))return;
     const idle=m.type==='DSQ_YOUR_STATS_IDLE_NATIVE';
-    if(s.id!==chrome.runtime.id||(idle?(s.tab||s.url&&!['background-entry.js','_generated_background_page.html'].some(p=>s.url===chrome.runtime.getURL(p))):(!s.url||s.url.split(/[?#]/)[0]!==chrome.runtime.getURL('your-stats.html'))))return false;
-    if(idle&&!['account','list','history','favorites'].includes(m.action))return false;
+    if(s.id!==chrome.runtime.id||(idle?(s.tab||s.url&&!s.url.startsWith(chrome.runtime.getURL(''))):(!s.url||!(s.url.split(/[?#]/)[0]===chrome.runtime.getURL('your-stats.html')||(['account','ready'].includes(m.action)&&s.url.split(/[?#]/)[0]===chrome.runtime.getURL('options.html'))))))return false;
+    if(idle&&(DS.state?.chatExportLock?.active||DS.chatAutomationWorkObserved?.()||((m.manual!==true||m.action==='history')&&(DS.nativeGenerationActivityObserved?.()||(!document.hidden&&document.hasFocus?.()&&document.activeElement?.matches?.('textarea,input,[contenteditable=true]')))))){reply({ok:false,error:'Shared scanner paused during native activity'});return false;}
+    if(idle&&!['ready','account','list','history','favorites','favoritePage','collections','collectionMembers','botMetadata','personaMetadata'].includes(m.action))return false;
     if(DS?.canStartForegroundWork?.()===false || (idle && DS?.isNativeAndroidStorage?.())){reply({ok:false,error:'foreground-tab-required'});return false;}
     if(window.__DSQ_TAB_GATE__?.paused||DS?.state?.settings?.enabled!==true||DS?.isQolWorkerTab?.()){reply({ok:false,error:'QoL is paused or disabled in this tab.'});return false;}
     if(m.action==='ready'){
       // Only check local bridge readiness; never send an authenticated API request here.
       window.DSCardTokenBridgeLoader?.ensure?.();
       const root=document.documentElement;
-      reply({ok:true,ready:root?.getAttribute('data-dsq-your-stats-bridge')==='1'&&root?.getAttribute('data-ds-card-token-main-auth')==='1'});return false;
+      reply({ok:true,ready:root?.getAttribute('data-dsq-your-stats-bridge')==='1'&&root?.getAttribute('data-ds-card-token-main-auth')==='1',scannerVersion:root?.getAttribute('data-dsq-shared-scanner-bridge')==='2'?2:1,reader:root?.getAttribute('data-dsq-your-stats-bridge')==='1',auth:root?.getAttribute('data-ds-card-token-main-auth')==='1'});return false;
     }
     (async()=>{
       try{
-        if(!['account','list','history','quota','favorites','enableQuota','botMetadata','personaMetadata'].includes(m.action))throw Error('Unknown stats action.');
+        if(!['account','list','history','quota','favorites','enableQuota','botMetadata','personaMetadata','favoritePage','collections','collectionMembers'].includes(m.action))throw Error('Unknown stats action.');
         if(m.action==='quota'||m.action==='enableQuota'){
           // Reuse the existing quota read path, never insert or estimate from historical messages.
           const identity=await request({action:'account'});
@@ -30,7 +31,7 @@
           const key=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-quota-account-v1:'+identity.id))),x=>x.toString(16).padStart(2,'0')).join('');
           chrome.runtime.sendMessage({type:'DS_GENERATION_QUOTA_RESEARCH',action:'summary',accountKey:key},r=>{if(chrome.runtime.lastError||!r?.ok)reply({ok:false,error:'Generation observations unavailable.'});else reply({ok:true,retained:r.retainedSuccess,success:r.success,failed:r.failed,unconfirmed:r.unconfirmed,recovered:r.recoveredSuccess||0,recoveryUnverified:r.recoveryUnverified||0,coverage:'partial'});});return;
         }
-        if(idle&&m.action==='favorites'&&!(DS.state.settings.trackFavoriteBots===true||DS.state.settings.enableFavoritesRecovery===true||DS.state.settings.passiveFavoritesIdBackup===true))throw Error('Favorites feature disabled');const read=()=>request({action:m.action,accountId:m.accountId,botId:m.botId,conversationId:m.conversationId,cursor:m.cursor,idleRead:idle});
+        const read=()=>request({action:m.action,accountId:m.accountId,botId:m.botId,conversationId:m.conversationId,cursor:m.cursor,collectionId:m.collectionId,idleRead:idle});
         if(navigator.locks?.request){
           const result=await navigator.locks.request('dsq-research-export-v1',{mode:'shared',ifAvailable:true},lock=>lock?read():{ok:false,error:'Research Export is active; statistics scanning can resume later.'});
           reply(result);

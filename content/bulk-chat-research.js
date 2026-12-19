@@ -6,6 +6,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   const DS = window.DragonScriptQoL;
   if (!DS || DS.featureBuildProfile?.isInstalled?.('bulk-chat-research') === false) return;
   const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  const SPEED_PART_MAX_CONVERSATIONS=500, SPEED_PROGRESS_INTERVAL=15000;
   const DEFAULT_BOTS = 50, MAX_ZIP_BYTES = 300_000_000, PART_TARGET = 290_000_000, PART_ENTRY_LIMIT = 60000;
   // Both modes use the same projected ZIP size and entry-count budget. The
   // remaining 10 MB accommodates manifest and ZIP directory overhead.
@@ -419,7 +420,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   // Called only under the export lock. Never probe another account's records,
   // or silently switch to normal mode if the saved Speed mode cannot be read.
-  async function pendingSpeedResume(){
+  async function pendingSpeedResume(includeCompleted=false){
     let databases=null;
     if(typeof indexedDB.databases==='function'){
       databases=await indexedDB.databases();
@@ -432,7 +433,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     try{
       activeDatabase=name;
       const state=await withStore('get','__speed_run_v1__');
-      return state&&!state.complete?{accountId:account.id,verifiedConversations:state.next,verifiedParts:state.parts}:null;
+      return state&&(!state.complete||includeCompleted)?{accountId:account.id,verifiedConversations:state.next,verifiedParts:state.parts,complete:state.complete===true,total:state.totalConversations||null,staged:Math.max(0,(state.stagedThrough||0)-state.next),status:state.runReceipt?.outcome||'interrupted',lastProgressAt:state.lastProgressAt||null}:null;
     }finally{activeDatabase=priorDatabase;}
   }
   function canResumeNormal(record,scope,limit,mode,selection){
@@ -447,6 +448,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   // Commit the verified cursor and remove only the staged histories covered by
   // that verified ZIP in one transaction. A failed download leaves both intact.
+  function speedRunReceipt(state,outcome,detail=null){
+    return {outcome,at:Date.now(),verifiedConversations:state.next||0,verifiedParts:state.parts||0,totalConversations:state.totalConversations||null,stagedConversations:Math.max(0,(state.stagedThrough||0)-(state.next||0)),pendingDownload:!!state.pendingPart,failureClass:detail||null};
+  }
+  function speedCommittedState(state){return {...state,stagedThrough:Math.max(state.next,state.stagedThrough||0),lastProgressAt:Date.now(),runReceipt:speedRunReceipt(state,state.complete?'completed':'running')};}
   async function commitSpeedPart(state,ids){
     const db=await openDb();try{await new Promise((resolve,reject)=>{
       const tx=db.transaction('conversations','readwrite'),store=tx.objectStore('conversations');
@@ -647,7 +652,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const requestId=crypto.randomUUID(),event='ds-qol-your-stats-response-v1';
       const finish=(error,value)=>{clearTimeout(timer);window.removeEventListener(event,on);error?reject(error):resolve(value);};
       const on=e=>{try{if(typeof e.detail!=='string')return;const parseAt=performance.now(),d=JSON.parse(e.detail);if(d.requestId===requestId){addPhase('speedResponseParse',performance.now()-parseAt);finish(null,d);}}catch{}};
-      const timer=setTimeout(()=>finish(speedPageError('bridge-timeout','Speed export native reader timed out. Reload My Chats and resume.')),28000);
+      const timer=setTimeout(()=>finish(speedPageError('bridge-timeout','Speed export native reader timed out. Reload My Chats and resume.')),action==='history'?52000:28000);
       window.addEventListener(event,on);
       try{window.dispatchEvent(new CustomEvent('ds-qol-your-stats-request-v1',{detail:JSON.stringify({requestId,action,researchSpeed:true,accountId:speedAccountId,...fields})}));}
       catch(e){finish(e);}
@@ -674,10 +679,61 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
 
     return result;
   }
+  // Bearer rotation is not account change. The bridge deliberately discards a
+  // response captured under a changed token. Only a new successful /v2/users
+  // identity check on the *new* bearer permits restarting the identical read.
+  // No token material, account IDs, bot IDs or cursors enter the trace.
+  async function speedNativeReadWithRotationRecovery(action,fields={},context={}){
+    const expected=speedAccountId;
+    if(!expected||!['list','history'].includes(action))throw Error('Verified Speed account required.');
+    const original={...fields};
+    let recovered=0;
+    for(;;){
+      ensureNotCancelled();
+      if(speedAccountId!==expected)throw speedPageError('account-changed','Native account changed; Speed checkpoint retained.');
+      try{
+        const result=await speedNativeRequest(action,original);
+        if(recovered)speedTrace('speed-session-rotation-recovery',{operation:action,pageIndex:Number.isSafeInteger(context.pageIndex)?context.pageIndex:0,accountVerification:'unchanged',outcome:'resumed',retryCount:recovered});
+        return result;
+      }
+      catch(error){
+        ensureNotCancelled();
+        const status=Number(error?.httpStatus)||0;
+        // Authentication, authorization, throttling and genuine HTTP failure
+        // are not ordinary rotation and must not be retried by this path.
+        if(error?.code!=='session-changed'||status!==0&&(status<200||status>=300)||recovered>=2){error.sessionRecoveryAttempts=recovered;throw error;}
+        const evidence={operation:action,pageIndex:Number.isSafeInteger(context.pageIndex)?context.pageIndex:0,responseStatus:status,retryCount:recovered,accountVerification:'pending'};
+        speedTrace('speed-session-rotation-observed',evidence);
+        let account;
+        try{
+          await paceDelay(recovered===0?1000:2500,'speedSessionRecoveryPacing');
+          ensureNotCancelled();
+          // account action always performs a fresh native profile read; do not
+          // use cached identity, JWT claims alone, or the old account result.
+          account=await speedNativeRequest('account');
+          ensureNotCancelled();
+        }catch(verificationError){
+          ensureNotCancelled();
+          speedTrace('speed-session-rotation-recovery',{...evidence,accountVerification:'unavailable',outcome:'stopped'});
+          const failure=speedPageError('account-unverified','New native session could not be verified; saved Speed progress retained.',{httpStatus:Number(verificationError?.httpStatus)||0});
+          failure.sessionRecoveryAttempts=recovered;throw failure;
+        }
+        if(!account?.id){speedTrace('speed-session-rotation-recovery',{...evidence,accountVerification:'unavailable',outcome:'stopped'});throw speedPageError('account-unverified','New native session returned no account identity; saved Speed progress retained.');}
+        if(account.id!==expected||speedAccountId!==expected){
+          speedTrace('speed-session-rotation-recovery',{...evidence,accountVerification:'changed',outcome:'stopped'});
+          throw speedPageError('account-changed','Native account changed; saved Speed progress retained.');
+        }
+        recovered++;
+        addPhase('speedSessionRotationRetries',0);
+        speedTrace('speed-session-rotation-recovery',{...evidence,accountVerification:'unchanged',outcome:'retry-same-request',retryCount:recovered});
+        update('Native session refreshed; verified same account. Retrying the interrupted '+(action==='history'?'history page':'conversation list page')+'…');
+      }
+    }
+  }
   async function researchListPage(options) {
     if(!speedAccountId)return DS.fetchConversationListPage(options);
     addPhase('speedListAttempts',0);
-    const r=await speedNativeRequest('list',{botId:options.botId||undefined,cursor:options.lastId||undefined});
+    const r=await speedNativeReadWithRotationRecovery('list',{botId:options.botId||undefined,cursor:options.lastId||undefined});
     if(!Array.isArray(r.rows)||r.rows.some(row=>!UUID.test(String(row?.id||''))||!UUID.test(String(row?.character_id||''))||(options.botId&&String(row.character_id).toLowerCase()!==options.botId)))throw Error('Native chat list returned an invalid conversation identity; Speed snapshot remains resumable.');
     addPhase('speedListAccepted',0);
     return {data:r.rows};
@@ -685,11 +741,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   async function researchHistoryPage(botId,conversationId,options) {
     if(!speedAccountId)return (DS.fetchChatHistoryPageShared||DS.fetchChatHistoryPage)(botId,conversationId,options);
     addPhase('speedHistoryAttempts',0);
-    const r=await speedNativeRequest('history',{botId,conversationId,cursor:options.lastId||undefined,limit:options.limit});
+    const r=await speedNativeReadWithRotationRecovery('history',{botId,conversationId,cursor:options.lastId||undefined,limit:options.limit},{pageIndex:options.pageIndex});
     return {httpStatus:r.httpStatus,data:{messages:r.rows,num_messages:r.expected,userPersona:r.personaId?{id:r.personaId,name:r.personaName}:null}};
   }
   const SPEED_HISTORY_MAX_ROWS=10000; // match the native bridge, independent of requested limit
-  const SPEED_FAILURE_CODES=new Set(['http','authentication','account-changed','session-changed','reader-busy','bridge-timeout','timeout','network-error','response-unavailable','response-too-large','malformed-json','unexpected-structure','page-too-large','empty-first-page','pagination-stalled','invalid-message','conflicting-message','incomplete-history','page-limit','native-read-failure','unclassified']);
+  const SPEED_FAILURE_CODES=new Set(['http','authentication','account-changed','account-unverified','session-changed','reader-busy','bridge-timeout','timeout','network-error','response-unavailable','response-too-large','malformed-json','unexpected-structure','page-too-large','empty-first-page','pagination-stalled','invalid-message','conflicting-message','incomplete-history','page-limit','native-read-failure','unclassified']);
   const SPEED_RESPONSE_SHAPES=new Set(['unknown','invalid-json','top-level-array','nested-messages-array','messages-array','null','non-object','messages-missing','messages-null','messages-not-array']);
   function speedPageError(code,message,detail={}){
     return Object.assign(Error(message),{code:SPEED_FAILURE_CODES.has(code)?code:'unclassified',httpStatus:Number(detail.httpStatus)||0,
@@ -709,7 +765,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       'malformed-json','unexpected-structure','page-too-large','empty-first-page','pagination-stalled','invalid-message','conflicting-message','incomplete-history'].includes(speedFailureClass(error));
   }
   function speedPageEvidence(error,pageIndex,retryCount){
-    return {failureClass:speedFailureClass(error),pageIndex,retryCount,responseStatus:Number(error?.httpStatus)||0,
+    return {failureClass:speedFailureClass(error),pageIndex,retryCount,sessionRecoveryAttempts:Number(error?.sessionRecoveryAttempts)||0,responseStatus:Number(error?.httpStatus)||0,
       expectedStructure:'object.messages-array-max-'+SPEED_HISTORY_MAX_ROWS,observedStructure:SPEED_RESPONSE_SHAPES.has(error?.observedStructure)?error.observedStructure:'unknown',observedRows:Number.isSafeInteger(error?.observedRows)?error.observedRows:null};
   }
   function speedTrace(event,counts={}){
@@ -726,7 +782,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for(let attempt=0;attempt<3;attempt++){
         ensureNotCancelled();
         try{
-          const res=await researchHistoryPage(entry.botId,entry.conversationId,{limit:pageSize,lastId});
+          const res=await researchHistoryPage(entry.botId,entry.conversationId,{limit:pageSize,lastId,pageIndex:pages+1});
           const data=res?.data,rows=data?.messages;
           const fail=(code,message)=>{throw speedPageError(code,message,{httpStatus:Number(res?.httpStatus)||200,observedStructure:Array.isArray(rows)?'messages-array':'messages-missing',observedRows:Array.isArray(rows)?rows.length:null});};
           if(!Array.isArray(rows))fail('unexpected-structure','Native history has no message array.');
@@ -2995,7 +3051,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const result=await verifyRequest(filename,bytes,after);
     ensureNotCancelled();
     if(result.ok){
-      const committed={...state,next,parts:part,messages:state.messages+messages,complete:next===catalog.length,lastVerifiedPart:filename,pendingPart:null,unresolved:null};
+      const committed=speedCommittedState({...state,next,parts:part,messages:state.messages+messages,complete:next===catalog.length,totalConversations:catalog.length,lastVerifiedPart:filename,pendingPart:null,unresolved:null});
       await commitSpeedPart(committed,ids);
       boundary('speed-part-recovered',{verifiedConversations:next,verifiedParts:part,partNumber:part,compressedBytes:bytes,messages,conversations:ids.length,finalizationReason:pending.finalizationReason||'legacy-unknown'});
       return committed;
@@ -3008,7 +3064,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const cleared={...state,pendingPart:null};await withStore('put',cleared);return cleared;
   }
   function speedResourceSnapshot(){return {bridgeReadsPending:speedBridgePending,workerJobsPending:workerRequests.size,workerPresent:!!archiveWorker,workerStarting:!!archiveWorkerStartup,progressTimerPending:!!progressTimer,downloadVerificationPending,downloadUrlGracePending,dbConnectionOpen:!!exportDb};}
-  async function runSpeed(exclusive, verifiedAccountId = null) {
+  async function runSpeed(exclusive, verifiedAccountId = null, resumeOnly=false) {
     if(!exclusive)throw Error('Speed export requires browser Web Locks to protect its checkpoints.');
     running=true;cancelled=false;speedCancelAt=null;progressBegin('speed');archiveWorkerDisabled=false;archiveBackend='not-started';
     for(const key of Object.keys(phaseMs)){delete phaseMs[key];delete phaseCount[key];delete phaseMaxMs[key];}
@@ -3017,7 +3073,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     document.addEventListener('visibilitychange',exportVisibilityChanged);boundary('speed-startup');
     let verifiedParts=0,outcome='failed',retained=null;
     let entries=[],pendingIds=[],size=0,queued=0,pendingMessages=0,pendingWarnings=0,pendingLegacy=0;
-    let retainedState=null,selectionReused=null,liveHistories=0,reusedHistories=0,retrievalStartedAt=null;
+    let retainedState=null,selectionReused=null,liveHistories=0,reusedHistories=0,retrievalStartedAt=null,lastJournalAt=0,terminalFailure=null;
     try {
       if(!DS.state?.settings?.enabled||!DS.state?.settings?.showBulkChatResearchExport)throw Error('Enable Research Export in QoL Settings first.');
       if(!await measure('downloadPermission',()=>DS.requestDownloadPermission?.()))throw Error('Downloads permission is needed to verify saved ZIP parts.');
@@ -3032,11 +3088,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       exportDb=await openDb();exportDb.onversionchange=()=>{exportDb?.close();exportDb=null;cancelled=true;};
       const stateKey='__speed_run_v1__';
       let state=await withStore('get',stateKey);retainedState=state;
+      if(state?.complete){
+        // Crash after the final atomic ZIP commit is still a completed run.
+        // Show the durable receipt; an explicit confirmation starts a new snapshot.
+        if(resumeOnly||!await confirmResearch(`Previous Speed snapshot already verified: ${state.next} conversations in ${state.parts} ZIP parts. Start a new snapshot? Cancel keeps the completed result.`,'speed-start-new')){
+          outcome='completed';retained={verifiedConversations:state.next,verifiedParts:state.parts,stagedConversations:0};progressFinish();
+          update(`Previous Speed export completed: ${state.next} conversations, ${state.messages} messages, ${state.parts} verified ZIP parts. No duplicate download started.`);return outcome;
+        }
+      }else if(resumeOnly&&!state)throw Error('Saved Speed run is unavailable; do not start a new snapshot automatically.');
       const resumed=!!state&&!state.complete;
       if(!resumed){
         // Speed Fresh resets working checkpoints, not verified historical character snapshots.
         await clearResearchCheckpoints(true);
-        state={conversationId:stateKey,sessionId:crypto.randomUUID(),next:0,parts:0,messages:0,complete:false};
+        state={conversationId:stateKey,sessionId:crypto.randomUUID(),next:0,parts:0,messages:0,complete:false,stagedThrough:0,lastProgressAt:Date.now()};
       }
       // Legacy parts may have a different runId after each restart. Whole-chat
       // Speed parts remain independently importable; new parts share one ID.
@@ -3044,7 +3108,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         state={...state,archiveRunId:crypto.randomUUID().replaceAll('-','')};
         await withStore('put',state);
       }
-      retainedState=state;runId=state.archiveRunId;
+      state={...state,runReceipt:speedRunReceipt(state,'running'),lastProgressAt:Date.now()};await withStore('put',state);retainedState=state;runId=state.archiveRunId;
       retained={verifiedConversations:state.next,verifiedParts:state.parts,stagedConversations:0};
       speedTrace('speed-run-configuration',{fresh:!resumed,resumed,messagesOnly:true,memories:false,characterDefinitions:false,lorebooks:false,rulebooks:false,github:false,...retained});
       boundary(resumed?'speed-resume':'speed-discovery-start',{mode:'speed',fresh:!resumed,resumed,...retained});
@@ -3060,7 +3124,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(new Set(catalog.map(e=>e.conversationId)).size!==catalog.length)throw Error('Saved Speed catalog contains duplicate conversations; checkpoint retained.');
       if(!Number.isSafeInteger(state.next)||state.next<0||state.next>catalog.length)throw Error('Speed checkpoint cursor is invalid.');
       speedTrace('speed-discovery-complete',{conversations:catalog.length,cacheHits:selectionReused?(selection.discovery?.scannedBots||0):(selection.discovery?.reusedBotScans||0),cacheMisses:selectionReused?0:(selection.discovery?.liveBotChecks||0),selectionReused});boundary('discovery-complete',{conversations:catalog.length});
-      state=await recoverPendingSpeedPart(state,catalog);retainedState=state;
+      state=await recoverPendingSpeedPart(state,catalog);state={...state,totalConversations:catalog.length,stagedThrough:Math.max(state.next,state.stagedThrough||0)};await withStore('put',state);retainedState=state;
       retained={verifiedConversations:state.next,verifiedParts:state.parts,stagedConversations:0};
       progressStage('export',catalog.length,`${state.next}/${catalog.length} verified conversations`);
       progressTick(state.next,catalog.length);
@@ -3082,7 +3146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           await withStore('put',state);retainedState=state;
         });
         // No new API reads after this point until the verified cursor commits.
-        const committed={...state,next,parts:state.parts+1,messages:state.messages+pendingMessages,complete:next===catalog.length,lastVerifiedPart:info.filename,unresolved:null,pendingPart:null};
+        const committed=speedCommittedState({...state,next,parts:state.parts+1,messages:state.messages+pendingMessages,complete:next===catalog.length,lastVerifiedPart:info.filename,unresolved:null,pendingPart:null});
         await commitSpeedPart(committed,pendingIds);state=committed;retainedState=state;verifiedParts++;
         entries=[];size=0;queued=0;pendingMessages=0;pendingIds=[];pendingWarnings=0;pendingLegacy=0;
         retained={verifiedConversations:state.next,verifiedParts:state.parts,stagedConversations:0};
@@ -3108,7 +3172,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
               const evidence=error.speedEvidence||speedPageEvidence(error,0,0);
               // Save ordinal and categorical failure only, no message or auth data.
               state={...state,unresolved:{index:i,conversationId:entry.conversationId,...evidence,at:Date.now()}};
-              await withStore('put',state);
+              await withStore('put',state);retainedState=state;
             }
             throw error;
           }
@@ -3116,6 +3180,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           await withStore('put',{conversationId:key,sessionId:state.sessionId,botId:entry.botId,history});liveHistories++;
         }
         retained.stagedConversations=i+1-state.next;
+        state={...state,stagedThrough:Math.max(state.stagedThrough||0,i+1),lastProgressAt:Date.now()};retainedState=state;
+        if(i===state.next||i+1===catalog.length||(i+1)%25===0||Date.now()-lastJournalAt>=SPEED_PROGRESS_INTERVAL){
+          state={...state,runReceipt:speedRunReceipt(state,'running')};await withStore('put',state);retainedState=state;lastJournalAt=Date.now();
+          speedTrace('speed-checkpoint-progress',{conversationIndex:i+1,totalConversations:catalog.length,verifiedConversations:state.next,stagedConversations:Math.max(0,state.stagedThrough-state.next)});
+        }
         ensureNotCancelled();
         lastRetrievalStepAt=Date.now();
         // Minimal metadata is retained so each message file has a chat ID,
@@ -3135,11 +3204,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // for one bounded part in RAM, never all uncompressed histories.
         // Preserve whole chats for compatibility with earlier Speed parts.
         if(archivePartReason(0,0,bytes,files.length))throw Error('One conversation exceeds the shared archive part limit. Use full Research Export for this conversation.');
-        const reason=archivePartReason(size,entries.length,bytes,files.length);
+        const reason=queued>=SPEED_PART_MAX_CONVERSATIONS?'conversation-limit':archivePartReason(size,entries.length,bytes,files.length);
         if(entries.length&&reason){await flush(reason);retained.stagedConversations=1;}
         entries.push(...files);size+=bytes;queued++;pendingIds.push(entry.conversationId);pendingMessages+=history.messages.length;
         pendingWarnings+=countWarningFor(reportedHistoryCount(entry,history),history.messages.length)?1:0;pendingLegacy+=history.terminalEvidence?0:1;retained.stagedConversations=queued;
-        progressTick(i+1,catalog.length,`${i+1}/${catalog.length} read · ${state.next} verified · ${state.messages+pendingMessages} messages`);
+        progressTick(i+1,catalog.length,`${i+1}/${catalog.length} histories ready · ${state.next} ZIP-verified · ${queued} staged`);
         // Packing and verified downloads count toward the existing minimum
         // post-history request spacing, rather than adding a redundant wait.
         if(readLive){
@@ -3154,7 +3223,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       boundary('speed-complete',retained);
       update(`Speed export complete for discovered catalog: ${state.next} conversations, ${state.messages} messages, ${state.parts} verified ZIP parts. Keep all parts from this snapshot. Native count discrepancies and legacy pagination evidence are recorded in ZIP metadata; ZIP verification is not proof of historical completeness. Full Research and GitHub backups are unchanged.`);
     }catch(error){
-      outcome=error?.message==='cancelled'?'cancelled':'failed';progressStop(outcome==='cancelled'?'Cancelled':'Stopped');
+      outcome=error?.message==='cancelled'?'cancelled':'failed';terminalFailure=error?.speedEvidence?.failureClass||speedFailureClass(error);progressStop(outcome==='cancelled'?'Cancelled':'Stopped');
       boundary(outcome==='cancelled'?'speed-cancelled':'speed-interruption',{...retained,...(error?.speedEvidence||{failureClass:speedFailureClass(error)})});
       const failure=error?.speedEvidence;
       const detail=failure?` (${failure.failureClass}; history page ${failure.pageIndex}; ${failure.retryCount} retries; HTTP ${failure.responseStatus||'unavailable'}${failure.observedRows!=null?'; '+failure.observedRows+' rows':''}${failure.requestedPageLimit!=null?'; requested '+failure.requestedPageLimit:''})`:'';
@@ -3162,6 +3231,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     }finally{
       if(retrievalStartedAt!==null)addPhase('speedRetrievalLoopWall',performance.now()-retrievalStartedAt);
       const before=speedResourceSnapshot(),temporaryEntries=entries.length,projectedTemporaryBytes=size;
+      // Read back authoritative state rather than overwriting a commit whose
+      // acknowledgement might have been lost. Persist the terminal outcome.
+      if(exportDb&&retainedState?.sessionId)try{
+        const saved=await withStore('get','__speed_run_v1__');
+        if(saved?.sessionId===retainedState.sessionId){
+          const merged={...saved,stagedThrough:Math.max(saved.next||0,saved.stagedThrough||0,retainedState.stagedThrough||0)};
+          if(saved.complete){if(outcome!=='completed'){update('Speed snapshot completed: '+saved.next+' conversations verified in '+saved.parts+' ZIP parts.');progressFinish();}outcome='completed';terminalFailure=null;retained={verifiedConversations:saved.next,verifiedParts:saved.parts,stagedConversations:0};}
+          merged.runReceipt=speedRunReceipt(merged,outcome,terminalFailure);await withStore('put',merged);retainedState=merged;
+        }
+      }catch{speedTrace('speed-terminal-receipt-unconfirmed',{outcome});}
       // Only temporary archive buffers are discarded. Histories and pending
       // download receipts remain durable; never clear checkpoints on cancellation.
       entries.length=0;pendingIds.length=0;
@@ -3436,9 +3515,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(!researchPageCurrent(panel,href))throw Error('Research Export page changed.');
     const startMode=mode=>{ensureNotCancelled();job.startedMode=mode;persistResearchQueue();};
     if(job.recovery==='speed'){
-      const pending=await pendingSpeedResume();
+      const pending=await pendingSpeedResume(true);
       if(!pending||pending.accountId!==id)throw Error('No unfinished Speed snapshot found. Check saved downloads; remove this recovery job and start a new Speed export only if needed.');
-      startMode('speed');return runSpeed(true,id);
+      startMode('speed');return runSpeed(true,id,true);
     }
     if(job.recovery==='normal'){
       if(job.mode==='fresh'&&!job.freshResetDone)throw Error('Fresh reset was not confirmed before the interruption. Existing checkpoints are unchanged by recovery. Remove this recovery job and explicitly choose Start / Resume or Fresh.');
@@ -3655,6 +3734,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           ? `Restored selection: ${count} conversations. Start / Resume reuses saved discovery for an interrupted export; otherwise checks for new bots and conversations.`
           : 'Ready. Start / Resume checks recent bots and conversations; Full scan checks the entire account.');
         restoreResearchQueue();queueReady=true;syncQueueControls();
+        void navigator.locks?.request?.('dsq-research-export-v1',{mode:'exclusive',ifAvailable:true},lock=>lock&&!running&&!launching?pendingSpeedResume(true):null).then(saved=>{if(!saved||!panel.isConnected||running||launching||queuePaused)return;const total=saved.total?' / '+saved.total:'';applyProgress(saved.complete?`Last Speed snapshot completed: ${saved.verifiedConversations}${total} conversations verified in ${saved.verifiedParts} ZIP parts.`:`Interrupted Speed snapshot: ${saved.verifiedConversations}${total} ZIP-verified, at least ${saved.staged} more histories staged. Last durable status: ${saved.status}. Use Speed / Resume.`);}).catch(()=>{});
       } catch (error) {
         if (!panel.isConnected) return;
         applyProgress('Could not read saved Research Export checkpoints. Start and Fresh are disabled to avoid changing data. Check browser storage and reopen the exporter.');

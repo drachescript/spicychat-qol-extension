@@ -1125,54 +1125,107 @@ html.ds-chat-performance [id^="message-"] .ds-message-quick-actions {
   content-visibility: visible;
 }
 
+/* Long-chat tools live in the scrollable message history, below the
+   native history loader. Never cover the chat header, meters or composer. */
 #ds-long-chat-window-control {
-  position: fixed;
-  top: var(--ds-long-chat-window-top, 124px);
-  left: 50%;
-  z-index: 2147483000;
-  transform: translateX(-50%);
+  position: static;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-width: min(90vw, 620px);
-  padding: 3px 5px;
-  border: 1px solid rgba(148, 163, 184, 0.34);
-  border-radius: 7px;
-  background: rgba(18, 18, 20, 0.92);
-  color: #f3f4f6;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
-  font: 10.5px/1.15 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  gap: 6px;
+  width: calc(100% - 16px);
+  max-width: 540px;
+  min-width: 0;
+  margin: 8px auto 12px;
+  padding: 8px;
+  box-sizing: border-box;
+  border: 1px solid rgba(148, 163, 184, .34);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, .08);
+  color: inherit;
+  font: 12px/1.35 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 #ds-long-chat-window-control .ds-long-chat-window-status {
-  opacity: 0.78;
-  white-space: nowrap;
-  margin-inline: 1px 2px;
+  text-align: center;
+  opacity: .85;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
-#ds-long-chat-window-control button {
-  min-height: 22px;
-  padding: 1px 5px;
-  border: 1px solid rgba(148, 163, 184, 0.36);
-  border-radius: 5px;
-  background: rgba(42, 45, 51, 0.94);
+:is(#ds-long-chat-window-control, #ds-long-chat-window-menu) .ds-long-chat-window-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+
+:is(#ds-long-chat-window-control, #ds-long-chat-window-menu) button {
+  box-sizing: border-box;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid rgba(148, 163, 184, .44);
+  border-radius: 6px;
+  background: rgba(148, 163, 184, .12);
   color: inherit;
   cursor: pointer;
   font: inherit;
+  overflow-wrap: anywhere;
 }
 
-#ds-long-chat-window-control button:hover {
-  background: rgba(64, 68, 76, 0.96);
+:is(#ds-long-chat-window-control, #ds-long-chat-window-menu) button[hidden] {
+  display: none !important;
 }
 
-@media (max-width: 700px) {
+:is(#ds-long-chat-window-control, #ds-long-chat-window-menu) button:hover {
+  background: rgba(148, 163, 184, .24);
+}
+
+#ds-long-chat-window-menu {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid rgba(128, 128, 128, .32);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+#ds-long-chat-window-menu > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#ds-long-chat-window-menu[open] > .ds-long-chat-window-actions {
+  margin-top: 3px;
+  justify-content: flex-start;
+}
+
+#ds-long-chat-window-menu:not([open]) > .ds-long-chat-window-actions {
+  display: none;
+}
+
+#ds-long-chat-window-menu button {
+  flex: 1 1 96px;
+  font-size: 12px;
+}
+
+@media (max-width: 700px), (pointer: coarse) {
   #ds-long-chat-window-control {
-    top: 68px;
-    max-width: calc(100vw - 14px);
-    padding: 3px 4px;
-    font-size: 10px;
+    gap: 4px;
+    padding: 6px;
+  }
+  :is(#ds-long-chat-window-control, #ds-long-chat-window-menu) button {
+    min-height: 40px;
+    padding: 5px 8px;
+  }
+  #ds-long-chat-window-menu > summary {
+    min-height: 40px;
+    align-content: center;
   }
 }
 

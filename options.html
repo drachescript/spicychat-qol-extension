@@ -75,6 +75,7 @@
 <button class="tab-button" data-tab="options-layout" type="button">Options Layout &amp; Customization</button>
 </div></div>
 <div class="tab-group" data-tab-group="discovery"><span class="tab-group-label">Browse &amp; organize</span><div class="tab-group-buttons">
+<button class="tab-button" data-tab="for-you" type="button">QoL For You (Experimental)</button>
 <button class="tab-button" data-tab="blocking" type="button">Discovery &amp; Filters</button>
 <button class="tab-button" data-tab="saved" type="button">Favorites &amp; Collections</button>
 <button class="tab-button" data-tab="chat-list" type="button">Chat History</button>
@@ -448,6 +449,11 @@
 Long chats
 Testing"></textarea></label>
 <p class="hint">Organize individual chats manually on Chats → Add to folder, or use Select chats → Folder… for multiple conversations. Create a folder first. Smart Folders are optional and do not replace manual organization. SpicyChat conversations stay unchanged.</p>
+<h3>Conversation &amp; Clone Defaults</h3>
+<label>Default new conversation title<input id="conversationDefaultTitle" maxlength="50" placeholder="Native default"/></label>
+<label>Default clone title<input id="conversationCloneTitle" maxlength="50" placeholder="Native default"/></label>
+<label>Default clone mode<select id="conversationCloneMode"><option value="native">Native default</option><option value="full">Clone Fully</option><option value="partial">Clone Partially</option></select></label>
+<p class="hint">Blank titles preserve native behavior. Defaults only prefill recognized creation dialogs; confirmation remains required.</p>
 <label class="row"><input id="showSavedChatQuickActions" type="checkbox"/><span>Show Change Title, Clone, and Remove quick actions on saved conversations</span></label>
 <label>
           Default chat sort
@@ -1594,6 +1600,22 @@ Testing" spellcheck="false"></textarea></label>
 
 </div>
 
+<div class="tab-page" data-page="for-you"><section class="card" id="personalForYouSettingsCard"><h2>QoL For You (Experimental)</h2><div id="ds-personal-for-you-settings"></div><p class="hint">Profiles, learned preference corrections, reviews and private backups are managed in the live workspace. Open Preferences on QoL For You to review what QoL thinks you like.</p><a class="button-link" href="https://spicychat.ai/" target="_blank" rel="noopener">Open SpicyChat Home / QoL For You</a></section><section class="card" id="sharedScannerCard"><h2>Shared QoL Scanner (Experimental)</h2>
+<p class="hint">Private, account-scoped enrichment for QoL For You, Your Stats, Favorites, Collections and reviews. No native writes or telemetry.</p>
+<p id="dsScanDeviceRole" class="hint"></p><p id="dsScanConnection" role="status">Automatically detecting open SpicyChat tabs…</p><button type="button" id="dsScanConnect">Refresh account detection</button>
+<label>Operating mode <select id="dsScanMode"><option value="disabled">Disabled — use saved/synced results</option><option value="manual">Manual only</option><option value="idle">Idle only (30 min)</option><option value="background">Low-resource background</option><option value="custom">Custom idle / resource budget</option></select></label>
+<div id="dsScanCustom" hidden><label>Idle minutes <input id="dsScanIdleMinutes" type="number" min="1" max="60" value="30"></label><label>Requests per slice <input id="dsScanBudget" type="number" min="4" max="24" value="12"></label></div>
+<h3>Scan tasks</h3>
+<label class="row"><input type="checkbox" id="dsScanInventory">Conversation inventory &amp; usage evidence (no message contents)</label>
+<label class="row"><input type="checkbox" id="dsScanFavorites">Native Favorites backup</label>
+<label class="row"><input type="checkbox" id="dsScanCollections">Native Collection membership</label>
+<label class="row"><input type="checkbox" id="dsScanLocal">Existing reviews &amp; local blocking evidence</label>
+<label class="row"><input type="checkbox" id="dsScanMetadata">Missing / stale public chatbot metadata</label>
+<label class="row"><input type="checkbox" id="dsScanHistory">Deep history recovery for Your Stats (optional; downloads message histories)</label>
+<p class="hint">Complete enrichment scans every lightweight task and includes deep history only when you explicitly check it. Manual scans continue in short batches while you use SpicyChat. To share enrichment automatically, open Account &amp; Sync → Private scanner sync and choose a device preset. A receive-only device uses synced data without scanning. Large scans resume in bounded slices. Public metadata checks use the native public index, never private data sent to Archive.</p>
+<div class="actions"><button type="button" id="dsScanSelected">Scan selected now</button><button type="button" id="dsScanComplete">Complete enrichment scan</button><button type="button" id="dsScanPause">Pause</button><button type="button" id="dsScanResume">Resume</button><button type="button" id="dsScanCancel">Cancel</button></div>
+<p id="dsScanStatus" role="status">No scanner run started.</p><div id="dsScanProgress"></div>
+<p class="hint">Settings save automatically. A live native account is verified again before requests. Lightweight manual scans continue while you chat; deep history yields to generation, and all scans yield to Research Export and protected tabs.</p><a class="button-link" href="your-stats.html#idle" target="_blank" rel="noopener">View detailed statistics and recovered histories</a></section></div>
 <div class="tab-page" data-page="blocking"><p class="page-intro">Discovery filters, bot blocking and dislikes, recommendation helpers, listing refill, language cleanup, and Not Interested entries.</p>
 <section class="card">
 <h2>Card filters</h2>
@@ -1917,6 +1939,17 @@ step sister" spellcheck="false"></textarea></label>
 </div>
 
 </div>
+<section class="card" id="accountSyncScannerCard"><h3>Private scanner sync (Experimental)</h3>
+<p class="hint">Choose what this device does. Set your PC to scan and share, and your phone to receive only. This is independent of normal settings and list sync.</p>
+<p id="accountSyncScannerAccount" class="hint" role="status">Checking verified SpicyChat account…</p>
+<label>Shared scanner passphrase (once per device) <input type="password" id="accountSyncScannerPass" autocomplete="new-password" placeholder="At least 12 characters" maxlength="1024"/></label>
+<p class="hint">Use the same passphrase on each linked device. Only a non-exportable encryption key is saved in this browser. Nothing is sent to Archive, and raw conversation/message contents are not shared.</p>
+<label>Check for scanner updates <select id="accountSyncScannerInterval"><option value="5">Every 5 minutes</option><option value="15" selected>Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="720">Every 12 hours</option></select></label>
+<div class="button-row" id="accountSyncScannerPresets"><button type="button" data-scanner-role="producer">PC: scan + share</button><button type="button" data-scanner-role="receiver">Phone: receive only</button><button type="button" data-scanner-role="both">Scan + receive + share</button><button type="button" data-scanner-role="local">Scan locally only</button><button type="button" data-scanner-role="off">Disable scanner + sharing</button></div>
+<p class="hint">Presets apply immediately to this device only. Sharing devices upload after lightweight results settle and again when optional deep scans finish; receive-only devices do not run scanner jobs or upload results. Local results are kept when disabled.</p>
+<div class="button-row"><button type="button" id="accountSyncScannerSave">Apply interval / unlock again</button><button type="button" id="accountSyncScannerNow">Sync scanner now</button><button type="button" id="accountSyncScannerRefresh">Refresh status</button></div>
+<p id="accountSyncScannerMode" class="hint" role="status"></p><p id="accountSyncScannerStatus" class="hint" role="status" aria-live="polite"></p>
+</section>
 <div class="sub-card" id="accountSyncDevicesCard">
 <div class="account-sync-section-head"><div><h3>Linked devices</h3><p class="hint">Other linked devices can be revoked here. Last seen is not proof that a device downloaded the latest lists. The current browser can be disconnected locally without deleting its settings.</p></div><button id="accountSyncRefreshDevices" type="button">Refresh</button></div>
 <div id="accountSyncDevices"><p class="hint">Link an account to see devices.</p></div>

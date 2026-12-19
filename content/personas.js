@@ -590,7 +590,60 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
+  // The native editor can use the account's default Persona in its page
+  // metadata even though the form belongs to a different Persona.
+  let personaEditorTitleBinding = null;
+  DS.releasePersonaEditorTitle = function releasePersonaEditorTitle() {
+    const previous = personaEditorTitleBinding;
+    personaEditorTitleBinding = null;
+    previous?.observer.disconnect();
+    previous?.input.removeEventListener("input", previous.sync);
+  };
+  DS.syncPersonaEditorTitle = function syncPersonaEditorTitle() {
+    const route = location.pathname;
+    const form = /^\/personas\/edit\/[^/]+\/?$/i.test(route) &&
+      document.querySelector('[data-testid="PersonaForm-Form"]');
+    const input = form?.querySelector?.('[data-testid="PersonaForm-NameInput"]');
+    if (!DS.state.settings.enabled || !input?.isConnected) {
+      DS.releasePersonaEditorTitle();
+      return;
+    }
+    const title = document.querySelector("head > title");
+    const og = document.querySelector('meta[property="og:title"]');
+    if (personaEditorTitleBinding?.route === route && personaEditorTitleBinding.input === input &&
+        personaEditorTitleBinding.title === title && personaEditorTitleBinding.og === og) {
+      personaEditorTitleBinding.sync();
+      return;
+    }
+    DS.releasePersonaEditorTitle();
+    const sync = () => {
+      if (location.pathname !== route || !DS.state.settings.enabled || !input.isConnected ||
+          document.querySelector('[data-testid="PersonaForm-Form"]') !== form ||
+          form.querySelector('[data-testid="PersonaForm-NameInput"]') !== input) return;
+      const name = String(input.value || "").trim();
+      if (!name) return;
+      const correct = value => /^(Edit ).+(['’]s Persona - Spicychat)$/i.test(value)
+        ? value.replace(/^(Edit ).+(['’]s Persona - Spicychat)$/i, (_, prefix, suffix) => prefix + name + suffix)
+        : value;
+      const title = document.title, corrected = correct(title);
+      if (title !== corrected) document.title = corrected;
+      const og = document.querySelector('meta[property="og:title"]');
+      if (og) {
+        const value = og.getAttribute("content") || "", next = correct(value);
+        if (value !== next) og.setAttribute("content", next);
+      }
+    };
+    // Observe only editor-page metadata: React may update it after mounting.
+    const observer = new MutationObserver(sync);
+    if (title) observer.observe(title, { childList: true, characterData: true, subtree: true });
+    if (og) observer.observe(og, { attributes: true, attributeFilter: ["content"] });
+    input.addEventListener("input", sync);
+    personaEditorTitleBinding = { route, input, title, og, observer, sync };
+    sync();
+  };
+
   DS.applyPersonaPageTools = async function applyPersonaPageTools() {
+    DS.syncPersonaEditorTitle?.();
     await DS.applyPersonaLimitIndicator?.();
     DS.applyPersonaDescriptionExpansion?.();
 

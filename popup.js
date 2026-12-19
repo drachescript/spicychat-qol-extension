@@ -69,6 +69,10 @@ async function storageSet(obj) {
   delete payload.settingsPatch;
   delete payload.settings;
   if (patch) {
+    const latest = await new Promise((resolve, reject) => chrome.storage.local.get([GRANULAR_SETTINGS_INDEX_KEY], result =>
+      chrome.runtime.lastError ? reject(Error(chrome.runtime.lastError.message)) : resolve(result || {})));
+    if (Object.hasOwn(latest, GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(latest[GRANULAR_SETTINGS_INDEX_KEY])) throw Error("Invalid settings index");
+    granularSettingsIndexCache = new Set([...(latest[GRANULAR_SETTINGS_INDEX_KEY] || []), ...granularSettingsIndexCache]);
     let indexChanged = false;
     for (const [name, value] of Object.entries(patch)) {
       payload[settingStorageKey(name)] = value;

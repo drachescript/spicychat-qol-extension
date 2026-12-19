@@ -276,6 +276,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         return;
       }
 
+      if ((page.isBotProfilePage && settings.textNormalizationEnabled && settings.normalizeFancyUnicode) || DS.hasProfileDisplayNormalization?.()) {
+        await runStep("profile text normalization", () => DS.applyProfileDisplayNormalization?.());
+      }
+
       // A settled message/reply should never wake unrelated document-wide
       // cosmetic work. Only explicitly invalidated chat groups run here. Route,
       // settings and non-chat passes still use the full compatibility path.
@@ -423,7 +427,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         await runFeatureStep("bot name expander", true, () => DS.applyBotNameExpander?.());
         // Recommendation helpers load local creator identity before the final
         // card pass so own-bot filtering can work without extra page requests.
-        await runThrottledFeatureStep("recommendation helpers", !!settings.enableRecommendationHelpers || !!document.querySelector("[data-ds-recommendation-helper]"), listingMaintenanceInterval, () => DS.applyRecommendationHelpers?.(), !!options.force);
+        await runThrottledFeatureStep("recommendation helpers", !!settings.enableRecommendationHelpers || (settings.personalForYouPlacement && settings.personalForYouPlacement !== "native") || !!document.querySelector("[data-ds-recommendation-helper]"), listingMaintenanceInterval, () => DS.applyRecommendationHelpers?.(), !!options.force);
         // Description expansion runs only after promo/banner cleanup and a fresh
         // blocking/opened-card pass so hidden cards do not expand first and flash.
         await runThrottledFeatureStep("card hiding settled", cardFilteringWanted(settings) || !!document.querySelector("[data-ds-hidden-card],.ds-card-hidden,.ds-card-dimmed"), listingCardInterval, () => DS.applyCardHiding?.(), !!options.force);
@@ -452,7 +456,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       if (!listing) {
-        await runFeatureStep("recommendation helper cleanup", !!DS.state.recommendationHelpersWasActive || !!document.querySelector("[data-ds-recommendation-helper]"), () => DS.removeRecommendationHelpers?.());
+        await runFeatureStep("recommendation helper cleanup", !!DS.state.recommendationHelpersWasActive || !!DS.personalForYouListingActive?.() || !!document.querySelector("[data-ds-recommendation-helper]"), () => DS.removeRecommendationHelpers?.());
         await runFeatureStep("smart filter cleanup", !!document.querySelector("[data-ds-smart-filter],#ds-smart-filter-toolbar"), () => DS.removeSmartFilterPresets?.());
         await runFeatureStep("lorebook search filter cleanup", !!document.getElementById("ds-lorebook-search-filter") || !!document.querySelector(".ds-lorebook-search-filter-hidden"), () => DS.removeLorebookSearchFilter?.());
         await runFeatureStep("listing name sort cleanup", !!document.getElementById("ds-listing-name-sort"), () => DS.removeListingSortTools?.());

@@ -2,6 +2,7 @@
 async function load() {
   startOptionsLongTaskTiming();
   settingsAutosaveReady = false;
+  settingsExternallyChangedKeys.clear();
   const loadStarted = typeof performance !== "undefined" ? performance.now() : 0;
   setVersionText();
   renderedHeavyTabs.clear();
@@ -68,11 +69,11 @@ async function load() {
   // v0.2.31: Public Lorebook controls are opt-in from first release.
   // Also reset prerelease development installs that briefly received ON defaults.
   if (result.lorebookPublicOptInMigrationV031 !== true) {
-    settings.lorebookBlockingEnabled = false;
-    settings.applyBotBlockingToLorebooks = false;
-    settings.showLorebookBlockButtons = false;
-    settings.lorebookTrackHistory = false;
-    settings.lorebookPublicToolsEnabled = false; // legacy prerelease master switch
+    if (!Object.hasOwn(rawSettings, "lorebookBlockingEnabled")) settings.lorebookBlockingEnabled = false;
+    if (!Object.hasOwn(rawSettings, "applyBotBlockingToLorebooks")) settings.applyBotBlockingToLorebooks = false;
+    if (!Object.hasOwn(rawSettings, "showLorebookBlockButtons")) settings.showLorebookBlockButtons = false;
+    if (!Object.hasOwn(rawSettings, "lorebookTrackHistory")) settings.lorebookTrackHistory = false;
+    if (!Object.hasOwn(rawSettings, "lorebookPublicToolsEnabled")) settings.lorebookPublicToolsEnabled = false; // legacy prerelease master switch
     shouldSaveMigratedSettings = true;
     migrationPayload.lorebookPublicOptInMigrationV031 = true;
   }
@@ -81,7 +82,7 @@ async function load() {
   // Reset any older persisted automatic state once even if Settings is opened
   // before a SpicyChat content tab has had a chance to run its migration.
   if (result.quickDislikeOptInMigrationV019119 !== true) {
-    settings.quickDislikeIdleEnabled = false;
+    if (!Object.hasOwn(rawSettings, "quickDislikeIdleEnabled")) settings.quickDislikeIdleEnabled = false;
     settings.quickDislikeOnBlock = false;
     shouldSaveMigratedSettings = true;
     migrationPayload.quickDislikeOptInMigrationV019119 = true;
@@ -95,27 +96,27 @@ async function load() {
       settings.showGenerationSettings
     );
     if (!settings.showGenerationMetadata && !hasIndividualMetadataChoice) {
-      settings.showMessageTimestamps = false;
-      settings.messageTimestamp24Hour = false;
-      settings.messageTimestampDateFirst = false;
-      settings.messageTimestampShowSeconds = false;
-      settings.showGenerationModel = false;
-      settings.showGenerationElapsed = false;
-      settings.showGenerationSettings = false;
-      settings.compactGenerationMetadata = false;
+      if (!Object.hasOwn(rawSettings, "showMessageTimestamps")) settings.showMessageTimestamps = false;
+      if (!Object.hasOwn(rawSettings, "messageTimestamp24Hour")) settings.messageTimestamp24Hour = false;
+      if (!Object.hasOwn(rawSettings, "messageTimestampDateFirst")) settings.messageTimestampDateFirst = false;
+      if (!Object.hasOwn(rawSettings, "messageTimestampShowSeconds")) settings.messageTimestampShowSeconds = false;
+      if (!Object.hasOwn(rawSettings, "showGenerationModel")) settings.showGenerationModel = false;
+      if (!Object.hasOwn(rawSettings, "showGenerationElapsed")) settings.showGenerationElapsed = false;
+      if (!Object.hasOwn(rawSettings, "showGenerationSettings")) settings.showGenerationSettings = false;
+      if (!Object.hasOwn(rawSettings, "compactGenerationMetadata")) settings.compactGenerationMetadata = false;
       shouldSaveMigratedSettings = true;
     }
     migrationPayload.generationMetadataDefaultsMigrationV01841 = true;
   }
 
   if (result.backupOptInMigrationV01990 !== true) {
-    settings.botArchiveRememberSeenPublic = false;
-    settings.botBackupToolsEnabled = false;
-    settings.botArchiveOwnEditorBackups = false;
-    settings.botArchiveOnProfileVisit = false;
-    settings.botArchiveOnChatOpen = false;
-    settings.lorebookBackupToolsEnabled = false;
-    settings.lorebookBackupsEnabled = false;
+    if (!Object.hasOwn(rawSettings, "botArchiveRememberSeenPublic")) settings.botArchiveRememberSeenPublic = false;
+    if (!Object.hasOwn(rawSettings, "botBackupToolsEnabled")) settings.botBackupToolsEnabled = false;
+    if (!Object.hasOwn(rawSettings, "botArchiveOwnEditorBackups")) settings.botArchiveOwnEditorBackups = false;
+    if (!Object.hasOwn(rawSettings, "botArchiveOnProfileVisit")) settings.botArchiveOnProfileVisit = false;
+    if (!Object.hasOwn(rawSettings, "botArchiveOnChatOpen")) settings.botArchiveOnChatOpen = false;
+    if (!Object.hasOwn(rawSettings, "lorebookBackupToolsEnabled")) settings.lorebookBackupToolsEnabled = false;
+    if (!Object.hasOwn(rawSettings, "lorebookBackupsEnabled")) settings.lorebookBackupsEnabled = false;
     shouldSaveMigratedSettings = true;
     migrationPayload.backupOptInMigrationV01990 = true;
   }
@@ -131,11 +132,14 @@ async function load() {
   }
 
   if (shouldSaveMigratedSettings || Object.keys(migrationPayload).length) {
-    await storageSet({
+    if (!await storageSet({
       // Persist only the migration's changes, never all defaults from a stale snapshot.
       ...(shouldSaveMigratedSettings ? { settings: Object.fromEntries(Object.entries(settings).filter(([key, value]) => !storageValueMatches(loadedSettingsSnapshot[key], value))) } : {}),
       ...migrationPayload
-    });
+    })) {
+      setAutosaveStatus("Could not save settings migration — reopen Settings to retry", "error");
+      return;
+    }
   }
   settings.oocTemplates = normalizeOocTemplates(
     granularSettingsIndexCache.has("oocTemplates") && Array.isArray(rawSettings.oocTemplates)
@@ -352,6 +356,9 @@ async function load() {
   setChecked("chatListRenameShortcut", !!settings.chatListRenameShortcut);
   setValue("chatCollections", settings.chatCollections || "");
   setChecked("showSavedChatQuickActions", !!settings.showSavedChatQuickActions);
+  setValue("conversationDefaultTitle", settings.conversationDefaultTitle || "");
+  setValue("conversationCloneTitle", settings.conversationCloneTitle || "");
+  setValue("conversationCloneMode", settings.conversationCloneMode || "native");
 
 
 

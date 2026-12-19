@@ -27,7 +27,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "chat-tags": ["groupLastSpeakerFirst", "wrapGroupChatPicker", "showChatTags", "showChatTagLinks", "showChatTagAddButtons"],
   "creation-audit": ["enableCreationAudit", "creationAuditQuickStatus"],
   "character-token-optimizer": ["enableCharacterTokenOptimizer"],
-  "recommendation-helpers": ["enableRecommendationHelpers", "recommendationHideFavoriteBots", "recommendationHideOwnBots", "recommendationOnlyUnopened", "recommendationOnlyLorebook", "recommendationSessionHideButtons", "recommendationRandomButton", "recommendationHideLaterBots", "recommendationHideNotInterested", "recommendationPreferFavoriteCreators", "recommendationShowReasonBadges", "recommendationPreferredTags", "recommendationAvoidTags", "recommendationAvoidWords"],
+  "recommendation-helpers": ["personalForYouPlacement", "personalForYouArchiveEnabled", "enableRecommendationHelpers", "recommendationHideFavoriteBots", "recommendationHideOwnBots", "recommendationOnlyUnopened", "recommendationOnlyLorebook", "recommendationSessionHideButtons", "recommendationRandomButton", "recommendationHideLaterBots", "recommendationHideNotInterested", "recommendationPreferFavoriteCreators", "recommendationShowReasonBadges", "recommendationPreferredTags", "recommendationAvoidTags", "recommendationAvoidWords"],
   "saved-snippets": ["enableSavedTextSnippets"],
   "tags-nsfw": ["defaultDefinitionSizes", "defaultFeatureIncludes", "defaultFeatureExcludes", "favoriteOnlyCardMenu", "autoTags", "showTagTemplateButton", "groupExcludedTags", "includeTags", "excludeTags"],
   "tag-aliases": ["showTagExplanations", "enableTagAliases", "tagAliasRules", "tagAliasShowDisplay"],

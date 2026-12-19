@@ -510,13 +510,38 @@ function dsqReadSettingsPart(keys) {
     try{const p=chrome.storage.local.get(keys,data=>finish(data,chrome.runtime.lastError?.message));p?.then?.(v=>finish(v),e=>finish(null,String(e)));}catch(e){finish(null,String(e));}
   });
 }
+let dsqObservedSettingsNames = null;
+let dsqObservedSettingsNamesFlight = null;
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area !== "local") return;
+  for (const key of Object.keys(changes)) {
+    const name = settingNameFromStorageKey(key);
+    if (!name || !dsqObservedSettingsNames) continue;
+    if (Object.hasOwn(changes[key], "newValue")) dsqObservedSettingsNames.add(name);
+    else dsqObservedSettingsNames.delete(name);
+  }
+});
+async function dsqSettingsObservedNames(){
+  if (dsqObservedSettingsNames) return [...dsqObservedSettingsNames];
+  if (dsqObservedSettingsNamesFlight) return dsqObservedSettingsNamesFlight;
+  if (typeof chrome.storage.local.getKeys !== "function") return [];
+  dsqObservedSettingsNamesFlight = new Promise(resolve => {
+    let done = false;
+    const finish = keys => { if (done) return; done = true; clearTimeout(timer); const names = Array.isArray(keys) ? keys.map(settingNameFromStorageKey).filter(name => name && !["__proto__", "constructor", "prototype"].includes(name)) : [];
+      if (Array.isArray(keys)) dsqObservedSettingsNames = new Set(names);
+      resolve(names); };
+    const timer = setTimeout(() => finish(null), 1500);
+    try { const p = chrome.storage.local.getKeys(keys => finish(chrome.runtime.lastError ? null : keys)); p?.then?.(finish, () => finish(null)); } catch { finish(null); }
+  }).finally(() => { dsqObservedSettingsNamesFlight = null; });
+  return dsqObservedSettingsNamesFlight;
+}
 async function dsqReadSharedSettingsProjection(){
   const first=await dsqReadSettingsPart(["settings",GRANULAR_SETTINGS_INDEX_KEY,GRANULAR_SETTINGS_MIGRATION_KEY]);
   const raw=first[GRANULAR_SETTINGS_INDEX_KEY];
   if(first[GRANULAR_SETTINGS_MIGRATION_KEY]===true&&raw===undefined)throw Error("Migrated settings index missing");
   if(raw!==undefined&&(!Array.isArray(raw)||raw.some(name=>typeof name!=="string"||!name.trim()||name!==name.trim()||["__proto__","constructor","prototype"].includes(name))))throw Error("Invalid settings index");
   if(Object.hasOwn(first,"settings")&&(!first.settings||typeof first.settings!=="object"||Array.isArray(first.settings)))throw Error("Invalid settings record");
-  const index=[...new Set(raw||[])];
+  const index=[...new Set([...(raw||[]), ...await dsqSettingsObservedNames()])];
   const granular=index.length?await dsqReadSettingsPart(index.map(settingStorageKey)):{};
   if(index.some(name=>!Object.hasOwn(granular,settingStorageKey(name))))throw Error("Incomplete settings projection");
   const merged={...(first.settings||{})};
@@ -557,7 +582,7 @@ async function dsqReadStorageUnshared(keys) {
   const first = await new Promise(resolve => chrome.storage.local.get(firstKeys, resolve));
   const result = first || {};
   if (wantsSettings) {
-    const index = [...new Set((Array.isArray(result[GRANULAR_SETTINGS_INDEX_KEY]) ? result[GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean))];
+    const index = [...new Set([...(Array.isArray(result[GRANULAR_SETTINGS_INDEX_KEY]) ? result[GRANULAR_SETTINGS_INDEX_KEY] : []).map(name => String(name || "").trim()).filter(Boolean), ...await dsqSettingsObservedNames()])];
     granularSettingsIndexCache = new Set(index);
     const granular = localKeys == null || !index.length
       ? result
@@ -589,7 +614,11 @@ async function storageSet(values) {
   if (payload.settings && typeof payload.settings === "object") {
     const settings = payload.settings;
     delete payload.settings;
-    let indexChanged = false;
+    const latest = await dsqReadSettingsPart([GRANULAR_SETTINGS_INDEX_KEY]);
+    if (Object.hasOwn(latest, GRANULAR_SETTINGS_INDEX_KEY) && !Array.isArray(latest[GRANULAR_SETTINGS_INDEX_KEY])) return false;
+    const previousIndex = latest[GRANULAR_SETTINGS_INDEX_KEY] || [];
+    granularSettingsIndexCache = new Set([...previousIndex, ...await dsqSettingsObservedNames()]);
+    let indexChanged = granularSettingsIndexCache.size !== previousIndex.length;
     for (const [name, value] of Object.entries(settings)) {
       payload[settingStorageKey(name)] = value;
       if (!granularSettingsIndexCache.has(name)) { granularSettingsIndexCache.add(name); indexChanged = true; }
@@ -670,7 +699,8 @@ const dsqChatExportProtectedTabs = new Map();
 function dsqChatExportTabProtected(tab) {
   const row = dsqChatExportProtectedTabs.get(Number(tab?.id));
   if (!row) return false;
-  if (row.until < Date.now() || !String(tab?.url || '').includes(row.path)) {
+  const route=dsqExportRoute(tab?.url);
+  if (row.until < Date.now() || !route||route.origin!==row.origin||'/chat/'+route.bot+'/'+route.conv!==row.path) {
     dsqChatExportProtectedTabs.delete(Number(tab?.id)); return false;
   }
   return true;
@@ -692,31 +722,70 @@ function dsqOpenChatExportDatabase() {
   }).catch(error => { dsqChatExportDatabase = null; throw error; });
   return dsqChatExportDatabase;
 }
-function dsqChatExportScope(sender, message) {
-  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-  const parse = raw => {
-    try {
-      const url = new URL(raw || '');
-      const parts = url.pathname.split('/').filter(Boolean), i = parts.indexOf('chat');
-      if (url.protocol !== 'https:' || !['spicychat.ai','www.spicychat.ai'].includes(url.hostname) || i < 0 || !uuid.test(parts[i+1] || '') || (parts.length !== i+2 && parts.length !== i+3)) return null;
-      return {origin:url.origin, bot:parts[i+1].toLowerCase(), conv:parts.length===i+3?parts[i+2].toLowerCase():''};
-    } catch { return null; }
-  };
-  const frame=parse(sender?.url), tab=parse(sender?.tab?.url);
-  const bot=String(message.characterId||''), conv=String(message.conversationId||'');
-  // A document may start on /chat/<bot> and acquire its conversation ID
-  // through SPA history. The browser's top-frame sender and current tab
-  // metadata must agree on origin and bot; never trust a page-supplied URL.
-  const exact=r=>r&&r.bot===bot&&r.conv===conv;
-  const current=sender?.tab?.url ? tab : frame;
-  if (sender?.id !== chrome.runtime.id || sender?.frameId !== 0 ||
-      (sender.documentLifecycle && sender.documentLifecycle !== 'active') ||
-      !uuid.test(bot) || !uuid.test(conv) || !frame || !current ||
-      frame.origin!==current.origin || frame.bot!==bot || !exact(current)) {
-    const error=Error('Open the exact saved conversation to access its export checkpoint. Reload the current chat if its route recently changed.');
-    error.code='checkpoint-route-mismatch';throw error;
-  }
-  return { key: `${bot}:${conv}`, path: `/chat/${bot}/${conv}`, tabId: Number(sender.tab?.id) };
+// Browser-owned tab URL plus a challenge to its *current* top frame. A
+// MessageSender URL can describe the initial document rather than the SPA
+// conversation. A document-local capability never enters page DOM or logs.
+const dsqExportUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+function dsqExportRoute(raw) {
+  try {
+    const url=new URL(raw||'');
+    if(url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname)||url.port||url.username||url.password)return null;
+    const parts=url.pathname.split('/').filter(Boolean);
+    if(parts.length&&/^[a-z]{2}(?:-[a-z]{2})?$/i.test(parts[0]))parts.shift();
+    const valid=parts[0]==='chat'&&dsqExportUuid.test(parts[1]||'')&&(parts.length===2||parts.length===3&&dsqExportUuid.test(parts[2]||''));
+    return {origin:url.origin,shape:valid?(parts.length===3?'saved-chat':'bot-chat'):parts[0]==='chats'?'chat-list':'other',bot:valid?parts[1].toLowerCase():'',conv:valid&&parts.length===3?parts[2].toLowerCase():''};
+  }catch{return null;}
+}
+function dsqExportBindingError(reason, evidence={}) {
+  // The trace contains only bounded categorical values, never the request
+  // object, URL, account scope, conversation ID or document capability.
+  try{qolBackgroundTrace('checkpoint-preflight','chat-export',{outcome:'rejected',reason,...evidence},{critical:true});}catch{}
+  const error=Error('Open the exact saved conversation on the verified account to access its export checkpoint. Reload the current chat if its route or session recently changed.');
+  error.code='checkpoint-route-mismatch';error.bindingReason=reason;return error;
+}
+function dsqProbeExportDocument(tabId, message) {
+  return new Promise(resolve=>{
+    let settled=false;
+    const finish=value=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);};
+    const timer=setTimeout(()=>finish(null),10000);
+    try{const pending=chrome.tabs.sendMessage(tabId,message,{frameId:0},response=>finish(chrome.runtime.lastError?null:response||null));if(pending?.then)pending.then(response=>finish(response||null),()=>finish(null));}catch{finish(null);}
+  });
+}
+async function dsqChatExportScope(sender,message) {
+  const frame=dsqExportRoute(sender?.url), reportedTab=dsqExportRoute(sender?.tab?.url);
+  const evidence={senderShape:frame?.shape||'untrusted',reportedTabShape:reportedTab?.shape||'unavailable',lifecycle:['active','prerender','cached','pending_deletion'].includes(sender?.documentLifecycle)?sender.documentLifecycle:'unavailable',topFrame:sender?.frameId===0,documentIdentityPresent:typeof sender?.documentId==='string'};
+  const reject=reason=>{throw dsqExportBindingError(reason,evidence);};
+  const bot=String(message.characterId||'').toLowerCase(),conv=String(message.conversationId||'').toLowerCase(),tabId=sender?.tab?.id,binding=message.binding;
+  if(sender?.id!==chrome.runtime.id)reject('extension-identity');
+  if(sender.frameId!==0)reject('not-top-frame');
+  if(sender.documentLifecycle&&sender.documentLifecycle!=='active')reject('inactive-document');
+  if(!Number.isInteger(tabId)||tabId<0)reject('tab-unavailable');
+  if(!dsqExportUuid.test(bot)||!dsqExportUuid.test(conv))reject('invalid-conversation');
+  if(!frame||(sender.origin&&sender.origin!==frame.origin)||(sender.tab.url&&(!reportedTab||reportedTab.origin!==frame.origin)))reject('untrusted-origin');
+  if(!binding||!dsqExportUuid.test(binding.documentNonce||'')||binding.operationNonce!=null&&!dsqExportUuid.test(binding.operationNonce)||!Number.isSafeInteger(binding.routeEpoch)||binding.routeEpoch<0||! /^[a-f0-9]{64}$/.test(binding.accountScope||''))reject('binding-unavailable');
+  const exact=r=>r?.origin===frame.origin&&r.bot===bot&&r.conv===conv;
+  const live=await tabsGet(tabId),current=dsqExportRoute(live?.url);
+  evidence.currentTabShape=current?.shape||'unavailable';evidence.senderRouteExact=exact(frame);evidence.reportedTabRouteExact=exact(reportedTab);
+  if(!live||live.id!==tabId||live.discarded===true)reject('current-tab-unavailable');
+  if(!exact(current))reject('current-route-mismatch');
+  if(live.pendingUrl&&!exact(dsqExportRoute(live.pendingUrl)))reject('navigation-pending');
+  // Target frame 0, NOT the potentially stale MessageSender document. The
+  // current content document must possess the exact initiating nonce and
+  // still have the same route epoch and observed native-account scope.
+  const proof=await dsqProbeExportDocument(tabId,{type:'DS_CHAT_EXPORT_BINDING_PROBE',characterId:bot,conversationId:conv,binding});
+  if(proof?.ok!==true)reject(['document-mismatch','route-changed','account-changed','account-unavailable','inactive-document'].includes(proof?.reason)?proof.reason:'document-unconfirmed');
+  const after=await tabsGet(tabId);
+  if(!after||after.id!==tabId||after.discarded===true||!exact(dsqExportRoute(after.url))||after.pendingUrl&&!exact(dsqExportRoute(after.pendingUrl)))reject('route-changed-after-probe');
+  return {key:bot+':'+conv,path:'/chat/'+bot+'/'+conv,tabId,origin:frame.origin,accountScope:binding.accountScope,documentNonce:binding.documentNonce,operationNonce:binding.operationNonce||binding.documentNonce,routeEpoch:binding.routeEpoch};
+}
+function dsqExportAssertOwner(job,scope){
+  if(job?.accountScope&&job.accountScope!==scope.accountScope)throw dsqExportBindingError('saved-account-mismatch');
+}
+function dsqExportPublicResult(result){
+  if(!result)return result;
+  const out={...result};
+  for(const key of ['job','recovery'])if(out[key]){const {accountScope,...visible}=out[key];out[key]=visible;}
+  return out;
 }
 // Settings maintenance is authorized independently of the conversation route.
 // The reviewed snapshot is kept in worker memory, never returned with IDs/text.
@@ -769,6 +838,7 @@ function dsqExportDiscardRecovery(scope,jobs,pages,done=()=>{}) {
   const key=dsqExportRecoveryKey(scope),read=jobs.get(key);
   read.onsuccess=()=>{
     const stage=read.result;
+    if(stage?.accountScope&&stage.accountScope!==scope.accountScope){try{jobs.transaction.abort();}catch{}return;}
     if(stage){pages.delete(dsqExportPageRange(dsqExportPageKey(scope,stage)));jobs.delete(key);}
     done();
   };
@@ -874,6 +944,7 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
   const key=dsqExportRecoveryKey(scope), action=message.action,req=jobs.get(key);
   req.onsuccess=()=>{try{
     const stage=req.result||null;
+    dsqExportAssertOwner(stage,scope);
     const baseMatches=!!old&&old.jobId===message.jobId&&old.revision===message.revision;
     const current=stage&&old&&stage.baseJobId===old.jobId&&stage.baseRevision===old.revision;
     if(!baseMatches)throw Error('Saved capture changed; reopen Export before continuing recovery');
@@ -888,7 +959,7 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
         pages.delete(dsqExportPageRange(dsqExportPageKey(scope,stage)));
       }
       const next={jobId:crypto.randomUUID(),branchStorage:true,baseJobId:old.jobId,baseRevision:old.revision,revision:0,pages:0,rawUniqueCount:0,linksChecked:0,lastExpectedPrev:'',lastHasLink:false,cursor:'',firstIds,headLinks,cursorHistory:[],headIds:firstIds.slice(0,20),limit,expectedCount:count,lastReportedCount:count,allActiveCount:0,standardCount:0,bytes:0,reason:'branch-recovery',checkpointAt:Date.now(),persona:message.persona?{name:String(message.persona.name||'').slice(0,2000),avatar_url:String(message.persona.avatar_url||'').slice(0,4000)}:null};
-      jobs.put(next,key);respond({recovery:next,restarted:!!stage});return;
+      jobs.put({...next,accountScope:scope.accountScope},key);respond({recovery:next,restarted:!!stage});return;
     }
     if(!stage||stage.jobId!==message.recoveryId||stage.revision!==message.recoveryRevision||(!current&&action!=='recovery-audit'))throw Error('Recovery stage changed; reopen Export');
     const pageKey=dsqExportPageKey(scope,stage);
@@ -902,7 +973,7 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
       if(stage.pages>=DSQ_EXPORT_RECOVERY_MAX_PAGES||bytes>8*1024*1024||stage.bytes+bytes>DSQ_EXPORT_RECOVERY_MAX_BYTES)throw Error('Recovery storage safety limit reached; previous capture retained');
       const evidence=dsqExportRecoveryPageEvidence(page,stage);
       const next={...stage,...evidence,revision:stage.revision+1,pages:stage.pages+1,cursorHistory:[...(stage.cursorHistory||[]),evidence.cursor],bytes:stage.bytes+bytes,checkpointAt:Date.now()};
-      const commit=()=>{pages.add({...page,jobId:stage.jobId},[pageKey,next.pages]);jobs.put(next,key);respond({recovery:next});};
+      const commit=()=>{pages.add({...page,jobId:stage.jobId},[pageKey,next.pages]);jobs.put({...next,accountScope:scope.accountScope},key);respond({recovery:next});};
       if(message.graphRepair===true){
         // Graph repair may select a different cursor than response list order.
         // Check every selected identity and its pending parent against the
@@ -935,7 +1006,7 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
       const next={jobId:stage.jobId,branchStorage:true,revision:old.revision+1,pages:stage.pages,limit:stage.limit,cursor:'',reason:message.reason,rootEvidence:message.reason==='api-chain-start'?'explicit-root':'saved-root-matched',expectedCount:stage.expectedCount||stage.lastReportedCount,lastReportedCount:stage.lastReportedCount,rawUniqueCount:raw,rawRowsSeen:raw,duplicateRawRows:0,missingRawIds:0,chainBreaks:0,linksChecked:stage.linksChecked,lastExpectedPrev:'',headIds:stage.headIds,persona:stage.persona,countChanged:false,headChanged:false,allActiveCount:active,standardCount:standard,checkpointAt:Date.now(),lastRequestAt:Date.now(),elapsedMs:numeric('elapsedMs'),requestMs:numeric('requestMs'),networkMs:numeric('networkMs'),retries:numeric('retries'),authRefreshes:numeric('authRefreshes'),chainVerificationCpuMs:numeric('chainVerificationCpuMs'),originalRetrievalMs:null,retrievalElapsedMs:null,options:message.options,automaticRefresh:true,branchRecovered:true,complete:true,mountedEvidence:mounted.length?{status:'matched',checked:mounted.length,missing:0,orderMatches:true}:{status:'not-checked'}};
       // Old active namespace and the recovery record are removed atomically;
       // the new active job points to the already written staged pages.
-      pages.delete(dsqExportPageRange(dsqExportPageKey(scope,old)));jobs.put(next,scope.key);jobs.delete(key);respond({job:next});
+      pages.delete(dsqExportPageRange(dsqExportPageKey(scope,old)));jobs.put({...next,accountScope:scope.accountScope},scope.key);jobs.delete(key);respond({job:next});
     };
     const finish=()=>{
       if(message.reason==='api-chain-start'){publish();return;}
@@ -1039,6 +1110,20 @@ function dsqCreateSavedGraphAudit(job, mountedIds) {
     report.mounted={status:mountedIds.length?(missing||!orderMatches?'conflict':'matched'):'not-checked',checked:mountedIds.length,missing,orderMatches};
     if(missing||!orderMatches)report.structuralIssues++;
     report.graphVerified=report.auditComplete&&report.structuralIssues===0;
+    report.headReachableCount=report.verifiedActiveChainLength;
+    const boundaryNode=nodes.get(id);
+    report.headChainBoundary=reachedRoot?'root':boundaryNode?.active&&boundaryNode.parent!==null?'cycle':boundaryNode?.parent===null?'missing-link':'missing-parent';
+    let contiguous=true,unresolvedPrefix=0,rawMissing=0,rawLast=Infinity,rawOrder=true;
+    for(const node of nodes.values()){
+      if(node.active!==(node.ordinal<report.headReachableCount))contiguous=false;
+      if(!node.active&&node.parent&& !nodes.has(node.parent))unresolvedPrefix++;
+    }
+    for(const key of mountedIds){const ordinal=nodes.get(key)?.ordinal;if(ordinal===undefined){rawMissing++;continue;}if(ordinal>=rawLast)rawOrder=false;rawLast=ordinal;}
+    report.rawMounted={status:mountedIds.length?(rawMissing||!rawOrder?'conflict':'matched'):'not-checked',checked:mountedIds.length,missing:rawMissing,orderMatches:!rawMissing&&rawOrder};
+    report.unresolvedPrefixParentCount=unresolvedPrefix;
+    report.inheritedPrefixCandidate=report.auditComplete&&report.rawCountMatches&&report.headChainBoundary==='missing-parent'&&contiguous&&report.offBranchCount>0&&unresolvedPrefix>=Math.max(1,report.offBranchCount-1);
+    report.unclassifiedCount=report.graphVerified?0:report.offBranchCount;
+    report.offBranchMembershipVerified=report.graphVerified;
     return {report,offBranchIds:report.graphVerified&&offBranchIds.length===report.offBranchCount?offBranchIds:null};
   };
   return {add,finish,next:()=>nextPage};
@@ -1046,15 +1131,21 @@ function dsqCreateSavedGraphAudit(job, mountedIds) {
 
 async function dsqChatExportCheckpoint(message, sender) {
   if (message.action === 'settings-overview' || message.action === 'settings-clear') return dsqChatExportMaintenance(message,sender);
-  const scope = dsqChatExportScope(sender, message);
   const action = message.action;
-  if (action === 'release') { dsqChatExportProtectedTabs.delete(scope.tabId); return { ok: true }; }
-  if (scope.tabId) dsqChatExportProtectedTabs.set(scope.tabId, {path:scope.path,until:Date.now()+300000});
+  if(action==='release'){
+    // No database access. A stale operation may release only its own lease,
+    // never the new conversation's or another operation's protection.
+    const tabId=sender?.tab?.id,b=message.binding,lease=dsqChatExportProtectedTabs.get(tabId),frame=dsqExportRoute(sender?.url);
+    if(sender?.id===chrome.runtime.id&&sender.frameId===0&&lease&&frame?.origin===lease.origin&&b?.documentNonce===lease.documentNonce&&(b.operationNonce||b.documentNonce)===lease.operationNonce&&b.routeEpoch===lease.routeEpoch&&b.accountScope===lease.accountScope&&lease.path==='/chat/'+String(message.characterId).toLowerCase()+'/'+String(message.conversationId).toLowerCase())dsqChatExportProtectedTabs.delete(tabId);
+    return {ok:true};
+  }
+  let scope = await dsqChatExportScope(sender, message);
+  if (Number.isInteger(scope.tabId)) dsqChatExportProtectedTabs.set(scope.tabId, {path:scope.path,origin:scope.origin,documentNonce:scope.documentNonce,operationNonce:scope.operationNonce,routeEpoch:scope.routeEpoch,accountScope:scope.accountScope,until:Date.now()+300000});
   if(action==='download-status'){
     // Exact, unguessable blob URL from this conversation's origin only. Do not
     // expose browser download lists, paths, filenames or unrelated URLs.
     const url=String(message.blobUrl||'');
-    const origin=new URL(sender.url||sender.tab.url).origin;
+    const origin=scope.origin;
     if(!url.startsWith(`blob:${origin}/`)||! /^[0-9a-f-]{36}$/i.test(url.slice(`blob:${origin}/`.length)))throw Error('Invalid export download reference');
     if(!chrome.downloads?.search||!chrome.permissions?.contains)return {ok:true,state:'unavailable'};
     const granted=await new Promise(resolve=>chrome.permissions.contains({permissions:['downloads']},allowed=>resolve(!chrome.runtime.lastError&&allowed)));
@@ -1067,19 +1158,24 @@ async function dsqChatExportCheckpoint(message, sender) {
       resolve({ok:true,state:['complete','interrupted','in_progress'].includes(item.state)?item.state:'unconfirmed'});
     }));
   }
+  const dbOpenAt=performance.now();
   const db = await dsqOpenChatExportDatabase();
+  if(performance.now()-dbOpenAt>50)scope=await dsqChatExportScope(sender,message);
+  // Revalidate after opening the database if the open was cold/async; no page
+  // can write under a different conversation key.
   const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short' || action==='replace-short-graph' || action==='replace-branch' || ['recovery-begin','recovery-commit','recovery-finish'].includes(action);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['jobs','pages'], write ? 'readwrite' : 'readonly');
     const jobs = tx.objectStore('jobs'), pages = tx.objectStore('pages');
     let result, failure;
     const abort = error => { failure = error; try { tx.abort(); } catch {} };
-    tx.oncomplete = () => resolve({ok:true,...result});
+    tx.oncomplete = () => resolve({ok:true,...dsqExportPublicResult(result)});
     tx.onabort = tx.onerror = () => reject(failure || tx.error || Error('Export checkpoint transaction failed'));
     const req = jobs.get(scope.key);
     req.onsuccess = () => {
       try {
         const old = req.result || null;
+        dsqExportAssertOwner(old,scope);
         const pageKey=dsqExportPageKey(scope,old);
         if(action.startsWith('recovery-')){dsqExportRecoveryOperation(message,scope,old,jobs,pages,value=>{result=value;},abort);return;}
         if (action === 'get') { result = { job: old }; return; }
@@ -1144,7 +1240,7 @@ async function dsqChatExportCheckpoint(message, sender) {
           if(!report.graphVerified||report.structuralIssues||report.mounted.status!=='matched'||report.linksChecked!==next.linksChecked||report.contradictions!==next.chainBreaks)throw Error('Fresh history graph could not be verified; previous capture retained');
           const publish=()=>{
             const committed={...next,branchStorage:false,checkpointAt:Date.now(),complete:true,mountedEvidence:report.mounted};
-            pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put(committed,scope.key);
+            pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put({...committed,accountScope:scope.accountScope},scope.key);
             dsqExportDiscardRecovery(scope,jobs,pages);result={job:committed,report,offBranchIds};
           };
           // If the prior capture established a terminal root, preserve that
@@ -1173,7 +1269,7 @@ async function dsqChatExportCheckpoint(message, sender) {
             for(const row of page.messages){if(!pageIds.has(row.id)||activeIds.has(row.id))throw Error('Invalid branch message identity');activeIds.add(row.id);active++;if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
           }
           if(expected||next.rawUniqueCount!==raw||next.rawRowsSeen!==raw||next.linksChecked!==raw-1||next.allActiveCount!==active||next.standardCount!==standard||JSON.stringify(next.headIds)!==JSON.stringify([...ids].slice(0,20))||(next.reason==='api-chain-start'&&!lastHasLink))throw Error('Invalid branch totals or root');
-          const publish=()=>{pages.delete(dsqExportPageRange(pageKey));batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[scope.key,i+1]));jobs.put({...next,branchStorage:false,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};};
+          const publish=()=>{pages.delete(dsqExportPageRange(pageKey));batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[scope.key,i+1]));jobs.put({...next,accountScope:scope.accountScope,branchStorage:false,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};};
           if(next.reason==='api-chain-start'){publish();return;}
           if(!['api-exhausted','api-chain-start'].includes(old.reason))throw Error('Saved root unavailable');
           const oldestPage=old.pageSegments?.[0]?.last||old.pages;
@@ -1192,7 +1288,7 @@ async function dsqChatExportCheckpoint(message, sender) {
           if(next.reason==='api-chain-start'&&!links.has(page.rawIds.at(-1)))throw Error('Missing explicit root evidence');
           for(const row of page.messages){if(!ids.has(row.id)||active.has(row.id))throw Error('Invalid replacement message identity');active.add(row.id);if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
           if(next.allActiveCount!==active.size||next.standardCount!==standard)throw Error('Invalid replacement counts');
-          const publish=()=>{pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put({...next,branchStorage:false,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};};
+          const publish=()=>{pages.delete(dsqExportPageRange(pageKey));pages.add({...page,jobId:next.jobId},[scope.key,1]);jobs.put({...next,accountScope:scope.accountScope,branchStorage:false,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};};
           if(next.reason==='api-chain-start'){publish();return;}
           // An empty terminal page without an explicit root must agree with
           // the oldest saved ID. Never replace on an unexplained truncation.
@@ -1217,7 +1313,7 @@ async function dsqChatExportCheckpoint(message, sender) {
           }
           if(next.rawUniqueCount!==old.rawUniqueCount+raw||next.allActiveCount!==old.allActiveCount+active||next.standardCount!==old.standardCount+standard||next.complete!==false)throw Error('Invalid appended counts');
           batch.forEach((page,i)=>pages.add({...page,jobId:next.jobId},[pageKey,old.pages+i+1]));
-          jobs.put({...next,branchStorage:old.branchStorage===true,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};return;
+          jobs.put({...next,accountScope:scope.accountScope,branchStorage:old.branchStorage===true,checkpointAt:Date.now()},scope.key);dsqExportDiscardRecovery(scope,jobs,pages);result={revision:next.revision};return;
         }
         if (action !== 'commit') throw Error('Unknown checkpoint operation');
         const next = message.job;
@@ -1228,7 +1324,7 @@ async function dsqChatExportCheckpoint(message, sender) {
           if (!Array.isArray(message.page.rawIds) || !Array.isArray(message.page.messages) || message.page.rawIds.length > 200 || message.page.messages.length > 200) throw Error('Invalid checkpoint page');
           pages.add({...message.page,jobId:next.jobId},[pageKey,next.pages]);
         }
-        jobs.put({...next,branchStorage:old?.branchStorage===true,checkpointAt:Date.now()},scope.key); result={revision:next.revision};
+        jobs.put({...next,accountScope:scope.accountScope,branchStorage:old?.branchStorage===true,checkpointAt:Date.now()},scope.key); result={revision:next.revision};
         // A terminal refresh or resumed partial write invalidates the prior revision.
         if(old&&old.reason!=='fetching')dsqExportDiscardRecovery(scope,jobs,pages);
       } catch(error) { abort(error); }

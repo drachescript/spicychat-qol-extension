@@ -26,6 +26,7 @@ if (!(() => { try {
   const LOREBOOK_EXPORT_WORKER_PARAM = "dsQolLorebookBackupWorker";
   let requested = false;
   let bridgeWanted = false;
+  let idleScanEnabled = false;
 
   function sendControl(enabled) {
     try {
@@ -85,6 +86,8 @@ if (!(() => { try {
   function isBotProfileRoute() {
     return /^\/(?:[a-z]{2}\/)?chatbot\/[0-9a-f-]{20,}(?:[/?#]|$)/i.test(String(location.pathname || ""));
   }
+
+  function isPersonalListingRoute() { return /^\/(?:[a-z]{2}\/)?(?:discover|recommended-bots|recommendations)?\/?$/i.test(location.pathname); }
 
   function isChatRoute() {
     return /^\/(?:[a-z]{2}\/)?chat\/[0-9a-f-]{20,}(?:\/[0-9a-f-]{20,})?(?:[/?#]|$)/i.test(String(location.pathname || ""));
@@ -170,6 +173,9 @@ if (!(() => { try {
     const enabled = !!(settings && settings.enabled !== false && (
       (managedNativeHealthEnabled && managedNativeHealthPlatform()) ||
       settings.showCardGreetingTokenInfo ||
+      idleScanEnabled ||
+      isPersonalListingRoute() ||
+      (settings.personalForYouPlacement && settings.personalForYouPlacement !== "native") ||
       publicArchiveNeedsProfileBridge ||
       chatExportNeedsAuthBridge ||
       chatListImportNeedsAuthBridge ||
@@ -189,13 +195,13 @@ if (!(() => { try {
   // SpicyChat performs the useful authenticated requests very early during page
   // boot. Start the lightweight MAIN-world bridge immediately on routes that can
   // later need that auth, before waiting for extension settings to hydrate.
-  if (isArchiveSetupRoute() || isChatRoute() || isChatListRoute() || isFavoritesRoute() || isMyCreationsBackupRoute() || isLorebookEditorRoute() || isLorebookBackupWorkerRoute() || isRecommendationWorkerRoute() || isBotStatusWorkerRoute()) {
+  if (isPersonalListingRoute() || isArchiveSetupRoute() || isChatRoute() || isChatListRoute() || isFavoritesRoute() || isMyCreationsBackupRoute() || isLorebookEditorRoute() || isLorebookBackupWorkerRoute() || isRecommendationWorkerRoute() || isBotStatusWorkerRoute()) {
     bridgeWanted = true;
     inject();
   }
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "enableFavoritesCollectionManager", "passiveFavoritesIdBackup"];
+  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "enableFavoritesCollectionManager", "passiveFavoritesIdBackup", "personalForYouPlacement"];
   const watchedSettings = {};
   const MANAGED_HEALTH_FLAG="dsSctNativeHealthEnabledV1";let managedNativeHealthEnabled=false;
   function managedNativeHealthPlatform(){try{return !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'')&&/^chrome-extension:\/\/[a-p]{32}\/$/.test(globalThis.chrome?.runtime?.getURL?.('')||'');}catch{return false;}}
@@ -209,12 +215,14 @@ if (!(() => { try {
       if (Object.prototype.hasOwnProperty.call(result, key)) next[name] = result[key];
     }
     if(Object.prototype.hasOwnProperty.call(result,MANAGED_HEALTH_FLAG))managedNativeHealthEnabled=result[MANAGED_HEALTH_FLAG]===true;
+    idleScanEnabled=result.dsqIdleReadConfigV1?.enabled===true;
     Object.assign(watchedSettings, next);
     return watchedSettings;
   }
 
   function applyWatchedChanges(changes = {}) {
     let changed = false;
+    if(changes.dsqIdleReadConfigV1){idleScanEnabled=changes.dsqIdleReadConfigV1.newValue?.enabled===true;changed=true;}
     if(changes[MANAGED_HEALTH_FLAG]){managedNativeHealthEnabled=changes[MANAGED_HEALTH_FLAG].newValue===true;changed=true;}
     if (changes.settings) { Object.assign(watchedSettings, changes.settings.newValue || {}); changed = true; }
     for (const name of watchedSettingNames) {
@@ -228,7 +236,7 @@ if (!(() => { try {
   }
 
   const compat = globalThis.DSQBrowserApiCompat;
-  void compat?.readLocal?.(["settings", MANAGED_HEALTH_FLAG, ...watchedSettingNames.map(settingStorageKey)]).then(result => {
+  void compat?.readLocal?.(["settings", "dsqIdleReadConfigV1", MANAGED_HEALTH_FLAG, ...watchedSettingNames.map(settingStorageKey)]).then(result => {
     if (result) syncFromSettings(hydrateWatchedSettings(result));
   }).catch(() => {});
   compat?.watchLocal?.((changes, area) => {

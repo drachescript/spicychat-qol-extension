@@ -84,6 +84,7 @@ if (!(() => { try {
   const TIMEOUT_MS = 7000;
 
   let capturedToken = "";
+  let personalSessionToken = "", personalSessionIdentity = null;
   let capturedGuest = "";
   let capturedCountry = "";
   let capturedAppVersion = "";
@@ -259,6 +260,13 @@ if (!(() => { try {
 
   function exposeCapturedAuthState() {
     try {
+      if(personalSessionToken!==capturedToken){
+        const previous=personalSessionIdentity,next=quotaBearerIdentity(capturedToken);
+        const changed=!!personalSessionToken&&(!previous||!next||previous!==next);
+        personalSessionToken=capturedToken;personalSessionIdentity=next;
+        if(changed)window.dispatchEvent(new CustomEvent("ds-qol-private-session-changed-v1"));
+      }
+
       setRootAttribute("data-ds-card-token-main-auth", isJwt(capturedToken) ? "1" : "0");
       setRootAttribute("data-ds-card-token-main-guest", isGuest(capturedGuest) ? "1" : "0");
       setRootAttribute("data-ds-card-token-main-auth-at", String(Math.max(0, Number(capturedAt || 0))));
@@ -1889,7 +1897,7 @@ if (!(() => { try {
     // The bridge returns only compact identities and positive role evidence.
     if(organizer&&(speed||!collectionReadRoute()||!['list','history'].includes(d.action)||! /^[a-f0-9]{64}$/.test(d.scopeKey||'')))return;
     if(speed && (location.pathname!=='/chats'||new URLSearchParams(location.search).get('ds-research-export')!=='1'||!['account','list','history'].includes(d.action)))return;
-    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata','cachedAccount'].includes(d.action))return;
+    if(!active||!statsUuid(requestId)||!['account','list','history','favorites','botMetadata','personaMetadata','cachedAccount','favoritePage','collections','collectionMembers'].includes(d.action))return;
     const now=()=>typeof performance!=='undefined'?performance.now():Date.now(),handlerAt=now();
     const timing={version:1,nativeRequests:0,accountRequests:0,fetchBodyMs:0,decodeMs:0};
     const send=(data)=>{
@@ -1908,8 +1916,9 @@ if (!(() => { try {
     const token=capturedToken;
     if(!isJwt(token)||!quotaBearerIdentity(token)){send({ok:false,error:'Native session not captured. Open or reload My Chats.',...(speed?{code:'authentication'}:{})});return;}
     if(!organizer&&d.action!=='account'&&(!statsAccountId(d.accountId)||(d.idleRead!==true&&!['botMetadata','personaMetadata'].includes(d.action)&&!/^\/(?:[a-z]{2}\/)?chats\/?$/i.test(location.pathname)))){send({ok:false,error:'Scanning requires a verified account; manual scans require My Chats.'});return;}
-    if(d.action==='history'&&(!statsUuid(d.botId)||!statsUuid(d.conversationId))||d.botId&&!statsUuid(d.botId)||d.cursor&&!statsUuid(d.cursor)){send({ok:false,error:'Invalid native read identifiers.'});return;}
-    statsBusy=true;let lastReadStatus=0;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
+    if(['favoritePage','collections','collectionMembers'].includes(d.action)&&d.idleRead!==true){send({ok:false,error:'Shared scanner action required.'});return;}
+    if(d.action==='history'&&(!statsUuid(d.botId)||!statsUuid(d.conversationId))||d.botId&&!statsUuid(d.botId)||d.cursor&&d.action!=='favoritePage'&&!statsUuid(d.cursor)){send({ok:false,error:'Invalid native read identifiers.'});return;}
+    statsBusy=true;let lastReadStatus=0;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),speed&&d.action==='history'?45000:25000);
     const initialBearer=organizer?quotaBearerIdentity(token):null;
     const check=()=>{if(!active)throw statsReadError('bridge-inactive','Native reader is no longer active. Reopen Favorites and resume.');if(organizer){if(!collectionReadRoute())throw statsReadError('route-changed','Favorites page changed. Reopen and resume.');if(!initialBearer||quotaBearerIdentity(capturedToken)!==initialBearer)throw statsReadError('account-changed','Native account changed or disconnected. Reconnect and resume.');}else if(token!==capturedToken)throw statsReadError('session-changed','Native session changed. Reconnect and resume.');};
     const read=async(path)=>{
@@ -1972,6 +1981,31 @@ if (!(() => { try {
         if(!Array.isArray(rows)||rows.length>5000)throw Error('Persona list unavailable');
         send({ok:true,rows:rows.filter(p=>statsUuid(p?.id)).map(p=>({id:p.id.toLowerCase(),name:String(p.name||'').slice(0,200)}))});return;
       }
+      if(d.action==='favoritePage'){
+        const params=new URLSearchParams({limit:'2000'});
+        if(d.cursor){if(typeof d.cursor!=='string'||d.cursor.length>4096)throw Error('Invalid Favorites cursor');params.set('lastKey',d.cursor);}
+        const data=await read('/users/favorites/characters?'+params),ids=strictFavoriteIds(data?.data);
+        if(ids.length>2000)throw Error('Unexpected Favorites page size');
+        const next=data.lastKey??null;
+        if(!Object.hasOwn(data,'lastKey')&&ids.length===2000){send({ok:true,ids,cursor:null,terminal:false,cursorAvailable:false});return;}
+        // The native Favorites list returns a Dynamo-style lastKey object; send it as JSON (read-only).
+        // Confirm exact page identity and no overlaps in the scanner before publishing a snapshot.
+        const structured=next&&typeof next==='object'&&!Array.isArray(next)&&Object.keys(next).length>0&&Object.keys(next).length<=12&&Object.values(next).every(v=>typeof v==='string'&&v.length<=512||typeof v==='number'&&Number.isFinite(v));
+        const cursor=next===null||next===''?null:typeof next==='string'&&next.length<=4096?next:structured?JSON.stringify(next):undefined;
+        send({ok:true,ids,cursor:cursor??null,terminal:next===null||next==='',cursorAvailable:cursor!==undefined});return;
+      }
+      if(d.action==='collections'){
+        const data=await read('/users/favorite-collections');
+        if(!Array.isArray(data)||data.length>10000)throw Error('Invalid native collection list');
+        const rows=data.map(c=>({id:String(c?.id||'').toLowerCase(),name:String(c?.name||'').slice(0,200),itemCount:typeof c?.itemCount==='number'||typeof c?.itemCount==='string'&&/^\d+$/.test(c.itemCount)?Number(c.itemCount):NaN}));
+        if(rows.some(c=>!statsUuid(c.id)||!Number.isSafeInteger(c.itemCount)||c.itemCount<0)||new Set(rows.map(c=>c.id)).size!==rows.length)throw Error('Invalid collection identities');
+        send({ok:true,rows});return;
+      }
+      if(d.action==='collectionMembers'){
+        if(!statsUuid(d.collectionId))throw Error('Invalid collection ID');
+        const data=await read('/users/favorite-collections/'+d.collectionId+'/characters');
+        send({ok:true,ids:strictFavoriteIds(data?.characterIds)});return;
+      }
       if(d.action==='favorites'){
         const data=await read('/users/settings');
         const keys=['favorite_characters','favorite_character_ids','favorite_characters_ids','favoriteCharacters','favoriteCharacterIds','favoriteCharactersIds'];
@@ -1984,7 +2018,7 @@ if (!(() => { try {
       if(d.action==='list'){
         params.set('sort','latest');const rows=await read((d.botId?'/v2/characters/'+d.botId+'/conversations':'/v2/conversations')+'?'+params);
         if(!Array.isArray(rows)||rows.length>100)throw Error('Unexpected native conversation list.');
-        const result=rows.map(r=>({id:r.id||r.conversation_id,character_id:r.character_id||r.character?.id||d.botId,createdAt:r.createdAt,user_persona_id:r.user_persona_id,num_messages:r.num_messages,message_count:r.message_count,updatedAt:r.updatedAt||r.last_message_at||r.last_activity_at||r.updated_at,last_message_id:r.last_message_id||r.last_message?.id,botName:typeof r.character?.name==='string'?r.character.name.slice(0,200):typeof r.character_name==='string'?r.character_name.slice(0,200):null,botTitle:typeof r.character?.title==='string'?r.character.title.slice(0,200):null,botAvatar:typeof r.character?.avatar_url==='string'?r.character.avatar_url.slice(0,1000):null}));
+        const result=rows.map(r=>({userMessageCount:(()=>{const n=r.num_user_messages??r.user_message_count??r.user_messages_count;return (typeof n==='number'||typeof n==='string'&&/^\d+$/.test(n))&&Number.isSafeInteger(Number(n))&&Number(n)>=0?Number(n):null;})(),hasConfirmedUserMessage:(r.last_text_message||r.last_message)?.role==='user',id:r.id||r.conversation_id,character_id:r.character_id||r.character?.id||d.botId,createdAt:r.createdAt,user_persona_id:r.user_persona_id,num_messages:r.num_messages,message_count:r.message_count,updatedAt:r.updatedAt||r.last_message_at||r.last_activity_at||r.updated_at,last_message_id:r.last_message_id||r.last_message?.id,botName:typeof r.character?.name==='string'?r.character.name.slice(0,200):typeof r.character_name==='string'?r.character_name.slice(0,200):null,botTitle:typeof r.character?.title==='string'?r.character.title.slice(0,200):null,botAvatar:typeof r.character?.avatar_url==='string'?r.character.avatar_url.slice(0,1000):null}));
         send({ok:true,rows:speed?result.map(r=>({id:r.id,character_id:r.character_id,character_name:r.botName,num_messages:r.num_messages,message_count:r.message_count,createdAt:r.createdAt,user_persona_id:r.user_persona_id})):result});
       }else{
         const data=await read('/characters/'+d.botId+'/messages/'+d.conversationId+'?'+params+'&');
@@ -2012,6 +2046,7 @@ if (!(() => { try {
     }finally{clearTimeout(timer);statsBusy=false;}
   });
 
+  if(!setRootAttribute("data-dsq-shared-scanner-bridge","2"))document.addEventListener("DOMContentLoaded",()=>setRootAttribute("data-dsq-shared-scanner-bridge","2"),{once:true});
   // The stats request handler is registered; distinguish updated scripts from stale tabs.
   if(!setRootAttribute("data-dsq-your-stats-bridge", "1"))document.addEventListener("DOMContentLoaded",()=>setRootAttribute("data-dsq-your-stats-bridge", "1"),{once:true});
 

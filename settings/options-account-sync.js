@@ -587,8 +587,75 @@ function renderAccountSyncCloudAudit(result) {
   node.replaceChildren(...lines.map(line => { const p = document.createElement("p"); p.textContent = line; return p; }));
 }
 
+function setupPrivateScannerSyncUi() {
+  const host=$("accountSyncScannerCard"); if(!host||host.dataset.bound)return;host.dataset.bound="1";
+  const labels={producer:"PC: scan + share",receiver:"Phone: receive only",both:"Scan + receive + share",local:"Scan locally only",off:"Disabled"};
+  let state=null,busy=false,epoch=0,intervalDirty=false,pendingRole=null;
+  const line=message=>{$("accountSyncScannerStatus").textContent=message;};
+  function buttons(){
+    for(const b of host.querySelectorAll("button"))b.disabled=busy;
+    $("accountSyncScannerNow").disabled=busy||!state?.unlocked||state?.paused||!["producer","receiver","both"].includes(state?.role);
+    for(const b of host.querySelectorAll("[data-scanner-role]"))b.setAttribute("aria-pressed",String(b.dataset.scannerRole===state?.role));
+  }
+  async function refresh(){
+    if(busy)return;const i=++epoch;
+    const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_STATUS"},8000);
+    if(i!==epoch||busy)return;
+    if(!r?.ok){line(r?.message||"Scanner sync service unavailable on this device.");return;}
+    state=r;if(!intervalDirty)$("accountSyncScannerInterval").value=String(r.interval||15);
+    $("accountSyncScannerAccount").textContent=(r.scope&&r.label?"Enrolled account: "+r.label+" · ":"")+(r.receipt?.label?"Verified SpicyChat account: "+r.receipt.label:"Open SpicyChat or Your Stats to verify the account before enabling sharing.")+(r.scope&&r.receipt?.key&&r.scope!==r.receipt.key?" · Different account detected; existing sharing remains pinned to the enrolled account.":"");
+    const share=["producer","receiver","both"].includes(r.role);
+    $("accountSyncScannerMode").textContent="This device: "+(labels[r.role]||"Local only")+" · Native scan: "+(r.scanMode||"disabled")+(share?" · "+(r.unlocked?"Encryption key saved":"Passphrase required"):"")+(r.paused?" · QoL Sync paused":"");
+    const t=r.status||{};line((t.message||"Choose a device preset to get started.")+(t.lastUploadAt?" · Last upload: "+formatSyncTime(t.lastUploadAt):"")+(t.lastDownloadAt?" · Last download: "+formatSyncTime(t.lastDownloadAt):"")+(t.lastCheckAt?" · Last check: "+formatSyncTime(t.lastCheckAt):""));
+    buttons();
+  }
+  async function verifyNative(){
+    // Same identity contract as Your Stats. No need to navigate away from the active chat.
+    try{
+      const tabs=(await chrome.tabs.query({url:["https://spicychat.ai/*","https://www.spicychat.ai/*"]})).filter(t=>!t.discarded&&t.status!=="loading"&&!/ds-research-export|dsQol|dsQuick/i.test(t.url||"")).sort((a,b)=>Number(b.active)-Number(a.active));
+      for(const t of tabs){
+        try{
+          const call=(message,ms)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("Reader timeout")),ms);Promise.resolve(chrome.tabs.sendMessage(t.id,message,{frameId:0})).then(r=>{clearTimeout(timer);resolve(r);},e=>{clearTimeout(timer);reject(e);});});
+          const readiness=await call({type:"DSQ_YOUR_STATS_NATIVE",action:"ready"},1800);if(!readiness?.ready)continue;
+          const r=await call({type:"DSQ_YOUR_STATS_NATIVE",action:"account"},30000);
+          if(!r?.ok||typeof r.id!=="string"||!r.id||r.id.length>160||/[\s\x00-\x1f\x7f]/.test(r.id))continue;
+          const canonical=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(r.id)?r.id.toLowerCase():r.id;
+          const key=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("dsq-your-stats-native-account-v1:"+canonical))),b=>b.toString(16).padStart(2,"0")).join("");
+          if(!await storageSet({dsqScannerVerifiedSessionV1:{key,tab:t.id,label:String(r.username||"SpicyChat account").slice(0,80),checkedAt:Date.now()}}))throw Error("Could not save verified account.");
+          return key;
+        }catch{}
+      }
+    }catch{}
+    const d=await storageGet(["dsqScannerVerifiedSessionV1"]);return d.dsqScannerVerifiedSessionV1?.key||state?.scope||null;
+  }
+  async function apply(role){
+    if(busy||!labels[role])return;pendingRole=role;busy=true;epoch++;buttons();line("Saving "+labels[role]+"…");
+    const input=$("accountSyncScannerPass"),passphrase=input.value;let failure=null;
+    try{
+      if(["producer","both","local"].includes(role))try{await chrome.permissions.request({permissions:["idle"]});}catch{}
+      const scope=["producer","receiver","both"].includes(role)?await verifyNative():state?.scope||state?.receipt?.key;
+      if(["producer","receiver","both"].includes(role)&&!scope)throw Error("Open a signed-in SpicyChat tab or connect Your Stats first.");
+      const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_CONFIGURE",role,scope,interval:Number($("accountSyncScannerInterval").value),passphrase},120000);
+      if(!r?.ok)throw Error(r?.message||"Scanner preset could not be saved.");
+      input.value="";pendingRole=null;intervalDirty=false;state=r;
+    }catch(e){failure=e.message;input.value="";}finally{busy=false;buttons();await refresh().catch(()=>{});if(failure)line(failure);}
+  }
+  $("accountSyncScannerPresets").addEventListener("click",e=>{const role=e.target.closest("[data-scanner-role]")?.dataset.scannerRole;if(role)void apply(role);});
+  $("accountSyncScannerInterval").addEventListener("change",()=>{intervalDirty=true;});
+  $("accountSyncScannerSave").addEventListener("click",()=>void apply(pendingRole||state?.role||"local"));
+  $("accountSyncScannerRefresh").addEventListener("click",()=>void refresh());
+  $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(failure);}});
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&(changes.dsqScannerSyncConfigV1||changes.dsqScannerSyncStatusV1||changes.dsqScannerVerifiedSessionV1||changes.qolSyncStateV1)&&!busy&&!document.hidden&&host.getClientRects().length)void refresh().catch(()=>{});});
+  // Also refresh after switching to the Account tab; no private network request is made here.
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh().catch(()=>{});});
+  // The card may be mounted while hidden. Refresh its local status when it becomes visible.
+  if(typeof IntersectionObserver==="function"){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))void refresh().catch(()=>{});});observer.observe(host);window.addEventListener("pagehide",()=>observer.disconnect(),{once:true});}
+  void refresh().catch(()=>{});
+}
+
 function setupAccountSyncFoundation() {
   setupAccountSyncCategorySelectionGuard();
+  setupPrivateScannerSyncUi();
   $("accountSyncInspectCloud")?.addEventListener("click", async () => {
     const node = $("accountSyncCloudAuditResults");
     setAccountSyncBusy(true, "Reading current cloud data without changing it…");

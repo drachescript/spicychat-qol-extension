@@ -528,10 +528,24 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     loadedSettingsSnapshot = next;
   }
   if (settingsChanged && optionsDataLoaded) {
-    if (!settingsAutosaveFlushPromise) for (const [name] of granularSettingChanges) {
-      if (!['enableChatBackgrounds','chatBackgroundUseAvatar','chatBackgroundAnimateAvatar','enableCustomCharacterPictures','enableCustomPersonaPictures','enableCustomPictureLibrary','chatSceneGalleriesEnabled'].includes(name) || settingsAutosavePending.has(name)) continue;
-      const control = $(name);
-      if (control?.type === 'checkbox') control.checked = !!loadedSettingsSnapshot[name];
+    // Synchronize safe, mounted scalar controls to external storage changes.
+    // Complex or focused controls may not be safe to replace while editing;
+    // guard them against card-wide autosaves until explicitly edited/reloaded.
+    const externalNames = new Set(granularSettingChanges.map(([name]) => name));
+    if (changes.settings?.newValue) for (const name of Object.keys(changes.settings.newValue)) if (!granularSettingsIndexCache.has(name)) externalNames.add(name);
+    for (const name of externalNames) {
+      if (settingsAutosavePending.has(name)) continue;
+      const control = $(name), nextValue = loadedSettingsSnapshot[name];
+      if (control && !settingsAutosaveFlushPromise && document.activeElement !== control &&
+          (typeof nextValue === "boolean" && control.type === "checkbox" ||
+           (typeof nextValue === "string" || typeof nextValue === "number") &&
+           control.matches("select,input:not([type=checkbox]):not([type=radio]),textarea"))) {
+        setPageSetting(name, nextValue);
+      }
+      try {
+        if (!control || !storageValueMatches(readSingleSettingFromPage(name), nextValue)) settingsExternallyChangedKeys.add(name);
+        else settingsExternallyChangedKeys.delete(name);
+      } catch { settingsExternallyChangedKeys.add(name); }
     }
     refreshPlatformCompatibilityUi(loadedSettingsSnapshot);
     queueExternalFeatureIndexRefresh();

@@ -53,7 +53,6 @@ function dsReportStorageCall(method, value) {
       settled = true;
       clearTimeout(timeout);
       if (error) reject(error instanceof Error ? error : new Error(String(error)));
-      else if (result === false || result?.ok === false) reject(new Error("Collector storage rejected operation"));
       else resolve(result || {});
     };
     timeout = setTimeout(() => finish(null, new Error("Collector storage timed out")), 10000);
@@ -233,12 +232,9 @@ function dsqMessageMetadataPatch(message,sender,respond){
     phaseAt=performance.now();
     const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
     phases.mergeMs=Math.round(performance.now()-phaseAt);
-    // The ledger transaction has already completed. A display-cache write
-    // failure must not erase its receipt or claim cache retention.
-    let cacheError=false;
-    if(result.accepted||result.evicted){phaseAt=performance.now();try{await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWrites=1;}catch{cacheError=true;}finally{phases.cacheWriteMs=Math.round(performance.now()-phaseAt);}}
-    const retained=cacheError?0:message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
-    return {ok:true,...phases,accepted:cacheError?0:result.accepted,retained,cacheError,ledgerSaved,ledgerError,ledgerAck:{schemaVersion:1,committed:ledgerSaved,requested:phases.ledgerCandidates,complete:!ledgerError&&ledgerSaved===phases.ledgerCandidates},modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
+    if(result.accepted||result.evicted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
+    const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
+    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,ledgerAck:{schemaVersion:1,committed:ledgerSaved,requested:phases.ledgerCandidates,complete:!ledgerError&&ledgerSaved===phases.ledgerCandidates},modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });
   dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }
@@ -523,7 +519,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const ownedMessageHandler = dsqBackgroundFeatureMessageHandlers[String(message?.type || "")];
   if (ownedMessageHandler) return ownedMessageHandler(message, sender, sendResponse);
   if (message?.type === "DS_CHAT_EXPORT_CHECKPOINT") {
-    dsqChatExportCheckpoint(message, sender).then(sendResponse, error => sendResponse({ok:false,error:String(error?.message || error),...(error?.code==='checkpoint-route-mismatch'?{code:error.code}:{})}));
+    dsqChatExportCheckpoint(message, sender).then(sendResponse, error => sendResponse({ok:false,error:String(error?.message || error),...(error?.code==='checkpoint-route-mismatch'?{code:error.code,bindingReason:error.bindingReason||'unavailable'}:{})}));
     return true;
   }
   if (["DS_SUPPORT_HISTORY_APPEND", "DS_SUPPORT_HISTORY_GET", "DS_SUPPORT_HISTORY_CLEAR"].includes(message?.type)) {
@@ -1025,6 +1021,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
 
+  if (message?.type === "DS_FOR_YOU_NATIVE_REFRESH") {
+    (async()=>{
+      if(Object.keys(message).length!==1||!await dsqArchiveRecommendAllowed(sender,false))return {ok:false,status:"disabled"};
+      return pickRandomChatCandidates({scope:"home",batchSize:40,includeDescription:true});
+    })().then(sendResponse,()=>sendResponse({ok:false,status:"unavailable"}));
+    return true;
+  }
+  if (message?.type === "DS_ARCHIVE_FOR_YOU_REFRESH") {
+    dsqArchiveRecommendRefresh(message,sender).then(sendResponse,()=>sendResponse({ok:false,status:"unavailable",error:"Archive refresh unavailable."}));
+    return true;
+  }
   if (message?.type === "DS_RANDOM_CHAT_PICK") {
     pickRandomChatCandidates(message)
       .then(sendResponse)

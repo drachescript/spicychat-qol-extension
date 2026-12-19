@@ -591,7 +591,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (id) {
       blockedBots.meta[id] = {
         ...(blockedBots.meta[id] || {}),
-        ...DS.makeBotMeta({ id, name })
+        ...DS.makeBotMeta({ id, name }),
+        manualBlocked: true
       };
     }
 
@@ -686,6 +687,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     blockedBots.meta[id] = {
       ...(blockedBots.meta[id] || {}),
       ...DS.makeBotMeta({ id, card, anchor }),
+      ...(!options.source || options.source === "manual" ? {manualBlocked: true} : {}),
       ...(["blocked-word", "blocked-tag"].includes(options?.source) ? {
         autoBlockedByWord: options.autoBlockedByWord === true || options.source === "blocked-word",
         autoBlockedByTag: options.autoBlockedByTag === true,

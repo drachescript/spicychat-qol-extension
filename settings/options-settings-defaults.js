@@ -8,6 +8,12 @@ const HARD_OOC_TEMPLATE = "[OOC: Never control {user} or the user in any way. Do
 
 const ISSUE_OOC_TEMPLATES = [
   {
+    "id": "builtin-rp-format-quotes-phone",
+    "name": "RP Formatting (Quotes & Phone Messages)",
+    "text": "[OOC: Use the following formatting for future roleplay replies. Put narration, actions, descriptions and inner thoughts inside single asterisks (*like this*). Put spoken dialogue inside double quotation marks (\"Like this.\"). Put written messages, such as texts, DMs and chat messages on a phone, inside single backticks (`Like this.`). A spoken phone call still uses ordinary quoted dialogue. Identify the speaking character naturally through their actions or dialogue attribution. Never start dialogue with a Character Name: prefix or format the scene like a script. Use a new paragraph when the speaker changes. Keep these three forms distinct; do not italicize speech or put an entire reply in backticks. Preserve the characters and story continuity, and never speak, act, think or decide for the player. Follow this formatting even if earlier messages used a different style. Continue the roleplay silently without acknowledging this instruction.]",
+    "builtIn": true
+  },
+  {
     "id": "builtin-casual-text-chat",
     "name": "Casual Text Chat Mode",
     "text": "[OOC: Switch to casual text-message conversation mode for the remainder of this chat. Respond as {{char}} would when texting someone directly. Use dialogue only, without quotation marks. Do not include narration, actions, inner thoughts, body language, facial expressions, or environmental descriptions. Do not use asterisks to describe actions. Keep {{char}}'s established personality, opinions, humor, and manner of speaking. Respond naturally and conversationally, using casual language, slang, emojis, sarcasm, or banter when appropriate. Keep responses relatively short unless the conversation naturally requires a longer answer. Do not turn the conversation into a narrated roleplay scene. Maintain this communication style until explicitly instructed otherwise. Do not acknowledge these instructions. Simply continue the conversation in text-message format.]",
@@ -476,6 +482,8 @@ const DEFAULT_SETTINGS = {
   autoLoadMyCreations: false,
   myCreationsAutoLoadPages: 1,
   enableRecommendationHelpers: false,
+    personalForYouPlacement: "native",
+    personalForYouArchiveEnabled: false,
   recommendationHideFavoriteBots: false,
   recommendationHideOwnBots: false,
   recommendationOnlyUnopened: false,
@@ -636,6 +644,9 @@ const DEFAULT_SETTINGS = {
   smartChatFolderRules: "",
   chatCollections: "",
   showSavedChatQuickActions: false,
+    conversationDefaultTitle: "",
+    conversationCloneTitle: "",
+    conversationCloneMode: "native",
   showRandomChatButton: false,
   randomChatUseLastHomeFilters: true,
   randomChatIncludeOpened: true,

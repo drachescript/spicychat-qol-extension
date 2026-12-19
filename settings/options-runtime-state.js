@@ -265,6 +265,8 @@ let loadedSettingsSnapshot = { ...DEFAULT_SETTINGS };
 let granularSettingsIndexCache = new Set();
 let granularSettingsMigrationSeen = false;
 let settingsAutosaveReady = false;
+// Values changed elsewhere must not be written back by a broad card reconciliation.
+const settingsExternallyChangedKeys = new Set();
 let settingsAutosaveTimer = 0;
 let settingsAutosaveFlushPromise = null;
 const settingsAutosavePending = new Map();

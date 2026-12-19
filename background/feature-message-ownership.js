@@ -113,6 +113,8 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_QUICK_LESS_LIKE_PREPARE_BULK": "recommendation-helpers",
   "DS_QUICK_LESS_LIKE_RELEASE_BULK": "recommendation-helpers",
   "DS_QUICK_LESS_LIKE_RUN_TIMING": "recommendation-helpers",
+  "DS_FOR_YOU_NATIVE_REFRESH": "recommendation-helpers",
+  "DS_ARCHIVE_FOR_YOU_REFRESH": "recommendation-helpers",
   "DS_RANDOM_CHAT_PICK": "chat-list",
   "DS_RECOMMENDATION_PACE_WAIT": "recommendation-helpers",
   "DS_RECOVER_OPTIONS_SOURCE_PAGE": "core",

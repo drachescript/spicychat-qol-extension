@@ -228,6 +228,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       menu.appendChild(actionButton("↑ Top", "Scroll chat to top", () => DS.scrollChatToTop?.()));
       menu.appendChild(actionButton("↓ Bottom", "Scroll chat to bottom", () => DS.scrollChatToBottom?.()));
     }
+    const longChat = DS.createChatWindowMenu?.(closeMenu);
+    if (longChat) {
+      menu.appendChild(longChat);
+      longChat.addEventListener("toggle", () => {
+        if (!menu.isConnected || !button.isConnected) return;
+        positionMenu(menu, button);
+        if (longChat.open) longChat.scrollIntoView({ block: "nearest" });
+      });
+    }
     if (s.androidTopBarPersona !== false) {
       menu.appendChild(actionButton("Persona", "Open Change Persona", () => { openPersona(); }));
     }

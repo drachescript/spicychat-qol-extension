@@ -298,11 +298,15 @@ html:not(.dark) #ds-persona-limit-indicator select[data-ds-persona-plan-fallback
 .ds-persona-detail-line { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 4.2em; overflow: hidden; }
 .ds-persona-metadata-edit, .ds-persona-metadata-panel button, .ds-persona-chat-profile { font: inherit; color: inherit; background: transparent; border: 1px solid #7778; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
 .ds-persona-metadata-edit { font-size: 12px; width: fit-content; max-width: 100%; }
-.ds-persona-metadata-panel { box-sizing: border-box; color: inherit; border: 1px solid #7778; border-radius: 8px; padding: 12px; margin-block: 12px; width: 100%; }
+.ds-persona-metadata-panel { box-sizing: border-box; color: inherit; border: 1px solid #7778; border-radius: 8px; padding: 12px; margin-block: 12px; width: 100%; min-width: 0; max-width: 100%; }
 #ds-persona-details-dialog { color: light-dark(#202124,#eee); background: light-dark(#fff,#202124); width: min(440px,calc(100% - 24px)); max-height: 90vh; overflow: auto; margin: auto; }
 #ds-persona-details-dialog::backdrop { background: #0008; }
-.ds-persona-metadata-panel label { display: flex; flex-direction: column; gap: 4px; margin-block: 10px; }
-.ds-persona-metadata-panel input,.ds-persona-metadata-panel textarea { color: inherit; background: transparent; border: 1px solid #7778; border-radius: 6px; padding: 8px; width: 100%; box-sizing: border-box; }
+.ds-persona-metadata-panel label { display: flex; flex-direction: column; gap: 4px; margin-block: 10px; min-width: 0; max-width: 100%; }
+.ds-persona-metadata-panel input,.ds-persona-metadata-panel textarea { color: inherit; background: transparent; border: 1px solid #7778; border-radius: 6px; padding: 8px; width: 100%; min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important; }
+.ds-persona-metadata-panel textarea { resize: vertical !important; min-height: 5em; overflow: auto; }
+.ds-persona-meta-field-label { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.ds-persona-meta-count { font-size: 12px; font-weight: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ds-persona-meta-count.ds-persona-meta-over-limit { color: #e86b6b; opacity: 1; }
 .ds-persona-metadata-panel small { opacity: .75; font-size: 12px; }
 .ds-persona-metadata-panel button { margin: 4px 6px 4px 0; }
 .ds-persona-chat-profile { flex: 0 1 auto; font-size: 12px; white-space: nowrap; text-decoration: underline; }

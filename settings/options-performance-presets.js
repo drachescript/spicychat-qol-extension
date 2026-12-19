@@ -45,14 +45,7 @@ function setupMaximumPerformancePreset() {
 }
 
 function initializeMaximumPerformancePreset() {
-  // One-time migration for users who already had Maximum selected before this
-  // feature existed. Later reloads must not override deliberate OFF choices.
-  // On Android Maximum is a default, not an explicit selection. Never
-  // turn saved OFF preferences back on just by opening Settings. The
-  // change handler still applies the preset when explicitly selected.
-  if (androidPerformanceDefaults) return;
-  if (value("runtimePerformanceMode") === "maximum" &&
-      loadedSettingsSnapshot?.maximumPerformancePresetInitialized !== true) {
-    applyMaximumPerformancePreset();
-  }
+  // Loading saved settings is not consent to apply a preset. In particular,
+  // the default mode may change in a release and an imported profile may not
+  // carry the historical initialization marker. Only a user choice applies it.
 }
