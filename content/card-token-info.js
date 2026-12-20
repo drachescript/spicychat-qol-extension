@@ -173,8 +173,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // Firefox cannot read object-valued CustomEvent detail created in the page:
+  // awaiting such a reply throws "Permission denied to access property 'then'".
+  // The page bridge in this package always accepts JSON requests and answers
+  // "-json" requests with JSON, so Firefox uses JSON even before the bridge's
+  // json-reads marker is visible. Other browsers keep object replies.
   function useJsonReads() {
-    return (/Firefox\//i.test(navigator.userAgent||'') || typeof globalThis.browser?.runtime?.getBrowserInfo === 'function') && document.documentElement?.getAttribute('data-ds-card-token-json-reads')==='1';
+    return /Firefox\//i.test(navigator.userAgent||'') || typeof globalThis.browser?.runtime?.getBrowserInfo === 'function';
   }
   function readId(id) { return useJsonReads()?id+'-json':id; }
   function bridgePayload(detail) { return String(detail?.requestId||'').endsWith('-json')?JSON.stringify(detail):detail; }
