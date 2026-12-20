@@ -1,3 +1,72 @@
+// Firefox: navigator.locks is the page's LockManager seen through an Xray.
+// Calling it from a content script always rejects with "Permission denied to
+// access property 'then'" (even a callback returning undefined), while the
+// callback still runs unlocked. Route requests through the page's own
+// LockManager with page-realm callbacks/promises, keeping callback results
+// and errors on the extension side. Other browsers are left untouched.
+(() => {
+  "use strict";
+  try {
+    const W = window.wrappedJSObject, pageLocks = W?.navigator?.locks;
+    if (typeof exportFunction !== "function" || typeof cloneInto !== "function" || !pageLocks || typeof pageLocks.request !== "function") return;
+    if (navigator.locks?.__dsqPageRealm) return;
+    const abortError = () => new DOMException("The lock request was aborted.", "AbortError");
+    function request(name, optionsOrCallback, maybeCallback) {
+      const callback = typeof optionsOrCallback === "function" ? optionsOrCallback : maybeCallback;
+      const options = typeof optionsOrCallback === "function" ? {} : (optionsOrCallback || {});
+      if (typeof callback !== "function") return Promise.reject(new TypeError("navigator.locks.request requires a callback"));
+      const { signal, ...rest } = options;
+      return new Promise((resolve, reject) => {
+        let value, error, failed = false, entered = false, abandoned = false;
+        // AbortSignal cannot be handed to the page's LockManager from here, so
+        // honor it locally: abort before the grant rejects at once, and a later
+        // grant is released immediately without running the callback.
+        if (signal) {
+          if (signal.aborted) { reject(signal.reason ?? abortError()); return; }
+          signal.addEventListener("abort", () => {
+            if (entered) return;
+            abandoned = true;
+            reject(signal.reason ?? abortError());
+          }, { once: true });
+        }
+        const pageOptions = cloneInto(rest, window);
+        const pageCallback = exportFunction(lock => {
+          if (abandoned) return undefined;
+          entered = true;
+          let release;
+          const gate = new W.Promise(exportFunction(done => { release = done; }, window));
+          Promise.resolve().then(() => callback(lock)).then(
+            result => { value = result; },
+            caught => { failed = true; error = caught; }
+          ).finally(() => release());
+          return gate;
+        }, window);
+        const settled = exportFunction(() => failed ? reject(error) : resolve(value), window);
+        const rejected = exportFunction(reason => {
+          let message = "Lock request failed";
+          try { message = String(reason?.message || reason || message); } catch {}
+          const name = (() => { try { return String(reason?.name || "Error"); } catch { return "Error"; } })();
+          reject(name === "AbortError" ? abortError() : new Error(message));
+        }, window);
+        try { pageLocks.request(String(name), pageOptions, pageCallback).then(settled, rejected); }
+        catch (caught) { reject(caught); }
+      });
+    }
+    function query() {
+      return new Promise((resolve, reject) => {
+        try {
+          pageLocks.query().then(
+            exportFunction(snapshot => { try { resolve(JSON.parse(JSON.stringify(snapshot))); } catch (e) { reject(e); } }, window),
+            exportFunction(reason => reject(new Error(String(reason?.message || reason || "Lock query failed"))), window)
+          );
+        } catch (caught) { reject(caught); }
+      });
+    }
+    const locks = Object.freeze({ request, query, __dsqPageRealm: true });
+    Object.defineProperty(navigator, "locks", { configurable: true, enumerable: true, get: () => locks });
+  } catch {}
+})();
+
 // Native retained-document ownership (independent of document.hidden).
 (() => {
   "use strict";
