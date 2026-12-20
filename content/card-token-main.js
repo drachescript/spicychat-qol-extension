@@ -28,7 +28,10 @@ if (!(() => { try {
   // Chrome/Brave loads this file directly in MAIN world at document_start.
   // Expose readiness immediately so the isolated-world loader does not race the
   // site's first authenticated history request or inject a redundant copy.
-  try { setRootAttribute("data-ds-card-token-main-bridge", "2"); } catch {}
+  // Advertise JSON transport together with readiness, so a caller never sees
+  // a ready bridge without it (a later failure in setup would otherwise leave
+  // Firefox callers on unreadable object replies).
+  try { setRootAttribute("data-ds-card-token-json-reads", "1"); setRootAttribute("data-ds-card-token-main-bridge", "2"); } catch {}
 
   // Firefox page/content compartments cannot reliably share object-valued CustomEvent detail.
   // Only clients that request the JSON transport get JSON responses; legacy callers keep objects.
