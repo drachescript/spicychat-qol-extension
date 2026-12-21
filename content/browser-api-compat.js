@@ -46,7 +46,11 @@
       if (signal?.aborted) return Promise.reject(signal.reason);
       return new Promise((resolve, reject) => {
         let value, error, failed = false, entered = false, abandoned = false, pageController = null;
-        const pageOptions = cloneInto({ mode, ifAvailable, steal }, window);
+        // Own "signal" property, so an inherited page setter or value on
+        // Object.prototype can neither drop the mirror nor add a signal.
+        const pageOptions = cloneInto({ mode, ifAvailable, steal, signal: undefined }, window);
+        let onAbort = null;
+        const finish = () => { if (onAbort) signal.removeEventListener("abort", onAbort); };
         if (signal) {
           // Mirror the extension's signal with a page-realm one, so aborting a
           // queued request removes it from the native queue (other tabs and
@@ -54,14 +58,17 @@
           // abort is still honored locally and a later grant is released at once.
           try {
             pageController = new PageAbortController();
-            pageOptions.wrappedJSObject.signal = apply(signalOf, pageController, []);
+            Object.defineProperty(pageOptions.wrappedJSObject, "signal", { value: apply(signalOf, pageController, []), enumerable: true });
           } catch { pageController = null; }
-          signal.addEventListener("abort", () => {
-            if (entered) return; // Aborting after the grant has no effect.
+          onAbort = () => {
+            // Aborting after the grant has no effect; ignore synthetic events.
+            if (entered || !signal.aborted) return;
             abandoned = true;
+            finish();
             reject(signal.reason);
             if (pageController) try { apply(nativeAbort, pageController, []); } catch {}
-          }, { once: true });
+          };
+          signal.addEventListener("abort", onAbort);
         }
         const pageCallback = exportFunction(lock => {
           if (abandoned || entered) return undefined;
@@ -77,10 +84,10 @@
           ).finally(() => { if (typeof release === "function") release(); });
           return gate;
         }, window);
-        const settled = exportFunction(() => failed ? reject(error) : resolve(value), window);
-        const rejected = exportFunction(reason => { if (!abandoned) reject(fromPage(reason, "Lock request failed")); }, window);
+        const settled = exportFunction(() => { finish(); failed ? reject(error) : resolve(value); }, window);
+        const rejected = exportFunction(reason => { finish(); if (!abandoned) reject(fromPage(reason, "Lock request failed")); }, window);
         try { apply(nativeThen, apply(nativeRequest, pageLocks, [String(name), pageOptions, pageCallback]), [settled, rejected]); }
-        catch (caught) { reject(caught); }
+        catch (caught) { finish(); reject(caught); }
       });
     }
     function query() {
