@@ -8,57 +8,88 @@
   "use strict";
   try {
     const W = window.wrappedJSObject, pageLocks = W?.navigator?.locks;
-    if (typeof exportFunction !== "function" || typeof cloneInto !== "function" || !pageLocks || typeof pageLocks.request !== "function") return;
+    if (typeof exportFunction !== "function" || typeof cloneInto !== "function" || !pageLocks) return;
     if (navigator.locks?.__dsqPageRealm) return;
-    const abortError = () => new DOMException("The lock request was aborted.", "AbortError");
+    // This runs at document_start, before any page script. Capture the native
+    // page functions now and call them with this realm's Reflect.apply, so a
+    // page that later replaces LockManager, Promise or AbortController methods
+    // cannot skip, fake or observe-and-stall the extension's lock requests.
+    const apply = Reflect.apply, PagePromise = W.Promise, PageAbortController = W.AbortController;
+    const nativeRequest = W.LockManager?.prototype?.request, nativeQuery = W.LockManager?.prototype?.query;
+    const nativeThen = PagePromise?.prototype?.then, nativeAbort = PageAbortController?.prototype?.abort;
+    const signalOf = Object.getOwnPropertyDescriptor(PageAbortController?.prototype || {}, "signal")?.get;
+    if (typeof nativeRequest !== "function" || typeof nativeQuery !== "function" || typeof nativeThen !== "function") return;
+    const domError = (message, name) => new DOMException(message, name);
+    // Page-realm errors cannot be handed to callers as-is; rebuild them with
+    // the same name and message (DOMException names such as AbortError or
+    // NotSupportedError stay DOMExceptions).
+    const fromPage = (reason, fallback) => {
+      let message = fallback, name = "Error";
+      try { message = String(reason?.message || reason || fallback); } catch {}
+      try { name = String(reason?.name || "Error"); } catch {}
+      if (name === "TypeError") return new TypeError(message);
+      if (name === "Error") return new Error(message);
+      return domError(message, name);
+    };
     function request(name, optionsOrCallback, maybeCallback) {
       const callback = typeof optionsOrCallback === "function" ? optionsOrCallback : maybeCallback;
-      const options = typeof optionsOrCallback === "function" ? {} : (optionsOrCallback || {});
+      const options = typeof optionsOrCallback === "function" ? {} : (optionsOrCallback ?? {});
       if (typeof callback !== "function") return Promise.reject(new TypeError("navigator.locks.request requires a callback"));
-      const { signal, ...rest } = options;
+      // Read members the way WebIDL dictionaries do (inherited ones included).
+      const mode = options.mode === undefined ? "exclusive" : String(options.mode);
+      const ifAvailable = !!options.ifAvailable, steal = !!options.steal, signal = options.signal;
+      // The spec checks these before queueing; the native manager can no
+      // longer see the extension's signal, so check them here.
+      if (steal && ifAvailable) return Promise.reject(domError("steal and ifAvailable cannot be used together.", "NotSupportedError"));
+      if (steal && mode !== "exclusive") return Promise.reject(domError("steal requires an exclusive lock.", "NotSupportedError"));
+      if (signal && (steal || ifAvailable)) return Promise.reject(domError("signal cannot be used with steal or ifAvailable.", "NotSupportedError"));
+      if (signal?.aborted) return Promise.reject(signal.reason);
       return new Promise((resolve, reject) => {
-        let value, error, failed = false, entered = false, abandoned = false;
-        // AbortSignal cannot be handed to the page's LockManager from here, so
-        // honor it locally: abort before the grant rejects at once, and a later
-        // grant is released immediately without running the callback.
+        let value, error, failed = false, entered = false, abandoned = false, pageController = null;
+        const pageOptions = cloneInto({ mode, ifAvailable, steal }, window);
         if (signal) {
-          if (signal.aborted) { reject(signal.reason ?? abortError()); return; }
+          // Mirror the extension's signal with a page-realm one, so aborting a
+          // queued request removes it from the native queue (other tabs and
+          // ifAvailable requests stop seeing it). If that is unavailable,
+          // abort is still honored locally and a later grant is released at once.
+          try {
+            pageController = new PageAbortController();
+            pageOptions.wrappedJSObject.signal = apply(signalOf, pageController, []);
+          } catch { pageController = null; }
           signal.addEventListener("abort", () => {
-            if (entered) return;
+            if (entered) return; // Aborting after the grant has no effect.
             abandoned = true;
-            reject(signal.reason ?? abortError());
+            reject(signal.reason);
+            if (pageController) try { apply(nativeAbort, pageController, []); } catch {}
           }, { once: true });
         }
-        const pageOptions = cloneInto(rest, window);
         const pageCallback = exportFunction(lock => {
-          if (abandoned) return undefined;
+          if (abandoned || entered) return undefined;
           entered = true;
           let release;
-          const gate = new W.Promise(exportFunction(done => { release = done; }, window));
+          const gate = new PagePromise(exportFunction(done => { release = done; }, window));
+          // The lock manager resolves this promise as a thenable, which looks
+          // up "then". Pin the native one so page code cannot settle it early.
+          try { Object.defineProperty(gate, "then", { value: nativeThen }); } catch {}
           Promise.resolve().then(() => callback(lock)).then(
             result => { value = result; },
             caught => { failed = true; error = caught; }
-          ).finally(() => release());
+          ).finally(() => { if (typeof release === "function") release(); });
           return gate;
         }, window);
         const settled = exportFunction(() => failed ? reject(error) : resolve(value), window);
-        const rejected = exportFunction(reason => {
-          let message = "Lock request failed";
-          try { message = String(reason?.message || reason || message); } catch {}
-          const name = (() => { try { return String(reason?.name || "Error"); } catch { return "Error"; } })();
-          reject(name === "AbortError" ? abortError() : new Error(message));
-        }, window);
-        try { pageLocks.request(String(name), pageOptions, pageCallback).then(settled, rejected); }
+        const rejected = exportFunction(reason => { if (!abandoned) reject(fromPage(reason, "Lock request failed")); }, window);
+        try { apply(nativeThen, apply(nativeRequest, pageLocks, [String(name), pageOptions, pageCallback]), [settled, rejected]); }
         catch (caught) { reject(caught); }
       });
     }
     function query() {
       return new Promise((resolve, reject) => {
         try {
-          pageLocks.query().then(
+          apply(nativeThen, apply(nativeQuery, pageLocks, []), [
             exportFunction(snapshot => { try { resolve(JSON.parse(JSON.stringify(snapshot))); } catch (e) { reject(e); } }, window),
-            exportFunction(reason => reject(new Error(String(reason?.message || reason || "Lock query failed"))), window)
-          );
+            exportFunction(reason => reject(fromPage(reason, "Lock query failed")), window)
+          ]);
         } catch (caught) { reject(caught); }
       });
     }
