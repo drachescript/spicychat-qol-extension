@@ -73,8 +73,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function passiveAccount(){
     if(!enabled()||!onChat())return null;
     let result=null;const requestId=crypto.randomUUID(),name='ds-qol-quota-profile-response-v1';
-    const read=e=>{if(e.detail?.requestId===requestId)result=e.detail;};
-    try{window.addEventListener(name,read);window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-read-v1',{detail:{requestId}}));}catch{}finally{window.removeEventListener(name,read);}
+    // JSON strings both ways: Firefox page and content scripts cannot read
+    // each other's object-valued CustomEvent detail.
+    const read=e=>{try{const d=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;if(d?.requestId===requestId)result=d;}catch{}};
+    try{window.addEventListener(name,read);window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-read-v1',{detail:JSON.stringify({requestId})}));}catch{}finally{window.removeEventListener(name,read);}
     if(!result)return account;
     if(validKey(result.scopeKey)&&validKey(result.accountKey))bindScope(result.scopeKey,result.accountKey);
     if(result.invalidatedAt&&account&&account.verifiedAt<=result.invalidatedAt){invalidate();if(!(validKey(result.scopeKey)&&result.scopeAt>result.invalidatedAt))return null;}

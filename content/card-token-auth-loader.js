@@ -262,10 +262,10 @@ if (!(() => { try {
       const requestId=crypto.randomUUID(),path=location.pathname;
       let settled=false;
       const finish=status=>{if(settled)return;settled=true;clearTimeout(timer);window.removeEventListener('ds-qol-managed-health-result-v1',receive);result(status);};
-      const receive=e=>{if(e.detail?.requestId!==requestId)return;const status=e.detail.status;finish(location.pathname!==path||!account.isConnected||!['authenticated-operational','authentication-required','unexpected-account','native-website-unavailable','session-verification-unavailable'].includes(status)?'session-verification-unavailable':status);};
+      const receive=e=>{let d;try{d=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;}catch{return;}if(d?.requestId!==requestId)return;const status=d.status;finish(location.pathname!==path||!account.isConnected||!['authenticated-operational','authentication-required','unexpected-account','native-website-unavailable','session-verification-unavailable'].includes(status)?'session-verification-unavailable':status);};
       const timer=setTimeout(()=>finish('session-verification-unavailable'),4200);
       window.addEventListener('ds-qol-managed-health-result-v1',receive);
-      try{window.dispatchEvent(new CustomEvent('ds-qol-managed-health-read-v1',{detail:{requestId,expectedHash:m.expectedHash}}));}catch{finish('session-verification-unavailable');}
+      try{window.dispatchEvent(new CustomEvent('ds-qol-managed-health-read-v1',{detail:JSON.stringify({requestId,expectedHash:m.expectedHash})}));}catch{finish('session-verification-unavailable');}
       return true;
     });
   }

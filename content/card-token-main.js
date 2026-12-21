@@ -475,11 +475,13 @@ if (!(() => { try {
     quotaProfileWanted=event.data.quotaEnabled===true;if(!quotaProfileWanted)invalidateQuotaProfile();
   });
   window.addEventListener('ds-qol-quota-profile-read-v1',event=>{
-    const requestId=event.detail?.requestId;if(typeof requestId!=='string'||requestId.length>80||!active||quotaProfileWanted===false||!quotaProfileRoute())return;
+    // Firefox content scripts send a JSON string; legacy callers an object.
+    const json=typeof event.detail==='string',requestId=bridgeDetail(event).requestId;if(typeof requestId!=='string'||requestId.length>80||!active||quotaProfileWanted===false||!quotaProfileRoute())return;
     if(quotaProfile&&quotaProfile.bearer!==quotaBearerIdentity(capturedToken))invalidateQuotaProfile();
     rememberQuotaScope(capturedToken);
     const q=quotaProfile;
-    window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt}}));
+    const detail=q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt};
+    window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:json?JSON.stringify(detail):detail}));
   });
 
   // Read-only local identity for Persona history and exact model recovery.
@@ -1310,9 +1312,10 @@ if (!(() => { try {
   // This is not an authorization proof and never returns a token, account name or ID.
   let managedHealthLastAt=0, managedHealthBusy=false;
   window.addEventListener('ds-qol-managed-health-read-v1', async event => {
-    const {requestId,expectedHash}=event?.detail||{};
+    // Firefox content scripts send a JSON string; legacy callers an object.
+    const json=typeof event?.detail==='string',{requestId,expectedHash}=bridgeDetail(event);
     if(!/^[a-f0-9-]{36}$/i.test(requestId||'')||!/^[a-f0-9]{64}$/.test(expectedHash||''))return;
-    const send=status=>window.dispatchEvent(new CustomEvent('ds-qol-managed-health-result-v1',{detail:{requestId,status}}));
+    const send=status=>{const detail={requestId,status};window.dispatchEvent(new CustomEvent('ds-qol-managed-health-result-v1',{detail:json?JSON.stringify(detail):detail}));};
     if(!active||!nativeFetch||managedHealthBusy||Date.now()-managedHealthLastAt<60000){send('session-verification-unavailable');return;}
     if(!isJwt(capturedToken)){send('session-verification-unavailable');return;}
     const token=capturedToken;
