@@ -336,9 +336,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       const identity=await new Promise((resolve,reject)=>{
         const requestId=crypto.randomUUID(),event='ds-qol-your-stats-response-v1';
         const finish=(v,e)=>{clearTimeout(timer);window.removeEventListener(event,on);e?reject(Error(e)):resolve(v);};
-        const on=e=>{if(e.detail?.requestId===requestId)finish(e.detail);};
+        const on=e=>{try{const d=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;if(d?.requestId===requestId)finish(d);}catch{}};
         const timer=setTimeout(()=>finish(null,'Native account verification timed out.'),28000);
-        window.addEventListener(event,on);window.dispatchEvent(new CustomEvent('ds-qol-your-stats-request-v1',{detail:{requestId,action:'account'}}));
+        window.addEventListener(event,on);window.dispatchEvent(new CustomEvent('ds-qol-your-stats-request-v1',{detail:JSON.stringify({requestId,action:'account'})}));
       });
       if(!identity?.ok||typeof identity.id!=='string'||!identity.id||identity.id.length>160||/[\s\x00-\x1f\x7f]/.test(identity.id))throw Error('No verified native account.');
       const id=UUID.test(identity.id)?identity.id.toLowerCase():identity.id;
