@@ -3,7 +3,7 @@
  * extension context only, after verifying the native account and consent. */
 (() => {
   'use strict';
-  const DB='dsq-your-stats-v1', VERSION=2, STORE='conversations';
+  const DB='dsq-your-stats-v1', VERSION=3, STORE='conversations', CHECKPOINT='historyCheckpoints';
   const MAX_MESSAGES=500000, MAX_BATCH=64, MAX_DAYS=20000;
   const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v.toLowerCase():null;
   const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -43,7 +43,7 @@
       }byBot.set(uuid(bot),byId);
     }return {byBot,matchedCandidates,skipped};
   }
-  const evidenceOrigins=new Set(['local-native','toolkit-hint','retained-legacy','imported-portable','imported-legacy','imported-research']);
+  const evidenceOrigins=new Set(['local-native','native-history-hint','toolkit-hint','retained-legacy','imported-portable','imported-legacy','imported-research']);
   const settingsSources=new Set(['native-request','native-response','retained-legacy','unknown']);
   const modelHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
   function cleanEvidenceObservation(raw){
@@ -124,7 +124,7 @@
     }
     return {total,actual,requested,engine,server,toolkit,unknown,conflicting,fieldCoverage,withSettings,withPrompt,withContext,withTiming,models:[...groups.values()].sort((a,b)=>b.records-a.records||a.model.localeCompare(b.model))};
   }
-  function createHistoryAccumulator(meta,{archiveAt,attribution,messageEvidence=[],toolkitEvidence=null}={}){
+  function createHistoryAccumulator(meta,{archiveAt,attribution,messageEvidence=[],toolkitEvidence=null,collectIdentities=false}={}){
     requireValue(attribution==='explicit-import'||attribution==='verified-native','Account attribution required');
     const c=meta?.conversation,h=meta?.history,r=c?.row;
     const id=uuid(c?.conversationId),bot=uuid(c?.botId);
@@ -132,29 +132,45 @@
     const capturedAt=stamp(h.sync?.checkedAt)||stamp(archiveAt);
     requireValue(capturedAt,'Missing capture timestamp');
     const expected=count(h.expected),reported=count(h.retrieved);
-    const candidates=new Map(),matched=[];for(const item of messageEvidence){const v=cleanMessageEvidence(item.record||item,id);if(v){const k=evidenceKey(v),list=candidates.get(k)||[];list.push({record:v,previousId:item.previousId||null});candidates.set(k,list);}}
+    const candidates=new Map(),matched=[],historyHints=[];for(const item of messageEvidence){const v=cleanMessageEvidence(item.record||item,id);if(v){const k=evidenceKey(v),list=candidates.get(k)||[];list.push({record:v,previousId:item.previousId||null});candidates.set(k,list);}}
 
-    const totals=empty(),daily=new Map(),seen=new Set();const detail=(globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null))?.accumulator();let oldest=null,newest=null,finished=false,chunkCount=0,duplicates=0;
-    function add(chunk){
-      requireValue(!finished&&uuid(chunk?.conversationId)===id&&Array.isArray(chunk.messages),'Invalid history chunk');
-      requireValue(chunk.messages.length<=MAX_MESSAGES&&seen.size+chunk.messages.length<=MAX_MESSAGES,'Conversation limit exceeded');
+    const totals=empty(),daily=new Map(),seen=new Set();const detailsApi=globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null),detail=detailsApi?.accumulator();let oldest=null,newest=null,finished=false,chunkCount=0,duplicates=0;
+    const nativeFeatures={version:1,rulebookRows:0,storyRows:0,explicitPersonaRows:0,serverModelRows:0,personas:{},definitionSeen:h.apiMetadata?.nativeHeaderFeatures?.definitionSeen===true,initialStateSeen:h.apiMetadata?.nativeHeaderFeatures?.initialStateSeen===true,storyDefinitionSeen:h.apiMetadata?.nativeHeaderFeatures?.storyDefinitionSeen===true};let identityRows=collectIdentities?[]:null;
+    function compact(m){
+      const mid=uuid(m?.id);requireValue(mid&&uuid(m?.conversation_id)===id,'Invalid message identity');
+      const role=m.role==='user'?'user':m.role==='bot'?'ai':'other',hasText=typeof m.content==='string',w=hasText&&role!=='other'?words(m.content):0;
+      const raw=m.nativeFeatures,object=v=>v&&typeof v==='object'&&!Array.isArray(v),state=object(m.rulebook)?m.rulebook:null;
+      const story=Object.entries(object(state?.meters)?state.meters:{}).some(([k,v])=>object(v)&&(k==='story-moments'||(/story[ -]?moments?/i.test(k)&&v.journal===true)));
+      const features={rulebook:raw?.rulebook===true||!!state,story:raw?.story===true||story,persona:role==='user'?uuid(raw?.persona??m.user_persona_id):null,model:role==='ai'?evidenceModel(raw?.model??m.model_id??m.model):null};
+      return {features,id:mid,parent:uuid(m.prev_id),t:stamp(m.createdAt),role,alternative:typeof m.is_alternative==='boolean'?m.is_alternative:null,words:w,hasText,image:typeof m.image_url==='string'&&!!m.image_url,audio:(typeof m.audio_url==='string'&&!!m.audio_url)||(typeof m.greeting_audio_url==='string'&&!!m.greeting_audio_url),writing:detailsApi?.measure(role,m.content,w)||null};
+    }
+    function addCompact(rows){
+      requireValue(!finished&&Array.isArray(rows)&&rows.length<=MAX_MESSAGES&&seen.size+rows.length<=MAX_MESSAGES,'Invalid history checkpoint page');
       chunkCount++;
-      for(const m of chunk.messages){
-        const mid=uuid(m?.id);requireValue(mid&&uuid(m?.conversation_id)===id,'Invalid message identity');
+      for(const item of rows){
+        const mid=uuid(item?.id),t=item?.t,role=item?.role,parent=item?.parent;
+        requireValue(mid===item?.id&&mid&&(parent===null||uuid(parent)===parent)&&(t===null||stamp(t)===t)&&['user','ai','other'].includes(role)&&[null,true,false].includes(item.alternative)&&count(item.words)!==null&&['hasText','image','audio'].every(k=>typeof item[k]==='boolean'),'Invalid compact message evidence');
+        requireValue(!detailsApi||!(item.hasText&&role!=='other')||item.writing,'Missing compact writing evidence');
         if(seen.has(mid)){duplicates++;continue;}seen.add(mid);
-        const t=stamp(m.createdAt),role=m.role==='user'?'user':m.role==='bot'?'ai':'other';
-        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===uuid(m.prev_id))matched.push(candidate.record);}const hint=toolkitEvidence?.get(mid);if(hint&&!hint.ambiguous&&(!hint.bucket||hint.bucket===id))matched.push({id:mid,conversationId:id,createdAt:t,toolkitModel:hint.toolkitModel,conflictingModel:hint.conflictingModel===true,evidenceOrigin:'toolkit-hint'});}
-
+        if(identityRows){if(identityRows.length>=5000)identityRows=null;else identityRows.push([mid,role,t]);}
+        const f=item.features;if(f){if(f.rulebook===true)nativeFeatures.rulebookRows++;if(f.story===true&&f.rulebook===true)nativeFeatures.storyRows++;
+          const persona=role==='user'?uuid(f.persona):null;if(persona&&(Object.hasOwn(nativeFeatures.personas,persona)||Object.keys(nativeFeatures.personas).length<100)){nativeFeatures.explicitPersonaRows++;nativeFeatures.personas[persona]=(nativeFeatures.personas[persona]||0)+1;}
+          const model=role==='ai'?evidenceModel(f.model):null;if(model&&t!==null){nativeFeatures.serverModelRows++;if(historyHints.length<19000)historyHints.push({id:mid,conversationId:id,createdAt:t,serverModel:model,evidenceOrigin:'native-history-hint'});}
+        }
+        if(role==='ai'&&t!==null){for(const candidate of candidates.get(mid+':'+t)||[]){if(!candidate.previousId||candidate.previousId===parent)matched.push(candidate.record);}const hint=toolkitEvidence?.get(mid);if(hint&&!hint.ambiguous&&(!hint.bucket||hint.bucket===id))matched.push({id:mid,conversationId:id,createdAt:t,toolkitModel:hint.toolkitModel,conflictingModel:hint.conflictingModel===true,evidenceOrigin:'toolkit-hint'});}
         const row=empty();row.records=1;row[role]=1;
-        if(role==='ai')row[m.is_alternative===true?'alternatives':m.is_alternative===false?'explicitNonAlternatives':'unknownAlternative']=1;
-        if(typeof m.content==='string'){if(role==='user'||role==='ai')row[role+'Words']=words(m.content);}else row.missingText=1;
-        detail?.add(role,m.content,row[role+'Words']||0,t,m.is_alternative,mid,uuid(m.prev_id));
-        if(typeof m.image_url==='string'&&m.image_url)row.imageReferences=1;
-        if((typeof m.audio_url==='string'&&m.audio_url)||(typeof m.greeting_audio_url==='string'&&m.greeting_audio_url))row.audioReferences=1;
+        if(role==='ai')row[item.alternative===true?'alternatives':item.alternative===false?'explicitNonAlternatives':'unknownAlternative']=1;
+        if(item.hasText){if(role!=='other')row[role+'Words']=item.words;}else row.missingText=1;
+        detail?.addMeasured(role,item.writing,t,item.alternative,mid,parent);
+        if(item.image)row.imageReferences=1;if(item.audio)row.audioReferences=1;
         if(t===null)row.missingTimestamp=1;
         else {oldest=min(oldest,t);newest=max(newest,t);const key=day(t);if(!daily.has(key)){requireValue(daily.size<MAX_DAYS,'Activity date limit exceeded');daily.set(key,empty());}const d=daily.get(key);for(const k of fields)d[k]+=row[k];}
         for(const k of fields)totals[k]+=row[k];
       }
+    }
+    function add(chunk){
+      requireValue(!finished&&uuid(chunk?.conversationId)===id&&Array.isArray(chunk.messages)&&chunk.messages.length<=MAX_MESSAGES&&seen.size+chunk.messages.length<=MAX_MESSAGES,'Invalid history chunk');
+      const rows=chunk.messages.map(compact);addCompact(rows);return rows;
     }
     function finish(nativeResult){
       requireValue(!finished&&chunkCount>0,'No history chunks');finished=true;
@@ -165,11 +181,28 @@
       const retrieved=attribution==='verified-native'&&nativeResult?count(nativeResult.reportedRetrieved):reported;
       const complete=sourceComplete&&!h.error&&retrieved===totals.records&&duplicates===0;
       const value={schemaVersion:1,conversationId:id,botId:bot,personaId:uuid(h.apiMetadata?.userPersona?.id)||uuid(r.user_persona_id),createdAt:stamp(r.createdAt),capturedAt,attribution,evidence:'recovered',botName:name(c.botName||r.botName),botTitle:name(c.botTitle||r.botTitle),botAvatar:avatar(c.botAvatar||r.botAvatar),personaName:name(h.apiMetadata?.userPersona?.name),complete,sourceComplete,listExpected:expected,listMessageCount:count(r.message_count),listNumMessages:count(r.num_messages),reportedRetrieved:retrieved,duplicateRecords:duplicates,oldest,newest,totals:{...totals},days:[...daily].sort((a,b)=>a[0].localeCompare(b[0]))};
-      if(detail)value.details=detail.finish();if(matched.length)value.messageEvidence=mergeMessageEvidence([],matched,id);seen.clear();daily.clear();return value;
+      if(detail)value.details=detail.finish();if(nativeFeatures.rulebookRows||nativeFeatures.explicitPersonaRows||nativeFeatures.serverModelRows||nativeFeatures.definitionSeen||nativeFeatures.initialStateSeen||nativeFeatures.storyDefinitionSeen)value.nativeFeatures=nativeFeatures;if(identityRows&&complete)value.nativeIdentityRows=identityRows;if(matched.length||historyHints.length){const retained=mergeMessageEvidence([],matched,id),keys=new Set(retained.map(evidenceKey));const hints=[];for(const hint of historyHints){const k=evidenceKey(hint);if(keys.has(k)){hints.push(hint);continue;}if(keys.size>=20000)continue;keys.add(k);hints.push(hint);}value.messageEvidence=mergeMessageEvidence(retained,hints,id);}seen.clear();daily.clear();return value;
     }
-    return Object.freeze({add,finish});
+    return Object.freeze({add,addCompact,finish});
   }
   function cleanCounts(v){requireValue(v&&fields.every(k=>count(v[k])!==null),'Invalid statistics counts');const c=Object.fromEntries(fields.map(k=>[k,v[k]]));requireValue(c.records===c.user+c.ai+c.other&&c.ai===c.alternatives+c.explicitNonAlternatives+c.unknownAlternative&&['imageReferences','audioReferences','missingText','missingTimestamp'].every(k=>c[k]<=c.records),'Inconsistent statistics counts');return c;}
+  function cleanNativeFeatures(v,totals){
+    if(!v)return null;requireValue(v.version===1&&['rulebookRows','storyRows','explicitPersonaRows','serverModelRows'].every(k=>count(v[k])!==null&&v[k]<=totals.records)&&v.storyRows<=v.rulebookRows&&v.explicitPersonaRows<=totals.user&&v.serverModelRows<=totals.ai,'Invalid native feature evidence');
+    const entries=Object.entries(v.personas||{});requireValue(entries.length<=100&&entries.every(([id,n])=>uuid(id)===id&&count(n)!==null&&n>0)&&entries.reduce((n,[,c])=>n+c,0)===v.explicitPersonaRows,'Invalid per-message Persona evidence');
+    return {version:1,rulebookRows:v.rulebookRows,storyRows:v.storyRows,explicitPersonaRows:v.explicitPersonaRows,serverModelRows:v.serverModelRows,personas:Object.fromEntries(entries),definitionSeen:v.definitionSeen===true,initialStateSeen:v.initialStateSeen===true,storyDefinitionSeen:v.storyDefinitionSeen===true};
+  }
+  function cleanIdentityRows(rows,totals,complete){
+    if(!Array.isArray(rows)||!complete||rows.length>5000||rows.length!==totals.records)return null;
+    const ids=new Set(),roles={user:0,ai:0,other:0};
+    for(const row of rows){if(!Array.isArray(row)||row.length!==3||uuid(row[0])!==row[0]||ids.has(row[0])||!Object.hasOwn(roles,row[1])||row[2]!==null&&stamp(row[2])!==row[2])return null;ids.add(row[0]);roles[row[1]]++;}
+    return Object.keys(roles).every(k=>roles[k]===totals[k])?rows:null;
+  }
+  function nativeFeatureSummary(rows,memories){
+    const r={histories:0,rulebookDefinitions:0,rulebookInitialStates:0,storyDefinitions:0,rulebookRows:0,storyRows:0,explicitPersonaRows:0,serverModelRows:0,memoryConversations:0,observedMemories:0,auto:0,user:0,pinned:0,latestMemoryObservation:0};
+    for(const row of rows||[]){if(!row.nativeFeatures)continue;r.histories++;if(row.nativeFeatures.definitionSeen)r.rulebookDefinitions++;if(row.nativeFeatures.initialStateSeen)r.rulebookInitialStates++;if(row.nativeFeatures.storyDefinitionSeen)r.storyDefinitions++;for(const k of ['rulebookRows','storyRows','explicitPersonaRows','serverModelRows'])r[k]+=row.nativeFeatures[k]||0;}
+    if(memories?.version===1)for(const [id,v] of Object.entries(memories.rows||{})){if(!uuid(id)||!uuid(v?.bot)||v.coverage!=='first-native-page'||!['observed','auto','user','pinned'].every(k=>count(v[k])!==null&&v[k]<=5000)||v.auto+v.user>v.observed||v.pinned>v.observed||!stamp(v.at))continue;r.memoryConversations++;r.observedMemories+=v.observed;for(const k of ['auto','user','pinned'])r[k]+=v[k];r.latestMemoryObservation=Math.max(r.latestMemoryObservation,v.at);}
+    return r;
+  }
   function cleanSnapshot(s){
     requireValue(s?.schemaVersion===1&&s.evidence==='recovered'&&uuid(s.conversationId)&&uuid(s.botId)&&stamp(s.capturedAt)&&['explicit-import','verified-native'].includes(s.attribution),'Invalid history snapshot');
     const totals=cleanCounts(s.totals);requireValue(totals.records<=MAX_MESSAGES&&Array.isArray(s.days)&&s.days.length<=MAX_DAYS,'Snapshot limit exceeded');
@@ -180,7 +213,8 @@
     const reported=count(s.reportedRetrieved),duplicates=count(s.duplicateRecords);requireValue(duplicates!==null,'Invalid duplicate count');
     const complete=s.complete===true&&s.sourceComplete===true&&reported===totals.records&&duplicates===0;
     const oldest=stamp(s.oldest),newest=stamp(s.newest);requireValue(sum.records===0?oldest===null&&newest===null:oldest!==null&&newest!==null&&oldest<=newest,'Invalid history dates');
-    return {schemaVersion:1,conversationId:uuid(s.conversationId),botId:uuid(s.botId),personaId:uuid(s.personaId),createdAt:stamp(s.createdAt),capturedAt:stamp(s.capturedAt),attribution:s.attribution,evidence:'recovered',botName:name(s.botName),botTitle:name(s.botTitle),botAvatar:avatar(s.botAvatar),personaName:name(s.personaName),complete,sourceComplete:s.sourceComplete===true,listExpected:count(s.listExpected),listMessageCount:count(s.listMessageCount),listNumMessages:count(s.listNumMessages),reportedRetrieved:reported,duplicateRecords:duplicates,oldest,newest,totals,days,...(s.details?{details:(globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null)).clean(s.details)}:{}),...(typeof s.scanMarker==='string'&&s.scanMarker.length<=180?{scanMarker:s.scanMarker}:{}),...(typeof s.metadataMarker==='string'&&/^[a-f0-9]{64}$/.test(s.metadataMarker)?{metadataMarker:s.metadataMarker}:{}),...(Array.isArray(s.messageEvidence)?{messageEvidence:mergeMessageEvidence([],s.messageEvidence,uuid(s.conversationId))}:{})};
+    const features=cleanNativeFeatures(s.nativeFeatures,totals),identities=cleanIdentityRows(s.nativeIdentityRows,totals,complete);
+    return {...(features?{nativeFeatures:features}:{}),...(identities?{nativeIdentityRows:identities}:{}),schemaVersion:1,conversationId:uuid(s.conversationId),botId:uuid(s.botId),personaId:uuid(s.personaId),createdAt:stamp(s.createdAt),capturedAt:stamp(s.capturedAt),attribution:s.attribution,evidence:'recovered',botName:name(s.botName),botTitle:name(s.botTitle),botAvatar:avatar(s.botAvatar),personaName:name(s.personaName),complete,sourceComplete:s.sourceComplete===true,listExpected:count(s.listExpected),listMessageCount:count(s.listMessageCount),listNumMessages:count(s.listNumMessages),reportedRetrieved:reported,duplicateRecords:duplicates,oldest,newest,totals,days,...(s.details?{details:(globalThis.DSQStatsDetails||(typeof require==='function'?require('./your-stats-details.js'):null)).clean(s.details)}:{}),...(typeof s.scanMarker==='string'&&s.scanMarker.length<=180?{scanMarker:s.scanMarker}:{}),...(typeof s.metadataMarker==='string'&&/^[a-f0-9]{64}$/.test(s.metadataMarker)?{metadataMarker:s.metadataMarker}:{}),...(Array.isArray(s.messageEvidence)?{messageEvidence:mergeMessageEvidence([],s.messageEvidence,uuid(s.conversationId))}:{})};
   }
   function merge(old,input){
     const {messageEvidence=[],...s}=input;
@@ -198,9 +232,10 @@
     if(prior&&prior.capturedAt===s.capturedAt){
       // Only metadata and schema enrichments may change a same-capture snapshot.
       // The core evidence (counts/dates/identity/completeness) must still agree.
-      const comparable=x=>{const {botName,botTitle,botAvatar,personaName,personaId,details,scanMarker,metadataMarker,attribution,...rest}=x;return rest;};
+      const comparable=x=>{const {botName,botTitle,botAvatar,personaName,personaId,details,scanMarker,metadataMarker,nativeFeatures,nativeIdentityRows,attribution,...rest}=x;return rest;};
       if(JSON.stringify(comparable(prior))!==JSON.stringify(comparable(s))||(prior.personaId&&s.personaId&&prior.personaId!==s.personaId))return result('conflict',old);
       const enriched=enrichMetadata(prior,s,{same:true});
+      if(!prior.nativeFeatures&&s.nativeFeatures)enriched.nativeFeatures=s.nativeFeatures;if(!prior.nativeIdentityRows&&s.nativeIdentityRows)enriched.nativeIdentityRows=s.nativeIdentityRows;
       if(s.details&&(!prior.details||s.details.version>prior.details.version))enriched.details=s.details;
       if(!enriched.scanMarker&&s.scanMarker)enriched.scanMarker=s.scanMarker;
       if(s.metadataMarker)enriched.metadataMarker=s.metadataMarker;
@@ -222,7 +257,7 @@
   const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error('Statistics request failed'));});
   const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Statistics transaction aborted'));tx.onerror=()=>reject(tx.error||Error('Statistics transaction failed'));});
   function openResult(r){return new Promise((resolve,reject)=>{let blocked=false;r.onsuccess=()=>{if(blocked)r.result.close();else resolve(r.result);};r.onerror=()=>reject(r.error);r.onblocked=()=>{blocked=true;reject(Error('Statistics database upgrade blocked; reload other QoL pages'));};});}
-  function upgrade(r){const db=r.result,store=db.objectStoreNames.contains(STORE)?r.transaction.objectStore(STORE):db.createObjectStore(STORE,{keyPath:['accountKey','conversationId']});for(const kind of ['complete','partial']){const index='accountBot_'+kind;if(!store.indexNames.contains(index))store.createIndex(index,['accountKey',kind+'.botId']);}}
+  function upgrade(r){const db=r.result;if(!db.objectStoreNames.contains(CHECKPOINT))db.createObjectStore(CHECKPOINT,{keyPath:['accountKey','lane','ordinal']});const store=db.objectStoreNames.contains(STORE)?r.transaction.objectStore(STORE):db.createObjectStore(STORE,{keyPath:['accountKey','conversationId']});for(const kind of ['complete','partial']){const index='accountBot_'+kind;if(!store.indexNames.contains(index))store.createIndex(index,['accountKey',kind+'.botId']);}}
   function latestPersonaFromRows(rows,botId){
     let latest=null,tied=false,unknown=false;
     for(const row of rows){const entries=[row.complete,row.partial].filter(s=>s?.botId===botId).sort((a,b)=>b.capturedAt-a.capturedAt);const s=entries[0];if(!s||!entries.some(v=>v.totals?.user>0))continue;
@@ -230,6 +265,28 @@
       const times=entries.map(v=>stamp(v.newest)).filter(v=>v!==null);if(!times.length){unknown=true;continue;}const at=Math.max(...times);const persona=s.totals?.user>0&&stamp(s.newest)===at?uuid(s.personaId):null;
       if(!latest||at>latest.at){latest={persona,at};tied=false;}else if(at===latest.at&&persona!==latest.persona)tied=true;
     }return latest&&!tied&&!unknown&&latest.persona?latest:null;
+  }
+  // Only explicit, account-scoped native clone receipts link histories.
+  // Aggregate maxima are conservative lower bounds, not exact unique messages.
+  function cloneCoverage(snapshots,receipts){
+    const rows=new Map(),parents=new Map();
+    for(const row of snapshots||[])if(uuid(row?.conversationId)&&uuid(row.botId)&&row.totals)rows.set(row.conversationId,row);
+    const find=id=>{let root=id;while(parents.has(root))root=parents.get(root);while(parents.has(id)&&parents.get(id)!==root){const next=parents.get(id);parents.set(id,root);id=next;}return root;};
+    const known=new Map([...rows].map(([id,r])=>[id,r.botId]));let edges=0,unresolved=0;
+    for(const r of Object.values(receipts||{})){
+      if(r?.sourceEvidence!=='explicit-native-clone-receipt'||!uuid(r.source)||!uuid(r.destination)||!uuid(r.bot)||r.source===r.destination)continue;
+      if(known.has(r.source)&&known.get(r.source)!==r.bot||known.has(r.destination)&&known.get(r.destination)!==r.bot){unresolved++;continue;}
+      known.set(r.source,r.bot);known.set(r.destination,r.bot);const a=find(r.source),b=find(r.destination);if(a!==b){parents.set(b,a);edges++;}else unresolved++;
+    }
+    const groups=new Map();let rawRecords=0,rawUser=0;
+    for(const [id,row] of rows){const root=find(id),v=groups.get(root)||{count:0,records:0,user:0};v.count++;(v.members||=[]).push(row);v.records=Math.max(v.records,row.totals.records||0);v.user=Math.max(v.user,row.totals.user||0);groups.set(root,v);rawRecords+=row.totals.records||0;rawUser+=row.totals.user||0;}
+    let linkedGroups=0,linkedChats=0,recordsLowerBound=0,userLowerBound=0;for(const g of groups.values()){if(g.count>1){linkedGroups++;linkedChats+=g.count;}recordsLowerBound+=g.records;userLowerBound+=g.user;}
+    const out={edges,unresolved,linkedGroups,linkedChats,rawRecords,rawUser,recordsLowerBound,userLowerBound};let coveredGroups=0,sharedRecords=0,sharedUser=0,conflicts=0;
+    for(const g of groups.values()){if(g.count<2||g.members.some(r=>!r.complete||!cleanIdentityRows(r.nativeIdentityRows,r.totals,true)))continue;
+      const seen=new Map();let repeated=0,users=0,conflict=false;for(const row of g.members)for(const [id,role,t] of row.nativeIdentityRows){const prior=seen.get(id);if(prior){if(prior[0]!==role||prior[1]!==t){conflict=true;break;}repeated++;if(role==='user')users++;}else seen.set(id,[role,t]);}
+      if(conflict){conflicts++;continue;}coveredGroups++;sharedRecords+=repeated;sharedUser+=users;
+    }
+    if(coveredGroups||conflicts)out.nativeIdOverlap={coveredGroups,sharedRecords,sharedUser,conflicts,recordsAfterKnownOverlap:rawRecords-sharedRecords,userAfterKnownOverlap:rawUser-sharedUser};return out;
   }
   function createPersonaUsageSummary(nativeGroup){
     const nativeRows=new Map(), totals=new Map(), seen=new Set();
@@ -274,7 +331,7 @@
     r.onupgradeneeded=()=>upgrade(r);
     const db=await openResult(r);
     let closed=false;function close(){closed=true;db.close();}db.onversionchange=close;
-    function transaction(mode){requireValue(!closed,'Statistics store closed');let tx;try{tx=mode==='readwrite'?db.transaction(STORE,mode,{durability:'strict'}):db.transaction(STORE,mode);}catch(e){if(e instanceof TypeError)tx=db.transaction(STORE,mode);else throw e;}return {tx,store:tx.objectStore(STORE),finished:done(tx)};}
+    function transaction(mode,table=STORE){requireValue(!closed,'Statistics store closed');let tx;try{tx=mode==='readwrite'?db.transaction(table,mode,{durability:'strict'}):db.transaction(table,mode);}catch(e){if(e instanceof TypeError)tx=db.transaction(table,mode);else throw e;}return {tx,store:tx.objectStore(table),finished:done(tx)};}
     const range=after=>IDBKeyRange.bound([accountKey,after||''],[accountKey,'\uffff'],!!after,false);
     async function putBatch(input){
       requireValue(Array.isArray(input)&&input.length<=MAX_BATCH,'Statistics batch limit exceeded');const snapshots=input.map(cleanSnapshot);
@@ -287,10 +344,36 @@
       return {rows:rows.map(({accountKey:_,...record})=>record),next:rows.length===limit?rows.at(-1).conversationId:null};
     }
     async function get(id){requireValue(uuid(id)===id,'Invalid conversation ID');const {store,finished}=transaction('readonly');const row=await req(store.get([accountKey,id]));await finished;return row||null;}
-    async function clear(){const {store,finished}=transaction('readwrite');await req(store.delete(range(null)));await finished;}
+    const laneValid=lane=>['shared','dashboard','recent'].includes(lane);
+    function checkpointRange(lane){requireValue(laneValid(lane),'Invalid checkpoint lane');return IDBKeyRange.bound([accountKey,lane,0],[accountKey,lane,2000]);}
+    async function checkpointHeader(lane){
+      requireValue(laneValid(lane),'Invalid checkpoint lane');const {store,finished}=transaction('readonly',CHECKPOINT);const v=await req(store.get([accountKey,lane,0]));await finished;return v?.header||null;
+    }
+    async function checkpointLoad(lane){
+      const {store,finished}=transaction('readonly',CHECKPOINT);const rows=await req(store.getAll(checkpointRange(lane),2002));await finished;
+      if(!rows.length)return null;
+      const header=rows[0].header;requireValue(rows[0].ordinal===0&&header?.version===1&&Number.isInteger(header.pages)&&header.pages>=1&&header.pages<=2000&&rows.length===header.pages+1,'Invalid history checkpoint sequence');
+      const pages=rows.slice(1);let records=0;for(let i=0;i<pages.length;i++){const p=pages[i];requireValue(p.ordinal===i+1&&p.identity===header.identity&&Array.isArray(p.rows)&&p.rows.length<=10000,'Invalid history checkpoint page');records+=p.rows.length;}
+      requireValue(records===header.records&&records<=MAX_MESSAGES,'Invalid history checkpoint count');return {header,pages:pages.map(p=>({rows:p.rows,cursor:p.cursor,terminal:p.terminal}))};
+    }
+    async function checkpointAppend(lane,h,rows){
+      requireValue(laneValid(lane)&&h?.version===1&&typeof h.identity==='string'&&h.identity.length<=512&&Number.isInteger(h.pages)&&h.pages>=1&&h.pages<=2000&&Array.isArray(rows)&&rows.length<=10000&&Number.isSafeInteger(h.records)&&h.records>=rows.length&&h.records<=MAX_MESSAGES,'Invalid history checkpoint append');
+      const {tx,store,finished}=transaction('readwrite',CHECKPOINT);
+      try{const previous=(await req(store.get([accountKey,lane,0])))?.header;
+        if(h.pages===1){requireValue(h.records===rows.length,'Invalid first checkpoint page');await req(store.delete(checkpointRange(lane)));}
+        else requireValue(previous?.identity===h.identity&&!previous.terminal&&previous.pages===h.pages-1&&previous.records+rows.length===h.records,'History checkpoint changed; retry from last durable page');
+        await req(store.put({accountKey,lane,ordinal:h.pages,identity:h.identity,cursor:h.cursor,terminal:h.terminal,rows}));
+        await req(store.put({accountKey,lane,ordinal:0,header:h}));await finished;
+      }catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+    }
+    async function checkpointClear(lane,identity=null){
+      const {tx,store,finished}=transaction('readwrite',CHECKPOINT);try{const h=(await req(store.get([accountKey,lane,0])))?.header;if(identity===null||h?.identity===identity)await req(store.delete(checkpointRange(lane)));await finished;}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+    }
+    async function clear(){const {store,finished}=transaction('readwrite');await req(store.delete(range(null)));await finished;for(const lane of ['shared','dashboard','recent'])await checkpointClear(lane);}
+
     async function countRows(){const {store,finished}=transaction('readonly');const n=await req(store.count(range(null)));await finished;return n;}
     async function latestPersona(botId){requireValue(uuid(botId)===botId,'Invalid bot ID');const {store,finished}=transaction('readonly');const range=IDBKeyRange.only([accountKey,botId]);const [a,b]=await Promise.all(['complete','partial'].map(kind=>req(store.index('accountBot_'+kind).getAll(range,257))));await finished;if(a.length>256||b.length>256)return null;const rows=[...new Map([...a,...b].map(row=>[row.conversationId,row])).values()];return latestPersonaFromRows(rows,botId);}
-    return Object.freeze({putBatch,page,get,clear,countRows,close,latestPersona});
+    return Object.freeze({putBatch,page,get,clear,countRows,close,latestPersona,checkpointHeader,checkpointLoad,checkpointAppend,checkpointClear});
   }
   // Discover existing account namespaces even if the dashboard's account list was lost.
   async function accountCounts(){
@@ -346,6 +429,6 @@
     }
     return combineModelEvidence(out);
   }
-  const api=Object.freeze({createPortableModelBackup,readPortableModelBackup,importResearchModelEvidence,createPersonaUsageSummary,modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
+  const api=Object.freeze({createPortableModelBackup,readPortableModelBackup,importResearchModelEvidence,createPersonaUsageSummary,cloneCoverage,nativeFeatureSummary,modelAttribution,writeModelEvidence,lookupModelEvidence,readModelEvidence,modelEvidencePage,combineModelEvidence,toolkitCandidates,modelFieldsPresent,schemaVersion:1,databaseVersion:VERSION,createHistoryAccumulator,cleanSnapshot,open,accountCounts,messageEvidenceCandidates,summarizeMessageEvidence,mergeMessageEvidence,cleanMessageEvidence,historyDetailsVersion:3});
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({...api,merge,latestPersonaFromRows});else globalThis.DSQYourStatsStorage=api;
 })();

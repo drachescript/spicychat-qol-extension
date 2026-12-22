@@ -310,6 +310,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.qsa(".ds-chat-copy-button, .ds-chat-export-button, .ds-chat-summary-button").forEach(button => button.remove());
   }
 
+  let lorebookShortcut=null;
+  function cleanupPublicLorebookButton(){document.querySelectorAll('.ds-chat-public-lorebook').forEach(n=>n.remove());lorebookShortcut=null;}
+  function applyPublicLorebookButton(){
+    const profile=getBotProfileAnchor(),host=profile?.parentElement,id=getCurrentBotId();
+    if(DS.state.settings.chatTopBarPublicLorebook===false||!host||!id){cleanupPublicLorebookButton();return;}
+    const render=()=>{if(!lorebookShortcut||lorebookShortcut.id!==id||!host.isConnected||getCurrentBotId()!==id||!lorebookShortcut.books?.length||!DS.state.settings.chatTopBarPublicLorebook)return;
+      const actions=getTitleActionsContainer(host,profile);if(!actions||actions.querySelector('.ds-chat-public-lorebook'))return;
+      DS.setClassState?.(host,'ds-chat-title-actions-host',true);
+      const menu=document.createElement('details');menu.className='ds-chat-public-lorebook';menu.style.cssText='position:relative;display:inline-block';
+      const summary=document.createElement('summary');summary.className='ds-chat-title-mini-button';summary.textContent='Lorebook';summary.title='Open public attached Lorebook without leaving the chat';
+      const list=document.createElement('div');list.style.cssText='position:absolute;top:100%;left:0;min-width:150px;max-width:75vw;padding:8px;background:Canvas;color:CanvasText;border:1px solid #777;border-radius:8px;z-index:100;display:grid;gap:8px';
+      for(const b of lorebookShortcut.books){const a=document.createElement('a');a.textContent=b.name;a.href=location.origin+'/lorebook/'+b.id;a.target='_blank';a.rel='noopener noreferrer';list.append(a);}
+      menu.append(summary,list);actions.append(menu);
+    };
+    if(lorebookShortcut?.id===id){render();return;}
+    cleanupPublicLorebookButton();const entry={id,books:null};lorebookShortcut=entry;
+    if(typeof DS.fetchPublicCharacterFieldsDetailed!=='function'){lorebookShortcut=null;return;}
+    void DS.fetchPublicCharacterFieldsDetailed(id).then(r=>{if(lorebookShortcut!==entry||getCurrentBotId()!==id)return;entry.books=r?.ok&&r.fields?.characterId?.toLowerCase()===id.toLowerCase()?r.fields.publicLorebooks||[]:[];render();}).catch(()=>{});
+  }
+
   function applyHeaderLaterButton() {
     const settings = DS.state.settings || {};
     if (!settings.chatTopBarAddLaterButton) {
@@ -764,12 +784,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyChatTopBarTools = function applyChatTopBarTools() {
     const settings = DS.state.settings || {};
     const onChat = !!settings.enabled && DS.isSingleChatPage?.();
+    if(!onChat||settings.chatTopBarPublicLorebook===false)cleanupPublicLorebookButton();
     if(!onChat||settings.showChatSummaryButton!==true)DS.closeChatSummary?.();
     applyNativeChatHeaderVisibility(onChat, settings);
     applyNativePersonaPillVisibility(onChat, settings);
     applyReplyRatingVisibility(onChat, settings);
     const hasTools = !!(
-      settings.chatTopBarAddLaterButton ||
+      settings.chatTopBarAddLaterButton || settings.chatTopBarPublicLorebook ||
       settings.showPerCharacterChatHistory ||
       settings.showQuickNewChatButton ||
       settings.chatAlwaysShowProfileLink ||
@@ -790,6 +811,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!onChat || !hasTools) {
         if (hadActions) {
           cleanupLaterButton();
+          cleanupPublicLorebookButton();
           cleanupChatHistoryButtons();
           cleanupChatExportButtons();
           cleanupTopBarTools();
@@ -799,6 +821,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       // These bot actions are independent from the optional chat-header cleanup group.
       applyHeaderLaterButton();
+      applyPublicLorebookButton();
       applyPerCharacterChatHistoryButtons();
       applyChatExportButtons();
 

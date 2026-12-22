@@ -2499,6 +2499,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (!await measure('downloadPermission',()=>DS.requestDownloadPermission?.())) throw Error('Downloads permission is needed to verify that ZIP parts actually saved.');
       let resumeScope=null,observationAccount=null;
       if(exclusive){try{const account=await measure('startupAccountRead',()=>speedNativeRequest('account'));if(queuedAccountId&&account.id!==queuedAccountId)throw Error('The native account changed. Queued export stopped before changing checkpoints.');resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(queuedAccountId||(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1))throw Error('Verify the native account before starting or resuming the export. '+String(e.message||e));}}
+      const cloneRows=observationAccount?await DS.readVerifiedConversationClones?.()||{}:{};
       ensureNotCancelled();
       if (fresh) {
         update('Starting a fresh download of chat history, native Memories and character metadata...');
@@ -2886,7 +2887,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const slimRow = entry.row && typeof entry.row==='object' && !Array.isArray(entry.row)
           ? Object.fromEntries(Object.entries(entry.row).filter(([key])=>key!=='character')) : entry.row;
         fileList.push(await zippedEntry(`conversations/${entry.conversationId}/conversation.json`,{
-          conversation:{...entry,row:slimRow},characterFile:characterFile(entry.botId),
+          conversation:{...entry,row:slimRow},cloneAncestry:cloneRows[entry.conversationId]?.bot===entry.botId?cloneRows[entry.conversationId]:undefined,characterFile:characterFile(entry.botId),
           characterArchivePart:characterPartByBot.get(entry.botId),
           history:{expected:reportedHistoryCount(entry,history),evidence:historyEvidence(entry,history),retrieved:history.messages.length,pages:history.pages,
             complete:history.complete && history.sync?.mode!=='catch-up-failed',
@@ -3084,6 +3085,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if(typeof account.id!=='string'||!account.id||account.id.length>160)throw Error('Native account identity unavailable.');
       speedAccountId=account.id;
       const accountScope=await resumeScopeForId(speedAccountId);
+      const cloneRows=await DS.readVerifiedConversationClones?.()||{};
       activeDatabase=await speedDatabaseForAccount(speedAccountId);
       exportDb=await openDb();exportDb.onversionchange=()=>{exportDb?.close();exportDb=null;cancelled=true;};
       const stateKey='__speed_run_v1__';
@@ -3191,6 +3193,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // bot ID, ordering and verification evidence; no definition fetches.
         const files=[await zippedEntry(`conversations/${entry.conversationId}/conversation.json`,{
           conversation:{conversationId:entry.conversationId,botId:entry.botId,botName:entry.botName,row:{id:entry.conversationId,character_id:entry.botId,createdAt:entry.row?.createdAt,user_persona_id:entry.row?.user_persona_id,num_messages:entry.row?.num_messages,message_count:entry.row?.message_count}},
+          cloneAncestry:cloneRows[entry.conversationId]?.bot===entry.botId?cloneRows[entry.conversationId]:undefined,
           history:{expected:reportedHistoryCount(entry,history),evidence:historyEvidence(entry,history),retrieved:history.messages.length,pages:history.pages,complete:history.complete===true,countWarning:countWarningFor(reportedHistoryCount(entry,history),history.messages.length),paginationEvidence:history.terminalEvidence||'legacy-checkpoint',nativeCountAgreement:reportedHistoryCount(entry,history)===null?'unknown':reportedHistoryCount(entry,history)===history.messages.length?'matched':'discrepancy',sync:{checkedAt:history.lastCheckedAt},apiMetadata:history.header?.userPersona?{userPersona:history.header.userPersona}:null},
           memoryStatus:'not-requested',exportMode:'messages-only-speed'})];
         let chunkIndex=1;

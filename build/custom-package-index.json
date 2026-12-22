@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.32",
+  "sourceVersion": "0.3.33",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -1946,7 +1946,9 @@
       "helpers": [],
       "settingsKeys": [
         "paginationTopJumpBox",
-        "paginationQuickJumpMenu"
+        "paginationQuickJumpMenu",
+        "paginationBottomJumpBox",
+        "paginationRememberBrowsing"
       ],
       "fullyIndependent": false
     },
@@ -2032,7 +2034,9 @@
         "shared/persona-rules.js",
         "content/persona-reader.js"
       ],
-      "settingsKeys": [],
+      "settingsKeys": [
+        "showPersonaIds"
+      ],
       "fullyIndependent": false
     },
     {

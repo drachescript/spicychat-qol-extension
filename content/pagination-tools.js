@@ -17,7 +17,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function pageKeyForUrl(url) {
     for (const key of url.searchParams.keys()) {
-      if (/\[page\]$/i.test(key)) return key;
+      if (/\[page\]$/i.test(key) || /^(page|pagenumber)$/i.test(key)) return key;
     }
 
     for (const key of url.searchParams.keys()) {
@@ -26,14 +26,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (bracket > 0) return `${key.slice(0, bracket)}[page]`;
     }
 
-    return FALLBACK_PAGE_KEY;
+    return DS.isFavoriteBotsPage?.() ? null : FALLBACK_PAGE_KEY;
   }
 
   function currentPageFromUrl() {
     try {
       const url = new URL(location.href);
       for (const [key, raw] of url.searchParams.entries()) {
-        if (!/\[page\]$/i.test(key)) continue;
+        if (!/\[page\]$/i.test(key) && !/^(page|pagenumber)$/i.test(key)) continue;
         const value = Number(raw);
         if (Number.isFinite(value) && value >= 1) return Math.floor(value);
       }
@@ -67,20 +67,47 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function currentPage() {
-    return currentPageFromUrl() || currentPageFromButtons() || 1;
+    return currentPageFromButtons() || currentPageFromUrl() || 1;
   }
 
-  function navigateToPage(page, settings = DS.state?.settings || {}) {
+  let nativeJump=null;
+  function stopNativeJump(message=""){if(nativeJump?.timer)clearTimeout(nativeJump.timer);nativeJump=null;if(message)DS.setQuickStatus?.(message);}
+  function stepNativeJump(job){
+    if(nativeJump!==job)return;
+    if(document.hidden||location.pathname!==job.path||DS.state?.settings?.enabled!==true){stopNativeJump();return;}
+    const current=currentPageFromButtons();
+    if(current===job.target){stopNativeJump(`Page ${current}`);return;}
+    if(!current||job.hops>=12||Date.now()-job.started>20000){stopNativeJump("Could not reach that page through the native paginator.");return;}
+    if(job.waiting===current){job.timer=setTimeout(()=>stepNativeJump(job),350);return;}
+    const direction=Math.sign(job.target-current);
+    const candidates=nativePageButtons().map(node=>({node,page:Number(node.getAttribute("aria-label")?.replace(/^page-/,""))}))
+      .filter(x=>Number.isSafeInteger(x.page)&&!x.node.disabled&&x.node.getAttribute("aria-disabled")!=="true"&&Math.sign(x.page-current)===direction&&Math.sign(job.target-x.page)!==-direction)
+      .sort((a,b)=>Math.abs(a.page-job.target)-Math.abs(b.page-job.target));
+    const next=candidates[0]?.node||paginatorParent()?.querySelector(`button[aria-label="${direction>0?"next":"previous"}-page"]`);
+    if(!next||next.disabled||next.getAttribute("aria-disabled")==="true"){stopNativeJump("That page is not available in this listing.");return;}
+    job.waiting=current;job.hops++;next.click();job.timer=setTimeout(()=>stepNativeJump(job),350);
+  }
+  function navigateToPage(page, settings = DS.state?.settings || {}, allowHops=false) {
     const max = Math.min(ABSOLUTE_MAX_PAGE, pageLimit(settings));
     let target = Math.min(ABSOLUTE_MAX_PAGE, Math.max(1, Math.floor(Number(page) || 1)));
     if (settings.paginationHardCap !== false) target = Math.min(target, max);
 
+    if (target === currentPage()) return true;
+    const native = nativePageButtons().find(b=>b.getAttribute("aria-label")===`page-${target}`&&!b.disabled&&b.getAttribute("aria-disabled")!=="true");
+    if (native) { native.click(); return true; }
     try {
       const url = new URL(location.href);
       const key = pageKeyForUrl(url);
+      if (!key) {
+        if(allowHops&&currentPageFromButtons()){
+          stopNativeJump();nativeJump={path:location.pathname,target,started:Date.now(),hops:0,waiting:0,timer:0};stepNativeJump(nativeJump);return true;
+        }
+        DS.setQuickStatus?.("This Favorites view does not expose direct navigation to that page. Use the available native page buttons."); return false;
+      }
       url.searchParams.set(key, String(target));
-      location.assign(url.href);
+      location.assign(url.href); return true;
     } catch {}
+    return false;
   }
 
   function resultCount() {
@@ -189,7 +216,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         return;
       }
       input.setCustomValidity("");
-      navigateToPage(requested, { ...settings, paginationMaxPage: ABSOLUTE_MAX_PAGE });
+      if(!navigateToPage(requested, settings, true)){input.setCustomValidity("Direct navigation is unavailable for that page in this view.");input.reportValidity();}
     });
     input.addEventListener("input", () => input.setCustomValidity(""));
     input.addEventListener("keydown", event => {
@@ -387,7 +414,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function listingStatsHost() {
     const stats = document.querySelector("[data-testid='search-stats'], .ais-Stats");
-    return stats?.parentElement || stats || null;
+    return stats?.parentElement || stats || (DS.isFavoriteBotsPage?.()?document.querySelector("main h1, main h2")?.parentElement:null) || null;
   }
 
   function ensureTopJumpBox(settings) {
@@ -433,7 +460,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           return;
         }
         input.setCustomValidity("");
-        navigateToPage(requested, { ...DS.state?.settings, paginationMaxPage: ABSOLUTE_MAX_PAGE });
+        if(!navigateToPage(requested,DS.state?.settings,true)){input.setCustomValidity("Direct navigation is unavailable for that page in this view.");input.reportValidity();}
       });
       input.addEventListener("input", () => input.setCustomValidity(""));
     }
@@ -515,10 +542,103 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     resizeScheduled = 0;
   }
 
+  function ensureBottomJump(settings) {
+    const old=document.getElementById("ds-pagination-bottom-jump");
+    const parent=paginatorParent();
+    if(!settings.paginationBottomJumpBox||!parent){old?.remove();return;}
+    if(old?.previousElementSibling===parent)return;
+    old?.remove();
+    const form=makeJumpInput(settings,"Jump directly to a page");
+    // Separate row so the native number buttons do not overflow small screens.
+    form.id="ds-pagination-bottom-jump";form.removeAttribute("data-ds-pagination-qol");
+    form.style.cssText="display:flex;justify-content:center;gap:8px;margin:8px auto";
+    const input=form.querySelector("input");input.placeholder=String(currentPage());input.style.width="6em";
+    const go=document.createElement("button");go.type="submit";go.textContent="Go";form.append(go);parent.after(form);
+  }
+
+  const BROWSE_KEY="dsQolListingReturnV1";
+  const filterLabels=new Set(["all","all chatbots","chatted","chatted yet","not chatted yet","not chatted","already chatted"]);
+  const filterText=value=>String(value||"").trim().toLowerCase();
+  function nativeFilter(){
+    for(const select of document.querySelectorAll("select:not([data-ds-pagination-qol])")){
+      const option=select.selectedOptions?.[0],label=filterText(option?.textContent);
+      if(filterLabels.has(label)&&[...select.options].some(o=>filterText(o.textContent).startsWith("not chatted")))return {kind:"select",label};
+    }
+    for(const button of document.querySelectorAll('button[aria-pressed="true"],button[aria-selected="true"],[role="tab"][aria-selected="true"]')){
+      const label=filterText(button.textContent);
+      if(filterLabels.has(label)&&[...button.parentElement?.querySelectorAll("button,[role=tab]")||[]].some(b=>filterText(b.textContent).startsWith("not chatted")))return {kind:"button",label};
+    }
+    return null;
+  }
+  let returnAttempt=null,listingPath=location.pathname;
+  function captureReturn(event){
+    if(!event.isTrusted||!DS.state?.settings?.paginationRememberBrowsing||!paginatorParent())return;
+    const a=event.target?.closest?.("a[href]");if(!a)return;
+    let target;try{target=new URL(a.href,location.href);}catch{return;}
+    if(target.origin!==location.origin||!/^\/(?:[a-z]{2}\/)?(?:chat|chatbot)\//i.test(target.pathname))return;
+    const scroll=document.scrollingElement;
+    const inner=[...document.querySelectorAll("main,[role=main]")].find(e=>e.scrollHeight>e.clientHeight+20&&e.scrollTop>0);
+    try{sessionStorage.setItem(BROWSE_KEY,JSON.stringify({path:location.pathname,url:location.href,target:target.pathname,page:currentPage(),filter:nativeFilter(),scroll:scroll?.scrollTop||0,innerScroll:inner?.scrollTop||0,at:Date.now()}));}catch{}
+  }
+  function beginReturn(previous){
+    if(!DS.state?.settings?.paginationRememberBrowsing||returnAttempt)return;
+    let saved;try{saved=JSON.parse(sessionStorage.getItem(BROWSE_KEY)||"null");}catch{return;}
+    if(!saved||saved.path!==location.pathname||Date.now()-saved.at>1800000)return;
+    const nav=performance.getEntriesByType?.("navigation")?.[0];
+    const back=previous&&/^\/(?:[a-z]{2}\/)?(?:chat|chatbot)\//i.test(previous)||previous==="back"||saved.restoring===true||nav?.type==="back_forward";
+    if(!back)return;
+    returnAttempt={saved,started:Date.now(),pageTried:false,filterTried:false};
+    try{sessionStorage.removeItem(BROWSE_KEY);}catch{}
+  }
+  function restoreReturn(){
+    const previous=listingPath;listingPath=location.pathname;
+    if(previous!==listingPath||!returnAttempt)beginReturn(previous);
+    const r=returnAttempt;if(!r)return;
+    const {saved}=r;
+    if(saved.path!==location.pathname||Date.now()-r.started>8000){returnAttempt=null;return;}
+    if(!paginatorParent())return;
+    if(!r.urlChecked){
+      r.urlChecked=true;
+      try{
+        const old=new URL(saved.url),now=new URL(location.href);
+        if(old.origin===now.origin&&old.pathname===now.pathname&&old.search&&old.search!==now.search){
+          // Only restore a real captured native listing URL, never fabricate filter parameters.
+          const hasNativeState=[...old.searchParams.keys()].some(k=>/\[page\]$|\[query\]$|\[refinementList\]|\[sortBy\]|^(page|filter|sort)$/i.test(k));
+          if(hasNativeState&&!saved.restoring){sessionStorage.setItem(BROWSE_KEY,JSON.stringify({...saved,restoring:true}));location.replace(old.href);return;}
+        }
+      }catch{}
+    }
+    if(saved.filter&&nativeFilter()?.label!==saved.filter.label){
+      if(r.filterTried)return;
+      if(saved.filter.kind==="select"){
+        for(const select of document.querySelectorAll("select:not([data-ds-pagination-qol])")){
+          const option=[...select.options].find(o=>filterText(o.textContent)===saved.filter.label);
+          if(option&&[...select.options].some(o=>filterText(o.textContent).startsWith("not chatted"))){r.filterTried=true;const setter=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value")?.set;setter?.call(select,option.value);select.dispatchEvent(new Event("change",{bubbles:true}));return;}
+        }
+      }else{
+        for(const b of document.querySelectorAll("button[aria-pressed],button[aria-selected],[role=tab][aria-selected]")){
+          if(filterText(b.textContent)===saved.filter.label&&[...b.parentElement?.querySelectorAll("button,[role=tab]")||[]].some(e=>filterText(e.textContent).startsWith("not chatted"))){r.filterTried=true;b.click();return;}
+        }
+      }
+      return;
+    }
+    if(currentPage()!==saved.page){
+      if(!r.pageTried){r.pageTried=true;navigateToPage(saved.page);}
+      return;
+    }
+    returnAttempt=null;
+    requestAnimationFrame(()=>{if(location.pathname!==saved.path)return;window.scrollTo(0,saved.scroll);if(saved.innerScroll){const inner=[...document.querySelectorAll("main,[role=main]")].find(e=>e.scrollHeight>e.clientHeight+20);if(inner)inner.scrollTop=saved.innerScroll;}});
+  }
+  document.addEventListener("click",event=>{if(event.isTrusted){returnAttempt=null;stopNativeJump();}captureReturn(event);},true);
+  DS.handleListingPaginationRouteChange=previous=>{try{const path=new URL(previous,location.href).pathname;listingPath=location.pathname;beginReturn(path);}catch{}};
+  window.addEventListener("popstate",()=>{const old=listingPath;listingPath=location.pathname;beginReturn(old);});
+  window.addEventListener("pageshow",event=>{if(event.persisted)beginReturn("back");});
   function cleanup() {
     stopResizeHandling();
+    stopNativeJump();
     restoreNativePagination();
     removeTopJumpBox();
+    document.getElementById("ds-pagination-bottom-jump")?.remove();returnAttempt=null;
     document.querySelectorAll("button[data-ds-pagination-capped='1']").forEach(restoreNextButton);
   }
 
@@ -530,6 +650,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     ensureTopJumpBox(settings);
+    ensureBottomJump(settings);
+    if(settings.paginationRememberBrowsing)restoreReturn();else{listingPath=location.pathname;returnAttempt=null;}
 
     const paginationButtons = document.querySelectorAll("button[aria-label='previous-page'], button[aria-label='next-page'], button[aria-label^='page-']");
     if (!paginationButtons.length) {

@@ -41,8 +41,12 @@ function randomChatDocument(doc) {
     isNsfw: doc?.is_nsfw === true,
     nsfwKnown: typeof doc?.is_nsfw === "boolean",
     tagsKnown: Array.isArray(doc?.tags),
-    ...(typeof doc?.title === "string" ? {title:doc.title.slice(0,180)} : {}),
-    ...(typeof doc?.description === "string" ? {description:doc.description.slice(0,1800)} : {}),
+    ...(typeof doc?.definition_size_category==="string"?{definitionSizeCategory:doc.definition_size_category.slice(0,32)}:{}),
+    ...(typeof doc?.greeting==="string"?{greeting:doc.greeting.slice(0,1800)}:{}),
+    ...(doc?.visibility==="public"&&doc?.definition_public===true&&typeof (doc?.personality??doc?.persona)==="string"?{personality:(doc.personality??doc.persona).slice(0,2500)}:{}),
+    ...(doc?.visibility==="public"&&doc?.definition_public===true&&typeof doc?.scenario==="string"?{scenario:doc.scenario.slice(0,1800)}:{}),
+    ...(typeof doc?.title === "string" ? {title:doc.title.slice(0,2000)} : {}),
+    ...(typeof (doc?.description ?? doc?.short_description ?? doc?.shortDescription) === "string" ? {description:(doc.description ?? doc.short_description ?? doc.shortDescription).slice(0,1800)} : {}),
     href: `https://spicychat.ai/chat/${id}`
   };
 }
@@ -390,11 +394,67 @@ async function runLorebookStatusHelperCheck(message) {
   return response || { ok: false, status: "unknown", httpStatus: 0, reason: "Lorebook Status helper returned no response." };
 }
 
+// Bounded public catalog queries. No user IDs, bot histories or private evidence.
+const dsqTopicSamples=new Map();let dsqTopicFlight=null,dsqTopicLast=0;
+async function dsqForYouTopicCandidates(input,batch=1){
+  batch=Math.min(8,Math.max(1,Math.floor(Number(batch)||1)));
+  if(!Array.isArray(input)||input.length<1||input.length>4||input.some(t=>typeof t!=='string'||t.length>80||!/^\p{L}[\p{L}\p{N} ]*$/u.test(t)))return {ok:false,status:'invalid-topic'};
+  const topics=[...new Set(input)],signature=JSON.stringify([topics,batch]);
+  const cached=dsqTopicSamples.get(signature);if(cached&&Date.now()-cached.at<300000)return cached.value;
+  if(dsqTopicFlight?.signature===signature)return dsqTopicFlight.promise;
+  if(dsqTopicFlight||Date.now()-dsqTopicLast<5000)return {ok:false,status:'cooldown'};
+  dsqTopicLast=Date.now();
+  const promise=(async()=>{
+    const result=await typesenseMultiSearch(topics.map(q=>({collection:EXACT_MESSAGE_TYPESENSE_COLLECTION,q,query_by:EXACT_MESSAGE_TYPESENSE_QUERY_BY,filter_by:'application_ids:spicychat && tags:![Step-Family]',include_fields:'character_id,name,title,description,creator_username,tags,avatar_url,is_nsfw,visibility,definition_size_category,greeting,definition_public,scenario,personality,persona',per_page:40,page:batch})),12000,EXACT_MESSAGE_TYPESENSE_KEY,'recommendation-helpers');
+    if(!result.ok)return result;
+    const rows=new Map();
+    for(const item of result.data?.results||[])for(const hit of item.hits||[]){const doc=hit.document;if(doc?.visibility!==undefined&&doc.visibility!=='public')continue;const r=randomChatDocument(doc);if(r)rows.set(r.id,{...r,nativeVerifiedAt:Date.now()});}
+    const value={ok:true,candidates:[...rows.values()],source:'public topic catalog'};
+    dsqTopicSamples.delete(signature);dsqTopicSamples.set(signature,{at:Date.now(),value});while(dsqTopicSamples.size>16)dsqTopicSamples.delete(dsqTopicSamples.keys().next().value);return value;
+  })();
+  dsqTopicFlight={signature,promise};try{return await promise;}finally{dsqTopicFlight=null;}
+}
+let dsqPublicSampleFlight=null;
+// The native listing URL contains exact refinement categories. Accept only
+// validated literals, never caller-provided Typesense filter expressions.
+function dsqNativeListingRefinements(sourceUrl){
+  let url;try{url=new URL(sourceUrl);if(url.origin!=='https://spicychat.ai')return [];}catch{return [];}
+  const filters=[],sizes=[];
+  const literal=v=>typeof v==='string'&&v.length>0&&v.length<=80&&!/[\x00-\x1f`\\]/.test(v)?'`'+v+'`':null;
+  for(const [key,value] of url.searchParams){
+    if(/\[refinementList\]\[tags\](?:\[\d+\])?$/i.test(key)){const neg=value.startsWith('-'),v=literal(neg?value.slice(1):value);if(v)filters.push('tags:'+(neg?'!=':'=')+v);}
+    if(/\[refinementList\]\[definition_size_category\](?:\[\d+\])?$/i.test(key)&&/^[a-z]{1,16}$/.test(value))sizes.push(value);
+  }
+  if(sizes.length)filters.push('definition_size_category:=['+[...new Set(sizes)].join(',')+']');return filters.slice(0,40);
+}
+async function dsqForYouPublicSample(force=false,sourceUrl){
+  if(dsqNativeListingRefinements(sourceUrl).length)return pickRandomChatCandidates({scope:"home",batchSize:40,includeDescription:true,publicOnly:true,sourceUrl});
+  const key='dsqPublicCatalogSampleV1';
+  if(!force){
+    try{const saved=(await storageGet([key]))[key];if(saved?.version===1&&Date.now()-saved.at<600000&&Array.isArray(saved.rows)&&saved.rows.length<=200&&saved.rows.every(r=>normalizeRandomChatId(r?.id)===r.id)&&saved.rows.some(r=>Date.now()-r.nativeVerifiedAt<600000))return {ok:true,candidates:saved.rows.filter(r=>Date.now()-r.nativeVerifiedAt<600000),source:'cached public catalog'};}catch{}
+  }
+  if(dsqPublicSampleFlight)return dsqPublicSampleFlight;
+  dsqPublicSampleFlight=(async()=>{
+    const prev=(await storageGet([key]).catch(()=>({})))[key],recent=prev?.version===1&&Date.now()-prev.at<600000;
+    const pages=recent&&Array.isArray(prev.pages)?prev.pages.filter(n=>Number.isInteger(n)&&n>0&&n<=168).slice(-24):[];
+    const result=await pickRandomChatCandidates({scope:'home',batchSize:40,includeDescription:true,publicOnly:true,avoidPublicPages:pages});
+    if(result.ok&&result.candidates?.length){
+      const rows=new Map();
+      if(prev?.version===1&&Date.now()-prev.at<600000)for(const r of prev.rows||[])if(normalizeRandomChatId(r?.id)===r.id&&Date.now()-r.nativeVerifiedAt<600000)rows.set(r.id,r);
+      for(const r of result.candidates)rows.set(r.id,{...r,nativeVerifiedAt:Date.now()});
+      const candidates=[...rows.values()].slice(-160);
+      try{await chrome.storage.local.set({[key]:{version:1,at:Date.now(),rows:candidates,pages:[...new Set([...pages,result.page].filter(Number.isInteger))].slice(-24)}});}catch{}
+      return {...result,candidates};
+    }
+    return result;
+  })();
+  try{return await dsqPublicSampleFlight;}finally{dsqPublicSampleFlight=null;}
+}
 async function pickRandomChatCandidates(message) {
   const scope = String(message?.scope || "home").toLowerCase() === "favorites" ? "favorites" : "home";
   const batchSize = Math.min(40, Math.max(6, Number(message?.batchSize || 24) || 24));
   const excluded = new Set((Array.isArray(message?.excludeIds) ? message.excludeIds : []).map(normalizeRandomChatId).filter(Boolean));
-  const includeFields = "character_id,name,title,creator_username,tags,avatar_url,is_nsfw" + (message?.includeDescription===true?",description":"");
+  const includeFields = "character_id,name,title,creator_username,tags,avatar_url,is_nsfw,definition_size_category,greeting,definition_public,scenario,personality,persona" + (message?.includeDescription===true?",description":"")+(message?.publicOnly===true?",visibility":"");
 
   const visibleIds = shuffleBackgroundRandom([...new Set((Array.isArray(message?.visibleIds) ? message.visibleIds : []).map(normalizeRandomChatId).filter(Boolean))])
     .filter(id => !excluded.has(id));
@@ -452,7 +512,7 @@ async function pickRandomChatCandidates(message) {
     collection: EXACT_MESSAGE_TYPESENSE_COLLECTION,
     q,
     query_by: EXACT_MESSAGE_TYPESENSE_QUERY_BY,
-    filter_by: "application_ids:spicychat && tags:![Step-Family]",
+    filter_by: ["application_ids:spicychat && tags:![Step-Family]",...(message?.publicOnly===true?dsqNativeListingRefinements(message?.sourceUrl):[])].join(" && "),
     include_fields: includeFields,
     sort_by: "_text_match(buckets: 3):desc,num_messages_24h:desc",
     per_page: 1,
@@ -468,11 +528,14 @@ async function pickRandomChatCandidates(message) {
   // that window instead of opening/rendering helper pages in the browser.
   const perPage = 250;
   const pageCount = Math.max(1, Math.min(168, Math.ceil(found / perPage)));
-  const page = secureBackgroundRandomInt(pageCount) + 1;
+  const visited=new Set(message?.publicOnly===true&&Array.isArray(message.avoidPublicPages)?message.avoidPublicPages:[]);
+  const available=Array.from({length:pageCount},(_,i)=>i+1).filter(n=>!visited.has(n));
+  const page = available.length?available[secureBackgroundRandomInt(available.length)]:secureBackgroundRandomInt(pageCount)+1;
   const pageResult = await typesenseMultiSearch([{ ...baseSearch, page, per_page: perPage }], 8000, EXACT_MESSAGE_TYPESENSE_KEY, "random-chat");
   if (!pageResult.ok) return pageResult;
   const result = Array.isArray(pageResult.data?.results) ? pageResult.data.results[0] : null;
   const candidates = shuffleBackgroundRandom((Array.isArray(result?.hits) ? result.hits : [])
+    .filter(hit=>message?.publicOnly!==true||hit?.document?.visibility===undefined||hit.document.visibility==="public")
     .map(hit => randomChatDocument(hit?.document))
     .filter(Boolean)
     .filter(candidate => !excluded.has(candidate.id)))
@@ -685,7 +748,7 @@ let dsqArchiveRecommendManifest=null,dsqArchiveRecommendFlight=false,dsqArchiveR
 const dsqArchiveRecommendCursors=new Map();
 function dsqArchiveRecommendQuery(message){
   const kind=message.kind,pool=message.pool;
-  if(!['all','tag','keyword','theme','creator'].includes(kind)||!['relevant','recent','lesser-known'].includes(pool))return null;
+  if(!['all','tag','keyword','theme','creator'].includes(kind)||!['relevant','recent','lesser-known','recently-created','recently-published','recently-changed','recently-effective-changed'].includes(pool))return null;
   if(typeof message.key!=='string'||message.key.length>120||/[\x00-\x1f\x7f]/.test(message.key))return null;
   const key=message.key.normalize('NFKC').trim().toLowerCase();
   if(!key||key.length>120||kind==='all'&&key!=='all')return null;
@@ -742,8 +805,8 @@ async function dsqArchiveRecommendNativeVerify(ids){
   if(!ids.length)return [];
   // Exact current public_characters_alias lookup, not authenticated access to
   // a known private ID. Fail on missing result, wrong identity or private status.
-  const result=await typesenseMultiSearch(ids.map(id=>({collection:EXACT_MESSAGE_TYPESENSE_COLLECTION,q:'*',query_by:EXACT_MESSAGE_TYPESENSE_QUERY_BY,filter_by:'application_ids:spicychat && character_id:='+id,include_fields:'character_id,name,title,description,creator_username,tags,avatar_url,is_nsfw,visibility',per_page:1})),8000,EXACT_MESSAGE_TYPESENSE_KEY,'recommendation-helpers');
-  if(!result.ok||!Array.isArray(result.data?.results)||result.data.results.length!==ids.length)throw dsqArchiveRecommendError('native-unavailable','Current native public index could not verify this sample.');
+  const result=await typesenseMultiSearch(ids.map(id=>({collection:EXACT_MESSAGE_TYPESENSE_COLLECTION,q:'*',query_by:EXACT_MESSAGE_TYPESENSE_QUERY_BY,filter_by:'application_ids:spicychat && character_id:='+id,include_fields:'character_id,name,title,description,creator_username,tags,avatar_url,is_nsfw,visibility,definition_size_category,greeting,definition_public,scenario,personality,persona',per_page:1})),8000,EXACT_MESSAGE_TYPESENSE_KEY,'recommendation-helpers');
+  if(!result.ok||!Array.isArray(result.data?.results)||result.data.results.length!==ids.length)throw dsqArchiveRecommendError('native-unavailable',Number.isInteger(result.status)?'Native public metadata HTTP '+result.status:'Current native public index could not verify this sample.');
   const rows=[];
   for(let i=0;i<ids.length;i++){
     const item=result.data.results[i],doc=item?.hits?.[0]?.document;
@@ -753,6 +816,25 @@ async function dsqArchiveRecommendNativeVerify(ids){
     if(row)rows.push({...row,nativeVerifiedAt:Date.now()});
   }
   return rows;
+}
+// Only candidate IDs from the public listing are requested; never account or history IDs.
+const dsqCandidateTextCache=new Map();
+let dsqCandidateTextFlight=null;
+async function dsqForYouEnrichCandidates(input){
+  if(!Array.isArray(input)||input.length>20||input.some(id=>!normalizeRandomChatId(id)))return {ok:false,status:'invalid-ids'};
+  const ids=[...new Set(input.map(normalizeRandomChatId))],now=Date.now();
+  for(const [id,v] of dsqCandidateTextCache)if(v.until<=now)dsqCandidateTextCache.delete(id);
+  const missing=ids.filter(id=>!dsqCandidateTextCache.has(id));
+  if(missing.length){
+    if(dsqCandidateTextFlight)return {ok:false,status:'busy'};
+    dsqCandidateTextFlight=(async()=>{
+      const rows=await dsqArchiveRecommendNativeVerify(missing),byId=new Map(rows.map(r=>[r.id,r]));
+      for(const id of missing){const row=byId.get(id);dsqCandidateTextCache.set(id,{row,until:Date.now()+(row&&(typeof row.title==='string'||typeof row.description==='string')?600000:300000)});}
+      while(dsqCandidateTextCache.size>500)dsqCandidateTextCache.delete(dsqCandidateTextCache.keys().next().value);
+    })();
+    try{await dsqCandidateTextFlight;}catch{return {ok:false,status:'unavailable'};}finally{dsqCandidateTextFlight=null;}
+  }
+  return {ok:true,candidates:ids.map(id=>dsqCandidateTextCache.get(id)?.row).filter(Boolean)};
 }
 function dsqArchiveRecommendClassifications(metadata){
   const c=metadata?.classification;
@@ -764,6 +846,68 @@ function dsqArchiveRecommendClassifications(metadata){
   }
   return out;
 }
+// Archive timestamp projections are optional and only used when the live
+// manifest advertises archive-entity-timestamps-v1. Native values are never
+// overwritten by Archive observation dates.
+function dsqArchiveTimestampCapability(manifest){
+  const accepted=value=>value==='archive-entity-timestamps-v1';
+  return accepted(manifest?.timestamps?.contract) ||
+    accepted(manifest?.timestampContract) ||
+    accepted(manifest?.capabilities?.entityTimestamps?.contract) ||
+    (Array.isArray(manifest?.contracts) && manifest.contracts.includes('archive-entity-timestamps-v1'));
+}
+const DSQ_ARCHIVE_TIMESTAMP_FIELDS=[
+  'nativeCreatedAt','nativePublishedAt','nativeUpdatedAt',
+  'archiveFirstObservedAt','archiveLastObservedAt','archiveLastScannedAt',
+  'archiveLastContentChangeAt','latestAttachedLorebookUpdateAt',
+  'latestAttachedLorebookContentChangeAt','effectiveUpdatedAt',
+  'effectiveUpdatedAtLowerBound','effectiveContentChangeAt',
+  'effectiveContentChangeAtLowerBound'
+];
+function dsqArchiveTimestampProjection(result,manifest){
+  if(!dsqArchiveTimestampCapability(manifest) ||
+     !result || result.result!=='found')return null;
+  const source=result.timestamps || result.entityTimestamps || result.metadata?.timestamps;
+  if(!source || typeof source!=='object' || Array.isArray(source))return null;
+  const projection={contract:'archive-entity-timestamps-v1',fields:{},coverage:null};
+  for(const name of DSQ_ARCHIVE_TIMESTAMP_FIELDS){
+    const raw=source[name];
+    // A bare ISO value lacks provenance and must not be treated as a verified
+    // creator edit, public content change, or complete effective update.
+    if(!raw || typeof raw!=='object' || Array.isArray(raw))continue;
+    const value=typeof raw.value==='string' ? raw.value : null;
+    const observedAt=typeof raw.observedAt==='string' ? raw.observedAt : null;
+    if(!value || !Number.isFinite(Date.parse(value)) ||
+       !observedAt || !Number.isFinite(Date.parse(observedAt)))continue;
+    if(!['observed','available','partial'].includes(raw.state))continue;
+    if(typeof raw.source!=='string' || !raw.source.trim())continue;
+    const lowerBound=name.endsWith('LowerBound') || raw.state==='partial';
+    projection.fields[name]={
+      value:new Date(value).toISOString(),
+      observedAt:new Date(observedAt).toISOString(),
+      source:raw.source.slice(0,100),
+      state:raw.state,
+      lowerBound,
+      confidence:typeof raw.confidence==='string'?raw.confidence.slice(0,60):'unspecified'
+    };
+  }
+  const cover=source.attachmentCoverage;
+  if(cover && typeof cover==='object' && !Array.isArray(cover)){
+    projection.coverage={
+      complete:cover.complete===true,
+      knownAttachments:Number.isInteger(cover.knownAttachments)&&cover.knownAttachments>=0?cover.knownAttachments:null,
+      timestampedAttachments:Number.isInteger(cover.timestampedAttachments)&&cover.timestampedAttachments>=0?cover.timestampedAttachments:null
+    };
+  }
+  // Incomplete attachment coverage prohibits an exact effective date.
+  if(projection.coverage?.complete!==true){
+    for(const key of ['effectiveUpdatedAt','effectiveContentChangeAt']){
+      if(projection.fields[key])projection.fields[key].lowerBound=true;
+    }
+  }
+  return Object.keys(projection.fields).length ? projection : null;
+}
+
 function dsqArchiveRecommendHistoricalMetrics(result){
   const out={};
   for(const field of ['messageCount','ratingScoreRaw','ratingCount']){
@@ -774,7 +918,7 @@ function dsqArchiveRecommendHistoricalMetrics(result){
   // Do not normalize mixed rating scales or learn from these public metrics.
   return out;
 }
-function dsqArchiveRecommendJoin(rows,body){
+function dsqArchiveRecommendJoin(rows,body,manifest){
   if(!dsqArchiveRecommendEnvelope(body)||!Array.isArray(body.results)||body.results.length!==rows.length||
       body.results.some((r,i)=>r?.id!==rows[i].id))throw dsqArchiveRecommendError('invalid-metadata','Archive metadata did not match verified public IDs.');
   const candidates=[];
@@ -787,7 +931,7 @@ function dsqArchiveRecommendJoin(rows,body){
       if(result.availability?.lastObservedStatus==='deleted'||result.availability?.lastObservedStatus==='not-public'){suppressed++;suppressedIds.push(rows[i].id);continue;}
       // Current native metadata remains authoritative for all blocking fields.
       // Historical classifications are provisional hints, never native tags.
-      candidates.push({...rows[i],source:'Archive + current native index',archiveAssisted:true,archiveThemes:dsqArchiveRecommendClassifications(result),archiveMetrics:dsqArchiveRecommendHistoricalMetrics(result),archiveObservation:'found'});
+      candidates.push({...rows[i],source:'Archive + current native index',archiveAssisted:true,archiveThemes:dsqArchiveRecommendClassifications(result),archiveMetrics:dsqArchiveRecommendHistoricalMetrics(result),archiveTimestamps:dsqArchiveTimestampProjection(result,manifest),archiveObservation:'found'});
     }else if(result.result==='no-public-evidence')candidates.push({...rows[i],source:'Archive candidate + current native index',archiveAssisted:true,archiveThemes:[],archiveObservation:'not available'});
     else unavailable++;
   }
@@ -797,7 +941,8 @@ async function dsqArchiveRecommendAllowed(sender,requireArchive=true){
   try{
     const url=new URL(sender?.url||'');
     if(sender.id!==chrome.runtime.id||sender.frameId!==0||!Number.isInteger(sender.tab?.id)||url.protocol!=='https:'||!['spicychat.ai','www.spicychat.ai'].includes(url.hostname))return false;
-    const settings=(await storageGet(['settings'])).settings||{};
+    const saved=await storageGet(['settings','dsSettingV1:enabled','dsSettingV1:personalForYouArchiveEnabled','dsSettingV1:personalForYouPlacement']);
+    const settings={...(saved.settings||{})};for(const k of ['enabled','personalForYouArchiveEnabled','personalForYouPlacement'])if(saved['dsSettingV1:'+k]!==undefined)settings[k]=saved['dsSettingV1:'+k];
     return settings.enabled!==false&&(!requireArchive||settings.personalForYouArchiveEnabled===true)&&['both','home','recommendations'].includes(settings.personalForYouPlacement);
   }catch{return false;}
 }
@@ -815,7 +960,11 @@ async function dsqArchiveRecommendRefresh(message,sender){
   try{
     const manifest=dsqArchiveRecommendManifest&&now-dsqArchiveRecommendManifest.at<300000?dsqArchiveRecommendManifest.data:await dsqArchiveRecommendGet('manifest');
     dsqArchiveRecommendManifest={at:dsqArchiveRecommendManifest?.data===manifest?dsqArchiveRecommendManifest.at:Date.now(),data:manifest};
-    if(manifest.candidateIndex?.status!=='available'&&query.kind!=='creator')throw dsqArchiveRecommendError('index-unavailable','Archive candidate index is not published or available yet.');
+    if(!['relevant','recent','lesser-known'].includes(query.pool)){
+      const advertised=[manifest.candidateIndex?.pools,manifest.candidatePools,manifest.capabilities?.candidatePools].filter(Array.isArray).flat().map(v=>typeof v==='string'?v:v?.id);
+      if(!advertised.includes(query.pool))throw dsqArchiveRecommendError('pool-unavailable','Archive has not advertised this pool.');
+    }
+    if(manifest.candidateIndex?.status!=='available' &&query.kind!=='creator')throw dsqArchiveRecommendError('index-unavailable','Archive candidate index is not published or available yet.');
     const prior=dsqArchiveRecommendCursors.get(cursorKey);
     const page=dsqArchiveRecommendPage(await dsqArchiveRecommendGet('candidates',{...query,limit:DSQ_ARCHIVE_BATCH,...(prior?{offset:prior.offset,snapshot:prior.snapshot}:{})}),query,prior);
     if(!await dsqArchiveRecommendAllowed(sender))throw dsqArchiveRecommendError('disabled','Archive assistance was disabled.');
@@ -826,7 +975,7 @@ async function dsqArchiveRecommendRefresh(message,sender){
       // At most one batch of 20 uncached IDs/minute per extension worker.
       // This is client pacing, not a promise about Archive's shared quota.
       dsqArchiveRecommendBulkUntil=Date.now()+60000;
-      joined=dsqArchiveRecommendJoin(rows,await dsqArchiveRecommendGet('metadata',{ids:rows.map(row=>row.id).join(',')}));
+      joined=dsqArchiveRecommendJoin(rows,await dsqArchiveRecommendGet('metadata',{ids:rows.map(row=>row.id).join(',')}),manifest);
     }
     if(!await dsqArchiveRecommendAllowed(sender))throw dsqArchiveRecommendError('disabled','Archive assistance was disabled.');
     // Never advance past a transient/invalid metadata page. Missing native

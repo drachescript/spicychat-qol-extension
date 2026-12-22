@@ -1114,6 +1114,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         const settingsChanged = !!(DS.hasSettingStorageChanges?.(changes));
         const masterBefore = DS.state?.globalEnabledSetting !== false;
+        const masterReadyBefore = DS.state?.persistedSettingsReady === true;
+        const granularMaster = changes[DS.GRANULAR_SETTING_PREFIX + "enabled"];
+        const explicitMasterChange = masterReadyBefore && (
+          (typeof granularMaster?.newValue === "boolean" && (typeof granularMaster.oldValue === "boolean" ? granularMaster.oldValue !== granularMaster.newValue : masterBefore !== granularMaster.newValue))
+          || (typeof changes.settings?.oldValue?.enabled === "boolean" && typeof changes.settings?.newValue?.enabled === "boolean" && changes.settings.oldValue.enabled !== changes.settings.newValue.enabled)
+        );
         const favoriteChange=changes[DS.FAVORITE_BOTS_KEY];
         const favoriteMetadataOnly=!!favoriteChange&&DS.sameFavoriteIdMembership?.(favoriteChange.oldValue?.ids,favoriteChange.newValue?.ids)===true;
         // Keep the saved metadata projection current in every tab, without
@@ -1174,7 +1180,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if (settingsChanged && document.hidden && DS.state?.settings?.autoReadNotifications) {
             setTimeout(() => DS.maybeAutoReadNotifications?.("settings-change"), 0);
           }
-          const masterWasDisabled = settingsChanged && masterBefore && DS.state?.globalEnabledSetting === false;
+          const masterWasDisabled = explicitMasterChange && settingsChanged && masterBefore && DS.state?.globalEnabledSetting === false;
           if (
             settingsChanged ||
             changes[DS.OPENED_KEY] ||
@@ -1218,7 +1224,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // set of QoL DOM changes is removed. Run cleanup first, then reload the
           // current SpicyChat route once when the master switch is turned off so
           // the user is never left with a half-cleaned/blank layout.
-          const masterWasEnabled = settingsChanged && !masterBefore && DS.state?.globalEnabledSetting !== false;
+          const masterWasEnabled = explicitMasterChange && settingsChanged && !masterBefore && DS.state?.globalEnabledSetting !== false;
           if (masterWasEnabled && !DS.isNativeAndroidStorage?.()) {
             setTimeout(() => { try { location.reload(); } catch {} }, 180);
           }

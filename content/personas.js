@@ -659,7 +659,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     host.append(panel);
   }
   function applyPersonaIdPanels(){
-    const engine=globalThis.DSQPersonaRules;if(!engine?.miniId||!DS.state.settings.enabled)return;
+    if(!DS.state.settings.enabled||DS.state.settings.showPersonaIds!==true){document.querySelectorAll('.ds-persona-id-panel').forEach(panel=>panel.remove());return;}
+    const engine=globalThis.DSQPersonaRules;if(!engine?.miniId)return;
     const roster=[...(DS.state.savedPersonas||[])];
     if(isPersonasListPage()){
       const links=[...document.querySelectorAll("a[aria-label='edit-persona'][href*='/personas/edit/']")];

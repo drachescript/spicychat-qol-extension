@@ -1,58 +1,226 @@
-# QoL build and verification
+#!/usr/bin/env python3
+"""Verify the actual Chrome/Firefox ZIP runtime closure before any GitHub release.
 
-The source of truth for the Full extension is `manifest.json`. `build/modules.json` maps runtime content files to bundles, declares background/Settings assets, and preserves stylesheet ownership. `build/features/*.json` describes feature capabilities and dependencies. Keep all three aligned when adding, moving, or removing runtime code.
+Only reads files; does not alter the repository or use the network.
+Examples:
+  python scripts/verify_release_packages.py dist/spicychat-qol-dev-*.zip
+  python scripts/verify_release_packages.py dist/spicychat-qol-v0.2.44-*.zip
+"""
+from __future__ import annotations
 
-## Full builds
+import argparse
+import json
+import re
+import sys
+import tempfile
+import zipfile
+from html.parser import HTMLParser
+from pathlib import Path
 
-```sh
-python3 scripts/build_extension.py --profile full --verify-only
-python3 build/verify_runtime.py
-python3 scripts/build_extension.py --profile full
-```
+from build_extension import FIREFOX_SHARED_BACKGROUND_SCRIPTS, allowed_package_relative_path, load_profiles, output_name, write_build_profile
+from release_version import manifest_version, changelog_section
+from urllib.parse import urlsplit, unquote
 
-To validate generated browser archives, run `python3 scripts/verify_release_packages.py` with the Chrome and Firefox ZIP paths. The release workflows perform packaging and version/changelog checks. `CHANGELOG.md` is a required runtime asset because the Options page reads it.
-
-## Modular and Custom work
-
-The Full extension is the canonical implementation. Do not remove a runtime file, Settings controller, background service, permission, or stylesheet simply because a feature appears optional: its callers and cleanup dependencies must be checked first.
-
-`build/profiles/full.json` is the packageable Full profile. `build/profiles/recommended-lite.json` is a conservative planning profile. `build/plan_custom.py` reports dependency closure but does not claim arbitrary combinations are installable. The independent Core + OOC test recipe is `scripts/build_minimal_ooc.py`; it should not be mistaken for proof that every Custom combination works.
-
-Development-only test scripts have been removed from the extension source tree. Use the static runtime/build verifiers and package checks below for release validation; browser behavior still requires manual testing. Historical migrations and earlier development experiments remain in the legacy reference branch.
-
-Do not put generated ZIPs, extracted distribution folders, logs, or local diagnostic exports in source control.
-
-### Feature-owned resource planning
-
-`python3 build/plan_custom.py --features model-quick-access,chat-lorebook-manager` previews dependency closure using each feature's current `dependencies`, `settingsFiles`, `styleFiles`, and `backgroundFiles` declarations. It is **not** an installable package recipe and leaves all unverified isolation flags false.
-
-`python3 build/verify_runtime.py` checks the Full module registry and asset references. The Full manifest remains the authoritative CSS cascade order. Dedicated styles now have one declared feature owner, while shared styles and all unverified cross-feature selectors remain installed in Full.
-
-`build/prune-feature-background.py` can remove only the audited Translation and Wiki Fetch message-only services from a **disposable staged source directory**. It must never run on the canonical Full checkout. Shared alarm handlers, tab listeners, and Auto-AFK stay installed, so this does not certify an arbitrary Custom build. Check the output of the build and the runtime verifier before packaging.
-
-Feature-owned Settings readers **and loaders** now cover 15 optional panels (60 controls). They register only when the panel is included, and their old shared read/load cases have been removed. Keep ownership declarations validated through the build process. Storage migrations, large-data controllers, and other legacy Settings handlers remain shared and require further work.
-
-Three more independent stylesheet sections now live under `content/styles/`, owned by Wiki Lorebook Importer, Story Day Tracker, and RP State Tracker. Keep stylesheet ownership declarations aligned with the module registry.
-
-Five optional periodic alarm actions now register with their respective background feature modules rather than being embedded in the shared alarm listener. The shared listener still exists for chat importing and other non-separated behavior. Keep background dispatch registrations aligned with the module registry. **Neither these changes nor the successful Full builds certify arbitrary Lite combinations.**
-
-## Repository hygiene
-
-Keep reusable build scripts named for their purpose, not for a release, chat, batch or development session. Do not check development-only test scripts into the extension source tree. Do not add temporary patch assemblers, dated handoff notes, snapshots or one-off status files to the working source tree. Keep runtime asset names (including size-specific icons) unchanged when referenced by the browser manifest.
+ROOT = Path(__file__).resolve().parents[1]
 
 
-## Release identity
+class LocalAssets(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.paths: list[str] = []
 
-Use the canonical three-part `manifest.json` `version` for current tags, stable ZIP filenames and the newest `##` release heading in `CHANGELOG.md`. The newest heading must match exactly, and the current version must occur exactly once. An older matching heading cannot authorize a same-version rebuild when a newer section is present. Mismatches fail before publication; neither file is automatically version-bumped. Do not add `version_name`. Historical padded tags remain untouched; a canonical tag for the same numeric version can be published only from the matching current source. The read-only PR packaging workflow builds and verifies local Chrome/Firefox ZIPs and the experimental Core + OOC recipe without publishing.
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == 'script' and attributes.get('src'):
+            self.paths.append(attributes['src'])
+        if tag == 'link' and attributes.get('href'):
+            rel = (attributes.get('rel') or '').lower()
+            if 'stylesheet' in rel or 'icon' in rel:
+                self.paths.append(attributes['href'])
 
-### Background import registration
 
-Full background inclusion follows the literal `importScripts` statements in `background-entry.js`. Splitting, regrouping, or adding unconditional runtime helpers under `background/` or `shared/` no longer requires a hard-coded import tuple. New unconditional helpers are conservatively retained in Full without inferred Custom ownership. Literal `dsqBackgroundHasFeature` gates must match a reviewed feature contract; missing files, duplicate imports, unsupported condition syntax and conflicts with isolated contracts fail validation. This does not certify Custom Lite omit-safety.
+def local_path(value: str) -> str | None:
+    if not value or value.startswith(('#', '/', '//', 'data:', 'blob:')):
+        return None
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc:
+        return None
+    path = unquote(parts.path).replace('\\', '/')
+    if not path or path.startswith('../') or '/..' in path or path.startswith('/'):
+        return None
+    return path.removeprefix('./')
 
-### Manifest formatting
 
-All main, PR and release build checkouts normalize the manifest before validation. `python3 scripts/normalize_manifest.py` converts valid JSON to UTF-8 without BOM, two-space indentation and LF with one final newline; `--check` verifies formatting. Duplicate keys, malformed JSON and invalid encodings fail rather than being guessed. Field values, object key order and array order are preserved; version/changelog and runtime checks still apply. The existing ownership audit persists the formatting repair on main, using a narrow direct commit for format-only changes or its audited PR for combined repairs, then dispatches the normal validated build. Custom and legacy branches are not rewritten.
+def extract_imports(code: str) -> list[str]:
+    # This entry point uses one static importScripts() call.
+    matches = re.findall(r'\bimportScripts\s*\(([^;]*)\)', code, flags=re.S)
+    imports: list[str] = []
+    for args in matches:
+        imports.extend(re.findall(r'''["']([^"']+\.js)["']''', args))
+    return imports
 
-### Reviewed Settings ownership
 
-The sidebar contract automatically imports missing keys explicitly assigned to `sidebar` in the static `settings/feature-setting-owners.js` map. Existing keys are retained, and the verifier accepts multiline literal ownership declarations. Ambiguous new owners, duplicate keys or nonliteral declarations fail. Other feature contracts are not automatically changed; shared keys and legacy feature IDs require review. No isolation or browser verification status is inferred.
+def verify(path: Path, source_manifest: dict, modules: dict, *, preview_lite: bool = False) -> int:
+    problems: list[str] = []
+    with zipfile.ZipFile(path) as archive:
+        bad_member = archive.testzip()
+        if bad_member:
+            problems.append('corrupt ZIP member: ' + bad_member)
+        names = archive.namelist()
+        available = set(names)
+        for name in names:
+            if not allowed_package_relative_path(Path(name)):
+                problems.append(f'non-runtime file in extension ZIP: {name}')
+        if len(names) != len(available):
+            problems.append('duplicate ZIP entries')
+
+        def require(rel: str, reason: str = 'required resource') -> None:
+            if rel not in available:
+                problems.append(f'{reason}: {rel}')
+
+        require('manifest.json')
+        if 'manifest.json' not in available:
+            raise ValueError(f'{path}: manifest.json missing')
+        manifest = json.loads(archive.read('manifest.json'))
+        version = manifest_version(source_manifest)
+        manifest_version(manifest)
+        target = 'firefox' if path.name.endswith('-firefox.zip') else 'chrome'
+        if preview_lite:
+            profile = load_profiles()['recommended-lite']
+            filenames = [output_name(version, profile, dev, target) for dev in (False, True)]
+            if path.name not in filenames:
+                problems.append(f'wrong Lite preview package filename: {path.name}')
+            expected_name = profile['devExtensionName'] if '-dev-' in path.name else profile['extensionName']
+            if manifest.get('name') != expected_name:
+                problems.append('wrong Lite preview extension name')
+            with tempfile.TemporaryDirectory(prefix='qol-lite-profile-') as tmp:
+                write_build_profile(Path(tmp), profile)
+                expected = (Path(tmp) / 'content/build-profile.js').read_bytes()
+                if 'content/build-profile.js' not in available or archive.read('content/build-profile.js') != expected:
+                    problems.append('wrong generated Lite preview profile')
+        elif path.name not in (f'spicychat-qol-v{version}-{target}.zip', f'spicychat-qol-dev-{target}.zip'):
+            problems.append(f'wrong package filename for {version}: {path.name}')
+        if archive.read('manifest.json').decode('utf-8') != json.dumps(manifest, indent=2, ensure_ascii=False) + '\n':
+            problems.append('manifest JSON is not normalized to two-space indentation')
+        if 'CHANGELOG.md' in available:
+            changelog_section(archive.read('CHANGELOG.md').decode('utf-8'), version)
+        if manifest.get('version') != source_manifest.get('version'):
+            problems.append(f"wrong version {manifest.get('version')!r}")
+
+        for rel in ['background-entry.js', 'background.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'CHANGELOG.md']:
+            require(rel)
+        for section in ('background', 'options'):
+            for rel in modules.get('runtimeAssets', {}).get(section, {}).get('required', []):
+                require(rel, f'{section} dependency')
+
+        for script in manifest.get('content_scripts', []):
+            for rel in script.get('js', []) + script.get('css', []):
+                require(rel, 'content script/style')
+        for entry in manifest.get('web_accessible_resources', []):
+            for rel in entry.get('resources', []):
+                if '*' not in rel:
+                    require(rel, 'web accessible resource')
+
+        pages = modules.get('runtimeAssets', {}).get('pages', {})
+        for page, descriptor in pages.items():
+            require(page, 'extension page')
+            for rel in descriptor.get('required', []):
+                require(rel, f'{page} dependency')
+            require(descriptor['contentBridge'], f'{page} native bridge')
+            if page not in {rel for entry in manifest.get('web_accessible_resources', []) for rel in entry.get('resources', [])}:
+                problems.append(f'{page}: missing manifest resource')
+            if descriptor['contentBridge'] not in {rel for entry in manifest.get('content_scripts', []) for rel in entry.get('js', [])}:
+                problems.append(f'{page}: native bridge not loaded')
+
+        for rel in ['options.html', 'popup.html', *pages]:
+            if rel not in available:
+                continue
+            parser = LocalAssets()
+            parser.feed(archive.read(rel).decode('utf-8-sig'))
+            for ref in parser.paths:
+                local = local_path(ref)
+                if local:
+                    require(local, f'{rel} HTML resource')
+
+        for field in ('options_page',):
+            if manifest.get(field):
+                require(manifest[field], f'manifest {field}')
+        popup = manifest.get('action', {}).get('default_popup')
+        if popup:
+            require(popup, 'manifest popup')
+        for rel in manifest.get('icons', {}).values():
+            require(rel, 'manifest icon')
+
+        import_order = extract_imports(archive.read('background-entry.js').decode('utf-8')) if 'background-entry.js' in available else []
+        if not import_order:
+            problems.append('background-entry.js has no background imports')
+        if len(import_order) != len(set(import_order)):
+            problems.append('duplicate background-entry.js imports')
+        if import_order.count('background.js') != 1:
+            problems.append('background.js must occur exactly once in background-entry.js')
+        if import_order.count('background/background-events.js') != 1 or (import_order and import_order[-1] != 'background/background-events.js'):
+            problems.append('background/background-events.js must load last')
+        if 'background.js' in import_order:
+            index = import_order.index('background.js')
+            if any(rel.startswith('background/events/') for rel in import_order[:index]):
+                problems.append('background event handlers load before background.js')
+        for rel in import_order:
+            require(rel, 'background entry import')
+        source_imports = extract_imports((ROOT / 'background-entry.js').read_text(encoding='utf-8-sig'))
+        if source_imports != import_order:
+            problems.append('packaged background imports differ from the source entry point')
+
+        is_firefox = '-firefox.zip' in path.name.lower()
+        if not is_firefox and '-chrome.zip' not in path.name.lower():
+            problems.append('package filename must end with -chrome.zip or -firefox.zip')
+        if is_firefox:
+            declared = manifest.get('background', {}).get('scripts')
+            # Firefox loads the shared sync service after the worker imports.
+            # Keep this in sync with firefox_manifest() in build_extension.py.
+            expected_firefox_scripts = import_order + list(FIREFOX_SHARED_BACKGROUND_SCRIPTS)
+            if declared != expected_firefox_scripts:
+                problems.append(f'Firefox background scripts wrong/order mismatch: {declared!r} != {expected_firefox_scripts!r}')
+            for shared_script in FIREFOX_SHARED_BACKGROUND_SCRIPTS:
+                require(shared_script, 'Firefox background script')
+            if not manifest.get('browser_specific_settings', {}).get('gecko', {}).get('id'):
+                problems.append('Firefox Gecko extension ID missing')
+        else:
+            declared = manifest.get('background', {}).get('service_worker')
+            expected = source_manifest.get('background', {}).get('service_worker')
+            if declared != expected or declared != 'background-entry.js':
+                problems.append(f'Chrome background service worker wrong: {declared!r}, expected {expected!r}')
+            if manifest.get('browser_specific_settings'):
+                problems.append('Chrome manifest unexpectedly includes Firefox settings')
+
+    if problems:
+        print(f'FAIL {path}:')
+        for problem in problems:
+            print(f'  - {problem}')
+        return 1
+    print(f'PASS {path}: {len(names)} ZIP members, modular runtime and page dependencies resolve')
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--preview-lite', action='store_true', help='Validate manual Recommended Lite preview archives; never used for release CI.')
+    parser.add_argument('packages', nargs='+', type=Path)
+    args = parser.parse_args()
+    manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8-sig'))
+    modules = json.loads((ROOT / 'build/modules.json').read_text(encoding='utf-8-sig'))
+    status = 0
+    for package in args.packages:
+        if not package.is_file():
+            print(f'FAIL missing package: {package}')
+            status = 1
+            continue
+        try:
+            status |= verify(package, manifest, modules, preview_lite=args.preview_lite)
+        except Exception as ex:
+            print(f'FAIL {package}: {ex}')
+            status = 1
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main())

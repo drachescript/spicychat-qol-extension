@@ -4,6 +4,116 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   const DS = window.DragonScriptQoL;
 
+  // Group editor: account-verified snapshot browser; the actual Add action stays native.
+  const groupPickerId='ds-qol-group-collections';
+  const groupUuid=id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+  const groupNode=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
+  async function groupCollectionSnapshot(){
+    const native=await DS.readPersonaHistoryAccount?.({cachedOnly:false});
+    if(typeof native!=='string'||!native)throw Error('Verify the current SpicyChat account first.');
+    const hash=async(value)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+    const scope=await hash('dsq-your-stats-native-account-v1:'+(groupUuid(native)?native.toLowerCase():native));
+    const favoriteScope=await hash('dsq-favorites-native-v1:'+native);
+    const ckey='dsqScannerCollectionsV2:'+scope,mkey='dsqScannerMetadataV2:'+scope,ikey='dsqScannerImportedV1:'+scope;
+    const data=await DS.storageGet([ckey,mkey,ikey,'dsFavoritesCoverageV1'],{strict:true});
+    if(await DS.readPersonaHistoryAccount?.({cachedOnly:true})!==native)throw Error('Account changed; no collections shown.');
+    const coverage=data.dsFavoritesCoverageV1?.accountKey===favoriteScope?data.dsFavoritesCoverageV1:null;
+    const scanner=data[ckey],imported=data[ikey]?.account===scope?data[ikey]:null,sources=[{at:coverage?.nativeObservedAt||coverage?.checkedAt||0,complete:coverage?.membershipScope==='native-collection-read',rows:(coverage?.nativeCollections||[]).filter(c=>c.membershipStatus==='verified'||c.membershipStatus==null&&coverage.membershipScope==='native-collection-read')},{at:scanner?.checkedAt||0,complete:scanner?.complete===true,rows:(scanner?.rows||[]).filter(c=>c.verified===true)},{at:imported?.collections?.checkedAt||0,complete:imported?.collections?.complete===true,rows:(imported?.collections?.rows||[]).filter(c=>c.verified===true)}];
+    const byId=new Map();
+    for(const source of sources.sort((a,b)=>a.at-b.at)){if(source.complete)byId.clear();for(const c of source.rows){
+      if(!groupUuid(c.id)||typeof c.name!=='string'||!Array.isArray(c.ids)||c.ids.length>2000||c.ids.length!==c.itemCount||c.ids.some(id=>!groupUuid(id))||new Set(c.ids).size!==c.ids.length)continue;
+      byId.set(c.id,{id:c.id,name:c.name,ids:c.ids,at:source.at});
+    }}
+    const meta={...(coverage?.meta||{}),...(imported?.metadata?.rows||{}),...(data[mkey]?.rows||{})};
+    return {native,rows:[...byId.values()].sort((a,b)=>a.name.localeCompare(b.name)),meta};
+  }
+  function mountGroupCollectionMenu(root){
+    const menuItem=[...document.querySelectorAll('[role="menuitem"]')].find(n=>n.textContent.trim()==='Discover'&&n.parentElement?.textContent.includes('Favorites')&&n.parentElement?.textContent.includes('My Chatbots'));
+    if(!menuItem||menuItem.parentElement.querySelector('[data-dsq-group-menu]'))return;
+    const b=groupNode('button','Favorite collections…');b.type='button';b.dataset.dsqGroupMenu='1';b.dataset.dsOwned='1';b.setAttribute('role','menuitem');b.style.cssText='display:block;text-align:left;width:100%;padding:10px 14px;border:0;background:transparent;color:inherit';
+    b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(!root.isConnected)return;const trigger=[...document.querySelectorAll('[data-testid="Dropdown-TriggerButton"][aria-expanded="true"]')].find(n=>['Discover','My Chatbots','Favorites'].includes(n.getAttribute('aria-label')||n.textContent.trim()));trigger?.click();root.open=true;root.scrollIntoView({block:'nearest'});});
+    menuItem.after(b);
+  }
+  DS.applyGroupCollectionPicker=function(){
+    const settings=DS.state?.settings,route=location.pathname;
+    let root=document.getElementById(groupPickerId);
+    if(!settings?.enabled||!settings.favoriteGroupCollectionPicker||!DS.getPageState?.().isGroupEditor){root?.remove();document.querySelectorAll('[data-dsq-group-menu]').forEach(n=>n.remove());return;}
+    const header=[...document.querySelectorAll('h1,h2,h3,label,[role=heading]')].find(n=>/^Group Members(?:\s*\(\d+\/\d+\))?/i.test(n.textContent.trim()));
+    if(!header){root?.remove();return;}
+    let panel=header.parentElement,search=null;
+    for(let i=0;panel&&i<7;i++,panel=panel.parentElement){
+      const candidates=[...panel.querySelectorAll('input[type="search"],input[placeholder]')].filter(n=>/search/i.test(n.placeholder||'')&&!n.closest('#'+groupPickerId));
+      if(candidates.length===1){search=candidates[0];break;}
+    }
+    if(!search){root?.remove();return;}
+    if(root?.dataset.route===route&&root.isConnected&&root.dataset.mounted==='1'&&root.parentElement?.contains(search)){mountGroupCollectionMenu(root);return;}
+    root?.remove();root=groupNode('details');root.id=groupPickerId;root.dataset.route=route;root.dataset.mounted='1';root.dataset.dsOwned='1';
+    root.style.cssText='padding:8px;margin:8px 0;border:1px solid #7776;border-radius:8px;max-width:100%;overflow-wrap:anywhere';
+    root.append(groupNode('summary','Browse Favorite collections (QoL)'));
+    const status=groupNode('p','Open to load saved, verified collections.');status.setAttribute('role','status');root.append(status);
+    const controls=groupNode('div');root.append(controls);
+    const select=groupNode('select');select.setAttribute('aria-label','Favorite collection');select.style.maxWidth='100%';
+    const filter=groupNode('input');filter.type='search';filter.placeholder='Find a member in this collection';filter.setAttribute('aria-label','Search collection members');filter.style.maxWidth='100%';
+    const list=groupNode('div');list.style.cssText='display:grid;gap:5px;max-height:330px;overflow:auto';const more=groupNode('button','Show more');more.type='button';
+    let snapshot=null,limit=30,busy=false,selectedId=null;
+    const addExact=groupNode('button','Add verified native result');addExact.type='button';addExact.hidden=true;
+    function exactNativeAdd(id){
+      if(!groupUuid(id)||!panel?.isConnected)return null;
+      const matches=new Set();for(const anchor of panel.querySelectorAll('a[href]')){
+        if(anchor.closest('#'+groupPickerId))continue;let url;try{url=new URL(anchor.href,location.href);}catch{continue;}
+        if(url.origin!==location.origin||url.pathname.toLowerCase().replace(/\/$/,'')!=='/chatbot/'+id.toLowerCase())continue;
+        let node=anchor.parentElement;for(let n=0;node&&node!==panel&&n<5;n++,node=node.parentElement){
+          const buttons=[...node.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Add'&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&!b.closest('#'+groupPickerId));
+          const cards=[...node.querySelectorAll('a[href]')].filter(a=>a.pathname.includes('/chatbot/'));
+          if(buttons.length===1&&cards.every(a=>a.pathname.toLowerCase()===url.pathname.toLowerCase())){matches.add(buttons[0]);break;}if(buttons.length>1)break;
+        }
+      }return matches.size===1?[...matches][0]:null;
+    }
+    addExact.addEventListener('click',async e=>{if(!e.isTrusted||!current()||!selectedId)return;const id=selectedId;if(await DS.readPersonaHistoryAccount?.({cachedOnly:true})!==snapshot?.native||!current()||id!==selectedId)return;const native=exactNativeAdd(id);if(!native){status.textContent='No unique native result with a verified chatbot ID. Use the native Add button after checking the result.';return;}native.click();addExact.hidden=true;selectedId=null;status.textContent='Native Add requested. Check the member list and use Save Members.';});
+
+    const current=()=>root.isConnected&&location.pathname===route&&DS.state?.settings?.favoriteGroupCollectionPicker===true;
+    const render=()=>{
+      if(!snapshot||!current())return;
+      const c=snapshot.rows.find(r=>r.id===select.value),q=filter.value.trim().toLowerCase();
+      list.replaceChildren();if(!c){more.hidden=true;return;}
+      const matches=c.ids.filter(id=>!q||[id,snapshot.meta[id]?.name,snapshot.meta[id]?.title,snapshot.meta[id]?.creator].some(v=>String(v||'').toLowerCase().includes(q)));
+      status.textContent=`${matches.length.toLocaleString()} matching saved members · snapshot ${c.at?new Date(c.at).toLocaleDateString():'date unknown'}. Search in native picker, then use its Add button.`;
+      for(const id of matches.slice(0,limit)){
+        const m=snapshot.meta[id]||{},row=groupNode('div');row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
+        const label=groupNode('span',m.name||id);label.title=id;row.append(label);
+        const button=groupNode('button',m.name?'Find':'Copy ID');button.type='button';
+        button.addEventListener('click',async e=>{
+          if(!e.isTrusted||!current())return;
+          if(await DS.readPersonaHistoryAccount?.({cachedOnly:true})!==snapshot.native){status.textContent='Account verification expired. Reopen to refresh.';return;}
+          if(!current())return;
+          if(!m.name){try{await navigator.clipboard.writeText(id);status.textContent='Native ID copied.';}catch{status.textContent=id;}return;}
+          if(!search.isConnected)return;
+          selectedId=id;addExact.hidden=false;
+          const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+          setter?.call(search,m.name);search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new Event('change',{bubbles:true}));search.focus();
+          status.textContent='Native search filled. Use Add verified native result if the native card exposes its exact ID, or confirm the result and use its own Add button.';
+        });row.append(button);list.append(row);
+      }
+      more.hidden=matches.length<=limit;
+    };
+    select.addEventListener('change',()=>{limit=30;render();});filter.addEventListener('input',()=>{limit=30;render();});more.addEventListener('click',()=>{limit+=30;render();});
+    root.addEventListener('toggle',async()=>{
+      if(!root.open){snapshot=null;selectedId=null;addExact.hidden=true;controls.replaceChildren();return;}
+      if(busy)return;busy=true;status.textContent='Checking account and saved collections…';
+      try{const result=await groupCollectionSnapshot();if(!current()||!root.open)return;snapshot=result;
+        select.replaceChildren();for(const c of result.rows){const o=groupNode('option',`${c.name} (${c.ids.length})`);o.value=c.id;select.append(o);}
+        if(!result.rows.length){status.textContent='No verified collection snapshot. Run the shared Collections scan or Favorites collection scan, then reopen.';return;}
+        controls.replaceChildren(select,filter,list,more,addExact);limit=30;render();
+      }catch(e){if(current())status.textContent=String(e.message||e).slice(0,180);}finally{busy=false;}
+    });
+    search.parentElement.after(root);mountGroupCollectionMenu(root);
+    // React mounts the native dropdown only after its trigger click. Check
+    // once after that interaction rather than observing the whole editor.
+    const onSourceClick=e=>{if(!root.isConnected){document.removeEventListener('click',onSourceClick,true);return;}const b=e.target?.closest?.('[data-testid="Dropdown-TriggerButton"]');if(!b||!panel.contains(b)||!['Discover','My Chatbots','Favorites'].includes(b.getAttribute('aria-label')||b.textContent.trim()))return;requestAnimationFrame(()=>{if(root.isConnected)mountGroupCollectionMenu(root);});};
+    document.addEventListener('click',onSourceClick,true);
+  };
+  window.addEventListener('ds-qol-private-session-changed-v1',()=>document.getElementById(groupPickerId)?.remove());
+
   function cleanText(value) {
     return String(value || "")
       .replace(/\s+/g, " ")
@@ -235,6 +345,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   let favoritePageFolderFilter = "all";
   let favoritePageSort = "native";
+  let favoriteBrowseRestored=false;
+  const favoriteBrowseKey='dsq:favorite-page-browse:v1';
+  function rememberFavoriteBrowse(){
+    if(!DS.state.settings.paginationRememberBrowsing)return;
+    try{sessionStorage.setItem(favoriteBrowseKey,JSON.stringify({folder:favoritePageFolderFilter,sort:favoritePageSort}));}catch{}
+  }
+  function restoreFavoriteBrowse(){
+    if(favoriteBrowseRestored||!DS.state.settings.paginationRememberBrowsing)return;
+    favoriteBrowseRestored=true;
+    try{const saved=JSON.parse(sessionStorage.getItem(favoriteBrowseKey)||'null');if(typeof saved?.folder==='string')favoritePageFolderFilter=saved.folder;
+      if(['native','added-new','added-old','newest','oldest'].includes(saved?.sort))favoritePageSort=saved.sort;}catch{}
+  }
+  window.addEventListener('ds-qol-private-session-changed-v1',()=>{
+    favoritePageFolderFilter='all';favoritePageSort='native';favoriteBrowseRestored=false;
+    try{sessionStorage.removeItem(favoriteBrowseKey);}catch{}
+    const root=document.getElementById('ds-favorite-qol-controls');if(root)root.dataset.signature='';
+  });
+
   let observedAdditions = DS.state?.favoriteObservedAdditions || {};
   const ADDITIONS_KEY='dsFavoritesObservedAdditionsV1';
   void Promise.resolve(DS.storageGet?.([ADDITIONS_KEY])).then(values=>{
@@ -298,6 +426,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       controls.className = "ds-favorite-qol-controls";
       heading.insertAdjacentElement("afterend", controls);
     }
+    restoreFavoriteBrowse();
     const names = favoriteFolderNames();
     const signature = JSON.stringify([folders, sorting, names]);
     if (controls.dataset.signature !== signature) {
@@ -313,7 +442,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         if (!["all", "__unfoldered__", ...names].includes(favoritePageFolderFilter)) favoritePageFolderFilter = "all";
         select.value = favoritePageFolderFilter;
-        select.addEventListener("change", () => { favoritePageFolderFilter = select.value; applyFavoritePageExtras(); });
+        select.addEventListener("change", () => { favoritePageFolderFilter = select.value; rememberFavoriteBrowse(); applyFavoritePageExtras(); });
         controls.appendChild(select);
         const create = document.createElement("button"); create.type = "button"; create.textContent = "+ Folder";
         create.addEventListener("click", async () => {
@@ -327,7 +456,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             DS.saveBotOrganization?.(DS.state.botOrganization) || DS.storageSet?.({ [DS.BOT_ORGANIZER_KEY || "botOrganization"]: DS.state.botOrganization }),
             DS.saveSettingsPatch?.({ botCollections: combined.join("\n") })
           ]);
-          favoritePageFolderFilter = name;
+          favoritePageFolderFilter = name;rememberFavoriteBrowse();
           controls.dataset.signature = "";
           applyFavoritePageExtras();
         });
@@ -340,7 +469,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const opt = document.createElement("option");opt.value=id;opt.textContent=label;sortSelect.appendChild(opt);
         }
         sortSelect.value = favoritePageSort;
-        sortSelect.addEventListener("change", () => { favoritePageSort = sortSelect.value; applyFavoritePageExtras(); });
+        sortSelect.addEventListener("change", () => { favoritePageSort = sortSelect.value; rememberFavoriteBrowse(); applyFavoritePageExtras(); });
         controls.appendChild(sortSelect);
       }
       const help = document.createElement("small");

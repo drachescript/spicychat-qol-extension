@@ -1023,8 +1023,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "DS_FOR_YOU_NATIVE_REFRESH") {
     (async()=>{
-      if(Object.keys(message).length!==1||!await dsqArchiveRecommendAllowed(sender,false))return {ok:false,status:"disabled"};
-      return pickRandomChatCandidates({scope:"home",batchSize:40,includeDescription:true});
+      if(Object.keys(message).some(k=>!['type','topics','batch','force','enrichIds'].includes(k))||!await dsqArchiveRecommendAllowed(sender,false))return {ok:false,status:"disabled"};
+      if(message.enrichIds!==undefined)return dsqForYouEnrichCandidates(message.enrichIds);
+      if(message.topics!==undefined)return dsqForYouTopicCandidates(message.topics,message.batch);
+      return dsqForYouPublicSample(message.force===true,message.sourceUrl);
     })().then(sendResponse,()=>sendResponse({ok:false,status:"unavailable"}));
     return true;
   }

@@ -633,12 +633,117 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (compact && !hidden && root.getAttribute(attr) !== "1") root.setAttribute(attr, "1");
   }
 
+  const IMAGE_CONTROL='button[aria-label="generate-image"],button[data-testid="ImageGenerationButton"],button[data-testid="ChatV2MessageBox-ImageGenerationButton"]';
+  const IMAGE_REASONS=new Set(["chat-ui:image","chat-ui:image-tooltip"]);
+  const IMAGE_MENU_MARKER="data-ds-image-menu-action";
+  const isImageMenuItem=item=>{
+    const test=item.getAttribute("data-testid")||"";
+    const label=String(item.getAttribute("aria-label")||item.textContent||"").trim().toLowerCase().replace(/[-_]+/g," ").replace(/\s+/g," ");
+    return /^(?:generate (?:an? )?image|image generation|image generator)$/.test(label)||/^(?:ChatV2MessageBox-)?ImageGeneration(?:Button|MenuItem)$/.test(test);
+  };
+  function composerImageButton(){
+    const boxes=document.querySelectorAll('[data-testid="ChatV2MessageBox"]');
+    if(boxes.length!==1)return null;
+    const buttons=[...boxes[0].querySelectorAll(IMAGE_CONTROL)].filter(b=>!b.closest('[role="menu"],[role="menuitem"]'));
+    return buttons.length===1?buttons[0]:null;
+  }
+  function invokeMenuImage(button){
+    if(!button||button!==composerImageButton()||button.disabled||button.matches(':disabled,[aria-disabled="true"]')||button.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],[aria-busy="true"],[data-disabled="true"],[data-disabled="1"]')||DS.nativeGenerationActivityObserved?.())return false;
+    const hidden=[];
+    for(let node=button;node;node=node.parentElement){
+      if(!node.classList.contains('ds-hidden')&&node.dataset.dsHidden!=='1')continue;
+      if(!node.classList.contains('ds-hidden')||node.dataset.dsHidden!=='1'||!IMAGE_REASONS.has(node.dataset.dsReason))return false;
+      if(node!==button&&(node.querySelectorAll('button').length!==1||node.querySelector('textarea,input,[contenteditable="true"],[role="textbox"]')))return false;
+      hidden.push(node);
+    }
+    try{
+      for(const node of hidden)node.classList.remove('ds-hidden');
+      if(button!==composerImageButton()||!isVisibleElement(button)||getComputedStyle(button).pointerEvents==='none')return false;
+      for(let node=button;node;node=node.parentElement){const css=getComputedStyle(node);if(css.display==='none'||css.visibility==='hidden'||css.visibility==='collapse'||Number(css.opacity)===0||css.contentVisibility==='hidden')return false;}
+      button.click();return true;
+    }finally{for(const node of hidden)if(node.dataset.dsHidden==='1'&&IMAGE_REASONS.has(node.dataset.dsReason))node.classList.add('ds-hidden');}
+  }
+  function activeComposerMenu(){
+    const triggers=[...document.querySelectorAll('button[aria-label="Plus-button"][aria-haspopup="menu"][aria-expanded="true"]')].filter(t=>t.closest('[data-testid="ChatV2MessageBox"]'));
+    if(triggers.length!==1)return null;
+    const trigger=triggers[0],id=trigger.getAttribute('aria-controls'),linked=id&&document.getElementById(id);
+    if(id)return linked?.matches('[role="menu"]')&&linked.getAttribute('data-state')!=='closed'?linked:null;
+    const menus=[...document.querySelectorAll('[role="menu"]')].filter(m=>m.getAttribute('data-state')!=='closed'&&isVisibleElement(m));
+    if(trigger.id){const matches=menus.filter(m=>m.getAttribute('aria-labelledby')===trigger.id);if(matches.length===1)return matches[0];}
+    // Only use an unlinked menu if there is exactly one open menu and trigger.
+    return menus.length===1&&[...menus[0].querySelectorAll('[role="menuitem"],button')].some(n=>/^(?:attach image|web search|command)$/i.test(String(n.getAttribute('aria-label')||n.textContent||'').trim()))?menus[0]:null;
+  }
+  let imageMenuEvents=null,imageMenuObserver=null,imageMenuTimer=0,imageMenuWasActive=false;
+  function stopImageMenuObservation(){imageMenuObserver?.disconnect();imageMenuObserver=null;clearTimeout(imageMenuTimer);imageMenuTimer=0;}
+  function watchImageMenuOpening(event){
+    if(!event.target?.closest?.('button[aria-label="Plus-button"][aria-haspopup="menu"]')||event.type==='keydown'&&!['Enter',' ','ArrowDown','ArrowUp'].includes(event.key))return;
+    stopImageMenuObservation();
+    const apply=()=>{const settings=DS.state.settings;if(!settings.enabled||!DS.isSingleChatPage()||!settings.hideChatImageButton&&!settings.hideChatImageMenuAction){stopImageMenuObservation();return;}reconcileImageMenu(true,settings);};
+    // Observe only the short portal-mount interval after a real menu interaction.
+    imageMenuObserver=new MutationObserver(apply);imageMenuObserver.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-expanded','data-state']});
+    imageMenuTimer=setTimeout(()=>{apply();stopImageMenuObservation();},650);
+  }
+  function configureImageMenuEvents(active){
+    if(active&&!imageMenuEvents){imageMenuEvents=new AbortController();for(const event of ['pointerdown','click','keydown'])document.addEventListener(event,watchImageMenuOpening,{capture:true,signal:imageMenuEvents.signal});}
+    if(!active&&imageMenuEvents){imageMenuEvents.abort();imageMenuEvents=null;stopImageMenuObservation();}
+  }
+  function reconcileImageMenu(onChat,settings){
+    const mode=!onChat?'default':settings.hideChatImageMenuAction?'disabled':settings.hideChatImageButton?'menu':'default';
+    if(mode==='default'&&!imageMenuWasActive)return;
+    imageMenuWasActive=mode!=='default';
+    configureImageMenuEvents(mode!=='default'&&!settings.hideChatAdvancedMenu);
+    const menu=mode==='default'?null:activeComposerMenu();
+    const owned=[...document.querySelectorAll('['+IMAGE_MENU_MARKER+']')];
+    for(const item of owned)if(mode!=='menu'||!menu?.contains(item)||settings.hideChatAdvancedMenu)item.remove();
+    if(mode!=='disabled')restoreChatUiReasons(["chat-ui:image-menu"]);
+    if(!menu)return;
+    const native=[...new Set([...menu.querySelectorAll('[role="menuitem"],button')].filter(item=>!item.hasAttribute(IMAGE_MENU_MARKER)&&isImageMenuItem(item)).map(item=>item.closest('[role="menuitem"]')||item))];
+    if(mode==='disabled'){for(const item of native)DS.hideElement(item,'chat-ui:image-menu');return;}
+    if(settings.hideChatAdvancedMenu)return;
+    if(native.length){for(const item of owned)if(menu.contains(item))item.remove();return;}
+    if(menu.querySelector('['+IMAGE_MENU_MARKER+']'))return;
+    const button=composerImageButton();if(!button)return;
+    const item=document.createElement('button');item.type='button';item.setAttribute(IMAGE_MENU_MARKER,'1');item.setAttribute('role','menuitem');item.textContent='Generate image';
+    item.style.cssText='display:block;width:100%;padding:8px 12px;text-align:left;color:inherit;background:transparent;border:0;cursor:pointer;font:inherit';
+    item.onclick=event=>{
+      event.preventDefault();event.stopPropagation();if(item.disabled||!DS.state.settings.enabled||!DS.state.settings.hideChatImageButton||DS.state.settings.hideChatImageMenuAction||DS.state.settings.hideChatAdvancedMenu)return;
+      item.disabled=true;const route=location.href;
+      menu.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+      let tries=0;const activate=()=>{
+        if(route!==location.href||!DS.isSingleChatPage()||!DS.state.settings.enabled||!DS.state.settings.hideChatImageButton||DS.state.settings.hideChatImageMenuAction||DS.state.settings.hideChatAdvancedMenu)return;
+        if(activeComposerMenu()&&++tries<5){setTimeout(activate,60);return;}
+        if(!activeComposerMenu()&&invokeMenuImage(composerImageButton()))return;
+        if(++tries<5){setTimeout(activate,60);return;}
+        if(item.isConnected)item.disabled=false;
+      };setTimeout(activate,0);
+    };
+    item.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();item.click();}});
+    // Include the added action in keyboard traversal even when the native
+    // menu's internal collection does not register externally inserted items.
+    const existing=()=>[...menu.querySelectorAll('[role="menuitem"]')].filter(n=>n!==item&&!n.matches('[aria-disabled="true"],[data-disabled],:disabled')&&isVisibleElement(n));
+    item.addEventListener('keydown',event=>{
+      if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+      const rows=existing(),target=event.key==='ArrowUp'?rows.at(-1):rows[0];
+      if(target){event.preventDefault();event.stopPropagation();target.focus();}
+    });
+    // A replaced menu is garbage-collected; a reused one retains a single
+    // delegate which resolves its current QoL row instead of a stale reference.
+    if(!menu.dataset.dsImageKeyboard){menu.dataset.dsImageKeyboard='1';menu.addEventListener('keydown',event=>{
+      const custom=menu.querySelector('['+IMAGE_MENU_MARKER+']');if(!custom||custom.disabled||!['ArrowUp','ArrowDown'].includes(event.key))return;
+      const rows=[...menu.querySelectorAll('[role="menuitem"]')].filter(n=>n!==custom&&!n.matches('[aria-disabled="true"],[data-disabled],:disabled')&&isVisibleElement(n)),focused=document.activeElement;
+      if(rows.length&&((event.key==='ArrowDown'&&focused===rows.at(-1))||(event.key==='ArrowUp'&&focused===rows[0]))){event.preventDefault();event.stopPropagation();custom.focus();}
+    },true);}
+    menu.append(item);
+  }
+  // React portals mount on opening the native menu; the normal QoL DOM pass
+  // reconciles the row without an independent observer or polling loop.
   DS.applyChatUiCleanup =
     function applyChatUiCleanup() {
       const { settings } = DS.state;
       const onChat = !!settings.enabled && DS.isSingleChatPage();
       applyNativeQuickFormattingVisibility(onChat, settings);
       reconcileChatPlusVisibility(onChat && !!settings.hideChatPlusButton, onChat && !!settings.hideChatAdvancedMenu);
+      reconcileImageMenu(onChat,settings);
       installChatEnterBehavior();
       const stackedLayout = !!onChat && !!settings.stackChatMessages;
       if (stackedLayout) DS.setAttributeIfChanged?.(document.documentElement, "data-ds-chat-message-layout", "stacked");
@@ -650,7 +755,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         settings.hideChatPlusButton ||
         settings.hideChatAdvancedMenu ||
         settings.hideNativeChatQuickFormatting ||
-        settings.hideChatImageButton ||
+        (settings.hideChatImageButton || settings.hideChatImageMenuAction) ||
         settings.replaceChatImageWithOocButton ||
         settings.autoPairAsterisks ||
         settings.chatEnterKeyBehavior !== "site-default" ||
@@ -694,11 +799,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       // Image visibility is independent of OOC. An enabled OOC button has
       // its own composer slot to the left of Suggest, including while typing.
-      if (settings.hideChatImageButton) {
-        DS.qsa('button[aria-label="generate-image"], button[data-testid="ImageGenerationButton"]').forEach(button => {
+      if (settings.hideChatImageButton || settings.hideChatImageMenuAction) {
+        DS.qsa(IMAGE_CONTROL).filter(button=>!button.closest('[role="menu"],[role="menuitem"]')).forEach(button => {
           DS.hideSmallControlWrapper(button, "chat-ui:image", ['[data-tooltip-content="Image"]', ".inline-flex"]);
         });
-        DS.qsa('[data-tooltip-content="Image"]').forEach(el => {
+        DS.qsa('[data-tooltip-content="Image"]').filter(el=>!el.closest('[role="menu"],[role="menuitem"]')).forEach(el => {
           const buttons = DS.qsa("button", el);
           const textboxes = DS.qsa("textarea, input[type='text'], [contenteditable='true'], [role='textbox']", el);
           if (buttons.length <= 1 && textboxes.length === 0) DS.hideElement(el, "chat-ui:image-tooltip");
@@ -746,7 +851,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
       // Only image/voice cleanup can newly hide an enclosing native control.
       // The first recovery above already covered the unchanged composer.
-      if (settings.hideChatImageButton || settings.hideUnlockCustomVoices) DS.restoreSendMessageControl();
+      if (settings.hideChatImageButton || settings.hideChatImageMenuAction || settings.hideUnlockCustomVoices) DS.restoreSendMessageControl();
     };
 })();
 }
@@ -772,7 +877,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
     const key=e.key.length===1?e.key.toUpperCase():e.key;
     const chord=`${e.ctrlKey?'Ctrl+':''}${e.altKey?'Alt+':''}${e.shiftKey?'Shift+':''}${e.metaKey?'Meta+':''}${key}`;
     if(/^[A-Z0-9]$/.test(chord))return;
-    const actions=Object.keys(selectors).concat('stop').filter(a=>bindings[a]===chord);if(actions.length!==1)return;const action=actions[0];
+    const actions=Object.keys(selectors).concat('stop').filter(a=>bindings[a]===chord);if(actions.length!==1)return;const action=actions[0];if(action==='image'&&DS.state.settings.hideChatImageMenuAction===true)return;
     const route=location.pathname;if(route!==lastRoute){lastRoute=route;lastActionAt=0;}
     if(Date.now()-lastActionAt<1200)return;
     const lists=document.querySelectorAll(listSelector);if(lists.length!==1)return;

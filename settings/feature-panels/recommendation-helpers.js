@@ -35,7 +35,7 @@
     const roleLine=scan('dsScanDeviceRole');if(roleLine)roleLine.textContent=deviceRole==='receiver'?'Receive-only device: scanner runs are disabled. To change this, open Account & Sync → Private scanner sync.':deviceRole==='off'?'Scanner disabled by this device’s sync preset. Change it in Account & Sync.':deviceRole==='producer'||deviceRole==='both'?'This device scans and automatically shares encrypted results through QoL Cloud Sync.':'Local scanning; automatic sharing is configured in Account & Sync.';
     for(const id of fields)scan(id).disabled=busy||localScanDisabled();
     scan('dsScanConnect').disabled=busy||detecting;
-    for(const id of ['dsScanSelected','dsScanComplete'])scan(id).disabled=busy||localScanDisabled()||!keyValid(account?.key||configured?.key)||!!(activeJob()&&(job.manual||!['waiting','queued'].includes(job.phase)));
+    for(const id of ['dsScanSelected','dsScanComplete','dsScanQuick','dsScanStaged'])scan(id).disabled=busy||localScanDisabled()||!keyValid(account?.key||configured?.key)||!!(activeJob()&&(job.manual||!['waiting','queued'].includes(job.phase)));
     scan('dsScanPause').disabled=busy||!activeJob()||job.phase==='paused';
     scan('dsScanResume').disabled=busy||localScanDisabled()||!job||job.key!==configured?.key||!['paused','waiting','cancelled'].includes(job.phase);
     scan('dsScanCancel').disabled=busy||!activeJob();
@@ -54,7 +54,7 @@
     else status(configured&&['idle','background','custom'].includes(configured.mode|| (configured.enabled?'idle':'disabled'))?'Automatic scanner enabled; waiting for its next scheduled slice.':'No current scanner run. Choose a manual scan or an operating mode.');
     const box=scan('dsScanProgress');box.replaceChildren();
     if(scoped){
-      const heading=make(['p',{'class':'hint'},'Run: '+j.phase+' · '+(j.requests||0)+' bounded reader requests'+(j.phase==='waiting'&&Math.max(j.nextSliceAt||0,j.retryAt||0)>Date.now()?' · Next attempt '+new Date(Math.max(j.nextSliceAt||0,j.retryAt||0)).toLocaleTimeString():'')+(j.completedAt?' · Last finished '+new Date(j.completedAt).toLocaleString():'')]);box.append(heading);
+      const heading=make(['p',{'class':'hint'},'Run: '+(j.plan==='staged'?(j.tasks.history?.state==='running'?'Deep history · ':['local','favorites'].some(k=>['pending','running'].includes(j.tasks[k]?.state))?'Quick onboarding · ':'Lightweight enrichment / queued deep history · '):j.plan==='quick'?'Quick onboarding · ':'')+j.phase+' · '+(j.requests||0)+' bounded reader requests'+(j.phase==='waiting'&&Math.max(j.nextSliceAt||0,j.retryAt||0)>Date.now()?' · Next attempt '+new Date(Math.max(j.nextSliceAt||0,j.retryAt||0)).toLocaleTimeString():'')+(j.completedAt?' · Last finished '+new Date(j.completedAt).toLocaleString():'')]);box.append(heading);
       for(const [k,t] of Object.entries(j.tasks||{})){const line=make(['div',{'class':'row'},['strong',{},labels[k]||k],['span',{},t.state+' · '+(t.done||0)+(Number.isFinite(t.total)?' / '+t.total:'')+(t.note?' · '+t.note:'')]]);box.append(line);}
     }
     controls();
@@ -111,13 +111,13 @@
       configured={...old,...next};await chrome.storage.local.set({dsqIdleReadConfigV1:configured});status('Settings saved automatically.');
     }catch(e){status(e.message);paint(configured);}finally{busy=false;controls();}
   }
-  async function command(type,tasks){
+  async function command(type,tasks=[],plan='selected'){
     if(busy||localScanDisabled()&&['run','resume'].includes(type))return;const key=configured?.key||account?.key;if(!keyValid(key)){status('Waiting for account verification.');return;}
     busy=true;controls();
     try{
       if(!configured?.key){configured={...draft(configured),key};await chrome.storage.local.set({dsqIdleReadConfigV1:configured});}
       if(type==='run'&&!tasks.length)throw Error('Select at least one scan task.');
-      await chrome.storage.local.set({dsqSharedScannerCommandV2:{id:crypto.randomUUID(),type,key,tasks:tasks||[],at:Date.now()}});
+      await chrome.storage.local.set({dsqSharedScannerCommandV2:{id:crypto.randomUUID(),type,key,tasks:tasks||[],plan,at:Date.now()}});
       status(type==='run'?'Scan queued…':'Requested '+type+'…');
     }catch(e){status(e.message);}finally{busy=false;controls();}
   }
@@ -125,6 +125,8 @@
   for(const id of fields)scan(id).addEventListener('change',()=>void save());
   scan('dsScanSelected').onclick=()=>void command('run',Object.keys(taskIds).filter(k=>scan(taskIds[k]).checked));
   scan('dsScanComplete').onclick=()=>void command('run',scan('dsScanHistory').checked?[...LIGHT,'history']:LIGHT);
+  scan('dsScanQuick').onclick=()=>void command('run',['local','favorites','metadata'],'quick');
+  scan('dsScanStaged').onclick=()=>void command('run',[...LIGHT,'history'],'staged');
   scan('dsScanPause').onclick=()=>void command('pause');
   scan('dsScanResume').onclick=()=>void command('resume');
   scan('dsScanCancel').onclick=()=>void command('cancel');

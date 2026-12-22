@@ -334,6 +334,7 @@ async function load() {
 
 
   setChecked("chatTopBarAddLaterButton", !!settings.chatTopBarAddLaterButton);
+  setChecked("chatTopBarPublicLorebook", settings.chatTopBarPublicLorebook !== false);
   setChecked("closeChatTabAfterSavingLater", !!settings.closeChatTabAfterSavingLater);
   setChecked("showPerCharacterChatHistory", !!settings.showPerCharacterChatHistory);
   setChecked("showQuickNewChatButton", !!settings.showQuickNewChatButton);
@@ -449,6 +450,7 @@ async function load() {
   setValue("laterBotStateFilter", settings.laterBotStateFilter || "all");
 
 
+  setChecked("favoriteGroupCollectionPicker", !!settings.favoriteGroupCollectionPicker);
   setChecked("favoritePageFoldersEnabled", !!settings.favoritePageFoldersEnabled);
   setChecked("favoritePageSortEnabled", !!settings.favoritePageSortEnabled);
   setChecked("lorebookUnknownSafeFilter", !!settings.lorebookUnknownSafeFilter);
@@ -478,6 +480,7 @@ async function load() {
   setChecked("hideChatAdvancedMenu", settings.hideChatAdvancedMenu);
   setChecked("hideNativeChatQuickFormatting", !!settings.hideNativeChatQuickFormatting);
   setChecked("hideChatImageButton", settings.hideChatImageButton);
+  setChecked("hideChatImageMenuAction", settings.hideChatImageMenuAction);
   setChecked("replaceChatImageWithOocButton", !!settings.replaceChatImageWithOocButton);
   setChecked("showAsteriskButton", !!settings.showAsteriskButton);
   setValue("composerShortcutPlacement", ["inside-right", "outside-left", "outside-right"].includes(settings.composerShortcutPlacement) ? settings.composerShortcutPlacement : "inside-right");

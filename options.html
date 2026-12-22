@@ -575,6 +575,7 @@ Testing"></textarea></label>
 <label class="row"><input id="enableSavedListsOverlay" type="checkbox"/><span>Add an on-site Saved lists organizer for Favorite history + Later</span></label>
 <p class="hint">This list is saved by QoL. It doesn't create a separate Later list in your SpicyChat account.</p>
 <label class="row"><input id="trackFavoriteBots" type="checkbox"/><span>Remember favorite bots seen on the Favorites page</span></label>
+<label class="row"><input id="favoriteGroupCollectionPicker" type="checkbox"/><span>Browse verified Favorite collections when choosing group members</span></label>
 <label class="row"><input id="favoritePageFoldersEnabled" type="checkbox"/><span>Show private QoL folder filter directly on Favorites</span></label>
 <label class="row"><input id="favoritePageSortEnabled" type="checkbox"/><span>Show Favorites sorting for loaded cards (observed additions + first-seen)</span></label>
 <p class="hint">Folders use Bot Organizer. Sorting uses loaded cards; old Favorites may not have a reliable added date.</p>
@@ -1159,7 +1160,10 @@ Testing"></textarea></label>
 <label class="row"><input id="hideChatAdvancedMenu" type="checkbox"/><span>Hide advanced menu completely</span></label>
 <p class="hint">Hides the entire + or three-dot menu, including access to Attach Image, Web Search and Command through that menu. Takes priority over the compact icon setting. The separate OOC and Suggest Prompt buttons are unchanged.</p>
 <label class="row"><input id="hideNativeChatQuickFormatting" type="checkbox"/><span>Hide SpicyChat's formatting shortcut beside Send (* / &quot;)</span></label>
-<label class="row"><input id="hideChatImageButton" type="checkbox"/><span>Hide image generation button</span></label>
+<label class="row"><input id="hideChatImageButton" type="checkbox"/><span>Image generation: menu only (hide composer button)</span></label>
+<p class="hint">Keep Generate image in the + or three-dot advanced menu. Existing image button preferences are retained. Requires the advanced menu to be visible.</p>
+<label class="row"><input id="hideChatImageMenuAction" type="checkbox"/><span>Hide manual image generation in both composer and advanced menu</span></label>
+<p class="hint">Overrides menu-only mode. Attach Image and the separately enabled Auto IMG feature are unaffected.</p>
 <label class="row"><input id="replaceChatImageWithOocButton" type="checkbox"/><span>Show OOC button in the chat input</span></label>
 <p class="hint">The OOC button inserts your selected preset. With one preset it inserts directly; with several you choose one.</p>
 <label class="row"><input id="autoPairAsterisks" type="checkbox"/><span>Automatically add the matching * when typing an asterisk</span></label>
@@ -1405,6 +1409,7 @@ Testing" spellcheck="false"></textarea></label>
 <div id="ds-feature-panel-native-rating-helpers" data-dsq-feature-panel="native-rating-helpers"></div>
 <section class="card" id="characterShortcutsCard">
 <h2>Character shortcuts</h2>
+<label class="row"><input id="chatTopBarPublicLorebook" type="checkbox"/><span>Show public attached Lorebooks in the chat header</span></label>
 <label class="row"><input id="chatTopBarAddLaterButton" type="checkbox"/><span>Show a Later button beside the bot name in chats</span></label>
 <label class="row"><input id="closeChatTabAfterSavingLater" type="checkbox"/><span>Close the current chat tab after saving the bot for Later</span></label>
 <label class="row"><input id="showPerCharacterChatHistory" type="checkbox"/><span>Show a Chats button beside the bot name for this character's saved chat history</span></label>
@@ -1621,7 +1626,7 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input type="checkbox" id="dsScanMetadata">Missing / stale public chatbot metadata</label>
 <label class="row"><input type="checkbox" id="dsScanHistory">Deep history recovery for Your Stats (optional; downloads message histories)</label>
 <p class="hint">Complete enrichment scans every lightweight task and includes deep history only when you explicitly check it. Manual scans continue in short batches while you use SpicyChat. To share enrichment automatically, open Account &amp; Sync → Private scanner sync and choose a device preset. A receive-only device uses synced data without scanning. Large scans resume in bounded slices. Public metadata checks use the native public index, never private data sent to Archive.</p>
-<div class="actions"><button type="button" id="dsScanSelected">Scan selected now</button><button type="button" id="dsScanComplete">Complete enrichment scan</button><button type="button" id="dsScanPause">Pause</button><button type="button" id="dsScanResume">Resume</button><button type="button" id="dsScanCancel">Cancel</button></div>
+<div class="actions"><button type="button" id="dsScanQuick">Quick onboarding</button><button type="button" id="dsScanStaged">Queue quick → light → deep</button><button type="button" id="dsScanSelected">Scan selected now</button><button type="button" id="dsScanComplete">Complete enrichment scan</button><button type="button" id="dsScanPause">Pause</button><button type="button" id="dsScanResume">Resume</button><button type="button" id="dsScanCancel">Cancel</button></div>
 <p id="dsScanStatus" role="status">No scanner run started.</p><div id="dsScanProgress"></div>
 <p class="hint">Settings save automatically. A live native account is verified again before requests. Lightweight manual scans continue while you chat; deep history yields to generation, and all scans yield to Research Export and protected tabs.</p><a class="button-link" href="your-stats.html#idle" target="_blank" rel="noopener">View detailed statistics and recovered histories</a></section></div>
 <div class="tab-page" data-page="blocking"><p class="page-intro">Discovery filters, bot blocking and dislikes, recommendation helpers, listing refill, language cleanup, and Not Interested entries.</p>

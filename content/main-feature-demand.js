@@ -28,7 +28,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function chatTopBarWanted(settings) {
     return anySetting(settings, [
-      "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator", "chatTopBarAddLaterButton",
+      "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator", "chatTopBarAddLaterButton", "chatTopBarPublicLorebook",
       "showPerCharacterChatHistory", "showQuickNewChatButton", "chatAlwaysShowProfileLink",
       "chatJumpToStartShortcut", "chatOpenWindowShortcut", "chatGenerationSettingsShortcut", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
       "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
@@ -38,7 +38,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function composerWanted(settings) {
     return anySetting(settings, [
-      "hideChatPlusButton", "hideChatAdvancedMenu", "hideNativeChatQuickFormatting", "hideChatImageButton", "replaceChatImageWithOocButton",
+      "hideChatPlusButton", "hideChatAdvancedMenu", "hideNativeChatQuickFormatting", "hideChatImageButton", "hideChatImageMenuAction", "replaceChatImageWithOocButton",
       "autoPairAsterisks", "hideChatVoiceButton", "hideUnlockCustomVoices"
     ]);
   }

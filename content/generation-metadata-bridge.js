@@ -473,6 +473,9 @@
       // a bare route change or zero-valued list counter never is.
     }
     try{window.dispatchEvent(new CustomEvent('ds-qol-opened-evidence-v1',{detail:JSON.stringify({botId:scope.botId,evidence:scope.kind,conversationId:conversation})}));}catch{}
+    if(['user-message','greeting-save'].includes(scope.kind)&&openedId(conversation))void Promise.resolve(requestScope).then(key=>{
+      if(openedTracking&&/^[a-f0-9]{64}$/.test(key||''))window.dispatchEvent(new CustomEvent('ds-qol-native-chat-write-v1',{detail:JSON.stringify({accountScope:key,bot:scope.botId,conversation,kind:scope.kind==='greeting-save'?'creation':'generation',at:Date.now()})}));
+    }).catch(()=>{});
     if(scope.kind==='history'||scope.kind==='user-message')void Promise.resolve(requestScope).then(key=>{
       if(!/^[a-f0-9]{64}$/.test(key||'')||!openedTracking)return;
       const signature=key+':'+scope.botId;if(organizerEvidenceSeen.has(signature))return;

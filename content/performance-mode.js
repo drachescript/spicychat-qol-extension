@@ -345,6 +345,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, delay);
   }
 
+  let autoReloadThresholdRoute = "", autoReloadThresholdSince = 0;
   function evaluateAutoLongChatReload() {
     clearTimeout(autoReloadTimer);
     autoReloadTimer = 0;
@@ -356,7 +357,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (document.hidden || DS.canStartForegroundWork?.() === false || DS.isQolPausedForTab?.() || !autoLongChatReloadWanted()) return;
     const s = settings();
     if (!s.enabled || !s.autoReloadLargeChats || !DS.isSingleChatPage?.()) return;
-    if (DS.isChatStartupWarmup?.() || DS.state?.bulkChatHistoryLoadActive) {
+    if (performance.now() < 60000 || DS.isChatStartupWarmup?.() || DS.state?.bulkChatHistoryLoadActive || DS.state?.chatExportLock?.active) {
       scheduleAutoReloadRetry(1800);
       return;
     }
@@ -369,6 +370,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (guard && guard.routeKey !== routeKey) clearAutoReloadGuard();
 
     if (mounted < threshold) {
+      autoReloadThresholdSince = 0;
       if (guard?.routeKey === routeKey) clearAutoReloadGuard();
       return;
     }
@@ -377,6 +379,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // threshold again, stay disarmed instead of entering a refresh loop. The
     // guard is re-armed once this route is observed below the threshold.
     if (guard?.routeKey === routeKey) return;
+    if (autoReloadThresholdRoute !== routeKey || !autoReloadThresholdSince) {
+      autoReloadThresholdRoute = routeKey; autoReloadThresholdSince = Date.now();
+    }
+    if (Date.now() - autoReloadThresholdSince < 15000) {
+      scheduleAutoReloadRetry(3000); return;
+    }
 
     if (generationLikelyActive() || DS.hasActiveMessageEditor?.() || autoReloadComposerBusy()) {
       scheduleAutoReloadRetry(1200);

@@ -5,7 +5,9 @@
   "dependencies": [],
   "settingsKeys": [
     "paginationTopJumpBox",
-    "paginationQuickJumpMenu"
+    "paginationQuickJumpMenu",
+    "paginationBottomJumpBox",
+    "paginationRememberBrowsing"
   ],
   "requiredHelpers": [],
   "settingsFiles": [

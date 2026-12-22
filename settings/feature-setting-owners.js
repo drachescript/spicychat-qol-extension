@@ -9,7 +9,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
   "composer-control": ["enableContinueQueue"],
   "chat-width-controls": ["enableChatWidthControls", "chatStreamWidth", "chatBubbleMaxWidth", "chatComposerWidth"],
   "list-fill": ["autoFillListings", "autoFillTargetCards", "autoFillMaxClicks"],
-  "pagination-tools": ["paginationTopJumpBox", "paginationQuickJumpMenu"],
+  "pagination-tools": ["paginationTopJumpBox", "paginationQuickJumpMenu", "paginationBottomJumpBox", "paginationRememberBrowsing"],
   "rulebook-diagnostics": ["enableRulebookDiagnostics"],
   "story-reading-layout": ["storyReadingLayout"],
   "chat-list": ["showRandomChatButton", "randomChatUseLastHomeFilters", "randomChatIncludeOpened", "randomChatIncludeLater", "randomChatIncludeFavorites"],
@@ -60,7 +60,7 @@ window.__DSQ_FEATURE_SETTING_OWNERS__ = Object.freeze({
     "contextMeterMobile",
     "contextMeterYellowThreshold"
   ],
-  "personas": ["showPersonaLimitIndicator", "enableAutoPersonaAssignment", "autoPersonaRules", "rememberLastPersonaPerBot"],
+  "personas": ["showPersonaIds", "showPersonaLimitIndicator", "enableAutoPersonaAssignment", "autoPersonaRules", "rememberLastPersonaPerBot"],
   "selection-memory": ["enableSelectionRemember"],
   "chat-continuation": ["enableChatContinuationAssistant"],
   "command-palette": [

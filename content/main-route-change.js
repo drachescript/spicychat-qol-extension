@@ -10,7 +10,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (location.href === DS.state.lastUrl) return false;
     const routeCheckStartedAt = performance.now();
 
+    const previousPaginationUrl=DS.state.lastUrl;
     DS.state.lastUrl = location.href;
+    DS.handleListingPaginationRouteChange?.(previousPaginationUrl);
     DS.closeChatSummary?.();
     DS.cancelLocalConfirmation?.();
     DS.handleChatSearchRouteChange?.();

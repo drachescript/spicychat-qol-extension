@@ -278,7 +278,10 @@ async function cleanupStaleQuickDislikeWorkers() {
   const history = await getQuickDislikeHistory();
   const now = Date.now();
   let closed = 0;
-  for (const tab of await quickDislikeWorkerTabs()) {
+  const idleOwners = new Set();
+  const workerTabs = await quickDislikeWorkerTabs();
+  workerTabs.sort((a,b) => Number(b.lastAccessed||0)-Number(a.lastAccessed||0));
+  for (const tab of workerTabs) {
     const tabId = Number(tab.id);
     const info = quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "");
     if (!info || !Number.isFinite(tabId)) continue;
@@ -291,6 +294,13 @@ async function cleanupStaleQuickDislikeWorkers() {
     const persistentIdle = !!info.persistent && !priorSession && !activeJob;
     const idleMaxAge = info.bulkRunId ? QUICK_DISLIKE_PERSISTENT_IDLE_MAX_AGE_MS : 120000;
     if (persistentIdle && age < idleMaxAge) {
+      // Only duplicates with a confirmed current owner and no active job.
+      const owner = info.sessionId && info.sessionId === runtimeSession.id ? String(info.bulkRunId || "standalone") : "";
+      if (owner && idleOwners.has(owner)) {
+        if (await closeFinishedQuickDislikeAttempt(tabId, info.botId, "duplicate-idle-helper")) closed++;
+        continue;
+      }
+      if (owner) idleOwners.add(owner);
       quickDislikePersistentWorkerTabId = tabId;
       continue;
     }

@@ -111,6 +111,7 @@ function readSettingsFromPage() {
 
 
     chatTopBarAddLaterButton: checked("chatTopBarAddLaterButton"),
+    chatTopBarPublicLorebook: checked("chatTopBarPublicLorebook"),
     closeChatTabAfterSavingLater: checked("closeChatTabAfterSavingLater"),
     showPerCharacterChatHistory: checked("showPerCharacterChatHistory"),
     showQuickNewChatButton: checked("showQuickNewChatButton"),
@@ -221,6 +222,7 @@ function readSettingsFromPage() {
     laterBotStateFilter: value("laterBotStateFilter", "all"),
 
 
+    favoriteGroupCollectionPicker: checked("favoriteGroupCollectionPicker"),
     favoritePageFoldersEnabled: checked("favoritePageFoldersEnabled"),
     favoritePageSortEnabled: checked("favoritePageSortEnabled"),
     lorebookUnknownSafeFilter: checked("lorebookUnknownSafeFilter"),
@@ -237,6 +239,7 @@ function readSettingsFromPage() {
     hideChatAdvancedMenu: checked("hideChatAdvancedMenu"),
     hideNativeChatQuickFormatting: checked("hideNativeChatQuickFormatting"),
     hideChatImageButton: checked("hideChatImageButton"),
+    hideChatImageMenuAction: checked("hideChatImageMenuAction"),
     replaceChatImageWithOocButton: checked("replaceChatImageWithOocButton"),
     showAsteriskButton: false,
     composerShortcutPlacement: ["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right",
@@ -674,6 +677,7 @@ function readSingleSettingFromPage(settingKey) {
 
 
 
+    case "chatTopBarPublicLorebook": return checked("chatTopBarPublicLorebook");
     case "chatTopBarAddLaterButton": return (checked("chatTopBarAddLaterButton"));
     case "closeChatTabAfterSavingLater": return (checked("closeChatTabAfterSavingLater"));
     case "showPerCharacterChatHistory": return (checked("showPerCharacterChatHistory"));
@@ -792,6 +796,7 @@ function readSingleSettingFromPage(settingKey) {
     case "hideChatAdvancedMenu": return (checked("hideChatAdvancedMenu"));
     case "hideNativeChatQuickFormatting": return (checked("hideNativeChatQuickFormatting"));
     case "hideChatImageButton": return (checked("hideChatImageButton"));
+    case "hideChatImageMenuAction": return (checked("hideChatImageMenuAction"));
     case "replaceChatImageWithOocButton": return (checked("replaceChatImageWithOocButton"));
     case "showAsteriskButton": return false;
     case "composerShortcutPlacement": return (["inside-right", "outside-left", "outside-right"].includes(value("composerShortcutPlacement")) ? value("composerShortcutPlacement") : "inside-right");

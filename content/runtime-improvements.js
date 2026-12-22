@@ -67,7 +67,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function lessLikeAfterBlock(meta = {}) {
     const settings = DS.state?.settings || {};
-    if (!settings.quickLessLikeOnBlock) return;
+    if (!settings.quickLessLikeOnBlock || (settings.quickDislikeIdleEnabled && typeof DS.queueQuickDislikeAfterBlock === "function")) return;
     const env = DS.getRuntimeEnvironment?.() || DS.getAndroidEnvironment?.() || {};
     if (env.android || window.innerWidth <= 760) return;
     const id = clean(meta.id || meta.botId).toLowerCase();

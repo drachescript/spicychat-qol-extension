@@ -213,9 +213,14 @@
   nativeBox.append(nativeRead,nativeAccount,nativeStatus,nativeRows);suggestions.append(nativeBox);
   suggestions.append(scan,account,historyButton,el('p','Optional Archive bridge: select a chatbot from the chosen local history. Only that UUID is requested; historical evidence never becomes a live negative/exclusion match.'),archiveSelect,archiveButton,archiveStatus,bulkBox,langBox,suggestionStatus,resultRows,analytics);
   rulesCard.append(heading, enableLabel,explain,rulesLabel, ruleHint,ruleWarnings,rememberLabel,rememberHint,builder,suggestions,importBox);
-  host.replaceWith(label, hint, rulesCard);
+  const idsLabel=el('label');idsLabel.className='row';
+  const idsToggle=el('input');idsToggle.type='checkbox';idsToggle.id='showPersonaIds';
+  idsLabel.append(idsToggle,el('span','Show QoL Mini IDs and native UUIDs on Persona pages'));
+  host.replaceWith(label, hint, idsLabel, rulesCard);
   const readers = (window.__DSQ_FEATURE_SETTINGS_READERS__ ||= Object.create(null));
   const loaders = (window.__DSQ_FEATURE_SETTINGS_LOADERS__ ||= Object.create(null));
+  readers.showPersonaIds = () => idsToggle.checked;
+  loaders.showPersonaIds = settings => { idsToggle.checked = settings.showPersonaIds === true; };
   readers.enableAutoPersonaAssignment = () => enable.checked;
   readers.autoPersonaRules = () => rules.value;
   readers.rememberLastPersonaPerBot = () => remember.checked;

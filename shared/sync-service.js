@@ -1548,12 +1548,17 @@
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
-    if (changes.dsGithubBackupPrefsV1) queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); await ensureScannerAlarm({soon:true}); }).catch(() => {});
+    if(changes[SCANNER_RECEIPT]||changes[STATE_KEY]||changes.dsGithubBackupPrefsV1||Object.keys(changes).some(k=>k.startsWith("dsqPrivateForYouAutoV1:")||k.startsWith("dsqPrivateForYouSyncConsentV1:")))void schedulePrivateFy().catch(()=>{});
+    if (changes.dsGithubBackupPrefsV1) queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); await ensureScannerAlarm({soon:true}); await schedulePrivateFy(); }).catch(() => {});
     const stateChange=changes[STATE_KEY],a=stateChange?.oldValue,b=stateChange?.newValue;
     if(stateChange&&(a?.accountId!==b?.accountId||a?.deviceId!==b?.deviceId||a?.paused!==b?.paused||a?.automatic!==b?.automatic)||changes[SCANNER_SYNC_CONFIG]){
       queued(async()=>{if(stateChange&&(a?.accountId!==b?.accountId||a?.deviceId!==b?.deviceId)){const cfg=(await strictStorageGet([SCANNER_SYNC_CONFIG]))[SCANNER_SYNC_CONFIG];if(scannerSharing(cfg)&&!scannerConfigMatches(cfg,normalizeState(b))){try{await scannerVault("delete",scannerVaultId(cfg));}catch{}await storageRemove([SCANNER_SYNC_CACHE,"dsqPersonaCorrectionsCloudCacheV1"]);}}await ensureScannerAlarm({soon:true});}).catch(()=>{});
     }
     if(Object.keys(changes).some(k=>k.startsWith("dsqPersonaHistoryCorrectionsV1:")))queued(async()=>{const c=(await strictStorageGet([SCANNER_SYNC_CONFIG]))[SCANNER_SYNC_CONFIG];if(c?.personaCorrections===true&&scannerUpload(c)&&changes[correctionKey(c.scope)])await ensureScannerAlarm({soon:true});}).catch(()=>{});
+    if(Object.keys(changes).some(k=>/^(dsqForYouUsageV1|dsqIdleFavoritesV1|dsqScannerCollectionsV2|dsqScannerMetadataV2):/.test(k)))queued(async()=>{
+      const c=(await strictStorageGet([SCANNER_SYNC_CONFIG]))[SCANNER_SYNC_CONFIG];
+      if(scannerUpload(c)&&scannerDataKeys(c.scope).some(k=>changes[k]))await ensureScannerAlarm({soon:true});
+    }).catch(()=>{});
     const jobChange=changes[SCANNER_JOB];
     const lightDone=j=>j&&Object.entries(j.tasks||{}).filter(([k])=>k!=="history").every(([,v])=>["complete","partial","error"].includes(v.state));
     if(jobChange&&lightDone(jobChange.newValue)&&!lightDone(jobChange.oldValue))queued(()=>ensureScannerAlarm({soon:true})).catch(()=>{});
@@ -1591,6 +1596,7 @@
   });
 
   chrome.alarms.onAlarm.addListener(alarm => {
+    if(alarm?.name===PRIVATE_FY_ALARM){void dispatchPrivateFy().catch(()=>{});return;}
     if([SCANNER_SYNC_ALARM,SCANNER_UPLOAD_ALARM].includes(alarm?.name)){queued(()=>autoScannerRun()).catch(()=>{});return;}
     if (![ALARM_NAME, LIST_SETTLED_ALARM, PATCH_ALARM].includes(alarm?.name)) return;
     queued(() => automaticRun(alarm.name)).catch(() => {});
@@ -1600,6 +1606,7 @@
     queued(async () => {
       await ensureSyncAlarm();
       await ensureScannerAlarm({soon:true});
+      await schedulePrivateFy();
       const {state,auth,prefs}=await getSyncContext();
       if(state.accountId&&auth.token&&state.automatic&&!state.paused&&await cloudProviderSelected()){
         try{await initializeSelectedLists(prefs);}catch(error){await recordFailure(error,"Saved-list startup reconciliation failed");}
@@ -1609,7 +1616,7 @@
   });
 
   chrome.runtime.onInstalled.addListener(() => {
-    queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); await ensureScannerAlarm({soon:true}); }).catch(() => {});
+    queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); await ensureScannerAlarm({soon:true}); await schedulePrivateFy(); }).catch(() => {});
   });
 
   // Separate encrypted scanner projection. One atomic patch: manifest + up to 19 encrypted chunks.
@@ -1678,11 +1685,11 @@
   const scannerB64=v=>btoa(Array.from(v,b=>String.fromCharCode(b)).join(""));
   const scannerUn64=v=>Uint8Array.from(atob(v),c=>c.charCodeAt(0));
   const scannerDerive=(base,salt)=>crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-  const scannerAAD=(scope,id,i,n,kind="scanner")=>new TextEncoder().encode((kind==="personaCorrections"?"qol-private-persona-corrections-v1:":"qol-private-scanner-v1:")+scope+":"+id+":"+i+":"+n);
+  const scannerAAD=(scope,id,i,n,kind="scanner")=>new TextEncoder().encode((kind==="personaCorrections"?"qol-private-persona-corrections-v1:":kind==="forYou"?"qol-private-for-you-chunks-v2:":"qol-private-scanner-v1:")+scope+":"+id+":"+i+":"+n);
   const scannerUuid=id=>typeof id==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
   const scannerCount=v=>Number.isSafeInteger(v)&&v>=0?v:0;
   const scannerText=(v,n)=>typeof v==="string"?v.slice(0,n):"";
-  function scannerBot(r){return {id:r.id.toLowerCase(),name:scannerText(r.name,200),title:scannerText(r.title,200),creator:scannerText(r.creator,120),tags:Array.isArray(r.tags)?r.tags.filter(t=>typeof t==="string").slice(0,40).map(t=>t.slice(0,100)):[]};}
+  function scannerBot(r){return {id:r.id.toLowerCase(),name:scannerText(r.name,200),title:scannerText(r.title,200),description:scannerText(r.description,600),definitionSizeCategory:scannerText(r.definitionSizeCategory,32),creator:scannerText(r.creator,120),tags:Array.isArray(r.tags)?r.tags.filter(t=>typeof t==="string").slice(0,40).map(t=>t.slice(0,100)):[]};}
   function scannerIds(ids){if(!Array.isArray(ids)||ids.length>150000||ids.some(id=>!scannerUuid(id)))throw Error("Invalid scanner IDs");const out=ids.map(id=>id.toLowerCase());if(new Set(out).size!==out.length)throw Error("Duplicate scanner IDs");return out.sort();}
   function scannerPersonaUse(a,b){const out={};for(const source of [a,b])for(const [id,n] of Object.entries(source||{}))if(scannerUuid(id)&&Number.isSafeInteger(n)&&n>0&&(Object.hasOwn(out,id)||Object.keys(out).length<100)){const key=id.toLowerCase();out[key]=Math.max(out[key]||0,n);}return out;}
   const scannerDataKeys=scope=>["dsqForYouUsageV1:","dsqIdleFavoritesV1:","dsqScannerCollectionsV2:","dsqScannerMetadataV2:","dsqScannerInventoryV2:"].map(k=>k+scope);
@@ -1731,7 +1738,7 @@
     if(!Array.isArray(remote.chunks)||remote.chunks.length!==m.count)throw Error("Incomplete encrypted scanner data");
     try{for(let i=0;i<m.count;i++){const c=remote.chunks[i];parts.push(new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:scannerUn64(c.iv),additionalData:scannerAAD(scope,m.id,i,m.count,kind)},k,scannerUn64(c.cipher))));}}catch{throw Error("The private scanner key does not match the cloud snapshot. Re-enter the same passphrase on this device.");}
     const packed=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){packed.set(p,offset);offset+=p.length;}
-    const value=JSON.parse(new TextDecoder().decode(await scannerTransform(packed,false,32*1024*1024)));return kind==="personaCorrections"?correctionValidate(scope,value):scannerValidate(scope,value);
+    const value=JSON.parse(new TextDecoder().decode(await scannerTransform(packed,false,32*1024*1024)));return kind==="personaCorrections"?correctionValidate(scope,value):kind==="forYou"?privateFyValidate(scope,value):scannerValidate(scope,value);
   }
   async function scannerEncrypt(scope,v,base,kind="scanner"){
     const packed=await scannerTransform(new TextEncoder().encode(JSON.stringify(v)),true,19*34000);
@@ -1764,7 +1771,7 @@
     const role=String(message.role||"");if(!SCANNER_ROLES.includes(role))throw Error("Choose a scanner device preset.");
     const {state,auth}=await getSyncContext(),d=await strictStorageGet([SCANNER_SYNC_CONFIG,SCANNER_RECEIPT,SCANNER_SCAN_CONFIG,SCANNER_JOB]);
     const old=d[SCANNER_SYNC_CONFIG],receipt=d[SCANNER_RECEIPT],scan=d[SCANNER_SCAN_CONFIG]||{},scope=message.scope||old?.scope||receipt?.key||scan.key;
-    const c={version:1,role,personaCorrections:message.personaCorrections===true||(message.personaCorrections===undefined&&old?.scope===scope&&old?.personaCorrections===true),scope:scannerScope(scope)?scope:null,label:receipt?.key===scope?String(receipt.label||"").slice(0,80):old?.scope===scope?old.label:"",cloudAccount:state.accountId,deviceId:state.deviceId,interval:[5,15,30,60,180,720].includes(Number(message.interval))?Number(message.interval):15};
+    const c={version:1,role,personaCorrections:message.personaCorrections===true||(message.personaCorrections===undefined&&old?.scope===scope&&old?.personaCorrections===true),scope:scannerScope(scope)?scope:null,label:receipt?.key===scope?String(receipt.label||"").slice(0,80):old?.scope===scope?old.label:"",cloudAccount:state.accountId,deviceId:state.deviceId,interval:[5,15,30,60,180,720].includes(Number(message.interval))?Number(message.interval):15,enabledAt:scannerSharing(old||{})&&old?.scope===scope&&old?.cloudAccount===state.accountId&&old?.deviceId===state.deviceId?old.enabledAt||now():now()};
     if(scannerSharing(c)){
       if(!state.accountId||!auth.token||!await cloudProviderSelected())throw Error("Link this device to QoL Cloud Sync first.");
       if(!scannerScope(scope)||receipt?.key!==scope&&!(scannerConfigMatches(old,state)&&old.scope===scope))throw Error("Verify your SpicyChat account in QoL For You or Your Stats first.");
@@ -1842,25 +1849,25 @@
     return uploaded||downloaded?"Persona corrections synced.":"Persona corrections up to date.";
   }
   async function autoScannerRun({explicit=false}={}){
+    const syncStarted=now();
     const {state,auth}=await getSyncContext(),d=await strictStorageGet([SCANNER_SYNC_CONFIG,SCANNER_SYNC_STATUS,SCANNER_JOB]),c=d[SCANNER_SYNC_CONFIG];
     if(!scannerConfigMatches(c,state)||!auth.token||state.paused||!state.automatic||!await cloudProviderSelected())return {ok:true,skipped:true,message:"Private scanner sync is disabled, paused or not enrolled."};
     const status=d[SCANNER_SYNC_STATUS]?.scope===c.scope&&d[SCANNER_SYNC_STATUS]?.deviceId===c.deviceId&&d[SCANNER_SYNC_STATUS]?.cloudAccount===c.cloudAccount?d[SCANNER_SYNC_STATUS]:{};
+    const firstStartedAt=status.firstAttemptAt||syncStarted;
+    let encryptedBytes=0;const cipherBytes=chunks=>(chunks||[]).reduce((n,x)=>n+(typeof x?.cipher==="string"?Math.max(0,Math.floor(x.cipher.length*3/4)-(x.cipher.endsWith("==")?2:x.cipher.endsWith("=")?1:0)):0),0);
     try{
       if(Number((await getBackoff()).until||0)>now())return {ok:true,skipped:true,message:"Cloud service temporarily in backoff."};
       const base=await scannerVault("get",scannerVaultId(c));if(!base)throw Error("Unlock scanner sync with your passphrase on this device.");
       const verify=async()=>{const latest=await getSyncContext(),v=(await strictStorageGet([SCANNER_SYNC_CONFIG]))[SCANNER_SYNC_CONFIG];if(!scannerConfigMatches(v,latest.state)||v.scope!==c.scope||v.role!==c.role||v.personaCorrections!==c.personaCorrections||latest.state.paused||latest.auth.token!==auth.token||!await cloudProviderSelected())throw Error("Scanner sync account or device role changed.");};
       let correctionStatus="",correctionError=false;try{correctionStatus=await syncPersonaCorrections(c,base,verify);}catch(e){correctionError=true;correctionStatus="Persona corrections: "+safeErrorMessage(e);}
-      const j=d[SCANNER_JOB],active=j?.key===c.scope&&["queued","running","waiting"].includes(j.phase);
-      // Results are published when a scan (including optional deep recovery) settles.
-      // Explicit Sync now can share the checkpointed lightweight evidence mid-scan.
-      const lightDone=active&&Object.entries(j.tasks||{}).filter(([k])=>k!=='history').every(([,v])=>['complete','partial','error'].includes(v.state));
-      const local=scannerUpload(c)&&(!active||explicit||lightDone)?scannerProjection(c.scope,await strictStorageGet(scannerDataKeys(c.scope))):null;
+      // Sync only persisted evidence; running jobs and raw checkpoints never enter the projection.
+      const local=scannerUpload(c)?scannerProjection(c.scope,await strictStorageGet(scannerDataKeys(c.scope))):null;
       const actualLocal=local&&[local.usage,local.favorites,local.collections,local.metadata,local.inventory].some(Boolean)?local:null;
       const digest=await scannerDigest(actualLocal);
       const upload=!!actualLocal&&(explicit||digest!==status.lastDigest);
-      if(!upload&&!scannerDownload(c)){const message=correctionStatus||(active?"Scanner working; upload will run when results settle.":"No new scanner results.");await scannerSetStatus(c,{message,lastCheckAt:now()});return {ok:!correctionError,skipped:true,message};}
+      if(!upload&&!scannerDownload(c)){const message=correctionStatus||"No new scanner results.";await scannerSetStatus(c,{message,lastCheckAt:now(),firstAttemptAt:firstStartedAt});return {ok:!correctionError,skipped:true,message};}
       const remote=await privateScannerTransport({action:"read",scope:c.scope},null,true);
-      let decoded=null;
+      let decoded=null;encryptedBytes+=cipherBytes(remote.chunks);
       if(remote.manifest&&(upload||explicit||remote.manifest.id!==status.lastRemoteId))decoded=await scannerDecrypt(c.scope,remote,base);
 
       let uploaded=false,downloaded=false,remoteId=remote.manifest?.id||null;
@@ -1868,7 +1875,7 @@
         const merged=scannerMerge(actualLocal,decoded);
         if(await scannerDigest(merged)!==await scannerDigest(decoded)){
           const encrypted=await scannerEncrypt(c.scope,{...merged,exportedAt:now()},base);await verify();
-          await privateScannerTransport({action:"write",scope:c.scope,expected:remote.manifest,...encrypted},null,true);remoteId=encrypted.manifest.id;uploaded=true;decoded=merged;
+          await privateScannerTransport({action:"write",scope:c.scope,expected:remote.manifest,...encrypted},null,true);remoteId=encrypted.manifest.id;uploaded=true;encryptedBytes+=cipherBytes(encrypted.chunks);decoded=merged;
         }
       }
       if(scannerDownload(c)&&decoded){
@@ -1877,10 +1884,13 @@
         const merged=scannerMerge(previous?.account===c.scope?scannerValidate(c.scope,previous):null,decoded);
         await verify();if(await scannerDigest(merged)!==await scannerDigest(previous)){if(!await storageSet({[key]:merged}))throw Error("Could not store received scanner results.");downloaded=true;}
       }
-      const patch={message:uploaded&&downloaded?"Scanner data uploaded and received.":uploaded?"Scanner results uploaded automatically.":downloaded?"Scanner results received automatically.":remote.manifest?"Scanner sync up to date.":"Waiting for a scanning device to upload results.",lastCheckAt:now(),lastRemoteId:remoteId};
+      const patch={message:uploaded&&downloaded?"Scanner data uploaded and received.":uploaded?"Scanner results uploaded automatically.":downloaded?"Scanner results received automatically.":remote.manifest?"Scanner sync up to date.":"Waiting for a scanning device to upload results.",lastCheckAt:now(),lastRemoteId:remoteId,firstAttemptAt:firstStartedAt};
       if(correctionStatus)patch.message+=" · "+correctionStatus;if(upload)patch.lastDigest=digest;if(uploaded)patch.lastUploadAt=now();if(downloaded)patch.lastDownloadAt=now();
-      await scannerSetStatus(c,patch);return {ok:!correctionError,uploaded,downloaded,message:patch.message};
-    }catch(e){await scannerSetStatus(c,{message:safeErrorMessage(e),lastCheckAt:now()});return {ok:false,message:safeErrorMessage(e)};}
+      const firstSuccess=(uploaded||downloaded)&&!status.firstSuccessAt&&!status.lastUploadAt&&!status.lastDownloadAt;
+      if(firstSuccess)patch.firstSuccessAt=now();
+      await scannerSetStatus(c,patch);
+      try{qolBackgroundTrace("scanner-sync-end","shared-scanner",{scannerSchema:1,runOrdinal:0,outcome:uploaded||downloaded?"ok":"skipped",syncMs:now()-syncStarted,bytes:encryptedBytes,...(firstSuccess?{firstSyncMs:Math.max(0,patch.firstSuccessAt-(c.enabledAt||firstStartedAt))}:{})});}catch{}return {ok:!correctionError,uploaded,downloaded,message:patch.message};
+    }catch(e){await scannerSetStatus(c,{message:safeErrorMessage(e),lastCheckAt:now(),firstAttemptAt:firstStartedAt});try{qolBackgroundTrace("scanner-sync-end","shared-scanner",{scannerSchema:1,runOrdinal:0,outcome:"failed",syncMs:now()-syncStarted,bytes:encryptedBytes});}catch{}return {ok:false,message:safeErrorMessage(e)};}
   }
   function scannerOptionsSender(sender){return sender?.id===chrome.runtime.id&&typeof sender.url==="string"&&sender.url.split(/[?#]/)[0]===chrome.runtime.getURL("options.html");}
 
@@ -1888,29 +1898,37 @@
   async function privateForYouTransport(message, sender) {
     if (sender.id !== chrome.runtime.id || !/^https:\/\/(?:www\.)?spicychat\.ai\//.test(sender.url || '') || sender.frameId !== 0) throw Error('Private sync requires the top-level SpicyChat page.');
     const scope = String(message.scope || '');
-    if (!/^[a-f0-9]{64}$/.test(scope)) throw Error('Invalid private account scope.');
+    if (!scannerScope(scope)) throw Error('Invalid private account scope.');
     const {state, auth} = await getSyncContext();
-    if (!state.accountId || !auth.token || state.paused || !await cloudProviderSelected()) throw Error('Link and unpause QoL Cloud Sync first.');
-    const key = 'qolPrivateForYouV1_' + scope;
-    let cursor = 0, revision = 0, value = null, complete = false;
-    for (let page = 0; page < 40; page++) {
-      const r = await api('/v1/sync?since=' + cursor, {token:auth.token});
-      if (Object.hasOwn(r.changes || {}, key)) value = r.changes[key];
-      if ((r.deletedKeys || []).includes(key)) value = null;
-      revision = Number(r.revision);
-      if (!r.hasMore) {complete = true; break;}
-      const next = Number(r.maxReturnedRevision);
-      if (!Number.isFinite(next) || next <= cursor) throw Error('Incomplete private cloud read.');
-      cursor = next;
+    const consentKey=privateFyConsentKey(scope);
+    if (!state.accountId || !auth.token || state.paused || !await cloudProviderSelected() || (await strictStorageGet([consentKey]))[consentKey]!==true) throw Error('Link/unpause Cloud Sync and enable private For You sync first.');
+    const key = 'qolPrivateForYouV1_' + scope,chunkKey=i=>key+'_'+i,cacheKey='dsqPrivateFyCipherCacheV2';
+    const cache=(await strictStorageGet([cacheKey]))[cacheKey],bound=cache?.scope===scope&&cache.cloudAccount===state.accountId&&cache.deviceId===state.deviceId&&Number.isSafeInteger(cache.revision)&&cache.revision>=0;
+    let cursor=bound?cache.revision:0,revision=0,complete=false,values=bound?{...cache.values}:{};
+    for(let page=0;page<40;page++){
+      const r=await api('/v1/sync?since='+cursor,{token:auth.token});revision=Number(r.revision);
+      if(revision<cursor){cursor=0;values={};continue;}
+      for(const [k,v] of Object.entries(r.changes||{}))if(k===key||k.startsWith(key+'_'))values[k]=v;
+      for(const k of r.deletedKeys||[])delete values[k];
+      if(!r.hasMore){complete=true;break;}
+      const next=Number(r.maxReturnedRevision);if(!Number.isFinite(next)||next<=cursor)throw Error('Incomplete private cloud read.');cursor=next;
     }
-    if (!complete) throw Error('Private cloud read exceeded page limit.');
-    const valid = v => v && v.version === 1 && /^[A-Za-z0-9+/=]{24}$/.test(v.salt || '') && /^[A-Za-z0-9+/=]{16}$/.test(v.iv || '') && typeof v.cipher === 'string' && v.cipher.length <= 48000 && /^[A-Za-z0-9+/=]+$/.test(v.cipher);
-    if (value !== null && !valid(value)) throw Error('Unrecognized private cloud snapshot; nothing overwritten.');
-    if (message.action === 'read') return {ok:true, value, revision};
-    if (message.action !== 'write' || !valid(message.value) || !equalValue(value, message.expected)) throw Error('Cloud snapshot changed or is invalid; reopen and retry.');
-    const latest = await getSyncContext();
-    if (latest.state.accountId !== state.accountId || latest.auth.token !== auth.token || latest.state.paused || !await cloudProviderSelected()) throw Error('Sync account changed.');
-    await api('/v1/sync', {method:'POST',token:auth.token,body:{changes:{[key]:message.value},deletedKeys:[],baseRevision:revision}});
+    if(!complete)throw Error('Private cloud read exceeded page limit.');
+    const value=values[key]??null;
+    const saltOk=v=>/^[A-Za-z0-9+/=]{24}$/.test(v?.salt||'');
+    const validChunk=v=>v&&/^[A-Za-z0-9+/=]{16}$/.test(v.iv||'')&&typeof v.cipher==='string'&&v.cipher.length<=48000&&/^[A-Za-z0-9+/=]+$/.test(v.cipher);
+    const valid=(v,chunks)=>v&&saltOk(v)&&(v.version===1&&validChunk(v)||v.version===2&&scannerUuid(v.id)&&Number.isInteger(v.count)&&v.count>=1&&v.count<=19&&Array.isArray(chunks)&&chunks.length===v.count&&chunks.every(validChunk));
+    const chunks=value?.version===2&&Number.isInteger(value.count)&&value.count>=1&&value.count<=19?Array.from({length:value.count},(_,i)=>values[chunkKey(i)]):[];
+    if(value!==null&&!valid(value,chunks))throw Error('Unrecognized or incomplete private cloud snapshot; nothing overwritten.');
+    if(!await storageSet({[cacheKey]:{scope,cloudAccount:state.accountId,deviceId:state.deviceId,revision,values}}))throw Error('Could not retain private ciphertext cache.');
+    if(message.action==='read')return {ok:true,value,chunks,revision};
+    if(message.action!=='write'||!valid(message.value,message.chunks)||!equalValue(value,message.expected))throw Error('Cloud snapshot changed or is invalid; reopen and retry.');
+    const latest=await getSyncContext();
+    if(latest.state.accountId!==state.accountId||latest.state.deviceId!==state.deviceId||latest.auth.token!==auth.token||latest.state.paused||!await cloudProviderSelected()||(await strictStorageGet([consentKey]))[consentKey]!==true)throw Error('Sync account or consent changed.');
+    const next=message.value,count=next.version===2?next.count:0,changes={[key]:next};
+    for(let i=0;i<count;i++)changes[chunkKey(i)]=message.chunks[i];
+    const deletedKeys=Array.from({length:Math.max(0,(value?.version===2?value.count:0)-count)},(_,i)=>chunkKey(count+i));
+    await api('/v1/sync',{method:'POST',token:auth.token,body:{changes,deletedKeys,baseRevision:revision}});
     return {ok:true};
   }
 
@@ -1936,7 +1954,26 @@
     if(remote===last&&local!==last&&local&&mode!=="receive")return "upload";
     return "conflict";
   }
-  async function privateFyAuto(message,sender){
+  const PRIVATE_FY_ALARM="dsq-private-for-you-reconcile-v2";
+  async function schedulePrivateFy(){
+    const {state,auth}=await getSyncContext(),receipt=(await strictStorageGet([SCANNER_RECEIPT]))[SCANNER_RECEIPT],scope=receipt?.key;
+    if(!scannerScope(scope)||!state.automatic||state.paused||!auth.token||!await cloudProviderSelected()){await chrome.alarms.clear(PRIVATE_FY_ALARM);return;}
+    const key=privateFyConfigKey(scope),consent=privateFyConsentKey(scope),d=await strictStorageGet([key,consent]),cfg=d[key];
+    if(d[consent]!==true||cfg?.cloudAccount!==state.accountId||cfg.deviceId!==state.deviceId||cfg.scope!==scope){await chrome.alarms.clear(PRIVATE_FY_ALARM);return;}
+    const a=await readAlarm(PRIVATE_FY_ALARM);if(!a||a.periodInMinutes!==cfg.interval)await chrome.alarms.create(PRIVATE_FY_ALARM,{periodInMinutes:cfg.interval,delayInMinutes:1});
+  }
+  let privateFyDispatching=false;
+  async function dispatchPrivateFy(){
+    if(privateFyDispatching)return;privateFyDispatching=true;
+    try{
+      await schedulePrivateFy();if(!await readAlarm(PRIVATE_FY_ALARM))return;
+      const receipt=(await strictStorageGet([SCANNER_RECEIPT]))[SCANNER_RECEIPT],scope=receipt?.key;
+      if(!scannerScope(scope))return;
+      const tabs=(await chrome.tabs.query({url:["https://spicychat.ai/*","https://www.spicychat.ai/*"]})).filter(t=>!t.discarded&&t.status!=="loading"&&!/dsQol|ds-research-export|dsQuick/i.test(t.url||"")).sort((a,b)=>Number(b.id===receipt.tab)-Number(a.id===receipt.tab)||Number(b.active)-Number(a.active));
+      for(const tab of tabs.slice(0,4)){let timer;const r=await Promise.race([chrome.tabs.sendMessage(tab.id,{type:"DSQ_PRIVATE_FY_SCHEDULED",scope},{frameId:0}).catch(()=>null),new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2500);})]);clearTimeout(timer);if(r?.accepted)break;}
+    }finally{privateFyDispatching=false;}
+  }
+    async function privateFyAuto(message,sender){
     if(sender.id!==chrome.runtime.id||!/^https:\/\/(?:www\.)?spicychat\.ai\//.test(sender.url||"")||sender.frameId!==0)throw Error("Private sync requires the top-level SpicyChat page.");
     const scope=String(message.scope||"");if(!scannerScope(scope))throw Error("Invalid account scope.");
     const {state,auth}=await getSyncContext(),key=privateFyConfigKey(scope),consent=privateFyConsentKey(scope),data=await strictStorageGet([key,consent,SCANNER_RECEIPT]),old=data[key];
@@ -1954,7 +1991,7 @@
       if(!await storageSet({[key]:c}))throw Error("Private sync enrollment could not be saved.");
       return {ok:true,enabled:true,mode,interval};
     }
-    if(!matches(old))return {ok:true,enabled:false};
+    if(!matches(old)||data[SCANNER_RECEIPT]?.key!==scope)return {ok:true,enabled:false};
     if(message.action==="ack"){
       if(!/^[a-f0-9]{64}$/.test(message.digest||"")||old.pendingDigest!==message.digest)throw Error("Private sync receipt changed.");
       if(!await storageSet({[key]:{...old,lastDigest:message.digest,pendingDigest:null,lastSuccessAt:now(),message:"Private snapshot received."}}))throw Error("Private receipt could not be saved.");
@@ -1964,16 +2001,16 @@
     if(!message.force&&now()-(old.lastCheckAt||0)<old.interval*60000)return {ok:true,skipped:true,message:old.message||"Private sync waiting for next interval."};
     const base=await scannerVault("get",privateFyVaultId(old));if(!base)throw Error("Private key unavailable; re-enter your passphrase.");
     const checkpoint=async patch=>{if(!await storageSet({[key]:{...old,...patch,lastCheckAt:now()}}))throw Error("Private sync state could not be saved.");};
-    const verify=async()=>{const latest=await getSyncContext(),d=await strictStorageGet([key,consent]);if(latest.state.accountId!==state.accountId||latest.state.deviceId!==state.deviceId||latest.auth.token!==auth.token||latest.state.paused||!latest.state.automatic||d[consent]!==true||!matches(d[key])||d[key].mode!==old.mode||!await cloudProviderSelected())throw Error("Private sync account or consent changed.");};
+    const verify=async()=>{const latest=await getSyncContext(),d=await strictStorageGet([key,consent,SCANNER_RECEIPT]);if(d[SCANNER_RECEIPT]?.key!==scope||latest.state.accountId!==state.accountId||latest.state.deviceId!==state.deviceId||latest.auth.token!==auth.token||latest.state.paused||!latest.state.automatic||d[consent]!==true||!matches(d[key])||d[key].mode!==old.mode||!await cloudProviderSelected())throw Error("Private sync account or consent changed.");};
     try{
       const local=privateFyValidate(scope,message.snapshot??null),ld=await privateFyDigest(local),r=await privateForYouTransport({scope,action:"read"},sender),aad=new TextEncoder().encode("qol-private-for-you-v1:"+scope);
       let remote=null;
-      if(r.value){const v=r.value;remote=privateFyValidate(scope,JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:scannerUn64(v.iv),additionalData:aad},await scannerDerive(base,scannerUn64(v.salt)),scannerUn64(v.cipher)))));}
+      if(r.value?.version===2){remote=await scannerDecrypt(scope,{manifest:r.value,chunks:r.chunks},base,"forYou");}else if(r.value){const v=r.value;remote=privateFyValidate(scope,JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:scannerUn64(v.iv),additionalData:aad},await scannerDerive(base,scannerUn64(v.salt)),scannerUn64(v.cipher)))));}
       const rd=await privateFyDigest(remote),decision=privateFyDecision(ld,rd,old.lastDigest||"",old.mode);
       await verify();
       if(decision==="conflict"){await checkpoint({message:"Different local and cloud snapshots. Resolve using manual upload/download; nothing overwritten."});return {ok:true,conflict:true,message:"Private sync conflict; local and cloud data retained."};}
       if(decision==="download"){await checkpoint({pendingDigest:rd,message:"Encrypted snapshot received; awaiting local save."});return {ok:true,download:remote,digest:rd};}
-      if(decision==="upload"){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),cipher=scannerB64(new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad},await scannerDerive(base,salt),new TextEncoder().encode(JSON.stringify(local)))));if(cipher.length>48000)throw Error("Snapshot exceeds the current transport limit; cloud data retained.");await verify();await privateForYouTransport({scope,action:"write",expected:r.value,value:{version:1,salt:scannerB64(salt),iv:scannerB64(iv),cipher}},sender);}
+      if(decision==="upload"){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),cipher=scannerB64(new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad},await scannerDerive(base,salt),new TextEncoder().encode(JSON.stringify(local)))));let payload={value:{version:1,salt:scannerB64(salt),iv:scannerB64(iv),cipher}};if(cipher.length>48000){const packed=await scannerEncrypt(scope,local,base,"forYou");payload={value:{...packed.manifest,version:2},chunks:packed.chunks};}await verify();await privateForYouTransport({scope,action:"write",expected:r.value,...payload},sender);}
       await checkpoint({lastDigest:ld,pendingDigest:null,lastSuccessAt:now(),message:decision==="upload"?"Private snapshot uploaded.":"Private data up to date."});return {ok:true,message:decision==="upload"?"Private snapshot uploaded.":"Private data up to date."};
     }catch(e){await verify().then(()=>checkpoint({message:"Private sync failed; saved snapshots retained."})).catch(()=>{});throw e;}
   }
@@ -2011,5 +2048,5 @@
     return true;
   });
 
-  queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); await ensureScannerAlarm({soon:true}); }).catch(() => {});
+  queued(async () => { await ensureSyncAlarm(); await schedulePendingAlarms(); await ensureScannerAlarm({soon:true}); await schedulePrivateFy(); }).catch(() => {});
 })();

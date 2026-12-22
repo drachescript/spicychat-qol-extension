@@ -126,7 +126,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // The source module installs no work until its ordinary pass invokes it.
   const CHAT_TOP_BAR = Object.freeze([
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
-    "chatTopBarAddLaterButton", "showPerCharacterChatHistory", "showQuickNewChatButton",
+    "chatTopBarAddLaterButton", "chatTopBarPublicLorebook", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
     "chatGenerationSettingsShortcut", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",

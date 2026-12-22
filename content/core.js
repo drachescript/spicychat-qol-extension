@@ -1014,6 +1014,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const EXTENSION_CONTEXT_RECOVERY_KEY = "dsQolInvalidatedContextReloadV1";
   const EXTENSION_CONTEXT_RECOVERY_GUARD_MS = 5 * 60 * 1000;
   let extensionContextRecoveryPending = false;
+  let extensionContextInvalidSince = 0;
 
   function extensionContextRecoveryRoute() {
     return `${String(location.pathname || "")}${String(location.search || "")}`.slice(0, 600);
@@ -1024,8 +1025,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // The native wrapper owns reinjection and renderer recovery. A transient
     // bridge/context outage is not permission to reload a healthy native page.
     if (window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView || DS.isNativeAndroidStorage?.()) return false;
-    if (DS.isExtensionContextValid()) return false;
+    if (DS.isExtensionContextValid()) { extensionContextInvalidSince = 0; return false; }
     if (document.visibilityState !== "visible") return false;
+    const nowProbe = Date.now();
+    if (!extensionContextInvalidSince) {
+      extensionContextInvalidSince = nowProbe;
+      setTimeout(() => recoverInvalidatedExtensionContext("recheck"), 3000);
+      return false;
+    }
+    if (nowProbe - extensionContextInvalidSince < 2500 || performance.now() < 30000 ||
+        DS.state?.chatExportLock?.active || DS.state?.bulkChatHistoryLoadActive ||
+        DS.nativeGenerationActivityObserved?.() || DS.hasActiveMessageEditor?.() ||
+        document.activeElement?.matches?.('textarea,input,[contenteditable="true"]')) return false;
 
     const route = extensionContextRecoveryRoute();
     const now = Date.now();
@@ -1042,6 +1053,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       DS.runtimeLog?.("warn", "core", "Extension context invalidated; reloading page once", { trigger: String(trigger || "watchdog") });
     } catch {}
     setTimeout(() => {
+      if (DS.isExtensionContextValid() || document.hidden || DS.state?.chatExportLock?.active ||
+          DS.state?.bulkChatHistoryLoadActive || DS.nativeGenerationActivityObserved?.()) {
+        extensionContextRecoveryPending = false; return;
+      }
       try { location.reload(); } catch {}
     }, 120);
     return true;

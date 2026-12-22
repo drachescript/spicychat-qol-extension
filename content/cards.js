@@ -178,7 +178,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.getBestHideTarget = function getBestHideTarget(card) {
     if (!card) return null;
-    if (discoveryEntry(card)) return card;
+    if (card.dataset?.dsqPersonalId || discoveryEntry(card)) return card;
 
     if (DS.isRecommendationCardRoot(card)) {
       const wrapper = card.parentElement;
@@ -409,24 +409,42 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Public recommendation candidates use the same prepared blocking rules.
   // Unknown fields cannot prove a match, so with an active corresponding
   // rule a candidate lacking that metadata is not recommended.
-  DS.personalCandidateBlocked = function(row) {
+  DS.personalCandidateRejection = function(row) {
     const settings = DS.state?.settings || {}, matchers = DS.state?.preparedMatchers || {};
     const id = String(row.id || "").toLowerCase();
-    if (DS.state?.blockedBotIdSet?.has(id)) return true;
-    if (settings.globalNsfwMode === "off" && !row.nativeCard && row.nsfwKnown !== true) return true;
-    if (settings.globalNsfwMode === "off" && row.isNsfw === true) return true;
+    if (DS.state?.blockedBotIdSet?.has(id)) return "blockedId";
+    const nativeSwitch = globalThis.document?.querySelector?.('[data-testid="NsfwToggle-Input"]');
+    const nsfwOff = settings.globalNsfwMode === "off" || nativeSwitch?.checked === false;
+    if (nsfwOff) {
+      if (row.isNsfw === true || (Array.isArray(row.tags) ? row.tags : []).some(tag => String(tag).trim().toLowerCase() === "nsfw")) return "blockedNsfw";
+      if ((!row.nativeCard && row.nsfwKnown !== true) || !Array.isArray(row.tags) || (!row.nativeCard && row.tagsKnown !== true)) return "missingNsfw";
+    }
+    const normalized=v=>String(v||"").normalize("NFKC").trim().toLowerCase();
+    const activeTags=[],negativeTags=[],sizes=[];
+    for(const [key,v] of (typeof URLSearchParams==='function'&&globalThis.location?.search?new URLSearchParams(location.search):[])){
+      if(/\[refinementList\]\[tags\](?:\[\d+\])?$/i.test(key)){if(v.startsWith('-'))negativeTags.push(normalized(v.slice(1)));else activeTags.push(normalized(v));}
+      if(/\[refinementList\]\[definition_size_category\](?:\[\d+\])?$/i.test(key))sizes.push(normalized(v));
+    }
+    if(activeTags.length||negativeTags.length){if(row.tagsKnown!==true||!Array.isArray(row.tags))return "missingTags";const tags=new Set(row.tags.map(normalized));if(negativeTags.some(v=>tags.has(v))||activeTags.some(v=>!tags.has(v)))return "nativeTagFilter";}
+    if(sizes.length){if(!row.definitionSizeCategory)return "missingTokenSize";if(!sizes.includes(normalized(row.definitionSizeCategory)))return "nativeTokenSize";}
     const prepare = v => String(DS.searchableTextForMatching?.(v || "") || DS.normalize(v || "") || "").toLocaleLowerCase();
     const variants = v => [prepare(v),prepare(String(v || "").replace(/([\p{L}\p{N}])['’]s\b/giu,"$1"))].filter(Boolean);
     const names = [...variants(row.name),...variants(row.title)];
     // Explicit stored name blocks apply independently of the Card filter toggle.
-    if ([...(DS.state?.blockedBots?.names || []),...(settings.blockedBotNames || [])].some(n=>names.includes(prepare(n)))) return true;
+    if ([...(DS.state?.blockedBots?.names || []),...(settings.blockedBotNames || [])].some(n=>names.includes(prepare(n)))) return "blockedName";
     const words=matchers.blockedWords||[], tags=matchers.blockedTags||[], creators=matchers.blockedCreators||[];
-    if ((settings.blockedWords||[]).length && !words.length || (settings.blockedTags||[]).length && !tags.length || (settings.blockedCreators||[]).length && !creators.length) return true;
-    if (words.length && (!names.length || !row.nativeCard && typeof row.description !== "string")) return true;
-    if (tags.length && (!Array.isArray(row.tags) || !row.nativeCard && row.tagsKnown !== true)) return true;
-    if (creators.length && !row.creator) return true;
-    return !!(findPreparedMatchInFields([...names,...variants(row.description)],words)||findUnorderedNameMatch(names,words)||findPreparedMatchInFields((row.tags||[]).flatMap(variants),tags)||findPreparedMatchInFields(variants(String(row.creator||"").replace(/^@+/,"")),creators));
+    if ((settings.blockedWords||[]).length && !words.length || (settings.blockedTags||[]).length && !tags.length || (settings.blockedCreators||[]).length && !creators.length) return "rulesNotReady";
+    // Native public cards expose their intro as title; description is optional.
+    // Check both if present, but never invent text for a genuinely unknown row.
+    if (words.length && (!names.length || !row.nativeCard && typeof row.title !== "string" && typeof row.description !== "string")) return "missingText";
+    if (tags.length && (!Array.isArray(row.tags) || !row.nativeCard && row.tagsKnown !== true)) return "missingTags";
+    if (creators.length && !row.creator) return "missingCreator";
+    if(findPreparedMatchInFields([...names,...variants(row.description)],words)||findUnorderedNameMatch(names,words))return "blockedWord";
+    if(findPreparedMatchInFields((row.tags||[]).flatMap(variants),tags))return "blockedTag";
+    if(findPreparedMatchInFields(variants(String(row.creator||"").replace(/^@+/,"")),creators))return "blockedCreator";
+    return null;
   };
+  DS.personalCandidateBlocked = row => !!DS.personalCandidateRejection(row);
   function preparedCardFields(card, fallbackPreparedText = "") {
     // Keep both spellings for blocked-word matching. A user who blocks
     // "TF141" or "TF 141" should match "TF141's Omega", while a rule that

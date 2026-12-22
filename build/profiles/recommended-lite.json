@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "recommended-lite",
   "label": "Recommended Lite",
-  "description": "Draft starting point for a smaller recommended SpicyChat QoL package.",
-  "buildable": false,
+  "description": "Experimental smaller browser build; package validation only, not live-certified.",
+  "buildable": true,
   "generated": true,
   "extensionName": "SpicyChat QoL Lite",
   "devExtensionName": "SpicyChat QoL Lite DEV",
@@ -19,8 +19,8 @@
   ],
   "settingsPreset": "recommended-lite",
   "notes": [
-    "Preparation only: this profile is intentionally blocked from packaging for now.",
-    "The exact Lite contents will be refined only after the generated Full build has been verified against the current Full extension.",
-    "Creator and Lorebook bundles are the first provisional omissions; this is not yet a final Lite recipe."
+    "Manual preview packaging is enabled after successful Chrome and Firefox package generation.",
+    "Creator and Lorebook bundles remain provisional omissions. Authenticated runtime and isolation validation are required before public release.",
+    "Release CI continues to package Full only. Arbitrary Custom combinations are not certified."
   ]
 }

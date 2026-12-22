@@ -12,11 +12,12 @@ import argparse
 import json
 import re
 import sys
+import tempfile
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-from build_extension import FIREFOX_SHARED_BACKGROUND_SCRIPTS, allowed_package_relative_path
+from build_extension import FIREFOX_SHARED_BACKGROUND_SCRIPTS, allowed_package_relative_path, load_profiles, output_name, write_build_profile
 from release_version import manifest_version, changelog_section
 from urllib.parse import urlsplit, unquote
 
@@ -59,7 +60,7 @@ def extract_imports(code: str) -> list[str]:
     return imports
 
 
-def verify(path: Path, source_manifest: dict, modules: dict) -> int:
+def verify(path: Path, source_manifest: dict, modules: dict, *, preview_lite: bool = False) -> int:
     problems: list[str] = []
     with zipfile.ZipFile(path) as archive:
         bad_member = archive.testzip()
@@ -84,7 +85,20 @@ def verify(path: Path, source_manifest: dict, modules: dict) -> int:
         version = manifest_version(source_manifest)
         manifest_version(manifest)
         target = 'firefox' if path.name.endswith('-firefox.zip') else 'chrome'
-        if path.name not in (f'spicychat-qol-v{version}-{target}.zip', f'spicychat-qol-dev-{target}.zip'):
+        if preview_lite:
+            profile = load_profiles()['recommended-lite']
+            filenames = [output_name(version, profile, dev, target) for dev in (False, True)]
+            if path.name not in filenames:
+                problems.append(f'wrong Lite preview package filename: {path.name}')
+            expected_name = profile['devExtensionName'] if '-dev-' in path.name else profile['extensionName']
+            if manifest.get('name') != expected_name:
+                problems.append('wrong Lite preview extension name')
+            with tempfile.TemporaryDirectory(prefix='qol-lite-profile-') as tmp:
+                write_build_profile(Path(tmp), profile)
+                expected = (Path(tmp) / 'content/build-profile.js').read_bytes()
+                if 'content/build-profile.js' not in available or archive.read('content/build-profile.js') != expected:
+                    problems.append('wrong generated Lite preview profile')
+        elif path.name not in (f'spicychat-qol-v{version}-{target}.zip', f'spicychat-qol-dev-{target}.zip'):
             problems.append(f'wrong package filename for {version}: {path.name}')
         if archive.read('manifest.json').decode('utf-8') != json.dumps(manifest, indent=2, ensure_ascii=False) + '\n':
             problems.append('manifest JSON is not normalized to two-space indentation')
@@ -189,6 +203,7 @@ def verify(path: Path, source_manifest: dict, modules: dict) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--preview-lite', action='store_true', help='Validate manual Recommended Lite preview archives; never used for release CI.')
     parser.add_argument('packages', nargs='+', type=Path)
     args = parser.parse_args()
     manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8-sig'))
@@ -200,7 +215,7 @@ def main() -> int:
             status = 1
             continue
         try:
-            status |= verify(package, manifest, modules)
+            status |= verify(package, manifest, modules, preview_lite=args.preview_lite)
         except Exception as ex:
             print(f'FAIL {package}: {ex}')
             status = 1

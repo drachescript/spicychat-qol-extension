@@ -814,6 +814,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? [...new Set(tagsValue.map(tag => cleanText(typeof tag === "string" ? tag : tag?.name || tag?.label || tag?.title || "")).filter(Boolean))].join(", ")
       : cleanText(tagsValue);
     return {
+      publicLorebooks: [...new Map([value.lorebook,...(Array.isArray(value.lorebooks)?value.lorebooks:[])].filter(b=>b&&typeof b==="object"&&String(b.visibility||"").toLowerCase()==="public").map(b=>({id:String(b.id||b.lorebook_id||b.lorebookId||"").toLowerCase(),name:cleanText(b.name||b.title||"Public Lorebook")})).filter(b=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(b.id)).map(b=>[b.id,b])).values()].slice(0,20),
       characterId: cleanText(value.id || value.uuid || value.character_id || value.characterId || value.chatbot_id || value.chatbotId || ""),
       name: cleanText(value.name || value.character_name || value.characterName || value.chatbot_name || value.chatbotName || ""),
       title: cleanText(value.title || value.subtitle || value.headline || ""),
@@ -1050,8 +1051,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function mainWorldChatHistoryRequest(characterId, conversationId, { limit = 50, lastId = "" } = {}) {
     try { window.DSCardTokenBridgeLoader?.ensure?.(); } catch {}
-    const ready = await waitForMainBridge(2200);
-    if (!ready) throw new Error("main-world chat history bridge unavailable");
+    const ready = await waitForMainBridge(/Firefox\//i.test(navigator.userAgent||"") ? 6000 : 2200);
+    if (!ready) throw Object.assign(new Error("main-world chat history bridge unavailable"),{status:"bridge-unavailable"});
 
     const requestOnce = async (forceAuth, previousIsolatedToken = null) => {
       const auth = await discoverSpicychatAuth(forceAuth);
@@ -1094,8 +1095,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           finish(detail);
         };
         const timer = setTimeout(
-          () => finish({ ok: false, status: document.documentElement?.getAttribute('data-ds-chat-history-ack') === '1' ? (acknowledged ? 'bridge-response-timeout' : 'bridge-request-not-acknowledged') : 'bridge-timeout', elapsedMs: 26000 }),
-          26000
+          () => finish({ ok: false, status: document.documentElement?.getAttribute('data-ds-chat-history-ack') === '1' ? (acknowledged ? 'bridge-response-timeout' : 'bridge-request-not-acknowledged') : 'bridge-timeout', elapsedMs: 45000 }),
+          45000
         );
         window.addEventListener(HISTORY_RESPONSE_EVENT, onResponse);
         window.addEventListener(ackEvent, onAck);

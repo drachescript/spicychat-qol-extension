@@ -3,7 +3,7 @@
   "primary": "content/personas.js",
   "type": "content",
   "dependencies": [],
-  "settingsKeys": [],
+  "settingsKeys": ["showPersonaIds"],
   "requiredHelpers": [
     "shared/persona-rules.js",
     "content/persona-reader.js"
