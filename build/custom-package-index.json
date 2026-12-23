@@ -440,13 +440,7 @@
         "background/features/background-research-memory-export.js"
       ],
       "helpers": [
-        "content/bulk-chat-research-worker.js",
-        "shared/speed-zip-merge.html",
-        "shared/speed-zip-merge.css",
-        "shared/speed-zip-merge.js",
-        "shared/speed-zip-merge-page.js",
-        "shared/research-cache-restore.js",
-        "shared/your-stats-research-import.js"
+        "content/bulk-chat-research-worker.js"
       ],
       "settingsKeys": [
         "showBulkChatResearchExport"
