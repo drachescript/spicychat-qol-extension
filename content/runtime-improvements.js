@@ -102,6 +102,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Feed Bot Status Center from ordinary browsing too. This is a compact metadata
   // index, not chat history: only id/name/creator/image/profile URL + last seen time.
   const BROWSE_STATUS_KEY = "botDiscoveryIndexV1";
+  const browseEnabled = () => DS.state?.settings?.enabled === true && DS.state.settings.trackBrowsedBotMetadata === true;
   const browseSeenThisSession = new Map();
   let browseSaveTimer = 0;
   let pendingBrowse = new Map();
@@ -136,7 +137,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { id, name, creator: cardCreator(card), image, profileUrl: `${location.origin}/chatbot/${id}`, lastSeenAt: Date.now() };
   }
   function queueBrowseSave(snapshot) {
-    if (!snapshot?.id) return;
+    if (!browseEnabled() || !snapshot?.id) return;
     const fingerprint = `${snapshot.name}|${snapshot.creator}|${snapshot.image}`;
     const previous = browseSeenThisSession.get(snapshot.id);
     if (previous === fingerprint) return;
@@ -149,8 +150,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     browseSaveTimer = 0;
     const updates = [...pendingBrowse.values()];
     pendingBrowse.clear();
-    if (!updates.length) return;
+    if (!browseEnabled() || !updates.length) return;
     const stored = await storageGetLocal([BROWSE_STATUS_KEY]);
+    if (!browseEnabled()) return;
     const source = stored[BROWSE_STATUS_KEY] && typeof stored[BROWSE_STATUS_KEY] === "object" ? stored[BROWSE_STATUS_KEY] : {};
     const meta = source.meta && typeof source.meta === "object" ? { ...source.meta } : { ...source };
     let changed = false;
@@ -175,7 +177,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         changed = true;
       }
     }
-    if (!changed) return;
+    if (!browseEnabled() || !changed) return;
 
     // The discovery index is intentionally bounded and derived. Full status
     // history lives in Bot Status Center's separate availability store.
@@ -185,7 +187,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   let lastBrowseScan = { route: "", revision: -1, at: 0 };
   function discoverVisibleCards() {
-    if (DS.isQolPausedForTab?.() || DS.state?.settings?.enabled === false) return;
+    if (!browseEnabled() || DS.isQolPausedForTab?.()) return;
     // Chat message headers are not listings. Never crawl their DOM every 5s.
     if (DS.isSingleChatPage?.() || /^\/(?:[a-z]{2}\/)?chat\/[0-9a-f-]{20,}/i.test(location.pathname)) return;
     const params = new URLSearchParams(location.search || "");
@@ -210,6 +212,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   DS.registerForegroundCheck?.("bot-discovery", {
     wanted: () => {
+      if (!browseEnabled()) return false;
       if (DS.isSingleChatPage?.() || /^\/(?:[a-z]{2}\/)?chat\/[0-9a-f-]{20,}/i.test(location.pathname)) return false;
       const params = new URLSearchParams(location.search || "");
       return !document.documentElement.hasAttribute("data-ds-qol-background-worker") &&
@@ -220,7 +223,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Known listings already report card mutations through the shared observer.
     // Retain the old 30s unchanged-listing full refresh for lazy image/text data.
     interval: () => ["listing", "creator-listing", "lorebook-listing"].includes(DS.getPageState?.()?.routeType) ? 30000 : 5000,
-    run: discoverVisibleCards
+    run: discoverVisibleCards,
+    onInactive: () => { if (!browseEnabled()) { clearTimeout(browseSaveTimer); pendingBrowse.clear(); browseSeenThisSession.clear(); lastBrowseScan = {route:"",revision:-1,at:0}; } }
   });
 
   // Adaptive long-chat escalation. The existing performance-mode file does the
@@ -711,7 +715,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
+  const captureEnabled = () => DS.state?.settings?.enabled === true && DS.state.settings.trackBrowsedBotMetadata === true;
   async function captureCurrentPage() {
+    if (!captureEnabled()) return;
     const id = currentBotId();
     if (!id) return;
 
@@ -732,6 +738,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (!name && !creator && !image && !description) return;
 
     const stored = await getLocal([KEY]);
+    if (!captureEnabled() || currentBotId() !== id) return;
     const source = stored[KEY] && typeof stored[KEY] === "object" ? stored[KEY] : {};
     const meta = source.meta && typeof source.meta === "object" ? { ...source.meta } : { ...source };
     const previous = meta[id] && typeof meta[id] === "object" ? meta[id] : {};
@@ -779,15 +786,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const rowId = clean(row?.id).toLowerCase();
       if (rowId && rowId !== id) delete meta[rowId];
     }
-    await setLocal({ [KEY]: { meta } });
+    if (captureEnabled()) await setLocal({ [KEY]: { meta } });
   }
 
   let routeTimer = 0;
   const schedule = (delay = 300) => {
     clearTimeout(routeTimer);
+    if (!captureEnabled()) return;
     routeTimer = setTimeout(() => captureCurrentPage().catch(() => {}), delay);
   };
 
+  DS.registerForegroundCheck?.("bot-profile-metadata", { wanted: () => captureEnabled() && !!currentBotId(), initialDelay: 700, interval: 30 * 60 * 1000, run: () => { void captureCurrentPage().catch(() => {}); } });
   schedule(700);
   setTimeout(() => schedule(0), 2400);
   window.addEventListener("popstate", () => schedule(350), true);

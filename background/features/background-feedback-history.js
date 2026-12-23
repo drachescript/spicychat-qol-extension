@@ -250,6 +250,7 @@ async function closeQuickDislikeTab(tabId, event = "quickDislikeOrphanClosed", d
   if (!Number.isFinite(id)) return false;
   const result = await tabsRemove(id);
   quickDislikeWorkerTabIds.delete(id);
+  quickDislikePreparedOwners.delete(id);
   quickDislikeRequireReloadTabs.delete(id);
   if (Number(quickDislikePersistentWorkerTabId) === id) quickDislikePersistentWorkerTabId = null;
   for (const [runId, workerTabId] of quickDislikeBulkWorkerTabs.entries()) {
@@ -265,8 +266,8 @@ async function closeFinishedQuickDislikeAttempt(tabId, botId, status = "") {
   const id = Number(tabId || 0);
   if (!Number.isFinite(id) || id <= 0) return false;
   const tab = await tabsGet(id);
-  const info = quickDislikeWorkerUrlInfo(tab?.url || tab?.pendingUrl || "");
-  if (!info || (info.botId && info.botId !== String(botId || "").toLowerCase())) return false;
+  const info = retainedQuickDislikeOwner(tab);
+  if (!info || (info.botId && info.botId !== String(botId || "").toLowerCase())||!await proveQuickDislikeOwner(tab,info)) return false;
   return closeQuickDislikeTab(id, "quickDislikeAttemptClosed", {
     botId: String(botId || "").toLowerCase(), status: String(status || "")
   });
@@ -470,14 +471,14 @@ async function submitQuickDislikeUsingNativeUi(message, botId) {
     stageStartedAt = Date.now();
     // Read-only readiness checks may be repeated. The mutating RUN is sent
     // only once: a lost response must never trigger another rating.
-    for (let attempt = 0; attempt < 24; attempt++) {
+    for (let attempt = 0; attempt < 60 && Date.now()-stageStartedAt<45000; attempt++) {
       if (runId && isQuickDislikeBulkRunCanceled(runId)) {
         return (result = { ok: false, status: "bulk-canceled", requestSent: false });
       }
       const tab = await tabsGet(tabId);
       if (!tab) return (result = { ok: false, status: "native-rating-worker-closed", requestSent: false });
-      const owner = quickDislikeWorkerUrlInfo(tab.url || "");
-      if (tab.status === "complete" && (!tab.pendingUrl || tab.pendingUrl === tab.url) &&
+      const owner = retainedQuickDislikeOwner(tab);
+      if ((!tab.pendingUrl || tab.pendingUrl === tab.url) &&
           owner?.jobId === jobId && owner?.botId === botId) {
         const info = await tabsSendMessageWithTimeout(tabId, { type: "DS_QUICK_DISLIKE_READY", botId, jobId }, 1200);
         if (info?.ok && info.ready && info.botId === botId && info.jobId === jobId && info.documentId) {

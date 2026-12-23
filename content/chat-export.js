@@ -1208,19 +1208,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   async function buildExportData(settings, messageOverride = null, captureStatus = null) {
-    const messages = Array.isArray(messageOverride) ? messageOverride.map(message => ({ ...message })) : collectMessages(settings);
+    const messages = Array.isArray(messageOverride) ? [] : collectMessages(settings);
     const ids=chatRouteIds(),href=exportRouteKey(),epoch=exportRouteEpoch();
     const guard=()=>{if(exportRouteKey()!==href||exportRouteEpoch()!==epoch||!exportSameChat(ids))throw Error("Conversation changed while preparing export.");};
     const metadata=await loadGenerationMetadata();guard();
+    if(Array.isArray(messageOverride)){
+      for(let i=0;i<messageOverride.length;i++){
+        messages.push({...messageOverride[i]});
+        if(i%2048===2047){await new Promise(done=>setTimeout(done,0));guard();}
+      }
+    }
     if(Array.isArray(messageOverride)&&settings.chatExportIncludeGenerationDetails!==false){const context={budget:1000};for(let i=0;i<messages.length&&context.budget>0;i+=200){await recoverExportModels(messages.slice(i,i+200),metadata,ids,context);guard();}}
-    for(const message of messages)message.metadata=exportMetadataFor(message,metadata,ids);
+    for(let i=0;i<messages.length;i++){
+      const message=messages[i];message.metadata=exportMetadataFor(message,metadata,ids);
+      if(i%1024===1023){await new Promise(done=>setTimeout(done,0));guard();}
+    }
     const botInfo=await collectAvailableBotInfo();guard();
     const cloneAncestry=await DS.readVerifiedConversationClone?.(ids.conversationId,ids.characterId);guard();
+    const creation=cloneAncestry?null:await DS.readVerifiedConversationCreation?.(ids.conversationId,ids.characterId);guard();
     return {
       exportedAt: new Date().toISOString(),
       chatUrl: href,
       activePersonaAtExport: DS.readNativeActivePersona?.() || null,
-      botInfo,cloneAncestry,
+      botInfo,cloneAncestry,conversationType:cloneAncestry?"cloned":creation?"new":"unknown",
       rulebook: settings.chatExportIncludeRulebook === true ? (DS.snapshotVisibleRulebook?.() || null) : null,
       rulebookState: settings.chatExportIncludeRulebookState === true ? collectVisibleRulebookState(messages) : null,
       appearanceTemplate: captureAppearanceTemplate(),
@@ -1335,7 +1345,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function makePlainText(data, opts) {
-    const parts = [`SpicyChat Export`, `Exported: ${new Date(data.exportedAt).toLocaleString()}`, `Chat: ${data.chatUrl}`];
+    const parts = [`SpicyChat Export`, `Exported: ${new Date(data.exportedAt).toLocaleString()}`, `Chat: ${data.chatUrl}`,`Conversation type: ${data.conversationType||"unknown"}`];
     { const note=historyVerificationNote(data.captureStatus,data.messages.length); if(note)parts.push(note); }
     if (opts.includeBotInfo) parts.push(`BOT INFO\n${plainBotInfo(data.botInfo)}`);
     if (opts.includeRulebook && data.rulebook) parts.push(`RULEBOOK SNAPSHOT (at export, not message history)\n${plainRulebook(data.rulebook, opts)}`);
@@ -1346,7 +1356,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const urls = exportImageUrls(message, opts);
       const unavailable = unresolvedImageNote(message, opts);
       const images = (urls.length ? `\nImage links:\n${urls.map(url => `- ${url}`).join('\n')}` : '') + (unavailable ? `\n${unavailable}` : '');
-      return `${number}${message.speaker}${message.branchMembership==='off-branch'?' [off-branch reply]':''}${meta.length ? ` [${meta.join(" · ")}]` : ""}\n${message.text}${images}`;
+      return `${number}${message.speaker}${exportMessageTypeLabel(message)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}${meta.length ? ` [${meta.join(" · ")}]` : ""}\n${message.text}${images}`;
     });
     if (opts.bodyOnly) return messages.join("\n\n");
     if(opts.includeMemories)parts.push(`NATIVE MEMORIES (separate snapshot)\n${plainExportMemories(data,opts)}`);
@@ -1359,7 +1369,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function makeMarkdown(data, opts) {
-    const parts = ["# SpicyChat Export", `- Exported: ${new Date(data.exportedAt).toLocaleString()}`, `- Chat: ${data.chatUrl}`];
+    const parts = ["# SpicyChat Export", `- Exported: ${new Date(data.exportedAt).toLocaleString()}`, `- Chat: ${data.chatUrl}`,`- Conversation type: ${data.conversationType||"unknown"}`];
     { const note=historyVerificationNote(data.captureStatus,data.messages.length); if(note)parts.push(`- ${note}`); }
     if (opts.includeBotInfo) {
       parts.push("## Bot info");
@@ -1382,7 +1392,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const messageStart = parts.length;
     data.messages.forEach((message, index) => {
       const prefix = opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : "";
-      parts.push(`### ${prefix}${escapeMd(message.speaker)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}`);
+      parts.push(`### ${prefix}${escapeMd(message.speaker)}${exportMessageTypeLabel(message)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}`);
       const meta = opts.includeGenerationDetails ? metadataLines(message.metadata) : [];
       if (meta.length) parts.push(`*${meta.map(escapeMd).join(" · ")}*`);
       parts.push(message.text);
@@ -1394,6 +1404,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return (opts.bodyOnly ? parts.slice(messageStart) : parts).join("\n\n");
   }
 
+  function exportMessageType(message){
+    const role=String(message.role||'').toLowerCase();
+    if(['user','human'].includes(role))return {messageType:'normal',messageTypeSource:'user-role'};
+    if(!['bot','assistant','character','ai'].includes(role))return {messageType:'unknown',messageTypeSource:'unavailable'};
+    if(message.previousId===null)return {messageType:'greeting',messageTypeSource:'native-root'};
+    const kind=message.metadata?.generationKind;
+    if(kind==='regeneration'||kind==='continuation'||kind==='normal')return {messageType:kind==='regeneration'?'regenerated':kind,messageTypeSource:'observed-native-generation'};
+    if(message.metadata?.continued)return {messageType:'continuation',messageTypeSource:'observed-native-generation'};
+    if(message.nativeAlternative===true||message.metadata?.isAlternative===true)return {messageType:'alternative',messageTypeSource:'native-alternative-flag'};
+    if(message.nativeAlternative===false)return {messageType:'normal',messageTypeSource:'native-non-alternative-flag'};
+    return {messageType:'unknown',messageTypeSource:'unavailable'};
+  }
+  function exportMessageTypeLabel(message){
+    const type=exportMessageType(message).messageType;
+    return type==='normal'?'': ' ['+({greeting:'Greeting',regenerated:'Regenerated',alternative:'Alternative reply',continuation:'Continued',unknown:'Type unknown'}[type])+']';
+  }
   function jsonMessageEntry(message, opts, index) {
     const urls = exportImageUrls(message,opts);
     return {
@@ -1404,6 +1430,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       branchMembership: message.branchMembership || undefined,
       createdAt: message.createdAt || message.metadata?.createdAt || undefined,
       speaker: message.speaker, role: message.role || undefined, text: message.text,
+      ...exportMessageType(message),
       authorId: message.authorId || undefined, speakerSource: message.speakerSource || undefined,
       avatar: opts.includeAvatars ? message.avatar || undefined : undefined,
       images: urls.length ? urls : undefined,
@@ -1424,6 +1451,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       exportedAt: data.exportedAt,
       chatUrl: data.chatUrl,
       bot: opts.includeBotInfo ? data.botInfo : undefined,
+      conversationType: data.conversationType || (data.cloneAncestry?"cloned":"unknown"),
       cloneAncestry: !opts.censored ? data.cloneAncestry || undefined : undefined,
       activePersonaAtExport: opts.includeBotInfo && !opts.censored && data.activePersonaAtExport ? { name: data.activePersonaAtExport.name, source: data.activePersonaAtExport.source, avatar: opts.includeAvatars ? data.activePersonaAtExport.avatar || undefined : undefined } : undefined,
       rulebookSnapshot: opts.includeRulebook ? snapshot : undefined,
@@ -1593,14 +1621,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const messageId = escapeHtmlText(message.id || "");
       const createdAt = Number(message.createdAt || message.metadata?.createdAt || 0) || 0;
       return `<article class="message ${matched ? "match" : "transcript"} role-${role}"${messageId ? ` data-message-id="${messageId}"` : ""}${createdAt ? ` data-created-at="${createdAt}"` : ""}>
-        <header>${avatar}<div><strong>${opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : ""}${escapeHtmlText(message.speaker)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}</strong>${meta.length ? `<small>${escapeHtmlText(meta.join(" · "))}</small>` : ""}</div></header>
+        <header>${avatar}<div><strong>${opts.numberMessages ? `${index + 1 + Number(opts.offset || 0)}. ` : ""}${escapeHtmlText(message.speaker)}${exportMessageTypeLabel(message)}${message.branchMembership==='off-branch'?' [off-branch reply]':''}</strong>${meta.length ? `<small>${escapeHtmlText(meta.join(" · "))}</small>` : ""}</div></header>
         <div class="body">${richTextHtml(message.text)}${linkedImages}</div>
       </article>`;
     }).join("\n");
     if (opts.bodyOnly) return messages;
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlText(bot.name || "SpicyChat")} chat export</title><style>
       :root{color-scheme:dark;${vars}}*{box-sizing:border-box}body{margin:0;background:${matched ? "var(--ds-export-page-bg)" : "#0b0b0d"};color:${matched ? "var(--ds-export-page-text)" : "#eee"};font:${matched ? "var(--ds-export-font-size)/var(--ds-export-line-height) var(--ds-export-font)" : "15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif"}}main{max-width:900px;margin:auto;padding:28px 18px 60px}h1,h2{margin:.2em 0}.muted,small{color:#aaa}.export-meta{margin-bottom:18px;color:#999}.bot-info{padding:16px;border:1px solid #2b2b31;border-radius:14px;background:#141417;margin-bottom:22px}.tags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.tags span{background:#24242b;padding:3px 8px;border-radius:999px;font-size:12px}details{margin-top:8px;border-top:1px solid #2b2b31;padding-top:8px}summary{cursor:pointer}.messages{display:flex;flex-direction:column;gap:14px}.message{break-inside:avoid}.message header{display:flex;gap:10px;align-items:center;margin-bottom:7px}.message header .avatar{width:38px;height:38px;flex:0 0 38px;background-size:cover;background-position:center;border-radius:9px}${avatarCss}.message header div{display:flex;flex-direction:column}.message.match{padding:14px 16px;max-width:min(100%,650px)}.message.match.role-bot{align-self:flex-start;background:var(--ds-export-bot-bg);color:var(--ds-export-bot-text);border:var(--ds-export-bot-border-width) var(--ds-export-bot-border-style) var(--ds-export-bot-border);border-radius:var(--ds-export-bot-radius)}.message.match.role-user{align-self:flex-end;background:var(--ds-export-user-bg);color:var(--ds-export-user-text);border:var(--ds-export-user-border-width) var(--ds-export-user-border-style) var(--ds-export-user-border);border-radius:var(--ds-export-user-radius)}.message.transcript{padding:10px 0;border-bottom:1px solid #24242a;border-radius:0;background:none}.message-images{font-size:.85em;margin-top:8px;overflow-wrap:anywhere}.message-images a{color:#85bdff;text-decoration:underline}.body{white-space:normal;overflow-wrap:anywhere}.body code{padding:.08em .34em;background:var(--ds-export-code-bg,#24242b);color:var(--ds-export-code-text,inherit);border:1px solid var(--ds-export-code-border,transparent);border-radius:var(--ds-export-code-radius,5px);font:inherit;box-decoration-break:clone;-webkit-box-decoration-break:clone}.body pre code{display:block;padding:10px;white-space:pre-wrap}@media print{:root{color-scheme:light}body{background:#fff;color:#111}.bot-info,.message.match{background:#fff!important;color:#111!important;border-color:#ccc!important}.muted,small,.export-meta{color:#555}.tags span{background:#eee}.message.transcript{border-color:#ddd}main{max-width:none;padding:0}}
-    </style></head><body><main><h1>SpicyChat Export</h1><div class="export-meta">Exported ${escapeHtmlText(new Date(data.exportedAt).toLocaleString())} · ${escapeHtmlText(data.chatUrl)}</div>${historyVerificationNote(data.captureStatus,data.messages.length) ? `<p class="export-meta">${escapeHtmlText(historyVerificationNote(data.captureStatus,data.messages.length))}</p>` : ""}${infoBlocks}${rulebookBlock}${rulebookStateBlock}${opts.includeMemories?`<section class="bot-info"><h2>Native Memories (separate snapshot)</h2><pre>${escapeHtmlText(plainExportMemories(data,opts))}</pre></section>`:""}<section class="messages">${messages || "<p>No chat messages found.</p>"}</section></main></body></html>`;
+    </style></head><body><main><h1>SpicyChat Export</h1><div class="export-meta">Exported ${escapeHtmlText(new Date(data.exportedAt).toLocaleString())} · ${escapeHtmlText(data.chatUrl)} · Conversation: ${escapeHtmlText(data.conversationType||"unknown")}</div>${historyVerificationNote(data.captureStatus,data.messages.length) ? `<p class="export-meta">${escapeHtmlText(historyVerificationNote(data.captureStatus,data.messages.length))}</p>` : ""}${infoBlocks}${rulebookBlock}${rulebookStateBlock}${opts.includeMemories?`<section class="bot-info"><h2>Native Memories (separate snapshot)</h2><pre>${escapeHtmlText(plainExportMemories(data,opts))}</pre></section>`:""}<section class="messages">${messages || "<p>No chat messages found.</p>"}</section></main></body></html>`;
   }
 
   function safeBaseName(value) {
@@ -2080,6 +2108,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const observed = !isUser && groupEvidence ? groupEvidence.get(id.toLowerCase()) : null;
       const previousId=explicitApiParent(row);
       return {
+        nativeAlternative: typeof row?.is_alternative==="boolean"?row.is_alternative:undefined,
         id,
         ...(previousId!==undefined?(keepParentIds?{previousId}:{}):(Object.hasOwn(row||{},'prev_id')||Object.hasOwn(row||{},'prevId'))?{parentLinkUnavailable:true}:{}),
         speaker: isUser ? personaName : groupEvidence ? observed?.name || 'Unknown group speaker' : botName,
@@ -2199,7 +2228,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         lastError = error;
         if (lock?.stopReason || lock?.cancelled || attempt >= 3 || !retryableHistoryError(error) || (options.limit>50&&attempt>=1&&canDownsizeExportHistoryError(error,options.lastId))) throw error;
         metrics.retries++;
-        await DS.sleep?.([450, 1000, 2200][attempt] || 2200);
+        const limited=Number(error?.httpStatus)===429;
+        const delay=limited?Math.max(Number(error.retryAfterMs)||0,5000*2**attempt)+Math.floor(Math.random()*750):[450,1000,2200][attempt];
+        if(delay>120000)throw error; // Leave the saved cursor for a later retry.
+        const until=Date.now()+delay;
+        while(Date.now()<until){
+          if(lock?.cancelled||lock?.stopReason||lock?.routeInvalidated||exportRouteKey()!==route||exportRouteEpoch()!==routeEpoch||DS.foregroundWorkCurrent?.(ownership)===false)throw error;
+          touchExportActivity(lock);
+          await new Promise(done=>setTimeout(done,Math.min(500,until-Date.now())));
+        }
       }
     }
     throw lastError || new Error("chat history API failed");
@@ -2211,10 +2248,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const status=Number(error?.httpStatus||0),kind=String(error?.status||'');
     return [400,413,422,408,504].includes(status)||(!cursor&&status===404)||(!status&&['timeout','bridge-response-timeout','bridge-timeout','network-failure'].includes(kind));
   }
+  function exportPageTooLarge(rows){
+    const json=JSON.stringify(rows);
+    return json.length>2*1024*1024&&new Blob([json]).size>7*1024*1024;
+  }
   async function fetchExportPageWithSizeFallback(fetch, cursor, limit, onResize=()=>{}) {
     const sizes=[...new Set([limit,100,50])].filter((n,i)=>i===0||n<limit);
     for(const size of sizes){
-      try{return {data:await fetch(cursor,size),limit:size};}
+      try{const data=await fetch(cursor,size);if(Array.isArray(data?.messages)&&(data.messages.length>10000||exportPageTooLarge(data.messages))){const e=Error('Native history page exceeds local safety limit');e.httpStatus=413;throw e;}return {data,limit:size};}
       catch(error){
         if(!canDownsizeExportHistoryError(error,cursor)||size===sizes.at(-1))throw error;
         onResize();
@@ -2663,7 +2704,29 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     failure.recoveryKind='checkpoint-route-mismatch';failure.checkpointAction=action;failure.bindingReason=reason;
     return failure;
   }
+  async function checkpointAccountMatches(ids,binding){
+    for(const delay of [0,200,500]){
+      if(delay)await new Promise(done=>setTimeout(done,delay));
+      if(!checkpointRouteCurrent(ids,binding))return false;
+      const scope=await exportAccountScope();
+      if(scope)return scope===binding.accountScope&&checkpointRouteCurrent(ids,binding);
+    }
+    return false;
+  }
   async function exportCheckpointCall(ids, action, payload = {}) {
+    const start=performance.now();
+    let failure=null;
+    try{return await boundCheckpointCall(ids,action,payload);}
+    catch(e){failure=e;throw e;}
+    finally{
+      try{
+        const reason=String(failure?.bindingReason||failure?.recoveryKind||'');
+        const safe=['account-unavailable','current-route-mismatch','navigation-pending','document-unconfirmed','route-changed-after-probe','route-changed','account-or-route-changed','checkpoint-timeout','checkpoint-error'];
+        DS.traceEvent?.('chat-export','checkpoint-result',{action:/^[a-z-]{1,42}$/.test(action)?action:'other',outcome:failure?'error':'success',reason:failure?(safe.includes(reason)?reason:'other'):'none',durationMs:Math.round(performance.now()-start)},{critical:!!failure});
+      }catch{}
+    }
+  }
+  async function boundCheckpointCall(ids, action, payload = {}) {
     let binding=exportBindings.get(ids);
     if(action==='release'&&!binding)return {ok:true};
     if(!binding){
@@ -2672,8 +2735,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(!exportDocumentNonce)exportDocumentNonce=crypto.randomUUID();
       window.DSCardTokenBridgeLoader?.ensure?.();
       let accountScope=await exportAccountScope();
-      for(let attempt=0;!accountScope&&attempt<2;attempt++){
-        await new Promise(resolve=>setTimeout(resolve,150));
+      for(let attempt=0;!accountScope&&attempt<4;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,150*2**attempt));
         if(!exportSameChat(ids)||exportRouteKey()!==href||exportRouteEpoch()!==routeEpoch)throw checkpointBindingFailure(action,'route-changed');
         accountScope=await exportAccountScope();
       }
@@ -2714,13 +2777,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       catch(error){
         if(attempt>=2||error.recoveryKind!=='checkpoint-route-mismatch'||!['current-route-mismatch','navigation-pending','document-unconfirmed','account-unavailable','route-changed-after-probe'].includes(error.bindingReason)||!checkpointRouteCurrent(ids,binding))throw error;
         await new Promise(r=>setTimeout(r,250*(attempt+1)));
-        if(!checkpointRouteCurrent(ids,binding)||await exportAccountScope()!==binding.accountScope)throw checkpointBindingFailure(action,'account-or-route-changed');
+        if(!await checkpointAccountMatches(ids,binding))throw checkpointBindingFailure(action,'account-or-route-changed');
       }
     }
     if(!checkpointRouteCurrent(ids,binding))throw checkpointBindingFailure(action,'route-changed');
     // An IDB transaction may complete after navigation. It belongs to the
     // original scoped job; never consume a stale response on the new page.
-    if(await exportAccountScope()!==binding.accountScope||!checkpointRouteCurrent(ids,binding))throw checkpointBindingFailure(action,'account-or-route-changed');
+    if(!await checkpointAccountMatches(ids,binding))throw checkpointBindingFailure(action,'account-or-route-changed');
     return result;
   }
   function exportSessionSummary(status) {
@@ -3176,7 +3239,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // all parent paths and publish atomically. Never drop a sibling merely
       // to make the adjacent list look linear.
       async function replaceShortGraph(stored,first,limit){
-        if(!stored||stored.rawUniqueCount>200||!first.messages.length||first.messages.length>Math.min(limit,200))return false;
+        if(!stored||stored.rawUniqueCount>10000||!first.messages.length||first.messages.length>10000)return false;
         const guard=()=>{routeGuard();if(runLock.stopReason||runLock.cancelled||DS.canStartForegroundWork?.()===false)throw Error('Fresh capture stopped; previous capture retained.');};
         const page=buildPage(first,'',new Set(),{lastExpectedPrev:'',persona:stored.persona});
         if(page.missing||page.duplicates||page.lastExpectedPrev||!page.rawIds.length)return false;
@@ -3456,6 +3519,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             if(savedIds.length>=currentIds.length)break;
           }
           const count=Number(first.num_messages||0),headMatches=currentIds.length>0&&currentIds.length===Math.min(currentIds.length,savedIds.length)&&currentIds.every((id,i)=>id&&id===savedIds[i])&&JSON.stringify(currentIds.slice(0,stored.headIds?.length||20))===JSON.stringify(stored.headIds)&&(!count||!stored.expectedCount||count===stored.expectedCount)&&first.messages.every(row=>{const parent=explicitApiParent(row);return parent===undefined?!Object.hasOwn(row||{},'prev_id')&&!Object.hasOwn(row||{},'prevId'):savedLinks.has(String(row.id))&&savedLinks.get(String(row.id))===(parent||'');});
+          if(!headMatches){await recoverWithOneRetry(stored,first,limit);stored=null;}
+          if(stored){
           const n=settings.chatExportIncludeOocDirectives?stored.allActiveCount:stored.standardCount;
           let review={...stored,checkpoint:true,checkpointIds:ids,diskOnly:true,messages:[],messageCount:n,source:'api',filteredCount:stored.rawUniqueCount-n,localGraphReview:true,headChanged:stored.headChanged||!headMatches,previousRecoveryBackup:!headMatches||!!stored.headChanged};
           Object.assign(review,checkpointExportVerification(review));
@@ -3467,11 +3532,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(runLock.stopReason||runLock.cancelled){review.complete=false;review.cancelled=true;review.completeness='saved-graph-audit-cancelled';}
           const verificationMs=Math.round(performance.now()-verificationStarted);
           review.currentSessionTimings={cachedMessagesReused:stored.rawUniqueCount,newlyRetrievedMessages:0,currentRetrievalMs:0,currentVerificationMs:verificationMs,currentRunMs:Math.round(performance.now()-started)};
+          if(!review.complete&&!review.cancelled&&continueRecovery&&review.savedGraphAudit&&!review.savedGraphAudit.graphVerified){await recoverWithOneRetry(stored,first,limit);stored=null;}
+          if(stored){
           DS.diagOperationEnd?.(token,{outcome:review.complete?'saved-graph-reviewed':'saved-graph-unverified',counts:{scanned:stored.rawUniqueCount,changed:0,errors:review.complete?0:1},meta:{pages:stored.pages,rawUniqueCount:stored.rawUniqueCount,headMatches,completeness:review.completeness,originalRetrievalMs:stored.originalRetrievalMs,...review.currentSessionTimings}});
           return review;
+          }
+          }
         }
         const requestedFresh=forceNew;
-        if(stored&&(forceNew||!recoveryBoundaryOnly&&(!localStage||!localStage.pages)&&stored.rawUniqueCount<=200&&recoveryRejectedPageEvidence(first.messages,'','').adjacentMismatches)){
+        if(stored&&(forceNew||!recoveryBoundaryOnly&&(!localStage||!localStage.pages)&&stored.rawUniqueCount<=10000&&recoveryRejectedPageEvidence(first.messages,'','').adjacentMismatches)){
           // A full short capture can safely supersede an empty or obsolete
           // stage without deleting the last saved snapshot first.
           recoveryState={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:localStage?.pages||0,savedRows:localStage?.rawUniqueCount||0,resumable:!!localStage};
@@ -3525,7 +3594,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const reported=Number(first.num_messages||0);
           // An overlapping ID is not proof of an unchanged active branch.
           const changed=stored.headChanged||stored.countChanged||exportMountedConflict(stored.mountedEvidence)||JSON.stringify(currentHead)!==JSON.stringify(head)||!!(reported&&stored.expectedCount&&reported!==stored.expectedCount);
-          if(changed){
+          if(changed||(!checkpointExportVerification(stored).complete&&checkpointExportVerification(stored).terminal&&!stored.savedGraphAudit?.graphVerified)){
             await recoverWithOneRetry(stored,first,limit);
           }else{
           verified=true;priorElapsed=Number(stored.elapsedMs||0);
@@ -4312,7 +4381,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         rows.push(off?{...m,branchMembership:off.has(m.id)?'off-branch':'active-chain'}:m);
       }
       if(recover)await recoverExportModels(rows,metadata,ids,context);
-      if(includeGeneration)for(const m of rows)m.metadata=exportMetadataFor(m,metadata,ids);
+      for(const m of rows)m.metadata=exportMetadataFor(m,metadata,ids);
       yield rows;onPage?.(++readPages);
     }
   }
@@ -4334,7 +4403,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       if(disk&&opts.includeBotInfo){data={...data,botInfo:await collectAvailableBotInfo()};}
       if(disk)data=await attachExportMemories(data,opts,onProgress,()=>exportSameChat(status.checkpointIds));
-      const metadata=disk&&opts.includeGenerationDetails?await loadGenerationMetadata():{};
+      const metadata=disk?await loadGenerationMetadata():{};
       const batches=disk?checkpointExportRows(status,data.includesOocDirectives,metadata,undefined,opts.includeGenerationDetails&&!opts.censored,opts.includeGenerationDetails): (async function*(){for(let i=0;i<data.messages.length;i+=200)yield data.messages.slice(i,i+200);})();
       async function* fragments(){
         let t=performance.now();const header=streamExportHeader(data,opts,total);serializeCpuMs+=performance.now()-t;yield header;
@@ -4435,7 +4504,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const backdrop=document.createElement('div');backdrop.className='ds-export-backdrop';
     const dialog=document.createElement('div');dialog.className='ds-export-dialog ds-export-dialog-v2';dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Large chat export');
     const head=document.createElement('div');head.className='ds-export-head';
-    const details=document.createElement('div');const title=document.createElement('h2');title.textContent=status.previousRecoveryBackup?'Previous saved backup — not current history':'Large chat export — saved locally';
+    const details=document.createElement('div');const title=document.createElement('h2');title.textContent=status.previousRecoveryBackup?'Previous saved backup — not current history':'Large chat export';
     const summary=document.createElement('p');const note=document.createElement('p');
     note.textContent=status.previousRecoveryBackup?'This is the earlier saved snapshot, not a verified export of the current conversation. Recovery progress remains separate. Download the backup if needed, then continue recovery.':status.localGraphReview?'Saved history reviewed locally after an authenticated head check. No older messages were fetched again. Raw replies, including alternatives, are retained. This does not revalidate older server edits.':'Automatic preview is disabled. Full message pages are stored in this browser’s QoL IndexedDB, excluded from cloud sync. Export can append verified new messages automatically. Fresh API capture rechecks short chats before replacing saved data. Full paginated restarts require confirmation.';
     details.append(title,summary,note);const close=makeExportButton('ds-export-large-close','×','Close');head.append(details,close);
@@ -4476,11 +4545,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const opts={format:format.select.value,layout:layout.select.value,includeBotInfo:checks.bot.checked,includeRulebook:checks.rulebook.checked,includeRulebookState:checks.ruleState.checked,includeMemories:checks.memories.checked,includeGenerationDetails:checks.generation.checked,numberMessages:checks.numbers.checked,includeAvatars:checks.avatars.checked,includeImageLinks:checks.images.checked,censored:checks.censored.checked,streamToDisk};
         const snapshot={exportedAt:new Date().toISOString(),chatUrl:location.href,activePersonaAtExport:DS.readNativeActivePersona?.()||null,botInfo:collectBotInfo()||{},rulebook:checks.rulebook.checked?(DS.snapshotVisibleRulebook?.()||null):null,rulebookState:checks.ruleState.checked?collectVisibleRulebookState(collectMessages(settings)):null,appearanceTemplate:captureAppearanceTemplate(),messages:[],captureStatus:{...status,messages:undefined,filteredCount:status.rawUniqueCount-(checks.ooc.checked?status.allActiveCount:status.standardCount)},includesOocDirectives:checks.ooc.checked,messageCount:checks.ooc.checked?status.allActiveCount:status.standardCount};
         const ids=status.checkpointIds;
-        const execute=async owned=>{if(!owned){progress.textContent='Another tab is using this checkpoint.';return;}const current=(await exportCheckpointCall(ids,'get')).job;if(current?.jobId!==status.jobId||current.revision!==status.revision)throw Error('Saved capture changed. Close and reopen Export.');snapshot.cloneAncestry=await DS.readVerifiedConversationClone?.(ids.conversationId,ids.characterId);if(!exportSameChat(ids))throw Error('Conversation changed.');await downloadStreamedChat(snapshot,opts,{disk:true,onProgress:text=>progress.textContent=text});};
+        const execute=async owned=>{if(!owned){progress.textContent='Another tab is using this checkpoint.';return;}const current=(await exportCheckpointCall(ids,'get')).job;if(current?.jobId!==status.jobId||current.revision!==status.revision)throw Error('Saved capture changed. Close and reopen Export.');snapshot.cloneAncestry=await DS.readVerifiedConversationClone?.(ids.conversationId,ids.characterId);snapshot.conversationType=snapshot.cloneAncestry?"cloned":await DS.readVerifiedConversationCreation?.(ids.conversationId,ids.characterId)?"new":"unknown";if(!exportSameChat(ids))throw Error('Conversation changed.');await downloadStreamedChat(snapshot,opts,{disk:true,onProgress:text=>progress.textContent=text});};
         // A picker invoked after a lock/metadata await may lose activation.
         // For direct-to-file the browser dialog is acquired up front instead.
         if(streamToDisk&&typeof window.showSaveFilePicker==='function'){
           const spec=exportFormatSpec(opts.format);const handle=await window.showSaveFilePicker({suggestedName:`${safeBaseName(snapshot.botInfo?.name)}-chat-export${status.complete?'':'-partial'}.${spec.ext}`});opts.fileHandle=handle;
+        }
+        // Before writing bytes, catch up exact conversation from authenticated API.
+        // Explicit previous-backup downloads deliberately bypass this.
+        if(!status.previousRecoveryBackup){
+          const lock=beginExportLock();if(!lock)throw Error('Another export is running.');
+          try{
+            const updated=await loadExportHistory({session:{settings:{...settings,chatExportIncludeOocDirectives:checks.ooc.checked}},lock,mode:'api',allowFallback:false,continueRecovery:true,reviewSavedGraph:true,onProgress:p=>{progress.textContent=exportProgressText(p);}});
+            if(!updated.checkpoint||!exportSameChat(ids))throw Error('Current checkpoint not verified.');
+            if(!updated.complete&&opts.fileHandle&&status.complete)throw Error('Capture is now partial; reopen Export to choose a partial filename.');
+            if(!updated.complete&&!confirm('Current API capture is still incomplete. Save as partial?'))return;
+            status=updated;snapshot.captureStatus={...updated,messages:undefined,filteredCount:updated.rawUniqueCount-(checks.ooc.checked?updated.allActiveCount:updated.standardCount)};snapshot.messageCount=checks.ooc.checked?updated.allActiveCount:updated.standardCount;
+            sync();
+          }finally{endExportLock(lock);}
         }
         await navigator.locks.request(`dsq-export:${ids.characterId}:${ids.conversationId}`,{ifAvailable:true},execute);
       }catch(error){progress.textContent=`Export not confirmed: ${String(error?.message||error)}. Checkpoint retained.`;}
@@ -4916,8 +4998,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // A recovery preset must not discard an existing usable capture or
         // combine messages from the old chat with metadata from a new route.
         if (preserveRecoveryCapture && (!modal.isConnected || !exportDataCurrent(data) ||
-            result.cancelled || result.messages.length < workingData.messages.length ||
-            (!result.complete && workingData.captureStatus?.complete))) {
+            result.cancelled || (!result.complete && (workingData.captureStatus?.complete || result.messages.length < workingData.messages.length)))) {
           return false;
         }
         if(method==='api' && !result.checkpoint && workingData.captureStatus?.source==='api' &&
@@ -5098,8 +5179,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }catch(error){count.textContent=String(error?.message||error);return null;}
       finally{memoryActionBusy=false;controlsToLock.forEach((c,i)=>c.disabled=disabled[i]);}
     }
+    async function catchUpBeforeOutput(){
+      const source=workingData.captureStatus?.source;
+      if(!['api','api-error'].includes(source)||workingData.captureStatus?.previousRecoveryBackup)return true;
+      if(!exportDataCurrent(data)||!modal.isConnected)return false;
+      const ok=await runHistoryMethod('api',null,{automatic:true,preserveRecoveryCapture:true});
+      if(!modal.isConnected)return false; // large layout took over
+      if(ok)return true;
+      workingData.captureStatus={...workingData.captureStatus,complete:false,previousRecoveryBackup:true,completeness:'previous-snapshot-not-currently-verified'};
+      refresh();
+      return confirm('Could not verify current history. Use the retained partial backup instead?');
+    }
     copyButton.addEventListener("click", async () => {
       if (activeLoadLock?.active || memoryActionBusy) return;
+      if(!await catchUpBeforeOutput())return;
       const immediateOptions = opts();
       if (!immediateOptions.includeMemories && !largePreviewSkipped) {
         if (!exportDataCurrent(data) || !modal.isConnected) return;
@@ -5118,6 +5211,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
     downloadButton.addEventListener("click", async () => {
       if(activeLoadLock?.active||memoryActionBusy)return;
+      if(!await catchUpBeforeOutput())return;
       const options=opts();const output=await prepareOutput(options);if(!output)return;
       if(options.format==="json.gz"|| (largePreviewSkipped&&!DS.isNativeAndroidStorage?.()&&!window.flutter_inappwebview?.callHandler&&typeof window._dsRequestExport!=="function")){
         downloadButton.disabled=true;try{await downloadStreamedChat(output,options,{onProgress:text=>count.textContent=text});}finally{downloadButton.disabled=false;}return;
@@ -5495,7 +5589,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }else DS.setQuickStatus?.('Chat export cancelled.');
         return;
       }
-      if (result.diskOnly) { await showLargeCheckpointModal(result,settings); if(exportLockRouteCurrent(lock))DS.setQuickStatus?.(result.complete?`Chat saved locally: ${result.messageCount.toLocaleString()} messages.`:`Saved capture unverified: ${result.messageCount.toLocaleString()} messages. Review before saving.`); return; }
+      if (result.diskOnly) { await showLargeCheckpointModal(result,settings); if(exportLockRouteCurrent(lock))DS.setQuickStatus?.(result.complete?`Chat export ready: ${result.messageCount.toLocaleString()} messages.`:`Saved capture unverified: ${result.messageCount.toLocaleString()} messages. Review before saving.`); return; }
       preparation?.update('Preparing export window…');
       const data = await buildExportData(settings, result.messages, result);
       if(!(exportLockRouteCurrent(lock)&&exportSameChat(originalRoute))||(preparation&&exportRouteKey()!==lock.url))return;

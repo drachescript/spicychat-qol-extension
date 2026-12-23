@@ -249,6 +249,7 @@
       contextLimit: contextLimitFrom(parsed, parsed.inference_settings),
       continued: parsed.continue_chat === true,
       alternativeMessageId: parsed.alt_message_id || null,
+      generationKind: parsed.continue_chat===true? "continuation" : (parsed.alt_message_id||parsed.regenerate===true||parsed.regenerate_chat===true)?"regeneration":typeof parsed.message==="string"?"normal":"unknown",
       startedAt: Date.now(),
       startedPerf: performance.now()
     };
@@ -301,7 +302,8 @@
       contextLimit: contextLimitFrom(data, data?.data, request, request?.settings, message) || request?.contextLimit || message.contextLimit || null,
       elapsedMs: request ? Math.max(0, Math.round(performance.now() - request.startedPerf)) : null,
       continued: !!request?.continued,
-      alternativeMessageId: request?.alternativeMessageId || null
+      alternativeMessageId: request?.alternativeMessageId || null,
+      generationKind: request?.generationKind || "unknown"
     };
     // The account scope is a local bearer-derived hash, never a token or user ID.
     emit("DSQ_NEW_GENERATION",payload);
@@ -434,12 +436,12 @@
   const openedUUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const openedId=v=>openedUUID.test(String(v||''))?String(v).toLowerCase():'';
   function openedScope(method,url,body,gen){
-    if(!openedTracking||!approvedQuotaUrl(url)||/dsQol|ds-research-export|dsQuick/i.test(location.search))return null;
+    if((!openedTracking&&!enabled)||!approvedQuotaUrl(url)||/dsQol|ds-research-export|dsQuick/i.test(location.search))return null;
     const route=location.pathname.match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36}))?\/?$/i);if(!route||!openedId(route[1]))return null;
     const botId=openedId(route[1]),conversation=openedId(route[2]);
     let path;try{path=new URL(url,location.href).pathname;}catch{return null;}
     const history=path.match(/^\/characters\/([0-9a-f-]{36})\/messages(?:\/([0-9a-f-]{36}))?\/?$/i);
-    if(method==='GET'&&history&&openedId(history[1])===botId&&(!conversation||openedId(history[2])===conversation))return {botId,conversation,kind:'history',path:location.pathname};
+    if(openedTracking&&method==='GET'&&history&&openedId(history[1])===botId&&(!conversation||openedId(history[2])===conversation))return {botId,conversation,kind:'history',path:location.pathname};
     if(method!=='POST')return null;
     const parsed=parseJson(body);if(!parsed)return null;
     const creation=path.match(/^\/characters\/([0-9a-f-]{36})\/conversations\/?$/i);
@@ -449,7 +451,7 @@
       if(Array.isArray(messages)&&messages.length===1&&messages[0]?.role==='bot'&&messageText(messages[0]).trim())return {botId,conversation:'',kind:'greeting-save',path:location.pathname};
       return null;
     }
-    if(!gen||!/^\/chat\/?$/i.test(path)||typeof parsed.message!=='string'||!parsed.message.trim()||parsed.continue_chat===true||parsed.alt_message_id||parsed.regenerate===true||parsed.regenerate_chat===true)return null;
+    if(!openedTracking||!gen||!/^\/chat\/?$/i.test(path)||typeof parsed.message!=='string'||!parsed.message.trim()||parsed.continue_chat===true||parsed.alt_message_id||parsed.regenerate===true||parsed.regenerate_chat===true)return null;
     const requestConversation=openedId(parsed.conversation_id||parsed.chat_id);
     if(conversation&&requestConversation!==conversation)return null;
     const requestBot=openedId(parsed.character_id||parsed.characterId||parsed.bot_id);
@@ -458,7 +460,7 @@
   }
   const organizerEvidenceSeen=new Set();
   function openedResponse(scope,status,data,requestScope){
-    if(!openedTracking||!scope||status<200||status>=300||!data||data.error||data.success===false)return;
+    if(!scope||(!openedTracking&&!(enabled&&scope.kind==="greeting-save"))||status<200||status>=300||!data||data.error||data.success===false)return;
     const now=location.pathname.match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36}))?\/?$/i);
     if(!now||openedId(now[1])!==scope.botId||scope.conversation&&now[2]&&openedId(now[2])!==scope.conversation)return;
     let conversation=scope.conversation;
@@ -472,9 +474,9 @@
       // A successful explicit native write plus a conversation ID is evidence;
       // a bare route change or zero-valued list counter never is.
     }
-    try{window.dispatchEvent(new CustomEvent('ds-qol-opened-evidence-v1',{detail:JSON.stringify({botId:scope.botId,evidence:scope.kind,conversationId:conversation})}));}catch{}
+    if(openedTracking)try{window.dispatchEvent(new CustomEvent('ds-qol-opened-evidence-v1',{detail:JSON.stringify({botId:scope.botId,evidence:scope.kind,conversationId:conversation})}));}catch{}
     if(['user-message','greeting-save'].includes(scope.kind)&&openedId(conversation))void Promise.resolve(requestScope).then(key=>{
-      if(openedTracking&&/^[a-f0-9]{64}$/.test(key||''))window.dispatchEvent(new CustomEvent('ds-qol-native-chat-write-v1',{detail:JSON.stringify({accountScope:key,bot:scope.botId,conversation,kind:scope.kind==='greeting-save'?'creation':'generation',at:Date.now()})}));
+      if((openedTracking||enabled&&scope.kind==='greeting-save')&&/^[a-f0-9]{64}$/.test(key||''))window.dispatchEvent(new CustomEvent('ds-qol-native-chat-write-v1',{detail:JSON.stringify({accountScope:key,bot:scope.botId,conversation,kind:scope.kind==='greeting-save'?'creation':'generation',at:Date.now()})}));
     }).catch(()=>{});
     if(scope.kind==='history'||scope.kind==='user-message')void Promise.resolve(requestScope).then(key=>{
       if(!/^[a-f0-9]{64}$/.test(key||'')||!openedTracking)return;

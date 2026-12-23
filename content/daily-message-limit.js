@@ -132,14 +132,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // estimate is the only evidence. No timestamp or count is rounded on wire.
     try{window.postMessage({source:SOURCE,type:'quota-state-v1',state},location.origin);inspectorSignature=signature;inspectorPrevious={semantic,semanticSignature,marker};}catch{}
   }
-  DS.onGenerationQuotaDiagnosticSession=active=>{resetInspectorEmission();if(active&&(inspectorSummary||summary))emitInspectorQuotaState(inspectorSummary||summary,storageError);};
+  DS.onGenerationQuotaDiagnosticSession=active=>{traceSignature="";resetInspectorEmission();if(active&&(inspectorSummary||summary))emitInspectorQuotaState(inspectorSummary||summary,storageError);};
   function reportState(force=false){
     if(!summary&&!force)return;
     if(storageError)emitInspectorQuotaState(inspectorSummary||summary,true);
     const s=summary||{},e=s.episode,plan=tier();
     const snapshot={scope:s.scopeLabel||null,scopeLinked:!!s.scopeLinked,tier:plan,tierEvidence:account?.tierSource||s.tierEvidence||null,ceiling:LIMITS[plan]||s.ceiling||null,retained:s.retained??null,retainedSuccess:s.retainedSuccess??null,observed24h:s.success??null,lifetime:s.lifetimeSuccess??null,estimatedUsage:s.observedUsage??null,coverage:'partial',coverageGaps:s.coverageGaps||0,tabWriteGaps:scopeGap,unattributed,restriction:e?.active?(e.quotaEvidence?'suspected-quota':'unknown-rate-limit'):'not-observed',cycleId:e?.id||null,initialRestriction:e?.start||null,latestRejection:e?.lastRejectionAt||null,deadline:e?.quotaEvidence&&!e.uncertainAnchor?e.start+SUPPORT_WINDOW:null,firstRecovery:e?.firstRecoveryAt||null,sustainedRecovery:e?.sustainedAt||null,recoverySuccesses:e?.successes||0,cycleReason:s.cycleReason||null,readErrors,writeErrors,deduplicated:s.duplicates||0,removed:s.removed||0,pending:pendingWrites.size};
     const signature=JSON.stringify({...snapshot,retained:Math.floor((snapshot.retained||0)/100),retainedSuccess:Math.floor((snapshot.retainedSuccess||0)/100),observed24h:Math.floor((snapshot.observed24h||0)/100),lifetime:snapshot.lifetime===null?null:Math.floor(snapshot.lifetime/100),estimatedUsage:Math.floor((snapshot.estimatedUsage||0)/100),recoverySuccesses:Math.floor(snapshot.recoverySuccesses/100)});
-    if(force||signature!==traceSignature){traceSignature=signature;DS.traceEvent?.('generation-quota','quota-state',snapshot,{critical:!!e?.active||!!readErrors||!!writeErrors});}
+    if(signature!==traceSignature||force&&(storageError||readErrors||writeErrors)){traceSignature=signature;DS.traceEvent?.('generation-quota','quota-state',snapshot,{critical:!!e?.active||!!readErrors||!!writeErrors});}
   }
   function storeObservation(key,row,plan){
     if(pendingWrites.has(row.id))return;
@@ -161,7 +161,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(account?.accountKey!==key||!before?.avatar||before.avatar!==h?.avatar||!h.tier||before.tier!==h.tier)return null;
     return Object.hasOwn(LIMITS,h.tier)?h.tier:null;
   }
+  // Only coalesce identical observations after worker acknowledgement.
+  // A new pending request can make the same history relevant again.
+  let historyReceipt=null,historyGeneration=0,historyTimeReceipt=null;
   function receiveScoped(row){
+    if(['bind','pending','generation'].includes(row.type)){historyGeneration++;historyReceipt=null;}
     if(row.type==='bind'){bindScope(row.key,row.accountKey);return;}
     if(row.type==='scope'){
       if(validKey(row.key)&&Number.isSafeInteger(row.startedAt)){const plan=requestTier(row.key,row.startedAt);const changed=account?.accountKey!==row.key;const native=DS.nativeSubscriptionTier?.();setScope(row.key,row.startedAt,native,'native-header');requestTierSnapshot=plan&&account?.accountKey===row.key&&latestScopeAt===row.startedAt?{key:row.key,at:row.startedAt,plan,epoch}:null;if(changed||!summary)queueRefresh();}return;
@@ -169,7 +173,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(['pending','recovery-history'].includes(row.type)&&row.payload&&validKey(row.key)&&enabled()){
       const plan=row.type==='pending'&&requestTierSnapshot?.key===row.key&&requestTierSnapshot.at===row.payload.startedAt&&requestTierSnapshot.epoch===epoch?requestTierSnapshot.plan:null;
       const evidence=row.type==='pending'?{...row.payload,tier:plan,tierEvidence:plan?'native-header-near-request':null}:row.payload;
-      void runtime(row.type==='pending'?'pending':'recoverHistory',row.key,{evidence}).then(r=>{if(r.recovered||r.unverified)queueRefresh();},()=>{writeErrors++;queueRefresh();});return;
+      const generation=historyGeneration;
+      const signature=row.type==='recovery-history'&&Array.isArray(evidence.rows)&&evidence.rows.length<=100
+        ?JSON.stringify([epoch,row.key,evidence.conversationKey,evidence.rows]):null;
+      if(signature&&historyReceipt?.signature===signature&&now()-historyReceipt.at<3000)return;
+      void runtime(row.type==='pending'?'pending':'recoverHistory',row.key,{evidence}).then(r=>{
+        if(signature&&generation===historyGeneration&&r?.ok&&!r.unverified)historyReceipt={signature,at:now()};
+        if(r.recovered||r.unverified)queueRefresh();
+      },()=>{writeErrors++;queueRefresh();});return;
     }
     if(row.type!=='generation'||!row.payload)return;
     if(!validKey(row.key)){unattributed++;missed++;reportState(true);queueRefresh();return;}
@@ -317,7 +328,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // attribution across a scope switch; generation records use scoped events.
       const key=account?.accountKey;
       if(key&&Number.isSafeInteger(data.startedAt)&&data.startedAt>=account.verifiedAt&&Number.isSafeInteger(data.replyAt)&&data.replyAt<=now())
-        void runtime('historyTime',key,{replyAt:data.replyAt}).then(()=>queueRefresh(),()=>{});
+      {
+        if(historyTimeReceipt?.key===key&&historyTimeReceipt.epoch===epoch&&historyTimeReceipt.replyAt===data.replyAt&&now()-historyTimeReceipt.at<10000)return;
+        const observedEpoch=epoch;
+        void runtime('historyTime',key,{replyAt:data.replyAt}).then(r=>{
+          if(r?.ok)historyTimeReceipt={key,epoch:observedEpoch,replyAt:data.replyAt,at:now()};
+          queueRefresh();
+        },()=>{});
+      }
     }
   });
   window.__DSQ_QUOTA_RECEIVE__=receiveScoped;

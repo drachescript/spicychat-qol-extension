@@ -91,9 +91,21 @@
   // edited-greeting creation successes, including a new conversation on a bot.
   window.addEventListener('ds-qol-native-chat-write-v1',e=>{void(async()=>{
     const d=JSON.parse(e.detail);if(!cloneUuid(d.bot)||!cloneUuid(d.conversation)||!['generation','creation'].includes(d.kind)||!/^[a-f0-9]{64}$/.test(d.accountScope||'')||!Number.isSafeInteger(d.at)||Math.abs(Date.now()-d.at)>30000)return;
-    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;if(cfg?.history!==true)return;
     const scope=await cloneScope(),bearer=await DS.readObservedAccountScope?.();if(!scope||bearer?.scope!==d.accountScope||await cloneScope()!==scope)return;
-    await recordHistoryInvalidation({...d,scope});
+    if(d.kind==='creation'&&navigator.locks?.request){
+      const key='dsqConversationCreationV1:'+scope;
+      await navigator.locks.request(key,async()=>{
+        if(await cloneScope()!==scope)return;
+        const raw=(await DS.storageGet([key],{strict:true}))[key];
+        if(raw!==undefined&&raw?.version!==1)return;
+        const rows={...(raw?.rows||{})};
+        if(rows[d.conversation]||Object.keys(rows).length>=10000)return;
+        rows[d.conversation]={bot:d.bot,observedAt:d.at,sourceEvidence:'explicit-native-creation-receipt'};
+        await DS.storageSet({[key]:{version:1,rows}},{immediate:true});
+      });
+    }
+    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;
+    if(cfg?.history===true)await recordHistoryInvalidation({...d,scope});
   })().catch(()=>{});});
   window.addEventListener('ds-qol-native-model-v1',e=>{void (async()=>{
     const d=JSON.parse(e.detail),route=location.pathname.toLowerCase().match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i);
@@ -121,6 +133,17 @@
     });
     await recordHistoryInvalidation({scope,bot:d.bot,conversation:d.destination,at:d.observedAt,kind:'clone'});
   })().catch(()=>{});});
+  DS.readVerifiedConversationCreations=async()=>{
+    try{const scope=await cloneScope();if(!scope)return {};
+      const key='dsqConversationCreationV1:'+scope,raw=(await DS.storageGet([key],{strict:true}))[key];
+      return await cloneScope()===scope&&raw?.version===1?raw.rows||{}:{};
+    }catch{return {};}
+  };
+  DS.readVerifiedConversationCreation=async(conversation,bot)=>{
+    if(!cloneUuid(conversation)||!cloneUuid(bot))return null;
+    const row=(await DS.readVerifiedConversationCreations())[conversation.toLowerCase()];
+    return row?.bot===bot.toLowerCase()?row:null;
+  };
   DS.readVerifiedConversationClones=async()=>{
     try{const scope=await cloneScope();if(!scope)return {};
       const key='dsqCloneAncestryV1:'+scope,raw=(await DS.storageGet([key],{strict:true}))[key];
@@ -134,8 +157,8 @@
   };
   // Explicit account-bound roster read, reusing the native stats metadata path.
   // This is not a scanner or a periodic request.
-  DS.readPersonaHistoryRoster=async accountId=>{
-    if(DS.state.settings?.enablePersonaChatHistory!==true||!DS.state.settings.enabled)throw Error('Persona history disabled.');
+  DS.readPersonaHistoryRoster=async (accountId,library=false)=>{
+    if(!(library?DS.state.settings?.enablePersonaOrganizer&&DS.state.settings.personaOrgLibrary!==false:DS.state.settings?.enablePersonaChatHistory===true)||!DS.state.settings.enabled)throw Error('Persona history disabled.');
     const read=()=>request({action:'personaMetadata',accountId});
     const r=navigator.locks?.request?await navigator.locks.request('dsq-research-export-v1',{mode:'shared',ifAvailable:true},l=>l?read():null):null;
     if(!r?.ok||!Array.isArray(r.rows))throw Error('Verified Persona roster unavailable.');return r.rows;

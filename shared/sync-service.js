@@ -142,6 +142,7 @@
   }
 
   function keyAllowed(prefs, key) {
+    if (/^(?:dsqPersona(?:Library|Inbox|Consent|AutoDevices|Image)\w*|qolPrivatePersonaLibraryV1_)/.test(String(key))) return false;
     if (String(key).startsWith("qolPrivateForYouV1_") || String(key).startsWith("qolPrivateScannerV1_") || String(key).startsWith("qolPrivatePersonaCorrectionsV1_")) return false; // Explicit encrypted transport only.
     if (parseListDataKey(key)) return true; // The list direction is checked separately.
     const allowed = allowedKeySet(prefs);
@@ -1629,8 +1630,9 @@
     const {state,auth}=await getSyncContext();
     if(!state.accountId||!auth.token||state.paused||!await cloudProviderSelected())throw Error('Link and unpause QoL Cloud Sync first.');
     const corrections=internal&&message.kind==='personaCorrections';
-    const cacheKey=corrections?'dsqPersonaCorrectionsCloudCacheV1':SCANNER_SYNC_CACHE;
-    const key=(corrections?'qolPrivatePersonaCorrectionsV1_':'qolPrivateScannerV1_')+scope,chunkKey=i=>key+'_'+i;
+    const library=internal&&message.kind==='personaLibrary';
+    const cacheKey=library?'dsqPersonaLibraryCloudCacheV1':corrections?'dsqPersonaCorrectionsCloudCacheV1':SCANNER_SYNC_CACHE;
+    const key=(library?'qolPrivatePersonaLibraryV1_':corrections?'qolPrivatePersonaCorrectionsV1_':'qolPrivateScannerV1_')+scope,chunkKey=i=>key+'_'+i;
     const validManifest=v=>v&&v.version===1&&/^[a-f0-9-]{36}$/.test(v.id||'')&&Number.isInteger(v.count)&&v.count>=1&&v.count<=19&&/^[A-Za-z0-9+/=]{24}$/.test(v.salt||'');
     const validChunk=v=>v&&/^[A-Za-z0-9+/=]{16}$/.test(v.iv||'')&&typeof v.cipher==='string'&&v.cipher.length<=48000&&/^[A-Za-z0-9+/=]+$/.test(v.cipher);
     // A scope/device/account-bound ciphertext cache makes a receiver's periodic
@@ -1661,6 +1663,7 @@
     const deletedKeys=Array.from({length:Math.max(0,(manifest?.count||0)-next.count)},(_,i)=>chunkKey(next.count+i));
     // Combined changed/deleted keys remain at most 20. Revision protects against concurrent writes.
     if(internal){const current=(await strictStorageGet([SCANNER_SYNC_CONFIG]))[SCANNER_SYNC_CONFIG];if(!scannerConfigMatches(current,latest.state)||!scannerUpload(current)||current.scope!==scope||corrections&&current.personaCorrections!==true)throw Error('Scanner upload consent or device role changed.');}
+    if(library){const k='dsqPersonaConsentV1:'+scope,opt=(await strictStorageGet([k]))[k];if(!opt||opt.deviceId!==state.deviceId||opt.cloudAccount!==state.accountId||message.addingAvatars&&opt.avatars!==true)throw Error('Private Persona sync consent changed.');}
     await api('/v1/sync',{method:'POST',token:auth.token,body:{changes,deletedKeys,baseRevision:revision}});
     // Leave the old cache revision intact; the next incremental read observes the acknowledged patch.
     return {ok:true};
@@ -1685,7 +1688,7 @@
   const scannerB64=v=>btoa(Array.from(v,b=>String.fromCharCode(b)).join(""));
   const scannerUn64=v=>Uint8Array.from(atob(v),c=>c.charCodeAt(0));
   const scannerDerive=(base,salt)=>crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-  const scannerAAD=(scope,id,i,n,kind="scanner")=>new TextEncoder().encode((kind==="personaCorrections"?"qol-private-persona-corrections-v1:":kind==="forYou"?"qol-private-for-you-chunks-v2:":"qol-private-scanner-v1:")+scope+":"+id+":"+i+":"+n);
+  const scannerAAD=(scope,id,i,n,kind="scanner")=>new TextEncoder().encode((kind==="personaLibrary"?"qol-private-persona-library-v1:":kind==="personaCorrections"?"qol-private-persona-corrections-v1:":kind==="forYou"?"qol-private-for-you-chunks-v2:":"qol-private-scanner-v1:")+scope+":"+id+":"+i+":"+n);
   const scannerUuid=id=>typeof id==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
   const scannerCount=v=>Number.isSafeInteger(v)&&v>=0?v:0;
   const scannerText=(v,n)=>typeof v==="string"?v.slice(0,n):"";
@@ -1738,7 +1741,7 @@
     if(!Array.isArray(remote.chunks)||remote.chunks.length!==m.count)throw Error("Incomplete encrypted scanner data");
     try{for(let i=0;i<m.count;i++){const c=remote.chunks[i];parts.push(new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:scannerUn64(c.iv),additionalData:scannerAAD(scope,m.id,i,m.count,kind)},k,scannerUn64(c.cipher))));}}catch{throw Error("The private scanner key does not match the cloud snapshot. Re-enter the same passphrase on this device.");}
     const packed=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){packed.set(p,offset);offset+=p.length;}
-    const value=JSON.parse(new TextDecoder().decode(await scannerTransform(packed,false,32*1024*1024)));return kind==="personaCorrections"?correctionValidate(scope,value):kind==="forYou"?privateFyValidate(scope,value):scannerValidate(scope,value);
+    const value=JSON.parse(new TextDecoder().decode(await scannerTransform(packed,false,32*1024*1024)));return kind==="personaLibrary"?libraryProjection(scope,value):kind==="personaCorrections"?correctionValidate(scope,value):kind==="forYou"?privateFyValidate(scope,value):scannerValidate(scope,value);
   }
   async function scannerEncrypt(scope,v,base,kind="scanner"){
     const packed=await scannerTransform(new TextEncoder().encode(JSON.stringify(v)),true,19*34000);
@@ -1829,6 +1832,104 @@
     }
     return correctionValidate(scope,{version:1,account:scope,rows});
   }
+  // Encrypted, append-only Persona exchange. Neither assignments nor identity
+  // mappings become active on the receiving device without local review.
+  function libraryProjection(scope,source){
+    if(!source)return null;
+    if(source.format!=='dsq-persona-library'||source.version!==1||source.scope!==scope||!Array.isArray(source.rows))throw Error('Invalid private Persona library.');
+    const rows=source.rows.map(r=>{
+      if(!scannerUuid(r.local)||!Array.isArray(r.ids)||!r.ids.every(scannerUuid)||!Array.isArray(r.versions)||!r.versions.some(v=>v.id===r.head))throw Error('Invalid Persona identity.');
+      const versions=r.versions.map(v=>{
+        if(!scannerUuid(v.id)||!Number.isSafeInteger(v.at)||typeof v.data?.name!=='string'||typeof v.data?.highlights!=='string'||!/^[a-f0-9]{64}$/.test(v.hash)||v.data.image&&!/^[a-f0-9]{64}$/.test(v.data.image))throw Error('Invalid Persona revision.');
+        return {id:v.id,hash:v.hash,at:v.at,data:v.data,keep:!!v.keep};
+      });
+      return {local:r.local,ids:r.ids,archived:!!r.archived,head:r.head,versions};
+    });
+    const images={},refs=new Set(rows.flatMap(r=>r.versions.map(v=>v.data.image)).filter(Boolean));
+    for(const [id,src] of Object.entries(source.images||{})){
+      if(!refs.has(id)||typeof src!=='string'||src.length>7100000||!/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(src))throw Error('Invalid private avatar reference.');
+      images[id]=src;
+    }
+    return {format:'dsq-persona-library',version:1,scope,rows,...(Object.keys(images).length?{images}:{})};
+  }
+  function combineLibrary(scope,remote,local){
+    const map=new Map();
+    for(const r of [...(remote?.rows||[]),...(local?.rows||[])]){
+      const existing=map.get(r.local);
+      if(!existing){map.set(r.local,structuredClone(r));continue;}
+      existing.ids=[...new Set([...existing.ids,...r.ids])].sort();
+      const versions=new Map(existing.versions.map(v=>[v.id,v]));
+      for(const v of r.versions){
+        const prior=versions.get(v.id);
+        if(prior&&prior.hash!==v.hash)throw Error('Private Persona conflict. Both copies retained.');
+        if(!prior){versions.set(v.id,v);if(v.id===r.head)existing.head=v.id;}
+        else if(v.keep)prior.keep=true;
+      }
+      existing.versions=[...versions.values()].sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id));
+    }
+    const rows=[...map.values()].sort((a,b)=>a.local.localeCompare(b.local));
+    for(const r of rows)r.ids.sort();
+    const images={...remote?.images,...local?.images};
+    return {format:'dsq-persona-library',version:1,scope,rows,...(Object.keys(images).length?{images}:{})};
+  }
+  async function syncLibrary(c,base,verify){
+    const scope=c.scope,kind='personaLibrary',key='dsqPersonaLibraryV1:'+scope,inbox='dsqPersonaInboxV1:'+scope;
+    const consent=async()=>{const k='dsqPersonaConsentV1:'+scope,d=(await strictStorageGet([k]))[k];return d?.deviceId===c.deviceId&&d?.cloudAccount===c.cloudAccount&&!!c.deviceId&&!!c.cloudAccount;};
+    if(!await consent())return '';
+    const imageConsent=async()=>{const k='dsqPersonaConsentV1:'+scope;return (await strictStorageGet([k]))[k]?.avatars===true;};
+    const avatars=await imageConsent();
+    const check=async()=>{await verify();if(!await consent()||avatars!==await imageConsent())throw Error('Persona sharing changed.');};
+    const local=scannerUpload(c)?libraryProjection(scope,(await strictStorageGet([key]))[key]):null;
+    const result=await privateScannerTransport({action:'read',scope,kind},null,true);
+    let remote=await scannerDecrypt(scope,result,base,kind),note='';
+    if(local?.rows.length){
+      const merged=combineLibrary(scope,remote,local);
+      // Preserve remote images even on text-only producers. New uploads need
+      // additional consent. Try the most recent heads first, then revisions.
+      const original=merged.images,images={...original};
+      let deferred=0,added=0;
+      if(avatars){
+        const versions=local.rows.flatMap(r=>r.versions.map(v=>({v,head:v.id===r.head}))).sort((a,b)=>Number(b.head)-Number(a.head)||b.v.at-a.v.at);
+        let remaining=760000-Object.values(images).reduce((n,x)=>n+x.length,0);
+        const seen=new Set();
+        for(const {v} of versions){
+          const id=v.data.image;
+          if(!id||images[id]||seen.has(id))continue;
+          seen.add(id);
+          if(remaining<64){deferred++;continue;}
+          const k='dsqPersonaImageV1:'+scope+':'+id,src=(await strictStorageGet([k]))[k];
+          if(typeof src!=='string'||src.length>remaining||!/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(src)){deferred++;continue;}
+          const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',scannerUn64(src.split(',')[1]))),b=>b.toString(16).padStart(2,'0')).join('');
+          if(digest!==id){deferred++;continue;}
+          images[id]=src;remaining-=src.length;added++;
+        }
+        if(added)merged.images=images;
+      }
+      if(!equalValue(merged,remote)){
+        let encrypted;
+        try{encrypted=await scannerEncrypt(scope,merged,base,kind);}
+        catch(e){
+          if(!added||!/size limit/.test(e.message))throw e;
+          if(original)merged.images=original;else delete merged.images;
+          deferred+=added;added=0;
+          if(!equalValue(merged,remote))encrypted=await scannerEncrypt(scope,merged,base,kind);
+        }
+        await check();
+        if(encrypted){
+        await privateScannerTransport({action:'write',scope,kind,expected:result.manifest,addingAvatars:added>0,...encrypted},null,true);remote=merged;
+        }
+      }
+      if(deferred)note=' '+deferred+' avatars unavailable or over the sync limit. Use a portable backup.';
+    }
+    if(scannerDownload(c)&&remote){
+      const prior=libraryProjection(scope,(await strictStorageGet([inbox]))[inbox]);
+      const next=combineLibrary(scope,prior,remote);
+      if(!avatars)delete next.images;
+      await check();
+      if(!equalValue(next,prior)&&(!await storageSet({[inbox]:next})||!equalValue((await strictStorageGet([inbox]))[inbox],next)))throw Error('Persona inbox save unconfirmed.');
+    }
+    return 'Private Persona sync checked.'+note;
+  }
   async function syncPersonaCorrections(c,base,verify){
     if(c.personaCorrections!==true)return "";
     const scope=c.scope,key=correctionKey(scope),imported=correctionImportedKey(scope);
@@ -1860,6 +1961,7 @@
       const base=await scannerVault("get",scannerVaultId(c));if(!base)throw Error("Unlock scanner sync with your passphrase on this device.");
       const verify=async()=>{const latest=await getSyncContext(),v=(await strictStorageGet([SCANNER_SYNC_CONFIG]))[SCANNER_SYNC_CONFIG];if(!scannerConfigMatches(v,latest.state)||v.scope!==c.scope||v.role!==c.role||v.personaCorrections!==c.personaCorrections||latest.state.paused||latest.auth.token!==auth.token||!await cloudProviderSelected())throw Error("Scanner sync account or device role changed.");};
       let correctionStatus="",correctionError=false;try{correctionStatus=await syncPersonaCorrections(c,base,verify);}catch(e){correctionError=true;correctionStatus="Persona corrections: "+safeErrorMessage(e);}
+      try{const result=await syncLibrary(c,base,verify);if(result)correctionStatus=[correctionStatus,result].filter(Boolean).join(' · ');}catch(e){correctionError=true;correctionStatus+=' Persona Library: '+safeErrorMessage(e);}
       // Sync only persisted evidence; running jobs and raw checkpoints never enter the projection.
       const local=scannerUpload(c)?scannerProjection(c.scope,await strictStorageGet(scannerDataKeys(c.scope))):null;
       const actualLocal=local&&[local.usage,local.favorites,local.collections,local.metadata,local.inventory].some(Boolean)?local:null;

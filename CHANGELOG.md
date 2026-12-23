@@ -2,6 +2,43 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.34
+- Added individual switches for Rulebook card links, Public Personality and Discover filter shortcuts, public chatbot metadata tracking, alphabetical card sorting, Lorebook keyword layout, mobile layout adjustments, manual listing refill and footer customization. Newly exposed features start off; existing saved settings and data are kept.
+- Turning off optional layout controls restores the native layout. Optional metadata collection stops when disabled. Improved the initial opt-in presets for older features.
+- Improved generation statistics recovery after backgrounding or a storage failure. Exports can save model evidence even when the statistics display is off. Routine retries no longer show a warning, and genuine save failures are reported separately from chat messages.
+- Improved compatibility with S.AI Toolkit 1.3.8. Both extensions keep their own statistics storage, and QoL uses native message identity to avoid mixing reply versions.
+- The optional Lorebook header shortcut is now off by default. Hover over or select a public book to preview its description and available entries without leaving the chat.
+- Fixed custom chat colors and fonts targeting the wrong part of a message when statistics are present. QoL colors are preferred by default; the existing native Appearance option is preserved for users who enabled it.
+- Check saved Personas for missing pictures or damaged backups and retry linked copies. Automatic setup remembers unfinished work and waits for the shared scanner.
+- On supported Persona menus, automatic backup can now save a fresh copy before you delete. Choose Delete again to continue to SpicyChat’s confirmation.
+- Filter the Library by folder, sort your Personas and build assignment rules by choosing a match type. Reuse pictures from older revisions.
+- Wardrobe keeps your prepared picture during a rotation and warns you when linked books differ.
+- Chat exports wait longer for account checks and slow down when SpicyChat asks them to retry. Switching chats stops the old operation.
+- Large exports give the browser more time to respond. Old message pages leave memory sooner, and Inspector gets fewer repeated updates.
+- Automatic Persona backup can discover missing Personas from the native roster, including those outside the visible cards.
+- Fixed Wardrobe rotation for local Personas with unverified book information. Review and confirm the missing information before continuing.
+- Open Library & Wardrobe on My Personas to create local Personas, organize them, save backups and compare older versions. Automatic backups are optional.
+- Restore individual fields or an entire revision, protect important copies and import older Full Persona ZIPs. Keep portable backups outside your browser.
+- Prepare a native Persona from a local copy. Review the draft before creating it. After recreation, confirm the new ID to keep earlier chat links and assignment rules together. QoL never deletes a native Persona for you.
+- Load a Persona avatar from an HTTPS image link or a local file. Saved copies can share the same image.
+- Added optional encrypted Persona sync for linked devices. Review received versions before importing. You can separately enable avatar sharing. Keep a portable backup for pictures that do not fit.
+- Added Speed Verify All to check entire chat histories for older edits, regenerations and deletions while still skipping unchanged backed-up chats. Interrupted runs keep their original mode.
+- Added an optional Image Settings shortcut in the chat header. It opens native generation settings without generating an image.
+- Improved Firefox compatibility for native locks, account checks, Favorites recovery and quota information, and improved scanner sync availability messages without removing Persona correction sync.
+- Speed Export can now skip unchanged conversations that are already backed up in a restored ZIP cache. New and changed conversations are saved together in smaller incremental backups. You can still export every conversation, and no ZIP is created if nothing changed. Keep your previous backups.
+- Added Restore Research ZIP cache. Existing normal, Speed and merged ZIPs can seed an account-scoped history baseline for future incremental exports. Live catch-up checks recent overlapping messages and falls back to a full history read when necessary. Fresh and Verify all still perform full checks.
+- Speed and normal Research Export ZIPs can now be merged together. The newest verified chat history wins, while memories and character metadata are retained independently. Older story and generation snapshots are marked as historical, not current.
+- The local ZIP merger now also supports normal Research Exports. It preserves memories, character metadata, Rulebooks, Story Moments, directives and available generation evidence, and combines split conversations without fetching them again.
+- Added a local tool to merge existing Speed Export ZIP parts without fetching chats again. It verifies the original files and keeps new parts below 250 MB. You can also merge separate exports from the same account; duplicate conversations keep the newest verified history, even when a newer incomplete copy exists. Older ZIPs without account IDs can be merged after manual confirmation; known account mismatches are still blocked.
+- Chat exports now label greetings, normal messages, regenerated replies and continuations when confirmed. Older alternative replies and unknown types are kept separate.
+- Chat and Research exports distinguish confirmed new and cloned conversations from conversations with unknown origins.
+- Exports check for new messages before saving or copying and retain unverified backups instead of silently treating them as complete.
+- Improved checkpoint handling for larger native history pages.
+- Speed Export now fills ZIP parts by compressed size instead of splitting after every 500 conversations. New parts have a 250 MB limit.
+- Improved Bulk Dislike helper tab reuse and readiness checks.
+- Support info now includes scanner progress, For You ranking totals, private sync status and verified incoming/outgoing list changes.
+- Simplified the large chat export heading.
+
 ## 0.3.33
 - Added a Favorites heart to add or remove bots from For You, plus a quick block button. You can undo newly added Favorites. Live removal verification is still pending.
 - Added easier For You preferences for tags, personalities and multiple Personas. Mark interests as preferred, okay, avoid or excluded.
@@ -670,3 +707,4 @@ Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHAN
 - Improved Settings, Bot Status and chat performance.
 - Improved individual and bulk Lorebook backups, including large Lorebooks and exports without tag expansion.
 - Improved large Lorebook imports with saved progress, pause, resume and recovery.
+

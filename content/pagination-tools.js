@@ -77,15 +77,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(document.hidden||location.pathname!==job.path||DS.state?.settings?.enabled!==true){stopNativeJump();return;}
     const current=currentPageFromButtons();
     if(current===job.target){stopNativeJump(`Page ${current}`);return;}
-    if(!current||job.hops>=12||Date.now()-job.started>20000){stopNativeJump("Could not reach that page through the native paginator.");return;}
-    if(job.waiting===current){job.timer=setTimeout(()=>stepNativeJump(job),350);return;}
+    if(!current||job.hops>=60||Date.now()-job.started>90000){stopNativeJump("Could not reach that page through the native paginator.");return;}
+    if(job.waiting===current){if(Date.now()-job.clickedAt>12000){stopNativeJump('Native paginator did not advance. Retry when the page has loaded.');return;}job.timer=setTimeout(()=>stepNativeJump(job),350);return;}
     const direction=Math.sign(job.target-current);
     const candidates=nativePageButtons().map(node=>({node,page:Number(node.getAttribute("aria-label")?.replace(/^page-/,""))}))
       .filter(x=>Number.isSafeInteger(x.page)&&!x.node.disabled&&x.node.getAttribute("aria-disabled")!=="true"&&Math.sign(x.page-current)===direction&&Math.sign(job.target-x.page)!==-direction)
       .sort((a,b)=>Math.abs(a.page-job.target)-Math.abs(b.page-job.target));
     const next=candidates[0]?.node||paginatorParent()?.querySelector(`button[aria-label="${direction>0?"next":"previous"}-page"]`);
     if(!next||next.disabled||next.getAttribute("aria-disabled")==="true"){stopNativeJump("That page is not available in this listing.");return;}
-    job.waiting=current;job.hops++;next.click();job.timer=setTimeout(()=>stepNativeJump(job),350);
+    job.waiting=current;job.clickedAt=Date.now();job.hops++;next.click();job.timer=setTimeout(()=>stepNativeJump(job),350);
   }
   function navigateToPage(page, settings = DS.state?.settings || {}, allowHops=false) {
     const max = Math.min(ABSOLUTE_MAX_PAGE, pageLimit(settings));
@@ -595,7 +595,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(previous!==listingPath||!returnAttempt)beginReturn(previous);
     const r=returnAttempt;if(!r)return;
     const {saved}=r;
-    if(saved.path!==location.pathname||Date.now()-r.started>8000){returnAttempt=null;return;}
+    if(saved.path!==location.pathname||Date.now()-r.started>(r.pageTried?100000:15000)){returnAttempt=null;return;}
     if(!paginatorParent())return;
     if(!r.urlChecked){
       r.urlChecked=true;
@@ -623,7 +623,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
     if(currentPage()!==saved.page){
-      if(!r.pageTried){r.pageTried=true;navigateToPage(saved.page);}
+      if(!r.pageTried){r.pageTried=true;navigateToPage(saved.page,DS.state?.settings||{},true);}
       return;
     }
     returnAttempt=null;

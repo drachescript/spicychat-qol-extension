@@ -266,7 +266,8 @@ async function releaseQuickDislikeBulkWorker(runId) {
     const inOtherRun = [...quickDislikeBulkWorkerTabs.values()].some(value => Number(value) === tabId);
     if (inOtherRun) { released = true; continue; }
     const tab = await tabsGet(tabId);
-    if (quickDislikeWorkerUrlInfo(tab?.url || tab?.pendingUrl || "")) {
+    const owner=retainedQuickDislikeOwner(tab);
+    if (owner?.bulkRunId===id&&await proveQuickDislikeOwner(tab,owner)) {
       await closeQuickDislikeTab(tabId, "quickDislikeBulkReleased", { runId: id });
       released = true;
     }
@@ -281,20 +282,35 @@ async function findQuickDislikeWorkersForBulkRun(runId) {
   return tabs.filter(tab => quickDislikeWorkerUrlInfo(tab?.url || tab?.pendingUrl || "")?.bulkRunId === id);
 }
 
+const quickDislikePreparedOwners=new Map();
+function retainedQuickDislikeOwner(tab){
+  if(!tab||tab.active===true)return null;
+  const marked=quickDislikeWorkerUrlInfo(tab.url||tab.pendingUrl||"");
+  if(marked)return marked;
+  const owner=quickDislikePreparedOwners.get(Number(tab.id));
+  if(!owner)return null;
+  try{const url=new URL(tab.url);return isSpicyChatUrl(url.href)&&url.pathname.match(/^\/chat\/([^/]+)(?:\/|$)/i)?.[1]?.toLowerCase()===owner.botId?owner:null;}catch{return null;}
+}
+async function proveQuickDislikeOwner(tab,owner){
+  if(!tab||tab.active===true||!owner)return false;
+  if(quickDislikeWorkerUrlInfo(tab.url||tab.pendingUrl||""))return true;
+  const proof=await tabsSendMessageWithTimeout(tab.id,{type:"DS_QUICK_DISLIKE_READY",botId:owner.botId,jobId:owner.jobId},1200);
+  return proof?.ok===true&&proof.botId===owner.botId&&proof.jobId===owner.jobId&&!!proof.documentId;
+}
 async function findPersistentQuickDislikeWorker(sessionId = "", runId = "") {
   const owned = info => !!info?.persistent && !!sessionId && info.sessionId === sessionId && (!info.bulkRunId || info.bulkRunId === runId);
   const mapped = Number(quickDislikePersistentWorkerTabId);
   if (Number.isFinite(mapped)) {
     const tab = await tabsGet(mapped);
-    const info = tab ? quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "") : null;
-    if (tab && owned(info)) return tab;
+    const info = retainedQuickDislikeOwner(tab);
+    if (tab && owned(info)&&await proveQuickDislikeOwner(tab,info)) return tab;
     quickDislikePersistentWorkerTabId = null;
   }
 
   const tabs = await quickDislikeWorkerTabs();
   const candidates = tabs.filter(tab => {
     const info = quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "");
-    return owned(info);
+    return tab.active!==true&&owned(info);
   });
   candidates.sort((a, b) => Number(b.lastAccessed || 0) - Number(a.lastAccessed || 0));
   const tab = candidates[0] || null;
@@ -348,14 +364,14 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
     const mappedId = Number(quickDislikeBulkWorkerTabs.get(runId));
     if (Number.isFinite(mappedId) && mappedId > 0) {
       const candidate = await tabsGet(mappedId);
-      const owner = quickDislikeWorkerUrlInfo(candidate?.url || candidate?.pendingUrl || "");
-      if (owner?.bulkRunId === runId && owner.persistent && owner.sessionId === runtimeSession.id) existing = candidate;
+      const owner = retainedQuickDislikeOwner(candidate);
+      if (owner?.bulkRunId === runId && owner.persistent && owner.sessionId === runtimeSession.id&&await proveQuickDislikeOwner(candidate,owner)) existing = candidate;
       else quickDislikeBulkWorkerTabs.delete(runId);
     }
     if (!existing) {
       const runTabs = (await findQuickDislikeWorkersForBulkRun(runId)).filter(tab => {
         const owner = quickDislikeWorkerUrlInfo(tab.url || tab.pendingUrl || "");
-        return owner?.persistent && owner.sessionId === runtimeSession.id;
+        return tab.active!==true&&owner?.persistent && owner.sessionId === runtimeSession.id;
       });
       runTabs.sort((a, b) => Number(b.lastAccessed || 0) - Number(a.lastAccessed || 0));
       existing = runTabs[0] || null;
@@ -376,6 +392,7 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
     if (updated?.protected) return {ok:false,tabId:null,reusable:true,error:updated.error||"Worker tab protected"};
     if (!updated?.ok) {
       quickDislikeWorkerTabIds.delete(existingId);
+      quickDislikePreparedOwners.delete(existingId);
       if (Number(quickDislikePersistentWorkerTabId) === existingId) quickDislikePersistentWorkerTabId = null;
       if (runId) quickDislikeBulkWorkerTabs.delete(runId);
       existing = null;
@@ -384,6 +401,7 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
     if (existing) {
       quickDislikeRequireReloadTabs.delete(existingId);
       quickDislikeWorkerTabIds.add(existingId);
+      quickDislikePreparedOwners.set(existingId,{botId,jobId,bulkRunId:runId,sessionId:runtimeSession.id,persistent:true});
       quickDislikePersistentWorkerTabId = existingId;
       if (runId) quickDislikeBulkWorkerTabs.set(runId, existingId);
       let duplicateClosed = 0;
@@ -411,6 +429,7 @@ async function prepareQuickDislikeWorkerTab(url, bulkRunId = "", job = {}) {
     return { ok: false, tabId: null, reusable: true, error: created.error || "" };
   }
   quickDislikeWorkerTabIds.add(tabId);
+  quickDislikePreparedOwners.set(tabId,{botId,jobId,bulkRunId:runId,sessionId:runtimeSession.id,persistent:true});
   quickDislikePersistentWorkerTabId = tabId;
   if (runId) quickDislikeBulkWorkerTabs.set(runId, tabId);
   return { ok: true, tabId, reusable: true, reused: false, reusedWithoutReload: false, recovered: false, duplicateClosed: 0 };

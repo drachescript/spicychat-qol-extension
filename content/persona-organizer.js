@@ -1188,7 +1188,7 @@ ${description}`);
 
   function findToolbarHost() {
     const search = document.querySelector("input[aria-label='Search...'], input[placeholder='Search...']");
-    if (!search) return null;
+    if (!search) return document.querySelector("a[href$='/personas/create']")?.parentElement || document.querySelector("[data-translate-key='personas:page.title']")?.parentElement?.parentElement || null;
     let node = search.parentElement;
     for (let i = 0; node && i < 8; i++, node = node.parentElement) {
       const cls = String(node.className || "");
@@ -1913,7 +1913,980 @@ ${description}`);
     return [...personas].sort((a, b) => rankFor(a?.id) - rankFor(b?.id));
   };
 
+  // Private Persona Library. Native identities are evidence, never name matches.
+  const wardrobe = (() => {
+    const uuid = () => crypto.randomUUID(), stamp = () => Date.now();
+    const libraryKey = scope => 'dsqPersonaLibraryV1:'+scope;
+    const imageKey = (scope,id) => 'dsqPersonaImageV1:'+scope+':'+id;
+    const hex = /^[a-f0-9]{64}$/;
+    const pack = v => JSON.stringify(v,(_,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+    const hash = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      typeof value==='string'?new TextEncoder().encode(value):value)),b=>b.toString(16).padStart(2,'0')).join('');
+    const current = r => r?.versions.find(v=>v.id===r.head);
+    const byNative = (db,id) => db.rows.find(r=>r.ids.includes(id));
+    const prefs = {mode:'Manual',keep:10,days:0,images:'URL + local copy',avatar:true,books:true,
+      discover:true,modify:true,beforeDelete:true,idle:false,rules:false,assistant:true,budget:3};
+    const empty = scope => ({format:'dsq-persona-library',version:1,scope,rows:[],prefs:{...prefs},queue:[],seq:0});
+    let view=null, route='', timer=0, observed='', running=false, status='', epoch=0;
+    const allowed = () => organizerEnabled() && enabledOption('personaOrgLibrary') && !DS.isQolPausedForTab?.() &&
+      !DS.isQolWorkerTab?.() && !new URLSearchParams(location.search).has('dsPersonaRefresh');
+    const assert=(ok,msg='Invalid Persona backup')=>{if(!ok)throw Error(msg);};
+    const get=async key=>(await DS.storageGet([key],{strict:true}))[key];
+    async function account(explicit=false){
+      assert(allowed(),'Enable Persona Manager and Local Library first.');
+      const id=await DS.readPersonaHistoryAccount?.({cachedOnly:!explicit});
+      assert(typeof id==='string'&&id.length>0&&id.length<=160,'Verify your signed-in account on My Personas first.');
+      const scope=await hash('dsq-your-stats-native-account-v1:'+(PERSONA_UUID.test(id)?id.toLowerCase():id));
+      return {id,scope,route:location.href};
+    }
+    async function guard(a){
+      assert(allowed() && a.route===location.href && DS.canStartForegroundWork?.()!==false &&
+        await DS.readPersonaHistoryAccount?.({cachedOnly:true})===a.id && a.route===location.href,
+        'Account, tab or page changed. Reopen the Library.');
+    }
+    async function load(a){
+      const db=await get(libraryKey(a.scope));await guard(a);
+      if(db===undefined)return empty(a.scope);
+      assert(db?.version===1&&db.scope===a.scope&&Array.isArray(db.rows)&&Array.isArray(db.queue)&&db.prefs,
+        'Library could not be read. Existing data was left untouched.');
+      return db;
+    }
+    function storageMatches(copy,db){
+      return JSON.stringify(copy)===JSON.stringify(db)||pack(copy)===pack(db);
+    }
+    async function commit(a,change){
+      assert(navigator.locks?.request,'This device needs Web Locks for safe Persona writes.');
+      return navigator.locks.request('dsq-persona-library:'+a.scope,async()=>{
+        const db=await load(a),before=JSON.stringify(db),prior=refs(db);
+        await change(db);
+        const live=refs(db);
+        for(const id of live)if(!prior.has(id)&&!db.allowMissingImages)assert(typeof await get(imageKey(a.scope,id))==='string','The local avatar is missing. Retry with a verified copy.');
+        delete db.allowMissingImages;
+        const unused=[...new Set([...(db.unused||[]),...prior])].filter(id=>!live.has(id)&&hex.test(id));
+        if(unused.length||db.unused)db.unused=unused;
+        if(before===JSON.stringify(db))return db;
+        const key=libraryKey(a.scope);db.seq++;db.changed=stamp();
+        await guard(a);
+        assert(await DS.storageSet({[key]:db},{immediate:true})!==false && storageMatches(await get(key),db),
+          'Storage could not confirm the save. Check free space and reopen the Library.');
+        await guard(a);return db;
+      });
+    }
+    function make(db,id=uuid(),native=null){
+      assert(PERSONA_UUID.test(id)&&!db.rows.some(r=>r.local===id||r.ids.includes(id)),'Identity conflict');
+      const r={local:id,ids:native?[native]:[],native,versions:[],head:null,archived:false};
+      db.rows.push(r);return r;
+    }
+    const miniCache=new WeakMap();
+    function mini(db,id){
+      const engine=globalThis.DSQPersonaRules;if(!engine)return id;
+      if(!miniCache.has(db)){
+        const counts=new Map();
+        for(const key of new Set(db.rows.flatMap(r=>[r.local,...r.ids]))){const base=engine.miniBase(key);counts.set(base,(counts.get(base)||0)+1);}
+        miniCache.set(db,counts);
+      }
+      const base=engine.miniBase(id);return miniCache.get(db).get(base)>1?base+'-'+id.replace(/-/g,'').toUpperCase():base;
+    }
+    const bookKeys=['lorebook','rulebook'];
+    function refs(db){
+      return new Set([...db.rows.flatMap(r=>r.versions.map(v=>v.data.image)),db.pending?.avatar].filter(Boolean));
+    }
+    function gaps(d){
+      const issues=[];
+      if(!d?.name?.trim()||typeof d.highlights!=='string'||!d.highlights.trim())issues.push('name or Highlights');
+      if(!d?.settled)issues.push('settled native editor');
+      if(d?.avatar&&!d.image)issues.push('avatar bytes');
+      if(!d?.avatar&&!d?.image)issues.push('avatar state unknown');
+      if(typeof d?.default!=='boolean')issues.push('default status');
+      for(const k of bookKeys)if(!d?.[k]?.confirmed)issues.push(k+' '+(d?.[k]?.status||'unknown'));
+      return issues;
+    }
+    function prune(db,r){
+      const live=r.versions.find(v=>!gaps(v.data).length&&v.nativeVerified);
+      const n=db.prefs.keep,days=db.prefs.days;
+      r.versions=r.versions.filter((v,i)=>v.keep||v===live||v.id===r.head||v.id===r.lastNative||v.conflict||
+        db.pending?.versions?.includes(v.id)||((!n||i<n)&&(!days||stamp()-v.at<days*86400000)));
+    }
+    async function revise(db,r,data,why,native=false){
+      const digest=await hash(pack(data)),prev=current(r);
+      if(native&&r.versions.some(v=>v.id===r.lastNative&&v.hash===digest))return;
+      if(prev?.hash===digest&&(!native||prev.nativeVerified))return;
+      const conflict=native&&prev&&(!prev.nativeVerified||!data.settled&&prev.data.settled);
+      const v={id:uuid(),at:stamp(),why,data,hash:digest,keep:false,nativeVerified:native,
+        fields:Object.keys(data).filter(k=>pack(prev?.data[k])!==pack(data[k]))};
+      if(conflict){v.conflict=true;prev.keep=true;}else r.head=v.id;
+      if(native)r.lastNative=v.id;
+      r.versions.unshift(v);prune(db,r);return v;
+    }
+    function urlOf(s){
+      const u=new URL(s);
+      assert(u.protocol==='https:'&&!u.username&&!u.password,'Use a public HTTPS image URL without sign-in details.');
+      return u.href;
+    }
+    const maxImage=5*1024*1024;
+    async function image(blob){
+      assert(blob.size&&blob.size<=maxImage&&/^image\/(png|jpeg|webp)$/i.test(blob.type),'Choose a PNG, JPEG or WebP up to 5 MiB.');
+      const bitmap=await createImageBitmap(blob);
+      try{assert(bitmap.width*bitmap.height<=16777216,'Image exceeds 16 megapixels.');}finally{bitmap.close();}
+      const id=await hash(await blob.arrayBuffer());
+      const src=await new Promise((resolve,reject)=>{const f=new FileReader();f.onerror=()=>reject(Error('Image read failed'));f.onload=()=>resolve(f.result);f.readAsDataURL(blob);});
+      return {id,src};
+    }
+    async function decode(src){
+      assert(typeof src==='string'&&src.length<7100000&&/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(src),'Invalid image data');
+      return image(await (await fetch(src)).blob());
+    }
+    async function external(value){
+      const response=await fetch(urlOf(value),{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',mode:'cors',signal:AbortSignal.timeout(16000)});
+      assert(response.ok&&response.body&&Number(response.headers.get('content-length')||0)<=maxImage,'Image unavailable or too large.');
+      const reader=response.body.getReader(),parts=[];let bytes=0;
+      for(;;){const {value,done}=await reader.read();if(done)break;
+        bytes+=value.length;if(bytes>maxImage){await reader.cancel();throw Error('Image exceeds 5 MiB.');}parts.push(value);}
+      return image(new Blob(parts,{type:response.headers.get('content-type')?.split(';')[0]||''}));
+    }
+    async function storeImage(a,img){
+      const k=imageKey(a.scope,img.id);await guard(a);
+      if(await get(k)!==img.src){
+        assert(await DS.storageSet({[k]:img.src},{immediate:true})!==false&&await get(k)===img.src,'Avatar storage failed.');
+      }
+      return img.id;
+    }
+    async function checked(a,v){
+      assert(v&&await hash(pack(v.data))===v.hash,'Revision integrity check failed.');
+      if(!v.data.image)return '';
+      const src=await get(imageKey(a.scope,v.data.image));
+      assert((await decode(src)).id===v.data.image,'Avatar integrity check failed.');
+      return src;
+    }
+    function evidence(entry){
+      const card=entry.card,id=entry.id.toLowerCase();
+      const item={id,name:entry.name,avatar:card.querySelector('img[src]')?.src||'',
+        default:[...card.querySelectorAll('span,button')].some(el=>/^default$/i.test(el.textContent.trim()))?true:null,
+        snippet:card.querySelector('span[class*="line-clamp-3"]')?.textContent||''};
+      for(const k of bookKeys){
+        const badge=card.querySelector('[data-testid$="'+(k==='lorebook'?'Lorebook':'Rulebook')+'Badge"]');
+        if(badge)item[k+'ListObservation']={status:'attached',name:badge.title||''};
+      }
+      return item;
+    }
+    function attachment(p,k){
+      const b=p[k+'Attachment'],l=p[k+'ListObservation'];
+      const conflict=l?.status==='attached'&&(b?.status==='none'||(l.name&&b?.name&&l.name!==b.name));
+      return {status:conflict?'conflict':b?.status||'unknown',name:b?.name||l?.name||'',id:b?.id||null,
+        confirmed:!conflict&&b?.readiness==='settled-observation'&&(b.status==='none'||(b.status==='attached'&&PERSONA_UUID.test(b.id)))};
+    }
+    async function snapshot(a,db,p){
+      const meta=org.meta[p.id]||{},avatar=p.avatar?.startsWith('data:')?'':p.avatar||'';
+      const d={name:p.name,highlights:p.highlights??p.description??'',avatar:db.prefs.images==='Local copy'&&p.avatarDataUrl?'':avatar,
+        image:null,default:p.default??p.isDefaultOnList??null,settled:p.editorObservation?.hydrated===true,
+        nativeId:p.id,createdAt:p.created_at??null,updatedAt:p.updated_at??null,
+        folder:meta.folder||'',note:meta.note||'',title:meta.title||'',alias:meta.alias||'',favorite:!!meta.favorite,order:org.order.indexOf(p.id),
+        rules:String(DS.state.settings.autoPersonaRules||'').split('\n').filter(s=>s.split('|')[0].trim().toLowerCase()===p.id).join('\n')};
+      for(const k of bookKeys)d[k]=db.prefs.books?attachment(p,k):{status:'disabled'};
+      if(db.prefs.avatar&&db.prefs.images!=='URL only'&&p.avatarDataUrl){
+        try{d.image=await storeImage(a,await decode(p.avatarDataUrl));}catch{d.avatar=avatar;d.settled=false;}
+      }
+      if(d.image&&db.origins?.[p.id]?.hash===d.image&&db.prefs.images!=='Local copy')d.sourceUrl=db.origins[p.id].url;
+      return d;
+    }
+    function list(){
+      const rows=entriesOnPage().filter(e=>PERSONA_UUID.test(e.id)).map(evidence);
+      if(rows.filter(r=>r.default===true).length===1)for(const r of rows)r.default=!!r.default;
+      return rows;
+    }
+    const safeIdle=()=>!document.hidden&&!DS.chatAutomationWorkObserved?.()&&!DS.nativeGenerationActivityObserved?.()&&
+      !DS.state?.chatExportLock?.active&&!document.activeElement?.matches?.('input,textarea,[contenteditable=true]');
+    async function capture(a,id,manual,token){
+      const db=await load(a),p=list().find(x=>x.id===id)||{id};
+      if(!db.queue.includes(id)&&running)throw Error('Backup queue changed.');
+      const linked=byNative(db,id);
+      if(!manual&&!db.initializing&&linked?.signature===pack(p)&&linked.checked>stamp()-1000&&!editRouteId()){
+        return commit(a,s=>{s.queue=s.queue.filter(k=>k!==id);});
+      }
+      if(!manual)assert(db.prefs.mode!=='Manual'&&!db.paused&&safeIdle(),'Waiting for a quiet tab.');
+      const live=await DS.readCurrentPersonaForBackup({...p,skipAvatar:!db.prefs.avatar||db.prefs.images==='URL only',libraryCapture:true});
+      assert(live.id===id&&token===epoch,'Read interrupted.');
+      const d=await snapshot(a,db,live);await guard(a);
+      if(!manual){
+        const cfg=await get('dsqScannerSyncConfigV1');
+        assert(!['receiver','off'].includes(cfg?.role),'Automatic scanning disabled on this device.');
+      }
+      return commit(a,async fresh=>{
+        assert(token===epoch&&fresh.seq===db.seq,'Library changed during backup. Retry.');
+        let r=byNative(fresh,id)||make(fresh,id,id);
+        assert(r.native===id,'Historical identity needs review.');
+        const old=r.versions.find(v=>v.id===r.lastNative);
+        if(old&&await hash(pack(old.data))!==old.hash){
+          old.keep=true;old.conflict=true;r.lastNative=null;
+          // Do not deduplicate against a damaged version.
+          if(r.head===old.id)r.head=null;
+        }
+        if(old&&d.default==null&&old.data.default!=null)d.lastKnownDefault=old.data.default;
+        if(old&&(!d.settled||bookKeys.some(k=>old.data[k]?.confirmed&&!d[k]?.confirmed)||old.data.image&&!d.image))old.keep=true;
+        await revise(fresh,r,d,manual?'Backup now':'Automatic backup',true);
+        r.checked=stamp();r.signature=pack(p);fresh.queue=fresh.queue.filter(x=>x!==id);
+        if(!manual)fresh.lastAuto=r.checked;
+      });
+    }
+    async function drain(a,manual=false){
+      if(running)return;
+      const token=epoch;running=true;
+      try{
+        const db=await load(a),limit=manual?db.queue.length:db.prefs.budget;
+        for(const id of db.queue.slice(0,limit)){
+          if(token!==epoch||!safeIdle())break;
+          if(!manual&&['receiver','off'].includes((await get('dsqScannerSyncConfigV1'))?.role))break;
+          const job=manual?null:await get('dsqSharedScannerJobV2');
+          if(!manual&&(job?.phase||job?.state)==='running'&&(!job.key||job.key===a.scope)&&stamp()-(job.updatedAt||job.createdAt||0)<300000){
+            status='Waiting for the shared scanner.';break;
+          }
+          if(!await DS.readPersonaHistoryAccount({cachedOnly:true}))await DS.readPersonaHistoryAccount({cachedOnly:false});
+          const result=await navigator.locks.request('dsq-your-stats:'+a.scope,{ifAvailable:true},lock=>lock&&
+            navigator.locks.request('dsq-research-export-v1',{mode:'shared',ifAvailable:true},l=>l&&capture(a,id,manual,token)));
+          if(!result){status='Waiting for the scanner or an export. Queue retained.';break;}
+          status=result.queue.length+' remaining';if(view)view.note.textContent=status;
+          if(result.queue.length)await new Promise(r=>setTimeout(r,500));
+        }
+      }catch(e){status=e.message+' Queue retained. Resume when ready.';throw e;}
+      finally{running=false;}
+    }
+    async function queue(a,ids,manual){
+      await commit(a,db=>{db.queue=[...new Set([...db.queue,...ids])];if(manual)db.paused=false;});
+      await drain(a,manual);
+    }
+    async function exportRows(a,rows,scheduled=false){
+      const images={};
+      for(const r of rows)for(const v of r.versions){
+        const id=v.data.image;
+        if(id&&images[id])assert(await hash(pack(v.data))===v.hash);
+        else {assert(await hash(pack(v.data))===v.hash,'Invalid revision.');
+          if(id){try{images[id]=await checked(a,v);}catch{if(scheduled)throw Error('Scheduled download skipped because an avatar is missing.');if(!confirm('Avatar unavailable for '+v.data.name+'. Export an incomplete copy with the original reference?'))return;}}}
+      }
+      const missing=[...new Set(rows.flatMap(r=>r.versions.map(x=>x.data.image)).filter(id=>id&&!images[id]))];
+      const payload={format:'dsq-persona-library',version:1,scope:a.scope,rows,images,missing,
+        externallyDependent:rows.some(r=>r.versions.some(x=>x.data.avatar&&!images[x.data.image]))};
+      const file={...payload,checksum:await hash(pack(payload)),exportedAt:new Date().toISOString()};
+      await guard(a);
+      const blob=new Blob([pack(file)],{type:'application/json'});
+      if(!scheduled&&typeof window.showSaveFilePicker==='function'&&navigator.userActivation?.isActive){
+        const handle=await window.showSaveFilePicker({suggestedName:'Persona-Library-'+stamp()+'.json'});
+        await guard(a);const stream=await handle.createWritable();await stream.write(blob);await stream.close();
+        assert(await hash(await (await handle.getFile()).arrayBuffer())===await hash(await blob.arrayBuffer()),'File verification failed.');
+        await commit(a,db=>{db.lastFile=stamp();});status='Portable file verified.';
+      }else{
+        if(scheduled){
+          const now=await load(a);assert(now.prefs.portable&&now.prefs.mode!=='Manual'&&!now.paused&&pack(now.rows)===pack(rows),'Backup changed. Download postponed.');
+        }
+        const link=document.createElement('a');link.download='Persona-Library-'+stamp()+'.json';link.href=URL.createObjectURL(blob);
+        link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);status='Download requested. Check your file before clearing local data.';
+      }
+    }
+    // The original Full Persona exporter uses stored UTF-8 entries, without descriptors.
+    async function legacyZip(file){
+      const bytes=new Uint8Array(await file.arrayBuffer()),dv=new DataView(bytes.buffer),files=new Map(),decoder=new TextDecoder('utf-8',{fatal:true});
+      let off=0;
+      while(off+30<=bytes.length&&dv.getUint32(off,true)===0x04034b50){
+        const size=dv.getUint32(off+18,true),n=dv.getUint16(off+26,true),start=off+30+n+dv.getUint16(off+28,true);
+        assert(dv.getUint16(off+8,true)===0&&!(dv.getUint16(off+6,true)&9)&&start+size<=bytes.length,'Expected an original Full Persona ZIP.');
+        const name=decoder.decode(bytes.subarray(off+30,off+30+n));assert(!files.has(name));
+        files.set(name,decoder.decode(bytes.subarray(start,start+size)));off=start+size;
+      }
+      const manifest=JSON.parse(files.get('manifest.json'));assert(manifest.format==='spicychat-qol-full-personas');
+      const rows=[];
+      for(const e of manifest.personas){
+        if(e.status==='failed')continue;
+        const content=files.get(e.path);assert(content&&e.sha256&&await hash(content)===e.sha256,'Legacy ZIP entry failed verification.');
+        const p=JSON.parse(content);assert(p.id===e.id);rows.push(p);
+      }
+      return rows;
+    }
+    async function importRows(a,input,cloud=false){
+      const db=await load(a);let rows=[],imgs=[];
+      if(input.format==='dsq-persona-library'){
+        const {checksum,exportedAt,...body}=input;
+        assert(input.version===1&&input.scope===a.scope,'Different account or unsupported version.');
+        assert(cloud||await hash(pack(body))===checksum,'Backup checksum mismatch.');
+        rows=input.rows;assert(Array.isArray(rows)&&rows.length);
+        for(const [id,src] of Object.entries(input.images||{})){
+          const img=await decode(src);assert(img.id===id);imgs.push(img);
+        }
+        for(const r of rows){
+          assert(PERSONA_UUID.test(r.local)&&Array.isArray(r.ids)&&r.ids.every(id=>PERSONA_UUID.test(id))&&current(r));
+          for(const v of r.versions){
+            const d=v.data;
+            assert(PERSONA_UUID.test(v.id)&&typeof d.name==='string'&&typeof d.highlights==='string'&&Number.isSafeInteger(v.at)&&
+              await hash(pack(d))===v.hash&&(!d.image||hex.test(d.image)),'Invalid revision.');
+            if(d.image&&!imgs.some(i=>i.id===d.image)&&!cloud&&!input.missing?.includes(d.image))await checked(a,v);
+            if(d.avatar)urlOf(d.avatar);if(d.sourceUrl)urlOf(d.sourceUrl);
+          }
+        }
+      }else{
+        assert(confirm('This older backup has no verified account binding. Import into this account for local review?'));
+        const old=Array.isArray(input)?input:input.personas||input.savedPersonas||[input.persona||input];
+        for(const p of old){
+          assert(typeof p.name==='string'&&typeof(p.highlights??p.description??'')==='string','Unsupported Persona record.');
+          const local=PERSONA_UUID.test(p.id)?p.id.toLowerCase():uuid();
+          const tmp=empty(a.scope),r=make(tmp,local),d=await snapshot(a,{prefs:{...prefs,avatar:false}},{...p,id:local});
+          const encoded=p.avatarDataUrl||(/^data:image\//.test(p.avatar)?p.avatar:'');
+          if(encoded){const img=await decode(encoded);imgs.push(img);d.image=img.id;}
+          if(d.avatar&&!/^https:\/\//i.test(d.avatar)){d.originalReference=d.avatar;d.avatar='';}
+          d.settled=false;d.note=p.note||p.notes||d.note;d.folder=p.folder||d.folder;d.favorite=p.favorite??d.favorite;
+          if(PERSONA_UUID.test(p.id))r.ids=[local];
+          await revise(tmp,r,d,'Legacy import');rows.push(r);
+        }
+      }
+      assert(rows.length&&confirm('Merge '+rows.length+' Persona records? New identities stay local until linked. Conflicting versions are saved for review. No automatic native changes.'));
+      for(const img of imgs)await storeImage(a,img);
+      let added=0,conflicts=0;
+      await commit(a,async fresh=>{
+        if(cloud||input.missing?.length)fresh.allowMissingImages=true;
+        for(const src of rows){
+          let dest=fresh.rows.find(r=>r.local===src.local);
+          if(!dest){
+            assert(!src.ids.some(id=>byNative(fresh,id)||fresh.rows.some(r=>r.local===id)),'Conflicting native mapping. Resolve the original record first.');
+            dest=make(fresh,src.local);dest.ids=[...new Set(src.ids)];dest.archived=!!src.archived;
+          }
+          for(const v of [...src.versions].reverse()){
+            const prior=dest.versions.find(x=>x.id===v.id);
+            assert(!prior||prior.hash===v.hash,'Revision ID conflict. No changes saved.');
+            if(prior||dest.versions.some(x=>x.hash===v.hash)){
+              if(v.keep)(prior||dest.versions.find(x=>x.hash===v.hash)).keep=true;
+              continue;
+            }
+            const conflict=!!dest.head&&src.head===v.id;
+            dest.versions.unshift({id:v.id,at:v.at,why:cloud?'Private sync import':'Portable import',data:v.data,
+              hash:v.hash,fields:Object.keys(v.data),nativeVerified:false,keep:!!v.keep,conflict});
+            if(conflict)conflicts++;
+            added++;
+          }
+          if(!dest.head)dest.head=dest.versions.find(x=>x.hash===current(src).hash).id;
+          for(const id of src.ids)if(!dest.ids.includes(id)){
+            assert(!byNative(fresh,id)&&!fresh.rows.some(t=>t!==dest&&t.local===id),'Historical UUID already linked elsewhere. Review both records.');
+            dest.ids.push(id);
+          }
+        }
+      });status=added+' revisions added · '+conflicts+' conflicts to review';
+    }
+    function el(tag,text,cls){
+      const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;
+    }
+    function button(label,fn){
+      const b=el('button',label);b.type='button';
+      b.onclick=async e=>{e.preventDefault();e.stopPropagation();if(b.disabled)return;b.disabled=true;
+        try{await fn();}catch(err){notice(err.message||'Operation failed.');}finally{b.disabled=false;}};return b;
+    }
+    function notice(s){status=s;if(view)view.note.textContent=s;else DS.setQuickStatus?.(s);}
+    const when=t=>t?new Date(t).toLocaleString():'—';
+    function field(host,label,value,choices){
+      const l=el('label',label+' '),f=el(choices?'select':typeof value==='boolean'?'input':label==='Highlights'||label==='Notes'||label==='Assignment rules'?'textarea':'input');
+      if(choices)for(const opt of choices)f.add(new Option(opt,opt));
+      if(typeof value==='boolean'){f.type='checkbox';f.checked=value;}else f.value=value??'';
+      l.append(f);host.append(l);return f;
+    }
+    function pane(label){
+      view.thumbs?.disconnect();
+      const host=view.body;host.replaceChildren();host.scrollTop=0;
+      host.append(button('‹ Library',refresh),el('h3',label));return host;
+    }
+    const rowOf=(db,id)=>db.rows.find(r=>r.local===id);
+    async function auditLibrary(){
+      const v=view,{a,db}=v,h=pane('Backup health'),progress=el('p'),repair=new Set(),seen=new Map();
+      h.append(progress);let count=0,broken=0;
+      for(const r of db.rows){
+        const issues=new Set(gaps(current(r).data));
+        for(const rev of r.versions){
+          if(view!==v||!h.contains(progress))return;
+          try{
+            assert(await hash(pack(rev.data))===rev.hash,'Revision checksum mismatch');
+            const id=rev.data.image;
+            if(id&&!seen.has(id))seen.set(id,await checked(a,rev).then(()=>true,()=>false));
+            if(id&&!seen.get(id))throw Error('Avatar missing or damaged');
+          }catch(e){issues.add(e.message);broken++;}
+          if(++count%12===0){progress.textContent=count+' revisions checked…';await new Promise(done=>setTimeout(done,0));await guard(a);}
+        }
+        if(issues.size){
+          const line=el('section');line.append(el('strong',current(r).data.name+' · '+mini(db,r.local)),el('p',[...issues].join(' · ')),button('Review',()=>historyPane(r)));
+          if(r.native)repair.add(r.native);
+          h.append(line);
+        }
+      }
+      await guard(a);progress.textContent=count+' revisions checked · '+broken+' integrity failures · '+seen.size+' distinct saved images.';
+      if(repair.size)h.append(button('Retry linked backups ('+repair.size+')',async()=>{
+        const people=await roster(a),ids=people.filter(p=>repair.has(p.id)).map(p=>p.id);
+        assert(ids.length,'No matching native Personas available. Restore a portable copy instead.');
+        await queue(a,ids,true);await refresh();
+      }));
+    }
+    async function refresh(){
+      const v=view;if(!v)return;
+      const db=await load(v.a);if(v!==view)return;v.db=db;
+      v.thumbs?.disconnect();const host=v.body;host.replaceChildren();v.note.textContent=status;
+      const native=list(),slots=quota(),present=new Set(native.map(x=>x.id)),rows=db.rows;
+      const all=rows.flatMap(r=>r.versions),images=all.map(x=>x.data.image).filter(Boolean);
+      const unknown=rows.filter(r=>gaps(current(r).data).length||!current(r).nativeVerified).length;
+      host.append(el('p',native.length+' native cards seen · '+(slots?slots.free+' free of '+slots.max:'slot limit unknown')+' · '+rows.length+' local records · '+unknown+' incomplete or local · '+native.filter(p=>!byNative(db,p.id)).length+' without a linked copy'));
+      const controls=el('div',undefined,'actions');host.append(controls);
+      controls.append(button('New Persona',()=>edit(null)),button('Check backups',auditLibrary),button('Back up all Personas',async()=>{
+        notice('Checking the current roster…');
+        let all=[...native];
+        try{
+          const live=await roster(v.a);
+          all=[...new Map([...native,...live].map(p=>[p.id,p])).values()];
+        }catch{if(!native.length||!confirm('Roster unavailable. Back up the '+native.length+' visible cards only?'))return;}
+        await guard(v.a);
+        const eligible=all.filter(p=>(!db.pending||db.pending.before.includes(p.id))&&(!byNative(db,p.id)||byNative(db,p.id).native===p.id));
+        assert(eligible.length,'No eligible native entries. Review any pending identity links.');
+        await queue(v.a,eligible.map(p=>p.id),true);await refresh();
+      }),button('Automation & storage',options),button('Import',()=>input.click()),
+      button('Export all',async()=>{assert(rows.length,'Library is empty.');await exportRows(v.a,rows);await refresh();}));
+      const input=el('input');input.type='file';input.accept='.json,.zip';input.hidden=true;host.append(input);
+      input.onchange=async()=>{try{const f=input.files[0];if(!f)return;
+        await importRows(v.a,/\.zip$/i.test(f.name)?await legacyZip(f):JSON.parse(await f.text()));await refresh();
+      }catch(e){notice(e.message);}};
+      if(DS.state.savedPersonas?.length)controls.append(button('Import existing local copies',async()=>{await importRows(v.a,DS.state.savedPersonas);await refresh();}));
+      if(db.queue.length||running||db.paused){
+        host.append(el('p',db.queue.length+' pending '+(db.paused?'· paused':'')));
+        for(const label of ['Pause','Resume','Cancel queue'])host.append(button(label,async()=>{
+          if(label==='Resume'){await queue(v.a,[],true);}
+          else{epoch++;await commit(v.a,s=>{s.paused=true;if(label==='Cancel queue')s.queue=[];});}
+          await refresh();
+        }));
+      }
+      if(db.pending){
+        const p=db.pending;host.append(el('h3','Unfinished activation · '+when(p.at)));
+        for(const [name,id] of [['Continue',p.incoming],['Recover outgoing',p.outgoing]])if(id)host.append(button(name,()=>prepare(rowOf(db,id),true)));
+        host.append(button('Link created Persona',()=>link(rowOf(db,p.incoming))),button('Clear checkpoint',async()=>{
+          if(confirm('Clear this reminder? Both local backups will remain.')){await commit(v.a,s=>{delete s.pending;});await refresh();}
+        }));
+      }
+      const q=field(host,'Search',v.query||''),filter=field(host,'Show',v.filter||'All',['All','Native seen','Local or unseen','Favorites','Archived','Needs attention']);
+      const folders=[...new Set(rows.map(r=>current(r).data.folder).filter(Boolean))].sort();
+      const folder=field(host,'Folder',folders.includes(v.folder)?v.folder:'All folders',['All folders',...folders]);
+      const order=field(host,'Sort by',v.order||'Latest revision',['Latest revision','Name','Folder','Last backup','Favorites first']);
+      const selected=new Set(),out=el('div');host.append(button('Export selected',async()=>{const chosen=rows.filter(r=>selected.has(r.local));assert(chosen.length,'Select at least one Persona.');await exportRows(v.a,chosen);await refresh();}),out);
+      let count=40;
+      function render(){
+        v.thumbs?.disconnect();
+        if(typeof IntersectionObserver==='function')v.thumbs=new IntersectionObserver(items=>{
+          for(const item of items){
+            const img=item.target.querySelector('.wardrobe-thumb');if(!img)continue;
+            if(item.isIntersecting)img.loadLocal?.();else img.releaseLocal?.();
+          }
+        },{root:host,rootMargin:'80px'});
+        v.query=q.value;v.filter=filter.value;out.replaceChildren();
+        const found=rows.filter(r=>{
+          const d=current(r).data,seen=present.has(r.native);
+          if(folder.selectedIndex>0&&d.folder!==folder.value)return false;
+          return [d.name,d.folder,d.note,d.title,d.alias,r.local,...r.ids,mini(db,r.local),...r.ids.map(id=>mini(db,id))].join(' ').toLowerCase().includes(q.value.toLowerCase())&&
+            [true,seen,!seen,d.favorite,r.archived,gaps(d).length||r.versions.some(x=>x.conflict)][filter.selectedIndex];
+        }).sort((a,b)=>{
+          const x=current(a).data,y=current(b).data;
+          return [0,x.name.localeCompare(y.name),String(x.folder||'').localeCompare(y.folder||''),(b.checked||0)-(a.checked||0),Number(!!y.favorite)-Number(!!x.favorite)][order.selectedIndex]||current(b).at-current(a).at;
+        });
+        for(const r of found.slice(0,count)){
+          const x=current(r),d=x.data,card=el('section'),sel=el('input');sel.type='checkbox';sel.checked=selected.has(r.local);sel.ariaLabel='Select '+d.name;
+          sel.onchange=()=>sel.checked?selected.add(r.local):selected.delete(r.local);
+          if(d.image){
+            const thumb=el('img');thumb.className='wardrobe-thumb';thumb.alt='';thumb.hidden=true;
+            card.append(thumb);
+            let serial=0;const reveal=async()=>{
+              const request=++serial;
+              if(!thumb.isConnected||view!==v)return;
+              const src=await get(imageKey(v.a.scope,d.image));await guard(v.a);
+              if(request===serial&&thumb.isConnected&&view===v&&typeof src==='string'&&/^data:image\/(png|jpeg|webp);base64,/i.test(src)){thumb.src=src;thumb.hidden=false;}
+            };
+            thumb.loadLocal=()=>void reveal().catch(()=>{});thumb.releaseLocal=()=>{serial++;thumb.hidden=true;thumb.removeAttribute('src');};
+          }
+          card.append(sel,el('strong',(d.favorite?'★ ':'')+d.name),el('small',' '+mini(db,r.local)+' · '+(present.has(r.native)?'Native seen':r.native?'Native unconfirmed':'Local')+(r.archived?' · Archived':'')+(d.folder?' · '+d.folder:'')));
+          card.append(el('p',r.versions.length+' revisions · '+when(x.at)+(r.versions.some(x=>x.conflict)?' · Review conflict':'')+(gaps(d).length?' · Missing '+gaps(d).join(', '):' · Check integrity before use')));
+          card.append(button('Edit local',()=>edit(r)),button('Revisions',()=>historyPane(r)),button('Details & links',()=>details(r)));
+          if(db.prefs.assistant)card.append(button('Activate',()=>prepare(r)));
+          out.append(card);
+          if(d.image&&v.thumbs)v.thumbs.observe(card);
+        }
+        if(found.length>count)out.append(button('Show more',()=>{count+=40;render();}));
+        if(!found.length)out.append(el('p','No matching local Personas.'));
+      }
+      folder.onchange=order.onchange=q.oninput=filter.onchange=()=>{v.folder=folder.value;v.order=order.value;count=40;render();};render();
+      host.append(el('small',all.length+' revisions · '+new Set(images).size+' unique avatars · '+(images.length-new Set(images).size)+' shared references · '+all.filter(x=>x.data.avatar&&!x.data.image).length+' URL-only revisions'));
+    }
+    async function update(r,fn){
+      const {a}=view;
+      await commit(a,async db=>{
+        const target=rowOf(db,r.local);assert(target&&target.head===r.head,'Another tab updated this Persona. Reopen it.');
+        await fn(db,target);
+      });await refresh();
+    }
+    async function edit(r,version=current(r),duplicate=false){
+      const v=view,host=pane(duplicate?'Duplicate Persona':r?'Edit local copy':'New local Persona');
+      const d=structuredClone(version?.data||{name:'',highlights:'',avatar:'',image:null,settled:false});
+      if(duplicate){delete d.nativeId;d.default=null;d.rules='';d.name+=' (copy)';}
+      const fields={};for(const [k,l] of Object.entries({name:'Name',highlights:'Highlights',folder:'Folder',alias:'Alias',title:'Title',note:'Notes'}))fields[k]=field(host,l,d[k]||'');
+      fields.favorite=field(host,'Favorite',!!d.favorite);
+      const src=field(host,'Avatar URL',d.avatar||''),file=el('input'),preview=el('img');
+      file.type='file';file.accept='image/jpeg,image/png,image/webp';preview.hidden=true;preview.alt='Avatar preview';host.append(file,preview);
+      let selected=null,serial=0,loading=0;
+      function show(img){selected=img;preview.hidden=!img;if(img)preview.src=img.src;else preview.removeAttribute('src');}
+      async function choose(promise){const n=++serial;loading=n;notice('Checking image…');try{const img=await promise;if(serial===n){show(img);notice('Image ready.');}}catch(e){if(serial===n){show(null);notice(e.message);}}finally{if(loading===n)loading=0;}}
+      file.onchange=()=>{if(file.files[0]){src.value='';void choose(image(file.files[0]));}};
+      src.oninput=()=>{serial++;show(null);};
+      host.append(button('Load URL',()=>choose(external(src.value))),button('Remove image',()=>{serial++;src.value='';file.value='';show(null);}));
+      if(d.image)void choose(checked(v.a,version).then(decode));
+      const sources=[],seenImages=new Set();
+      for(const row of v.db.rows)for(const rev of row.versions){
+        if(!rev.data.image||seenImages.has(rev.data.image))continue;
+        seenImages.add(rev.data.image);sources.push({local:row.local,version:rev});
+      }
+      if(sources.length){const pick=field(host,'Reuse saved avatar','Choose…',['Choose…',...sources.map(x=>x.version.data.name+' · '+mini(v.db,x.local)+' · '+when(x.version.at))]);
+        pick.onchange=()=>{const other=sources[pick.selectedIndex-1];if(other){src.value='';void choose(checked(v.a,other.version).then(decode));}};}
+      const mode=field(host,'Image storage',v.db.prefs.images,['URL + local copy','Local copy','URL only','Automatic']);
+      host.append(el('p','Load URL contacts the image host without cookies. A URL-only backup depends on that host.'));
+      host.append(button('Save locally',async()=>{
+        assert(!loading||loading!==serial,'Wait for the selected image to finish loading.');
+        for(const [k,f] of Object.entries(fields))d[k]=f.type==='checkbox'?f.checked:f.value;
+        assert(d.name.trim(),'Enter a name.');
+        const url=src.value.trim()?urlOf(src.value.trim()):'';
+        if(d.avatar!==url||selected?.id!==d.image)delete d.sourceUrl;
+        if(url&&mode.value!=='URL only'&&!selected)throw Error('Load the URL first, or select URL only.');
+        if(d.image&&!selected&&!confirm('Save without the previous local avatar?'))return;
+        assert(!selected||url||mode.value!=='URL only','A local file needs a local storage mode.');
+        d.avatar=mode.value==='Local copy'?'':url;
+        d.image=selected&&mode.value!=='URL only'?await storeImage(v.a,selected):null;d.settled=false;
+        if(r&&!duplicate)await update(r,(db,t)=>revise(db,t,d,'Local edit'));
+        else{await commit(v.a,db=>revise(db,make(db),d,duplicate?'Local duplicate':'Created locally'));await refresh();}
+      }));
+    }
+    async function historyPane(r){
+      const {a}=view,h=pane('Revisions · '+current(r).data.name);
+      for(const v of r.versions){
+        const box=el('details');box.append(el('summary',when(v.at)+' · '+v.why+(v.id===r.head?' · Current':'')+(v.conflict?' · Conflict':'')+(v.keep?' · Protected':'')));
+        const different=Object.keys({...current(r).data,...v.data}).filter(k=>pack(v.data[k])!==pack(current(r).data[k]));
+        box.append(el('p','Captured changes · '+v.fields.join(', ')),el('pre',JSON.stringify(v.data,null,2)));
+        for(const k of different){
+          const line=el('details');line.append(el('summary','Compare '+k),el('pre','Current\n'+JSON.stringify(current(r).data[k],null,2)+'\nSelected\n'+JSON.stringify(v.data[k],null,2)));
+          if(!['nativeId','settled','createdAt','updatedAt','default'].includes(k))line.append(button('Restore '+k,async()=>{
+            await checked(a,v);const d={...current(r).data,[k]:v.data[k],settled:false};
+            if(['avatar','image'].includes(k))Object.assign(d,{avatar:v.data.avatar,image:v.data.image});
+            await update(r,(db,t)=>revise(db,t,d,'Restored '+k));
+          }));box.append(line);
+        }
+        box.append(button('Verify',async()=>{const src=await checked(a,v);await guard(a);
+          if(src&&!box.querySelector('img')){const img=el('img');img.src=src;box.append(img);}
+          notice('Integrity passed. '+(gaps(v.data).length?'Missing or unverified · '+gaps(v.data).join(', '):v.nativeVerified?'Settled native observation.':'Local or imported copy.'));}),
+          button(v.keep?'Unprotect':'Protect',()=>update(r,(_,t)=>{t.versions.find(x=>x.id===v.id).keep=!v.keep;})),
+          button('Restore locally',async()=>{await checked(a,v);await update(r,async(db,t)=>{
+            const x=t.versions.find(x=>x.id===v.id);x.conflict=false;x.keep=true;
+            await revise(db,t,{...x.data,settled:false},'Restored revision');
+          });}),button('Duplicate',()=>edit(r,v,true)),button('Export',()=>exportRows(a,[{...r,versions:[v],head:v.id}])));
+        if(v.conflict)box.append(button('Keep current',()=>update(r,(_,t)=>{const x=t.versions.find(x=>x.id===v.id);x.conflict=false;x.keep=true;})));
+        h.append(box);
+      }
+    }
+    async function details(r){
+      const v=view,d=current(r).data,h=pane(d.name);
+      h.append(el('p','Permanent ID · '+r.local+' · '+mini(v.db,r.local)));
+      for(const id of r.ids){
+        h.append(el('p',(r.native===id?'Linked':'Historical / unverified')+' · '+id+' · '+mini(v.db,id)));
+        if(DS.state.settings.enablePersonaChatHistory){const a=el('a','View conversations for this UUID');a.href='/chats#dsq-persona-history='+id;h.append(a);}
+      }
+      h.append(button('Link native Persona',()=>link(r)),button(r.archived?'Unarchive':'Archive locally',()=>update(r,(_,t)=>{t.archived=!t.archived;})),
+        button('Export Persona',()=>exportRows(v.a,[r])));
+      if(r.ids.length>1&&DS.state.settings.enablePersonaChatHistory){
+        const link=el('a','View all linked UUIDs in Chat History');link.href='/chats#dsq-persona-history='+r.ids.join(',');h.append(link);
+      }
+      if(r.native&&list().some(item=>item.id===r.native)){
+        h.append(button('Apply local organization to Manager',async()=>{
+          await guard(v.a);
+          if(!confirm('Replace the linked Persona’s Manager alias, title, notes, folder and favorite with this version?'))return;
+          const meta={alias:d.alias||'',title:d.title||'',note:d.note||'',folder:d.folder||'',favorite:!!d.favorite};
+          assert(await patchPersona(r.native,()=>meta),'Manager changes unconfirmed.');
+          notice('Manager updated.');
+        }));
+      }
+      if(r.native)h.append(button('Back up linked Persona',async()=>{await queue(v.a,[r.native],true);await refresh();}));
+      const existing=String(DS.state.settings.autoPersonaRules||'');
+      const rules=field(h,'Assignment rules',existing.split('\n').filter(s=>[r.local,...r.ids].includes(s.split('|')[0].trim().toLowerCase())).join('\n')||d.rules||'');
+      const match=field(h,'Match by','tag',['tag','name-word','title-word']),term=field(h,'Tag or phrase','');
+      h.append(button('Insert rule',()=>{
+        const text=term.value.trim();assert(text&&!/[|\r\n]/.test(text),'Enter one tag or phrase.');
+        rules.value=[rules.value.trim(),[r.local,match.value,text].join(' | ')].filter(Boolean).join('\n');term.value='';
+      }));
+      h.append(el('p','Use the permanent ID as the first column. Existing rules keep their order. New lines are appended.'),
+        button('Add rules',async()=>{
+          const lines=rules.value.split('\n').filter(s=>s.trim()&&!existing.split('\n').includes(s));
+          assert(lines.length&&lines.every(s=>s.split('|')[0].trim().toLowerCase()===r.local&&s.split('|').length>=3),'Enter new rules using this permanent ID.');
+          const next=[existing,...lines].filter(Boolean).join('\n');
+          const engine=globalThis.DSQPersonaRules;assert(engine?.isValid(next),'Check the rule syntax.');
+          await guard(v.a);assert(existing===String(DS.state.settings.autoPersonaRules||''),'Rules changed. Reopen.');
+          assert(await DS.saveSettingsPatch({autoPersonaRules:next},{immediate:true})!==false,'Could not save rules.');
+          await update(r,(db,t)=>revise(db,t,{...d,rules:rules.value,settled:false},'Assignment rules'));
+        }),button('Assignment settings',()=>DS.openOptionsTarget?.('personas',{search:'Automatic Persona'})));
+    }
+    async function options(){
+      const {a,db}=view,h=pane('Automation & storage'),p=db.prefs;
+      const mode=field(h,'Backup mode',p.mode,['Manual','Automatic','Automatic + history','Automatic + Wardrobe','Custom']);
+      const fields={};for(const [k,label] of Object.entries({discover:'New and unbacked Personas',modify:'Changed Personas',beforeDelete:'Back up before deletion in recognized native menus',avatar:'Save avatar',books:'Save book evidence',idle:'Continue pending work when idle',assistant:'Wardrobe assistant',rules:'Use linked UUIDs in automatic assignment'}))fields[k]=field(h,label,!!p[k]);
+      if(!DS.isNativeAndroidStorage?.())fields.portable=field(h,'Request a private JSON download after changes (at most daily on Persona visits)',!!p.portable);
+      const keep=field(h,'Revisions per Persona (0 for unlimited)',p.keep),days=field(h,'Days to retain (0 for unlimited)',p.days),budget=field(h,'Automatic reads per batch',p.budget);
+      const images=field(h,'Image storage',p.images,['URL + local copy','Local copy','URL only','Automatic']);
+      mode.onchange=()=>{if(mode.value==='Custom'||mode.value==='Manual')return;fields.discover.checked=fields.modify.checked=fields.beforeDelete.checked=true;fields.assistant.checked=mode.value==='Automatic + Wardrobe';keep.value=mode.value==='Automatic'?1:10;};
+      h.append(el('p','Automatic backup reads native editors from My Personas and may briefly open an inactive helper tab. Keep portable files separately. Protected revisions and the last recoverable copy survive cleanup.'),
+        button('Save preferences',async()=>{
+          const numbers=[keep,days,budget].map(f=>Number(f.value));assert(numbers.every(n=>Number.isSafeInteger(n)&&n>=0)&&numbers[2]>=1&&numbers[2]<=25,'Use whole numbers and a batch of 1–25.');
+          if(fields.portable?.checked&&!p.portable&&!confirm('Allow automatic unencrypted Persona files in Downloads, including notes and images? Your browser may ask or block downloads.'))return;
+          epoch++;await commit(a,s=>{s.prefs={mode:mode.value,images:images.value,keep:numbers[0],days:numbers[1],budget:numbers[2],...Object.fromEntries(Object.entries(fields).map(([k,f])=>[k,f.checked]))};s.paused=false;
+            if(mode.value!=='Manual'){s.initializing=true;s.rosterCheckedAt=0;}else delete s.initializing;
+          });
+          const key='dsqPersonaAutoDevicesV1';
+          const flags={...await get(key),[a.scope]:mode.value!=='Manual'};
+          await guard(a);assert(await DS.storageSet({[key]:flags},{immediate:true})!==false&&(await get(key))?.[a.scope]===flags[a.scope],'Automatic backup setting was not confirmed.');
+          document.documentElement.toggleAttribute('data-dsq-protect-delete',fields.beforeDelete.checked);document.documentElement.toggleAttribute('data-dsq-persona-backups',flags[a.scope]);status='Preferences saved.';observed='';await refresh();schedule(true);
+        }),button('Clean revisions',async()=>{if(confirm('Apply retention limits to unprotected revisions now?'))await updateAll(a);}));
+      h.append(el('p','Last automatic capture · '+when(db.lastAuto)+'\nLast verified file · '+when(db.lastFile)+'\nLast scheduled download request · '+when(db.lastRequest)));
+      const sizes=new Map();for(const r of db.rows)for(const x of r.versions)if(x.data.image)sizes.set(x.data.image,(sizes.get(x.data.image)||0)+1);
+      let bytes=new Blob([pack(db)]).size,saved=0;
+      for(const [id,n] of sizes){const size=(await get(imageKey(a.scope,id)))?.length||0;bytes+=size;saved+=size*(n-1);}
+      await guard(a);h.append(el('p','Referenced storage · '+(bytes/1048576).toFixed(2)+' MiB · duplicate image bytes avoided · '+(saved/1048576).toFixed(2)+' MiB'));
+      const syncKey='dsqPersonaConsentV1:'+a.scope,config=await get('dsqScannerSyncConfigV1'),opt=await get(syncKey);
+      const consent=!!opt&&opt.deviceId===config?.deviceId&&opt.cloudAccount===config?.cloudAccount;
+      h.append(el('h3','Private Persona sync'),el('p','Uses the encrypted scanner connection and its device direction. Shares definitions, notes, rules, image URLs, revisions and ID history. Avatar uploads require a separate choice. Review received copies before merging.'),
+        button(consent===true?'Disable private Persona sync':'Enable private Persona sync',async()=>{
+          if(consent!==true&&!confirm('Share private Persona records through your linked encrypted sync account?'))return;
+          await guard(a);assert(consent||config?.scope===a.scope&&config.deviceId&&config.cloudAccount&&['receiver','both','producer'].includes(config.role),'Link encrypted scanner sync for this account first.');
+          const value=consent?null:{deviceId:config.deviceId,cloudAccount:config.cloudAccount};
+          assert(await DS.storageSet({[syncKey]:value},{immediate:true})!==false&&pack(await get(syncKey))===pack(value),'Sync preference could not be saved.');await refresh();
+        }));
+      if(consent)h.append(button(opt.avatars?'Stop sharing avatar files':'Include saved avatars in private sync',async()=>{
+        await guard(a);
+        if(!opt.avatars&&!confirm('Include saved avatar files in the encrypted Persona snapshot? Other linked devices with Persona sync can decrypt it. Larger images may require a portable backup. Turning this off does not erase previously shared files.'))return;
+        assert(pack(await get(syncKey))===pack(opt),'Consent changed. Reopen settings.');
+        const next={...opt,avatars:!opt.avatars};
+        assert(await DS.storageSet({[syncKey]:next},{immediate:true})!==false&&pack(await get(syncKey))===pack(next),'Image preference not confirmed.');
+        await refresh();
+      }));
+      const inbox=await get('dsqPersonaInboxV1:'+a.scope);
+      if(inbox&&consent===true)h.append(button('Review received copies ('+inbox.rows.length+')',async()=>{await guard(a);const consentNow=await get(syncKey);
+        assert(pack(consentNow)===pack(opt),'Consent changed. Reopen settings.');
+        await importRows(a,opt.avatars?inbox:{...inbox,images:{}},true);await refresh();}));
+    }
+    async function updateAll(a){
+      await commit(a,db=>{for(const r of db.rows)prune(db,r);});
+      await navigator.locks.request('dsq-persona-library:'+a.scope,async()=>{
+        const db=await load(a),active=refs(db);
+        const ids=(db.unused||[]).filter(id=>hex.test(id)&&!active.has(id));
+        if(!ids.length)return;
+        await guard(a);
+        await storageRemove(ids.map(id=>imageKey(a.scope,id)));
+        for(const id of ids)assert((await get(imageKey(a.scope,id)))==null,'Image cleanup unconfirmed.');
+        db.unused=[];db.seq++;const key=libraryKey(a.scope);
+        assert(await DS.storageSet({[key]:db},{immediate:true})!==false&&pack(await get(key))===pack(db),'Storage cleanup unconfirmed.');
+      });await refresh();
+    }
+    function quota(){
+      for(const el of document.querySelectorAll('[data-testid="PersonaLimit"],[data-testid="PersonasLimit"],[data-testid="Personas-Quota"],[data-testid="PersonaCount"],[data-testid="Personas-Count"]')){
+        const m=el.textContent.trim().match(/^(?:personas?\s*)?(\d+)\s*(?:\/|of)\s*(\d+)(?:\s*(?:personas?|slots?))?$/i);
+        if(m&&+m[2]>0&&+m[1]<=+m[2])return {used:+m[1],max:+m[2],free:+m[2]-m[1]};
+      }
+      return null;
+    }
+    async function roster(a){
+      const rows=await DS.readPersonaHistoryRoster(a.id,true);await guard(a);
+      assert(Array.isArray(rows)&&rows.every(r=>PERSONA_UUID.test(r.id)),'Refresh the native Persona list.');return rows;
+    }
+    async function link(r){
+      const {a,db}=view,h=pane('Link a verified native instance'),people=await roster(a);
+      if(r.native&&people.some(p=>p.id===r.native))throw Error('This Persona is still in the native roster. Use that instance.');
+      h.append(el('p','Choose the exact UUID you created. Linking affects future rule matches. Earlier conversations keep their original UUID.'));
+      for(const p of people){
+        const other=byNative(db,p.id);
+        if(other&&other!==r&&(!db.pending||db.pending.incoming!==r.local||db.pending.before.includes(p.id)||other.local!==p.id||other.versions.some(v=>!v.nativeVerified)))continue;
+        h.append(button(p.name+' · '+p.id,async()=>{
+          const live=await DS.readCurrentPersonaForBackup({id:p.id});await guard(a);
+          assert(live.editorObservation?.hydrated&&live.id===p.id,'Could not verify this native editor.');
+          const expected=current(r).data;
+          const differences=bookKeys.filter(k=>{
+            const actual=attachment(live,k),prior=expected[k];
+            return !actual.confirmed||!prior?.confirmed||prior.status!==actual.status||prior.id!==actual.id;
+          });
+          if(differences.length&&!confirm('Missing, changed or unverified attachments: '+differences.join(', ')+'. Link this UUID and review the books separately?'))return;
+          assert(live.name===current(r).data.name&&live.highlights===current(r).data.highlights,'Native fields differ. Review and update the local copy first.');
+          if(!confirm('Confirm this is the same Persona you recreated as '+p.id+'? Historical chat links stay unchanged.'))return;
+          await update(r,async(s,t)=>{
+            assert(s.seq===db.seq,'Library changed. Reopen before linking.');
+            const origin=byNative(s,p.id);
+            if(origin&&origin!==t){
+              assert(other&&origin.local===other.local&&origin.ids.length===1);
+              t.versions.push(...origin.versions);s.rows=s.rows.filter(z=>z!==origin);
+            }
+            t.native=p.id;t.ids=[...new Set([...t.ids,p.id])];t.archived=false;
+            if([s.pending?.incoming,s.pending?.outgoing].includes(r.local))delete s.pending;
+            t.signature=null;s.queue=[...new Set([...s.queue,p.id])];
+          });
+        }));
+      }
+    }
+    async function prepare(r,resume=false){
+      const {a,db}=view,x=current(r),d=x.data;
+      assert(!db.pending||resume,'Complete or clear the existing checkpoint first.');
+      const h=pane('Activate '+d.name),people=await roster(a),q=quota();
+      const live=people.find(p=>r.ids.includes(p.id));
+      if(live){
+        h.append(el('p','Native instance available · '+live.id+' · Use the existing native picker to select it.'));
+        if(r.native!==live.id)h.append(button('Review link',()=>link(r)));
+        else h.append(button('Open editor',()=>location.assign('/personas/edit/'+live.id)));
+        return;
+      }
+      assert(d.name.trim()&&d.highlights.trim(),'Fill in name and Highlights first.');
+      let bytes='';
+      if(resume&&db.pending?.incoming===r.local){
+        assert(x.id===db.pending.versions[0],'The prepared revision changed. Review it and clear the checkpoint before starting again.');
+        if(db.pending.avatar){
+          bytes=await get(imageKey(a.scope,db.pending.avatar));
+          assert((await decode(bytes)).id===db.pending.avatar,'Prepared image damaged. Review the local copy.');
+        }
+      }
+      assert(await hash(pack(d))===x.hash,'Revision integrity check failed.');
+      try{if(!bytes)bytes=await checked(a,x);}catch{notice('Local avatar unavailable. Load the original URL or replace it before creating.');}
+      h.append(el('p',people.length+' roster entries · '+(q?q.free+' available of '+q.max:'Slot limit unknown. Native creation will check capacity.')),
+        el('pre',d.highlights),el('p','Review attachments in the native form. '+bookKeys.map(k=>k+' · '+(d[k]?.name||d[k]?.status||'unknown')).join(' / ')));
+      const candidates=db.rows.filter(t=>t!==r&&t.native&&people.some(p=>p.id===t.native));
+      const outgoing=field(h,'When a slot must be freed','No replacement',['No replacement',...candidates.map(t=>current(t).data.name+' · '+t.native)]);
+      const info=el('p');h.append(info);
+      outgoing.onchange=async()=>{
+        const out=candidates[outgoing.selectedIndex-1];if(!out){info.textContent='';return;}
+        const ov=out.versions.find(z=>z.id===out.lastNative),inv=await get('dsqScannerInventoryV2:'+a.scope);
+        const total=Object.values(inv?.personaRows||{}).filter(z=>z.persona===out.native||z.latestConfirmed?.id===out.native||z.observedPersonas?.some(y=>y.id===out.native)).length;
+        info.textContent='Known scanner matches · '+total+' (partial). '+(ov?'Check '+gaps(ov.data).join(', ')+' · '+bookKeys.map(k=>ov.data[k]?.name||k+' '+ov.data[k]?.status).join(' / ')+' · rules '+(ov.data.rules||'none recorded'):'No verified outgoing backup.');
+      };
+      h.append(button('Prepare native creation',async()=>{
+        let out=candidates[outgoing.selectedIndex-1];
+        if(q&&q.free===0&&!out)throw Error('No spare slot. Select a backed-up outgoing Persona first.');
+        let img=bytes;
+        if(!img&&(d.sourceUrl||d.avatar)&&confirm('Fetch the saved image URL without cookies?')){
+          try{
+            const fetched=await external(d.sourceUrl||d.avatar);
+            if(!d.image||fetched.id===d.image||confirm('The image at this URL changed. Use the new image for this draft?'))img=fetched.src;
+          }catch{notice('Image unavailable. Use Edit local to replace it.');}
+        }
+        if(!img&&!confirm('Continue without a saved avatar? You can select one on the native form.'))return;
+        if(out){
+          const prev=out.versions.find(z=>z.id===out.lastNative);
+          assert(prev&&prev.nativeVerified&&!gaps(prev.data).length&&!prev.data.default,'A complete non-default outgoing backup is required.');
+          await checked(a,prev);
+          const fresh=await DS.readCurrentPersonaForBackup(list().find(z=>z.id===out.native)||{id:out.native});
+          const data=await snapshot(a,db,fresh);
+          assert(await hash(pack(data))===prev.hash,'Outgoing Persona changed or could not be verified. Back it up again.');
+          assert(img,'Prepare an incoming avatar before rotation.');
+          if (!bookKeys.every(k=>d[k]?.confirmed)) {
+            const unknown=bookKeys.filter(k=>!d[k]?.confirmed).join(' and ');
+            if (!confirm('The incoming Persona has unverified '+unknown+' attachment information. You must review and attach its books in the native editor. Continue preparing this rotation?')) return;
+          }
+        }
+        if(!confirm(out?'Protect both versions and save a rotation checkpoint? Native removal is manual and may permanently disconnect chats. Rollback cannot be guaranteed.':'Open a prefilled native draft? Review the avatar and attachments before submitting.'))return;
+        const id=uuid();
+        const preparedAvatar=img?await storeImage(a,await decode(img)):null;
+        await commit(a,s=>{
+          assert(s.seq===db.seq,'Library changed. Reopen and review.');
+          s.pending={id,at:stamp(),avatar:preparedAvatar,skipAvatar:!img,incoming:r.local,outgoing:out?.local||db.pending?.outgoing||null,
+            before:people.map(z=>z.id),versions:[x.id,out?.lastNative,...(db.pending?.versions||[])].filter(Boolean)};
+          for(const t of s.rows)for(const z of t.versions)if(s.pending.versions.includes(z.id))z.keep=true;
+        });
+        if(out){notice('Backups protected. Review native removal yourself, then return to Continue.');await refresh();return;}
+        await guard(a);location.assign('/personas/create?dsWardrobe='+id);
+      }));
+    }
+    async function fill(form,id){
+      const a=await account(true),db=await load(a),p=db.pending;
+      assert(p?.id===id,'No matching activation checkpoint.');
+      const r=rowOf(db,p.incoming),x=r.versions.find(v=>v.id===p.versions[0]),d=x.data;
+      assert(await hash(pack(d))===x.hash,'Draft integrity check failed.');
+      const src=p.avatar?await get(imageKey(a.scope,p.avatar)):p.skipAvatar?'':await checked(a,x);
+      if(p.avatar)assert((await decode(src)).id===p.avatar);
+      const name=form.querySelector('input[name="name"]'),highlights=form.querySelector('textarea[name="highlights"],textarea[data-testid="PersonaForm-HighlightsInput"]');
+      await guard(a);assert(form.isConnected&&name&&highlights&&!name.value&&!highlights.value,'The form already contains a draft or is unavailable. Nothing overwritten.');
+      for(const [f,s] of [[name,d.name],[highlights,d.highlights]])assert(f.maxLength<1||s.length<=f.maxLength,'Saved text exceeds the current native limit. Edit the local copy first.');
+      setNativeValue(name,d.name);setNativeValue(highlights,d.highlights);
+      const result=src?await tryCopyAvatar(form,{avatarDataUrl:src}):null;
+      setDuplicateNotice(form,'Review before creating. '+(result?.ok?'Avatar attached.':'Select an avatar manually.')+' Check '+bookKeys.map(k=>k+' '+(d[k]?.name||d[k]?.status||'unknown')).join(', ')+'. Return to Wardrobe to confirm the new UUID.','info');
+    }
+    function mountImage(){
+      const form=document.querySelector('[data-testid="PersonaForm-Form"]');
+      if(!form||form.querySelector('[data-dsq-avatar-url]'))return;
+      const host=el('div');host.dataset.dsqAvatarUrl='1';host.dataset.dsOwned='1';
+      const url=field(host,'Avatar URL',''),msg=el('span');url.type='text';url.inputMode='url';url.removeAttribute('name');url.placeholder='https://…';
+      url.onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
+      const href=location.href;
+      host.append(button('Use image URL',async()=>{
+        msg.textContent='Checking image…';
+        try{const img=await external(url.value);assert(allowed()&&location.href===href&&form.isConnected,'Editor changed.');
+          const result=await tryCopyAvatar(form,{avatarDataUrl:img.src});msg.textContent=result.ok?'Check the native preview.':result.reason;
+          if(result.ok&&editRouteId()&&location.href===href){
+            const a=await account(true),db=await load(a),id=editRouteId();
+            if(db.prefs.mode!=='Manual'&&db.prefs.avatar&&db.prefs.images!=='Local copy'){
+              await commit(a,s=>{s.origins??={};s.origins[id]={url:urlOf(url.value),hash:img.id};});
+            }
+          }
+        }catch(e){msg.textContent=e.message;}
+      }),msg);form.append(host);
+      const id=new URLSearchParams(location.search).get('dsWardrobe');
+      if(PERSONA_UUID.test(id)&&!editRouteId())void fill(form,id).catch(e=>setDuplicateNotice(form,e.message,'warning'));
+    }
+    function close(){view?.thumbs?.disconnect();
+      if(view){view.dialog.remove();view=null;}
+    }
+    async function open(){
+      close();status='';const a=await account(true);await guard(a);
+      const dialog=el('dialog'),note=el('p'),body=el('div');dialog.id='dsq-wardrobe';dialog.dataset.dsOwned='1';
+      note.setAttribute('role','status');body.className='wardrobe-body';
+      const top=el('header');top.append(el('strong','Persona Library & Wardrobe'),button('Close',close));
+      dialog.append(top,note,body);document.body.append(dialog);view={dialog,note,body,a};dialog.oncancel=close;dialog.showModal();
+      try{await refresh();}catch(e){close();throw e;}
+    }
+    async function auto(force){
+      if(!allowed()||!isListRoute()&&!editRouteId())return;
+      if(running){schedule(force);return;}
+      const enabled=await get('dsqPersonaAutoDevicesV1');
+      if(!enabled||!Object.values(enabled).some(Boolean))return;
+      if(!safeIdle()){
+        if(document.hidden)document.addEventListener('visibilitychange',wake,{once:true});
+        else if(document.activeElement?.matches?.('input,textarea,[contenteditable=true]'))document.addEventListener('focusout',wake,{once:true});
+        else timer=setTimeout(()=>schedule(force),12000);
+        return;
+      }
+      const a=await account(true);if(!enabled[a.scope]){
+        document.documentElement.removeAttribute('data-dsq-persona-backups');return;
+      }
+      const db=await load(a),p=db.prefs;
+      if(p.mode==='Manual'||db.paused)return;
+      document.documentElement.setAttribute('data-dsq-persona-backups','1');
+      document.documentElement.toggleAttribute('data-dsq-protect-delete',!!p.beforeDelete);
+      const cfg=await get('dsqScannerSyncConfigV1');if(['receiver','off'].includes(cfg?.role))return;
+      const items=editRouteId()?[{id:editRouteId()}]:list();
+      let rosterChecked=false;
+      // Discover additional native IDs without treating an absent card as deletion.
+      // A failed roster read leaves existing records and the queue untouched.
+      if(isListRoute() && p.discover && (!db.rosterCheckedAt || stamp()-db.rosterCheckedAt>86400000)){
+        try {
+          const rosterRows=await roster(a);
+          await guard(a);
+          const known=new Set(items.map(item=>item.id));
+          for(const row of rosterRows)if(!known.has(row.id) && (!byNative(db,row.id)||db.initializing&&p.modify))items.push({id:row.id});
+          rosterChecked=true;
+        } catch { /* Try again on a later visit. */ }
+      }
+      if(db.pending)items.splice(0,items.length,...items.filter(x=>db.pending.before.includes(x.id)));
+      const ids=items.filter(item=>{
+        const r=byNative(db,item.id);
+        return !r?p.discover:r.native===item.id&&p.modify&&(force||r.signature!==pack(item));
+      }).map(x=>x.id);
+      // Commit discovery and its new work together. A restart between these
+      // steps must never postpone uncaptured IDs for a day.
+      if(rosterChecked||ids.length){
+        await commit(a,fresh=>{
+          assert(fresh.seq===db.seq,'Library changed during discovery. Reopen the list.');
+          if(rosterChecked)fresh.rosterCheckedAt=stamp();
+          fresh.queue=[...new Set([...fresh.queue,...ids])];
+        });
+      }
+      if(ids.length||db.queue.length)await drain(a,false);
+      const next=await load(a);
+      if(next.prefs.portable&&!next.queue.length&&next.rows.length&&stamp()-(next.lastRequest||0)>86400000&&!DS.isNativeAndroidStorage?.()){
+        await navigator.locks.request('dsq-wardrobe-export:'+a.scope,{ifAvailable:true},async lock=>{
+          if(!lock)return;
+          const latest=await load(a),digest=await hash(pack(latest.rows.map(r=>[r.local,r.archived,r.ids,r.head,r.versions.map(x=>[x.id,x.keep])])));
+          if(latest.requestHash===digest||stamp()-(latest.lastRequest||0)<86400000)return;
+          await exportRows(a,latest.rows,true);await commit(a,s=>{s.lastRequest=stamp();s.requestHash=digest;});
+        });
+      }
+      if(next.queue.length&&(next.prefs.idle||next.initializing)&&!next.paused)timer=setTimeout(()=>schedule(false),4500);
+      if(isListRoute()&&next.initializing&&!next.queue.length&&(!p.discover||next.rosterCheckedAt))await commit(a,s=>{if(!s.queue.length)delete s.initializing;});
+    }
+    function wake(){if(allowed())schedule();}
+    function schedule(force=false){
+      clearTimeout(timer);timer=setTimeout(()=>void auto(force).catch(e=>notice(e.message)),1200);
+    }
+    let deletePermit=null,protecting=false;
+    function beforeDelete(e){
+      if(!e.isTrusted||!allowed()||!isListRoute()||!PERSONA_UUID.test(activePersonaMenuId))return;
+      const action=e.target.closest?.('[role="menuitem"],button');
+      if(!action||!/^delete(?: persona)?$/i.test(action.textContent.trim()))return;
+      if(!document.documentElement.hasAttribute('data-dsq-persona-backups')||!document.documentElement.hasAttribute('data-dsq-protect-delete')||!action.matches('[role="menuitem"]'))return;
+      const id=personaId(openPersonaMenuTrigger()?.closest(NATIVE_CARD)?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']"));
+      if(!id||id!==activePersonaMenuId||!action.closest('[role=menu]'))return;
+      if(deletePermit?.id===id&&deletePermit.epoch===epoch&&deletePermit.until>stamp()&&deletePermit.action.deref()===action){deletePermit=null;return;}
+      e.preventDefault();e.stopImmediatePropagation();
+      if(protecting)return;
+      protecting=true;
+      const token=epoch;
+      void (async()=>{
+        const a=await account(true),db=await load(a);
+        if(db.prefs.mode!=='Manual'&&db.prefs.beforeDelete){
+          assert(!running,'Wait for the current backup to finish.');
+          notice('Checking the latest Persona before deletion…');
+          const role=(await get('dsqScannerSyncConfigV1'))?.role;
+          if(['receiver','off'].includes(role)&&!confirm('Automatic scanning is disabled on this device. Run a single manual backup before deletion?'))return;
+          const result=await navigator.locks.request('dsq-your-stats:'+a.scope,{ifAvailable:true},lock=>lock&&
+            navigator.locks.request('dsq-research-export-v1',{mode:'shared',ifAvailable:true},l=>l&&capture(a,id,true,token)));
+          assert(result,'Scanner or export busy. Try again later.');
+          const r=byNative(result,id),v=r?.versions.find(x=>x.id===r.lastNative);
+          assert(v?.nativeVerified&&v.data.settled,'Native editor could not be verified.');
+          await checked(a,v);
+          await commit(a,s=>{
+            const t=byNative(s,id);assert(t?.lastNative===v.id&&s.seq===result.seq,'Backup changed. Try again.');
+            for(const x of t.versions)if([t.head,t.lastNative].includes(x.id))x.keep=true;
+          });
+          if(gaps(v.data).length&&!confirm('Backup protected but incomplete: '+gaps(v.data).join(', ')+'. Allow the native deletion menu anyway?'))return;
+        }
+        await guard(a);assert(token===epoch,'Page changed.');
+        deletePermit={id,epoch,action:new WeakRef(action),until:stamp()+30000};
+        notice('Select Delete again within 30 seconds to continue to native confirmation.');
+      })().catch(err=>notice(err.message+' Deletion paused. Review the Library or switch to Manual.')).finally(()=>{protecting=false;});
+    }
+    function reconcile(toolbar,entries){
+      if(route!==location.href||!allowed()){
+        close();document.documentElement.removeAttribute('data-dsq-persona-backups');route=allowed()?location.href:'';epoch++;clearTimeout(timer);observed='';
+        document.removeEventListener('visibilitychange',wake);document.removeEventListener('focusout',wake);document.removeEventListener('click',beforeDelete,true);window.removeEventListener('dsq-persona-mutation',changed);
+        if(!allowed()){document.querySelectorAll('[data-dsq-avatar-url],#dsq-library-open').forEach(n=>n.remove());return;}
+        if(isListRoute()||editRouteId()||/\/personas\/create/.test(localPath())){
+          document.addEventListener('click',beforeDelete,true);window.addEventListener('dsq-persona-mutation',changed);
+        }
+      }
+      if(editRouteId()||/\/personas\/create/.test(localPath()))mountImage();
+      if(toolbar&&!toolbar.querySelector('#dsq-library-open')){
+        const b=button('Library & Wardrobe',open);b.id='dsq-library-open';toolbar.append(b);
+        if(location.hash==='#dsq-wardrobe')void open().catch(e=>notice(e.message));
+      }
+      if(!toolbar&&!editRouteId())return;
+      const key=editRouteId()||entries.map(e=>e.id+'|'+e.name).join('\n');
+      if(observed!==key){observed=key;schedule();}
+    }
+    function changed(){
+      if(!allowed())return;
+      const id=editRouteId();
+      if(id){schedule(true);return;}
+      observed='';schedule(false);
+    }
+    async function resolve(target,people){
+      if(!allowed()||!PERSONA_UUID.test(target)&&!/^P-/i.test(target))return;
+      const a=await account(),db=await load(a);if(!db.prefs.rules)return;
+      const ids=[...new Set([...people.map(p=>p.id),...db.rows.flatMap(r=>[r.local,...r.ids])])];
+      const match=globalThis.DSQPersonaRules.resolvePersonaTarget(target,ids.map(id=>({id})),{allowNames:false});
+      if(match.status!=='resolved')return;
+      const r=db.rows.find(t=>t.local===match.id||t.ids.includes(match.id));if(!r)return;
+      await guard(a);
+      if(r.native&&people.some(p=>p.id===r.native))return r.native;
+      const banner=el('div');banner.id='dsq-persona-unavailable';document.getElementById(banner.id)?.remove();
+      banner.style.cssText='position:fixed;bottom:12px;left:12px;z-index:2147483646;background:#20212b;color:white;padding:12px;border-radius:12px;max-width:92vw';
+      const link=el('a','Open Wardrobe');link.href='/personas#dsq-wardrobe';link.target='_blank';link.rel='noopener';
+      banner.append('Assigned Persona unavailable. ',link,button('Keep current',()=>banner.remove()),button('Choose another',()=>{banner.remove();DS.openPersonaPicker?.();}));
+      document.body.append(banner);setTimeout(()=>banner.remove(),30000);return false;
+    }
+    return {reconcile,resolve,close};
+  })();
+
+  DS.resolveLibraryPersona=wardrobe.resolve;
   function cleanup() {
+    wardrobe.reconcile();
     syncOrganizerResources();
     clearTimeout(personaReconcileTimer);
     personaReconcileTimer = 0;
@@ -1989,6 +2962,7 @@ ${description}`);
     try { await ensureLoaded(); } catch { return; }
 
     if (!loaded || !organizerEnabled() || location.href!==route) return;
+    if(!onListPage||!enabledOption("personaOrgLibrary"))wardrobe.reconcile();
     if (onCreatePage) {
       DS.state.personaOrganizerWasActive = true;
       await applyDuplicateDraft();
@@ -2016,7 +2990,7 @@ ${description}`);
     if(enabledOption("personaOrgSorting")&&usageScope&&USAGE_MODES.has(DS.state.personaOrgSort)&&(await Promise.resolve(DS.readObservedAccountScope?.()).catch(()=>null))?.scope!==usageScope){clearUsage();}
     if(!organizerEnabled()||location.href!==route)return;
     entries.forEach(entry => ensureCardControls(entry, folders));
-    ensureToolbar(folders);
+    wardrobe.reconcile(ensureToolbar(folders),entries);
     applySort(entries);
     applyFilter(entries, folders);
     ensurePersonaMenuItems(folders);

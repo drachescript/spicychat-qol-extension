@@ -305,6 +305,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function mobileLayoutActive() {
+    if (!enabled() || settings().enableMobileChatLayoutFixes !== true) return false;
     try {
       return window.matchMedia?.("(max-width: 760px), (pointer: coarse)")?.matches ?? window.innerWidth <= 760;
     } catch {
@@ -324,6 +325,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function releaseFirefoxComposerOverrides() {
     if (firefoxComposerCleaned) return;
     firefoxComposerCleaned = true;
+    clearMobileComposerOverrides();
+  }
+  function clearMobileComposerOverrides() {
     document.querySelectorAll('[data-ds-mobile-composer-row="1"]').forEach(node => {
       node.removeAttribute("data-ds-mobile-composer-row");
     });
@@ -755,9 +759,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (nativeMirror) {
       const viewportHeight = Math.max(320, Number(window.visualViewport?.height || window.innerHeight || 640));
       const maxHeight = Math.max(152, Math.min(260, viewportHeight * 0.38));
-      textarea.style.setProperty('max-height', `${maxHeight}px`, 'important');
-      textarea.style.setProperty('overflow-y', 'auto', 'important');
-      textarea.style.setProperty('overscroll-behavior', 'contain', 'important');
+      setEditLayoutStyle(textarea, 'max-height', `${maxHeight}px`);
+      setEditLayoutStyle(textarea, 'overflow-y', 'auto');
+      setEditLayoutStyle(textarea, 'overscroll-behavior', 'contain');
       // Never set padding, line-height, box-sizing, or an explicit height here.
       // Those values must match V2's unmodified native mirror.
       repairMessageEditAncestors(textarea, Math.min(maxHeight, Math.ceil(textarea.getBoundingClientRect().height)));
@@ -778,15 +782,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const selectionEnd = Number(textarea.selectionEnd ?? textarea.value.length);
     const editingAtEnd = selectionEnd >= Math.max(0, textarea.value.length - 1);
 
-    textarea.style.setProperty("height", "auto", "important");
-    textarea.style.setProperty("min-height", `${minHeight}px`, "important");
-    textarea.style.setProperty("max-height", `${maxHeight}px`, "important");
-    textarea.style.setProperty("box-sizing", "border-box", "important");
-    textarea.style.setProperty("line-height", "1.5", "important");
-    textarea.style.setProperty("padding-top", "6px", "important");
-    textarea.style.setProperty("padding-bottom", "18px", "important");
-    textarea.style.setProperty("scroll-padding-bottom", "22px", "important");
-    textarea.style.setProperty("overscroll-behavior", "contain", "important");
+    setEditLayoutStyle(textarea, "height", "auto");
+    setEditLayoutStyle(textarea, "min-height", `${minHeight}px`);
+    setEditLayoutStyle(textarea, "max-height", `${maxHeight}px`);
+    setEditLayoutStyle(textarea, "box-sizing", "border-box");
+    setEditLayoutStyle(textarea, "line-height", "1.5");
+    setEditLayoutStyle(textarea, "padding-top", "6px");
+    setEditLayoutStyle(textarea, "padding-bottom", "18px");
+    setEditLayoutStyle(textarea, "scroll-padding-bottom", "22px");
+    setEditLayoutStyle(textarea, "overscroll-behavior", "contain");
 
     const naturalHeight = Math.ceil(textarea.scrollHeight + 12);
     const wantedHeight = Math.max(
@@ -795,18 +799,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     );
     const capped = naturalHeight > maxHeight;
 
-    textarea.style.setProperty("height", `${wantedHeight}px`, "important");
-    textarea.style.setProperty(
+    setEditLayoutStyle(textarea, "height", `${wantedHeight}px`);
+    setEditLayoutStyle(textarea, 
       "overflow-y",
-      capped ? "auto" : "hidden",
-      "important"
-    );
+      capped ? "auto" : "hidden");
 
     textarea.dataset.dsMobileMessageEditFixed = "1";
     repairMessageEditAncestors(textarea, wantedHeight);
 
     const restoreEditScroll = () => {
-      if (!textarea.isConnected) return;
+      if (!mobileLayoutActive() || !textarea.isConnected) return;
       const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
       if (!capped || maxScroll <= 0) {
         textarea.scrollTop = 0;
@@ -884,6 +886,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function installMobileChatLayoutFixes() {
     if (!mobileLayoutActive() || state.mobileListenersInstalled) return;
     state.mobileListenersInstalled = true;
+    state.mobileAbort = new AbortController();
+    const signal = state.mobileAbort.signal;
 
     const mobileMutationTouchesComposer = records => records.some(record => {
       if (record.type !== "childList") return false;
@@ -931,13 +935,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const textarea = event.target;
       if (!isMessageEditTextarea(textarea)) return;
       scheduleAndroidMessageEditResize(textarea);
-    }, true);
+    }, { capture: true, signal });
 
     document.addEventListener("input", event => {
       const textarea = event.target;
       if (!isMessageEditTextarea(textarea)) return;
       scheduleAndroidMessageEditResize(textarea, "typing");
-    }, true);
+    }, { capture: true, signal });
 
     window.addEventListener("resize", () => {
       // Soft keyboards usually change height, not width. A keyboard opening
@@ -948,15 +952,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         scheduleMobileSendWrapperNormalize(true);
       }
       scheduleAndroidMessageEditResize(null, "viewport");
-    }, { passive: true });
+    }, { passive: true, signal });
 
     window.visualViewport?.addEventListener("resize", () => {
       scheduleAndroidMessageEditResize(null, "viewport");
-    }, { passive: true });
+    }, { passive: true, signal });
   }
 
+  DS.removeMobileChatLayoutFixes = () => {
+    if (!state.mobileListenersInstalled) return;
+    state.mobileAbort?.abort(); state.mobileObserver?.disconnect();
+    clearTimeout(state.editResizeTimer); cancelAnimationFrame(state.editResizeRaf); cancelAnimationFrame(state.mobileNormalizeRaf);
+    state.editResizeTimer = state.editResizeRaf = state.mobileNormalizeRaf = 0;
+    state.mobileScanEditsPending = false;
+    for (const node of [...state.editLayoutTouchedNodes]) restoreEditLayoutNode(node);
+    document.querySelectorAll("[data-ds-mobile-message-edit-fixed],[data-ds-mobile-message-edit-layout-ready]").forEach(node => { delete node.dataset.dsMobileMessageEditFixed; delete node.dataset.dsMobileMessageEditLayoutReady; });
+    clearMobileComposerOverrides();
+    state.mobileListenersInstalled = false; state.lastMobileRoute = ""; firefoxComposerCleaned = false;
+  };
   DS.applyMobileChatLayoutFixes = function applyMobileChatLayoutFixes() {
-    if (!enabled() || !mobileLayoutActive()) return;
+    if (!mobileLayoutActive()) { DS.removeMobileChatLayoutFixes(); return; }
     const route = String(location.pathname || "");
     const needsInitialPass = route !== state.lastMobileRoute || !state.mobileListenersInstalled;
     state.lastMobileRoute = route;

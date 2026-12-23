@@ -324,7 +324,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // native memory-card mounts/removals without registering another observer.
       if (DS.memoryManagerMutationsRelevant?.(mutations)) DS.wakeMemoryManagerUi?.();
 
-      if (/^\/my-creations\/rulebooks\/?$/i.test(String(location.pathname || '')) &&
+      if (DS.state?.settings?.rulebookCardNewTabLinks === true && /^\/my-creations\/rulebooks\/?$/i.test(String(location.pathname || '')) &&
           mutations.some(m => Array.from(m.addedNodes || []).some(n => n instanceof Element &&
             (n.matches?.('[data-rulebook-id], [data-testid="RulebookDraftsList"]') ||
              n.querySelector?.('[data-rulebook-id]'))))) {

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Merge Research Export ZIPs · SpicyChat QoL</title>
+<link rel="stylesheet" href="speed-zip-merge.css">
+<script defer src="your-stats-research-import.js"></script>
+<script defer src="speed-zip-merge.js"></script>
+<script defer src="speed-zip-merge-page.js"></script>
+</head>
+<body>
+<main>
+  <h1>Merge Research Export ZIPs</h1>
+  <p>Combine Speed and normal Research ZIPs from the same account, including separate exports in a single batch. Mixed merges produce normal Research ZIPs and retain independently selected memories and character metadata. Older story and generation sidecars are kept as historical evidence when the selected history lacks them. Older ZIPs without an account ID can be merged after you confirm they belong to the same account. Known account mismatches cannot be overridden. Duplicate conversations keep the newest verified history; incomplete captures never replace verified ones. Nothing is uploaded or fetched, and your original ZIPs stay unchanged.</p>
+  <section>
+    <label for="files">Select ZIP parts</label>
+    <input type="file" id="files" accept=".zip,application/zip" multiple>
+    <p id="selection" role="status">Select at least two files. Parts can be selected in any order.</p>
+    <div class="actions"><button id="merge" disabled>Verify &amp; merge</button><button id="cancel" disabled>Cancel</button></div>
+  </section>
+  <section id="work" hidden>
+    <h2>Progress</h2>
+    <progress id="progress"></progress>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+  <section id="results" hidden>
+    <h2>Downloads</h2>
+    <p id="summary"></p>
+    <div id="downloads"></div>
+    <p>Keep your original parts until you have checked the merged downloads. Each new part is at most 250 MB compressed.</p>
+  </section>
+</main>
+</body>
+</html>

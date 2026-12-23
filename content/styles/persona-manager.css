@@ -323,3 +323,27 @@ html[data-ds-persona-chat-links] [data-testid="ChatBubbleHeader-AvatarName"] [da
 .ds-persona-chat-name-alias, .ds-persona-chat-visible-name { min-width:0; overflow-wrap:anywhere; }
 
 .ds-persona-history-link { display:inline-block; padding:5px 8px; border:1px solid #777; border-radius:7px; font-size:12px; text-decoration:none; margin-inline-start:4px; }
+
+#dsq-wardrobe{width:min(760px,95vw);max-width:95vw;max-height:90dvh;overflow:hidden;padding:18px;background:#17191f;color:#f2f4fb;border:1px solid #515663;border-radius:16px;box-sizing:border-box;color-scheme:dark;font-size:14px}
+#dsq-wardrobe[open]{display:flex;flex-direction:column;gap:10px}
+#dsq-wardrobe::backdrop{background:#0009}
+#dsq-wardrobe header,#dsq-wardrobe .actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#dsq-wardrobe header{justify-content:space-between;font-size:18px}
+#dsq-wardrobe .wardrobe-body{min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:5px;overflow-wrap:anywhere}
+#dsq-wardrobe :is(section,details){background:#21242d;border:1px solid #363b49;border-radius:12px;padding:12px;margin:10px 0}
+#dsq-wardrobe :is(summary,button,a){cursor:pointer}
+#dsq-wardrobe :is(button,input:not([type=checkbox]),select,textarea),[data-dsq-avatar-url] :is(input,button),#dsq-library-open{padding:8px 11px;background:#292e39;color:#f4f4ff;border-radius:9px;border:1px solid #525a70;max-width:100%;margin:3px;min-height:38px}
+#dsq-wardrobe button:hover,#dsq-wardrobe .actions button:first-child,#dsq-library-open{background:#5940a1}
+#dsq-wardrobe :is(button:disabled,small){opacity:.75}
+#dsq-wardrobe label{display:block;margin:7px 0}
+#dsq-wardrobe :is(input:not([type=checkbox]),textarea){display:block;width:98%}
+#dsq-wardrobe textarea{min-height:112px}
+#dsq-wardrobe :is(p,pre){white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;color:#c1cada}
+#dsq-wardrobe [role=status],#dsq-wardrobe a{color:#c5b8ff}
+#dsq-wardrobe img{max-height:150px;max-width:150px;border-radius:12px}
+#dsq-wardrobe input[type=checkbox]{margin-right:8px}
+#dsq-wardrobe h3{font-size:17px;margin:12px 0;font-weight:600}
+
+#dsq-wardrobe img.wardrobe-thumb{float:right;width:52px;height:52px;object-fit:cover;margin:0 0 6px 10px;border-radius:10px}
+#dsq-wardrobe section{display:flow-root}
+#dsq-wardrobe button:focus-visible{outline:2px solid #cec0ff;outline-offset:2px}

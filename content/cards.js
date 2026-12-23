@@ -851,6 +851,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function syncPublicPersonalityControl() {
+    if (!DS.state?.settings?.enabled || DS.state.settings.showPublicPersonalityFilterControl !== true) { document.getElementById("ds-public-personality-filter")?.remove(); return; }
     const header = document.querySelector('[data-testid="FeaturesCapabilityGate-Header"]');
     const body = header?.parentElement?.querySelector('[data-testid="FeaturesCapabilityGate-Body"]');
     if (!body) { document.getElementById('ds-public-personality-filter')?.remove(); return; }
@@ -881,7 +882,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function syncDiscoveryFilterControl() {
     const root = isDiscovery() && document.querySelector(discoveryRootSelector);
     let control = document.getElementById('ds-discovery-tag-filter');
-    if (!root || !DS.state?.settings?.enabled) { control?.remove(); return; }
+    if (!root || !DS.state?.settings?.enabled || DS.state.settings.showDiscoveryTagFilterShortcut !== true) { control?.remove(); return; }
     if (!control || control.parentElement !== root) {
       control?.remove();
       control = document.createElement('button'); control.type = 'button';
@@ -895,6 +896,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (control.textContent !== text) control.textContent = text;
     control.title = 'Edit the existing QoL blocked tags. Existing favorite exceptions and hide/dim behavior still apply.';
   }
+
+  DS.syncDiscoveryFilterControl = syncDiscoveryFilterControl;
 
   DS.shouldHideCard = function shouldHideCard(card, anchor, context = {}) {
     // The dedicated Less Like helper must be able to see the exact blocked bot

@@ -1055,6 +1055,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         const rankSignature=JSON.stringify([category,store.selected,ranked.map(r=>[r.id,r.name,r.title,r.description,r.tags,r.reasons,r.avatarUrl,r.archiveTimestamps]),ranked.length?null:[independent.length,rejections]]);
         session.lastRows=ranked;session.lastRejections=rejections;
+        if(!session.lastSupportAt||Date.now()-session.lastSupportAt>30000){session.lastSupportAt=Date.now();void Promise.resolve(DS.storageSet?.({dsqForYouSupportV1:{at:Date.now(),rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady:true,coldSample:independent.length===0,evidenceRows:rows.length,positiveFacets:[...model.taste.values()].filter(v=>v>0).length,eligible:rejections.eligible||0,firstRecommendationMs:session.firstRecommendationAt?session.firstRecommendationAt-session.startedAt:null,firstCardsMs:session.firstCardsAt?session.firstCardsAt-session.startedAt:null}})).catch(()=>{});}
         DS.trace?.('shared-scanner').event('scanner-ranking-end',{scannerSchema:1,runOrdinal:session.ordinal,rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady:true,coldSample:independent.length===0,evidenceRows:rows.length,positiveFacets:[...model.taste.values()].filter(v=>v>0).length,rejections,eligible:rejections.eligible||0});
         if(activePersonal===dialog||!session.reviewsReady){refreshReviewManagement(reviews);session.reviewsReady=true;}
         if(session.rankSignature===rankSignature&&results.querySelector(".ds-personal-card-grid")&&!results.querySelector("[inert]"))return;
@@ -1123,7 +1124,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }).catch(()=>{}).finally(()=>{session.favoriteReadBusy=false;session.favoriteReadPromise=null;});
         }
         if(!session.firstCardsAt&&ranked.length)session.firstCardsAt=Date.now();
-        if(!session.firstRecommendations&&ranked.some(r=>r.reasons.length)){session.firstRecommendations=true;DS.trace?.('shared-scanner').event('scanner-first-recommendations',{scannerSchema:1,runOrdinal:session.ordinal,firstRecommendationMs:Date.now()-session.startedAt,firstCardsMs:session.firstCardsAt-session.startedAt,recommendations:ranked.length});}
+        if(!session.firstRecommendations&&ranked.some(r=>r.reasons.length)){session.firstRecommendations=true;session.firstRecommendationAt=Date.now();void Promise.resolve(DS.storageSet?.({dsqForYouSupportV1:{at:Date.now(),rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady:true,coldSample:independent.length===0,evidenceRows:rows.length,positiveFacets:[...model.taste.values()].filter(v=>v>0).length,eligible:rejections.eligible||0,firstRecommendationMs:session.firstRecommendationAt-session.startedAt,firstCardsMs:session.firstCardsAt-session.startedAt}})).catch(()=>{});DS.trace?.('shared-scanner').event('scanner-first-recommendations',{scannerSchema:1,runOrdinal:session.ordinal,firstRecommendationMs:Date.now()-session.startedAt,firstCardsMs:session.firstCardsAt-session.startedAt,recommendations:ranked.length});}
       }
       function refreshReviewManagement(reviews){
         while(management.children.length>1)management.lastElementChild.remove();

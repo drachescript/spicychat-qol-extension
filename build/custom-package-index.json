@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.33",
+  "sourceVersion": "0.3.34",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -440,7 +440,13 @@
         "background/features/background-research-memory-export.js"
       ],
       "helpers": [
-        "content/bulk-chat-research-worker.js"
+        "content/bulk-chat-research-worker.js",
+        "shared/speed-zip-merge.html",
+        "shared/speed-zip-merge.css",
+        "shared/speed-zip-merge.js",
+        "shared/speed-zip-merge-page.js",
+        "shared/research-cache-restore.js",
+        "shared/your-stats-research-import.js"
       ],
       "settingsKeys": [
         "showBulkChatResearchExport"

@@ -54,7 +54,7 @@ html[data-ds-chat-message-layout="stacked"] [data-ds-stacked-composer-bubble="1"
    keywords, the native Clear-all X can wrap onto its own line and sit at the
    left edge. Keep that native button pinned to the right of whichever flex
    line it lands on without changing the keyword/chip DOM or click behavior. */
-[data-field-name="keywords"] button[aria-label="Clear all tags"] {
+html[data-ds-lorebook-keyword-layout="1"] [data-field-name="keywords"] button[aria-label="Clear all tags"] {
   margin-inline-start: auto !important;
   flex: 0 0 auto !important;
 }

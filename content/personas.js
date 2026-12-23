@@ -1323,7 +1323,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // the viewport. Do not depend on a previously cached desktop picker.
       const choices=[...picker.querySelectorAll('label')].filter(label=>label.getClientRects().length&&label.querySelector('input[type=radio][value]')).map(label=>({label,persona:DS.extractPersonaFromModalLabel(label)})).filter(item=>item.persona);
       const roster=livePersonaRoster(picker);
-      const resolved=engine.resolvePersonaTarget(rule.persona,roster||choices.map(x=>x.persona),{allowNames:!!roster});
+      const available=roster||choices.map(x=>x.persona);
+      let mapped;
+      if(!historyFallback&&DS.resolveLibraryPersona)try{mapped=await DS.resolveLibraryPersona(rule.persona,available);}catch{}
+      if(mapped===false||!valid()||automaticPicker()!==picker){outcome='library-target-unavailable';return;}
+      const resolved=engine.resolvePersonaTarget(mapped||rule.persona,available,{allowNames:!!roster});
       // A short alias needs an unfiltered native roster; a UUID may be matched directly.
       if(resolved.status!=='resolved'||(!roster&&!personaAssignmentUUID.test(rule.persona))){outcome='target-not-unique-or-unavailable';DS.setQuickStatus?.('Automatic Persona: target is ambiguous or unavailable. Review the rule using the native Persona ID.');return;}
       const matching=choices.filter(item=>ruleNorm(item.persona.id)===resolved.id);

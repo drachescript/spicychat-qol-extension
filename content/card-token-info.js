@@ -1151,6 +1151,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const error = new Error(`chat history API ${response?.status || "failed"}${suffix}`);
       error.status = response?.status || "failed";
       error.httpStatus = Number(response?.httpStatus || 0);
+      error.retryAfterMs = Number(response?.retryAfterMs || 0);
       error.authRefreshes = authRefreshes;
       throw error;
     }
@@ -1169,6 +1170,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // Very short freshness for page one so regenerated replies aren't hidden.
   const historyPageCache = new Map();
   const historyPagePending = new Map();
+  let historyExpiryTimer;
+  function sweepHistoryPages(){
+    clearTimeout(historyExpiryTimer);
+    const now=Date.now();let next=Infinity;
+    for(const [k,page] of historyPageCache){
+      if(page.expiresAt<=now)historyPageCache.delete(k);
+      else next=Math.min(next,page.expiresAt);
+    }
+    if(Number.isFinite(next))historyExpiryTimer=setTimeout(sweepHistoryPages,Math.max(1,next-now));
+  }
+  window.addEventListener("pagehide",()=>{clearTimeout(historyExpiryTimer);historyPageCache.clear();});
   DS.fetchChatHistoryPageShared = async function fetchChatHistoryPageShared(characterId, conversationId, options = {}) {
     const character = String(characterId || "").trim().toLowerCase();
     const conversation = String(conversationId || "").trim().toLowerCase();
@@ -1185,7 +1197,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if (response?.ok === false) return response;
         historyPageCache.delete(key);
         historyPageCache.set(key, { response, expiresAt: Date.now() + (cursor ? 90_000 : 10_000) });
-        while (historyPageCache.size > 8) historyPageCache.delete(historyPageCache.keys().next().value);
+        while (historyPageCache.size > 4) historyPageCache.delete(historyPageCache.keys().next().value);
+        sweepHistoryPages();
         return response;
       }).finally(() => { historyPagePending.delete(key); });
     historyPagePending.set(key, promise);

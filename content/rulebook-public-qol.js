@@ -11,11 +11,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const TAB_LINK = '[data-ds-rulebook-tab-link="1"]';
   const OPEN_REQUEST = 'dsQolOpenRulebook';
   let handledOpenRequest = '';
+  const rulebookMenuStyles = new Map();
+  DS.removeMyRulebookCardLinks = () => {
+    document.querySelectorAll(TAB_LINK).forEach(link => link.remove());
+    for (const [menu, value] of rulebookMenuStyles) if (menu.style.zIndex === '2') menu.style.zIndex = value;
+    rulebookMenuStyles.clear();
+  };
 
   // Use SpicyChat's own Open button after the new tab loads. This avoids
   // guessing the private editor URL, which may change between site releases.
   DS.syncMyRulebookCardLinks = function syncMyRulebookCardLinks() {
-    if (!/^\/my-creations\/rulebooks\/?$/i.test(location.pathname)) return;
+    if (!DS.state?.settings?.enabled || DS.state.settings.rulebookCardNewTabLinks !== true || !/^\/my-creations\/rulebooks\/?$/i.test(location.pathname)) { DS.removeMyRulebookCardLinks(); return; }
+    for (const menu of rulebookMenuStyles.keys()) if (!menu.isConnected) rulebookMenuStyles.delete(menu);
     const cards = document.querySelectorAll(MY_RULEBOOK_CARDS);
     for (const card of cards) {
       const id = String(card.getAttribute('data-rulebook-id') || '').toLowerCase();
@@ -54,6 +61,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const menu = card.querySelector('[data-testid="RulebookListCard-Menu"]');
       if (menu && menu.style.zIndex !== '2') {
         // Keep the three-dot menu above the transparent link.
+        if (!rulebookMenuStyles.has(menu)) rulebookMenuStyles.set(menu, menu.style.zIndex);
         menu.style.zIndex = '2';
       }
     }

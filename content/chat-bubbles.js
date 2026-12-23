@@ -172,7 +172,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       : hexToRgba(settings.chatBubbleUserBackground || "#253f52", settings.chatBubbleUserOpacity));
     root.style.setProperty("--ds-chat-bubble-user-shadow", settings.chatBubbleUserShadow ? "0 6px 18px rgba(0,0,0,.28)" : "none");
 
-    const nativeScope = settings.chatBubblePreferNativeColors !== false && document.querySelector('[data-testid="ChatAppearanceScope"][data-chat-appearance-vars="true"]');
+    const nativeScope = settings.chatBubblePreferNativeColors === true && document.querySelector('[data-testid="ChatAppearanceScope"][data-chat-appearance-vars="true"]');
     const nativeColors = !!nativeScope;
     const toolkitColors = {ai: !!DS.shouldDeferToSaiToolkit?.("botMessageColors"), user: !!DS.shouldDeferToSaiToolkit?.("userMessageColors")};
     const toolkitEdges = DS.shouldDeferToSaiToolkit?.("squareMessageEdges");

@@ -434,9 +434,17 @@ async function fetchCardTokenCharacter(message) {
 
 function recordCardTokenBridge(message) {
   cardTokenDiag.mainWorldRequests += 1;
-  const status = String(message?.status || "failed");
+  const raw = String(message?.status || "failed");
+  const status = /^(success|http|timeout|bridge-timeout|bridge-unavailable|bridge-dispatch-failure|network-failure|parse-failure|auth-unavailable|invalid-response|failed)$/.test(raw) ? raw : "other-failure";
   if (status === "success") cardTokenDiag.mainWorldSuccesses += 1;
-  else cardTokenDiag.mainWorldFailures += 1;
+  else {
+    cardTokenDiag.mainWorldFailures += 1;
+    const http = Number(message?.httpStatus || 0);
+    const category = http >= 400 && http <= 599 ? "HTTP " + http : status;
+    const counts = cardTokenDiag.mainWorldFailureReasons || (cardTokenDiag.mainWorldFailureReasons = {});
+    counts[category] = (counts[category] || 0) + 1;
+    cardTokenDiag.mainWorldLastFailure = category;
+  }
   if (String(message?.authSource || "") === "captured-main-world") cardTokenDiag.mainWorldCapturedAuth += 1;
   cardTokenDiag.lastStatus = `main-${status}`;
   cardTokenDiag.lastHttpStatus = Number(message?.httpStatus || 0);

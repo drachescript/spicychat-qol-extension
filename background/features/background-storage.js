@@ -844,7 +844,7 @@ function dsqExportDiscardRecovery(scope,jobs,pages,done=()=>{}) {
   };
 }
 function dsqExportRecoveryPageEvidence(page,stage) {
-  if(!Array.isArray(page?.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.messages)||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==stage.cursor||page.cursorAfter!==page.rawIds.at(-1)||page.cursorAfter===stage.cursor||page.duplicates||page.missing||page.chainBreaks)throw Error('Invalid recovery page');
+  if(!Array.isArray(page?.rawIds)||!page.rawIds.length||page.rawIds.length>10000||!Array.isArray(page.messages)||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==stage.cursor||page.cursorAfter!==page.rawIds.at(-1)||page.cursorAfter===stage.cursor||page.duplicates||page.missing||page.chainBreaks)throw Error('Invalid recovery page');
   const ids=new Set(page.rawIds),links=new Map(page.linkEvidence),active=new Set();
   if(ids.size!==page.rawIds.length||ids.has(stage.cursor)||links.size!==page.linkEvidence.length||[...links.keys()].some(id=>!ids.has(id))||(stage.pages&&[...stage.firstIds,...(stage.cursorHistory||[])].some(id=>ids.has(id))))throw Error('Repeated recovery ID or invalid link evidence');
   let expected=stage.lastExpectedPrev||'',checked=0,raw=stage.rawUniqueCount||0,standard=0;
@@ -872,7 +872,7 @@ function dsqCreateRecoveryAudit(stage) {
     report.pagesRead++;
     if(pageNo!==lastPage+1){report.paginationGaps+=Math.max(1,pageNo-lastPage-1);issue('missing-page',pageNo);prefix=false;}
     lastPage=pageNo;
-    if(page?.jobId!==stage.jobId||!Array.isArray(page.rawIds)||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)||!page.rawIds.length||page.rawIds.length>200){report.invalidPageEvidence++;issue('invalid-page',pageNo);prefix=false;return true;}
+    if(page?.jobId!==stage.jobId||!Array.isArray(page.rawIds)||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)||!page.rawIds.length||page.rawIds.length>10000){report.invalidPageEvidence++;issue('invalid-page',pageNo);prefix=false;return true;}
     const ids=page.rawIds, idSet=new Set(ids), links=new Map();
     report.rawRows+=Number.isSafeInteger(page.rawRows)&&page.rawRows>=0?page.rawRows:ids.length;
     report.identityRows+=ids.length;
@@ -951,7 +951,7 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
     if(action==='recovery-get'){respond({recovery:stage,baseMatches:!!current});return;}
     if(action==='recovery-begin'){
       const firstIds=message.firstIds,headLinks=message.headLinks,limit=Number(message.limit),count=Number(message.expectedCount||0);
-      if(!Array.isArray(firstIds)||!firstIds.length||firstIds.length>200||firstIds.some(id=>typeof id!=='string'||!id)||new Set(firstIds).size!==firstIds.length||!Array.isArray(headLinks)||headLinks.length!==firstIds.length||headLinks.some(link=>link!==null&&typeof link!=='string')||!Number.isInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(count)||count<0)throw Error('Invalid recovery head');
+      if(!Array.isArray(firstIds)||!firstIds.length||firstIds.length>10000||firstIds.some(id=>typeof id!=='string'||!id)||new Set(firstIds).size!==firstIds.length||!Array.isArray(headLinks)||headLinks.length!==firstIds.length||headLinks.some(link=>link!==null&&typeof link!=='string')||!Number.isInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(count)||count<0)throw Error('Invalid recovery head');
       if(!message.restart&&current&&stage.limit===limit&&JSON.stringify(stage.firstIds)===JSON.stringify(firstIds)&&JSON.stringify(stage.headLinks)===JSON.stringify(headLinks)&&(!count||!stage.lastReportedCount||count===stage.lastReportedCount)){respond({recovery:stage,resumed:true});return;}
       // Never implicitly discard a staged capture when the native head changes.
       if(stage){
@@ -1045,7 +1045,7 @@ function dsqCreateSavedGraphAudit(job, mountedIds) {
     if(nodes.size+(Array.isArray(page?.rawIds)?page.rawIds.length:0)>MAX_IDS){report.auditComplete=false;issue('identity-budget',number);return false;}
     report.pagesRead++;
     const segmentStart=number===range.first, segmentEnd=number===range.last;
-    if(!page||page.jobId!==job.jobId||!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)){invalid('invalid-page',number);return false;}
+    if(!page||page.jobId!==job.jobId||!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>10000||!Array.isArray(page.linkEvidence)||!Array.isArray(page.messages)){invalid('invalid-page',number);return false;}
     const ids=page.rawIds, idSet=new Set(ids), links=new Map(), rows=new Map();
     if(page.rawRows!==ids.length||page.duplicates||page.missing)invalid('raw-count-or-identity-flags',number);
     if(page.cursorBefore!==(segmentStart?'':prior)||!(page.cursorAfter===ids.at(-1)||segmentIndex===0&&segmentEnd&&job.reason==='api-chain-start'&&page.cursorAfter===''))invalid('cursor-evidence',number);
@@ -1233,7 +1233,7 @@ async function dsqChatExportCheckpoint(message, sender) {
         }
         if(action==='replace-short-graph'){
           const next=message.job,page=message.page,mounted=message.mountedIds;
-          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||old.rawUniqueCount>200||!next||typeof next.jobId!=='string'||!next.jobId||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||next.pages!==1||next.rawUniqueCount>200||next.rawUniqueCount<1||!['api-chain-start','api-exhausted'].includes(next.reason)||next.cursor||next.lastExpectedPrev||next.headChanged||next.countChanged||next.incrementalSnapshot||next.pageSegments||next.duplicateRawRows||next.missingRawIds||!Array.isArray(mounted)||!mounted.length||mounted.length>200||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length||new TextEncoder().encode(JSON.stringify(page)).length>8*1024*1024)throw Error('Invalid or stale fresh capture');
+          if(!old||old.jobId!==message.jobId||old.revision!==message.revision||old.rawUniqueCount>10000||!next||typeof next.jobId!=='string'||!next.jobId||next.jobId.length>100||next.jobId===old.jobId||next.revision!==old.revision+1||next.pages!==1||next.rawUniqueCount>10000||next.rawUniqueCount<1||!['api-chain-start','api-exhausted'].includes(next.reason)||next.cursor||next.lastExpectedPrev||next.headChanged||next.countChanged||next.incrementalSnapshot||next.pageSegments||next.duplicateRawRows||next.missingRawIds||!Array.isArray(mounted)||!mounted.length||mounted.length>200||mounted.some(id=>typeof id!=='string'||!id)||new Set(mounted).size!==mounted.length||new TextEncoder().encode(JSON.stringify(page)).length>8*1024*1024)throw Error('Invalid or stale fresh capture');
           const audit=dsqCreateSavedGraphAudit(next,mounted);
           if(!audit.add(1,{...page,jobId:next.jobId}))throw Error('Fresh graph page rejected; previous capture retained');
           const {report,offBranchIds}=audit.finish();
@@ -1258,7 +1258,7 @@ async function dsqChatExportCheckpoint(message, sender) {
           if(new TextEncoder().encode(JSON.stringify(batch)).length>8*1024*1024+1024)throw Error('Branch replacement exceeds size limit');
           const ids=new Set();let raw=0,active=0,standard=0,prevId='',expected='',lastHasLink=false,reported=0;
           for(const page of batch){
-            if(!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>200||!Array.isArray(page.messages)||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==prevId||page.cursorAfter!==page.rawIds.at(-1))throw Error('Invalid branch page');
+            if(!Array.isArray(page.rawIds)||!page.rawIds.length||page.rawIds.length>10000||!Array.isArray(page.messages)||new TextEncoder().encode(JSON.stringify(page)).length>8*1024*1024||!Array.isArray(page.linkEvidence)||page.rawRows!==page.rawIds.length||page.cursorBefore!==prevId||page.cursorAfter!==page.rawIds.at(-1))throw Error('Invalid branch page');
             const count=Number(page.lastReportedCount||0);if(count&&reported&&count!==reported)throw Error('Branch count changed');if(count)reported=count;
             const pageIds=new Set(page.rawIds),links=new Map(page.linkEvidence),activeIds=new Set();
             if(links.size!==page.linkEvidence.length||[...links.keys()].some(id=>!pageIds.has(id)))throw Error('Invalid branch link evidence');
@@ -1305,7 +1305,7 @@ async function dsqChatExportCheckpoint(message, sender) {
           if(JSON.stringify(next.pageSegments)!==JSON.stringify([...ranges,{first:old.pages+1,last:next.pages}]))throw Error('Invalid appended page order');
           let raw=0,active=0,standard=0;const ids=new Set();
           for(const page of batch){
-            if(!Array.isArray(page.rawIds)||!Array.isArray(page.messages)||!page.rawIds.length||page.rawIds.length>200||page.messages.length>page.rawIds.length||page.rawRows!==page.rawIds.length)throw Error('Invalid appended page');
+            if(!Array.isArray(page.rawIds)||!Array.isArray(page.messages)||!page.rawIds.length||page.rawIds.length>10000||page.messages.length>page.rawIds.length||page.rawRows!==page.rawIds.length||new TextEncoder().encode(JSON.stringify(page)).length>8*1024*1024)throw Error('Invalid appended page');
             const pageIds=new Set(page.rawIds);
             for(const id of page.rawIds){if(typeof id!=='string'||!id||ids.has(id))throw Error('Repeated appended ID');ids.add(id);}
             const activeIds=new Set();for(const row of page.messages){if(!pageIds.has(row.id)||activeIds.has(row.id))throw Error('Invalid appended message identity');activeIds.add(row.id);if(['user','human','bot','assistant','character'].includes(row.role))standard++;}
@@ -1321,7 +1321,7 @@ async function dsqChatExportCheckpoint(message, sender) {
         if (!next || typeof next.jobId !== 'string' || next.jobId.length > 100 || next.revision !== base+1 ||
             (old && old.jobId !== next.jobId) || next.pages !== Number(old?.pages || 0)+(message.page?1:0)) throw Error('Export checkpoint changed in another tab; reopen to resume');
         if (message.page) {
-          if (!Array.isArray(message.page.rawIds) || !Array.isArray(message.page.messages) || message.page.rawIds.length > 200 || message.page.messages.length > 200) throw Error('Invalid checkpoint page');
+          if (!Array.isArray(message.page.rawIds) || !Array.isArray(message.page.messages) || message.page.rawIds.length > 10000 || message.page.messages.length > message.page.rawIds.length || new TextEncoder().encode(JSON.stringify(message.page)).length > 8*1024*1024) throw Error('Invalid checkpoint page');
           pages.add({...message.page,jobId:next.jobId},[pageKey,next.pages]);
         }
         jobs.put({...next,accountScope:scope.accountScope,branchStorage:old?.branchStorage===true,checkpointAt:Date.now()},scope.key); result={revision:next.revision};

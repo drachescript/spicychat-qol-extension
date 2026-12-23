@@ -30,7 +30,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return anySetting(settings, [
       "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator", "chatTopBarAddLaterButton", "chatTopBarPublicLorebook",
       "showPerCharacterChatHistory", "showQuickNewChatButton", "chatAlwaysShowProfileLink",
-      "chatJumpToStartShortcut", "chatOpenWindowShortcut", "chatGenerationSettingsShortcut", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
+      "chatJumpToStartShortcut", "chatOpenWindowShortcut", "chatGenerationSettingsShortcut", "chatImageSettingsShortcut", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
       "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
       "hideChatDropdownMemoryItem"
     ]);

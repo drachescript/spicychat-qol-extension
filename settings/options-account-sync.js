@@ -590,7 +590,7 @@ function renderAccountSyncCloudAudit(result) {
 function setupPrivateScannerSyncUi() {
   const host=$("accountSyncScannerCard"); if(!host||host.dataset.bound)return;host.dataset.bound="1";
   const labels={producer:"PC: scan + share",receiver:"Phone: receive only",both:"Scan + receive + share",local:"Scan locally only",off:"Disabled"};
-  let state=null,busy=false,epoch=0,intervalDirty=false,pendingRole=null,serviceReady=false;
+  let state=null,busy=false,epoch=0,intervalDirty=false,correctionsDirty=false,pendingRole=null,serviceReady=false;
   const line=message=>{$("accountSyncScannerStatus").textContent=message;};
   function buttons(){
     for(const b of host.querySelectorAll("button"))b.disabled=busy||(!serviceReady&&b.id!=="accountSyncScannerRefresh");
@@ -601,14 +601,7 @@ function setupPrivateScannerSyncUi() {
     if(busy)return;const i=++epoch;
     const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_STATUS"},8000).catch(()=>null);
     if(i!==epoch||busy)return;
-    if(!r?.ok){
-      serviceReady=false;state=null;
-      const unsupported=r?.error==="unknown_sync_action"||/unknown QoL sync action/i.test(r?.message||"");
-      $("accountSyncScannerAccount").textContent="Account verification unavailable: scanner sync service not ready.";
-      $("accountSyncScannerMode").textContent="Device role not verified; existing settings unchanged.";
-      line(unsupported?"This device's sync bridge does not support scanner synchronization yet. Update the Android app or extension runtime, then refresh status.":r?.message||"Scanner sync service unavailable. Refresh status to retry.");
-      buttons();return;
-    }
+    if(!r?.ok){serviceReady=false;state=null;$("accountSyncScannerAccount").textContent="Account verification unavailable: scanner sync service not ready.";$("accountSyncScannerMode").textContent="Device role not verified; existing settings unchanged.";line(r?.error==="unknown_sync_action"||/unknown QoL sync action/i.test(r?.message||"")?"This device does not support scanner sync yet. Update the app or extension and refresh.":r?.message||"Scanner sync service unavailable. Refresh status to retry.");buttons();return;}
     serviceReady=true;
     if(r.linked&&!host.querySelector('[data-dsq-private-feature-notice]')){
       const noticeKey="dsqPrivateFeatureNotice031V1",noticeState=await storageGet([noticeKey]);
@@ -621,7 +614,7 @@ function setupPrivateScannerSyncUi() {
         notice.append(heading,message,dismiss);host.prepend(notice);
       }
     }
-    state=r;if(!intervalDirty)$("accountSyncScannerInterval").value=String(r.interval||15);
+    state=r;if(!correctionsDirty)$("accountSyncPersonaCorrections").checked=r.personaCorrections===true;if(!intervalDirty)$("accountSyncScannerInterval").value=String(r.interval||15);
     $("accountSyncScannerAccount").textContent=(r.scope&&r.label?"Enrolled account: "+r.label+" · ":"")+(r.receipt?.label?"Verified SpicyChat account: "+r.receipt.label:"Open SpicyChat or Your Stats to verify the account before enabling sharing.")+(r.scope&&r.receipt?.key&&r.scope!==r.receipt.key?" · Different account detected; existing sharing remains pinned to the enrolled account.":"");
     const share=["producer","receiver","both"].includes(r.role);
     $("accountSyncScannerMode").textContent="This device: "+(labels[r.role]||"Local only")+" · Native scan: "+(r.scanMode||"disabled")+(share?" · "+(r.unlocked?"Encryption key saved":"Passphrase required"):"")+(r.paused?" · QoL Sync paused":"");
@@ -654,13 +647,14 @@ function setupPrivateScannerSyncUi() {
       if(["producer","both","local"].includes(role))try{await chrome.permissions.request({permissions:["idle"]});}catch{}
       const scope=["producer","receiver","both"].includes(role)?await verifyNative():state?.scope||state?.receipt?.key;
       if(["producer","receiver","both"].includes(role)&&!scope)throw Error("Open a signed-in SpicyChat tab or connect Your Stats first.");
-      const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_CONFIGURE",role,scope,interval:Number($("accountSyncScannerInterval").value),passphrase},120000);
+      const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_CONFIGURE",role,scope,interval:Number($("accountSyncScannerInterval").value),personaCorrections:$("accountSyncPersonaCorrections").checked,passphrase},120000);
       if(!r?.ok)throw Error(r?.message||"Scanner preset could not be saved.");
-      input.value="";pendingRole=null;intervalDirty=false;state=r;
+      input.value="";pendingRole=null;intervalDirty=false;correctionsDirty=false;state=r;
     }catch(e){failure=e.message;input.value="";}finally{busy=false;buttons();await refresh().catch(()=>{});if(failure)line(failure);}
   }
   $("accountSyncScannerPresets").addEventListener("click",e=>{const role=e.target.closest("[data-scanner-role]")?.dataset.scannerRole;if(role)void apply(role);});
   $("accountSyncScannerInterval").addEventListener("change",()=>{intervalDirty=true;});
+  $("accountSyncPersonaCorrections").addEventListener("change",()=>{correctionsDirty=true;});
   $("accountSyncScannerSave").addEventListener("click",()=>void apply(pendingRole||state?.role||"local"));
   $("accountSyncScannerRefresh").addEventListener("click",()=>void refresh());
   $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy||!serviceReady)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(failure);}});
@@ -669,8 +663,7 @@ function setupPrivateScannerSyncUi() {
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh().catch(()=>{});});
   // The card may be mounted while hidden. Refresh its local status when it becomes visible.
   if(typeof IntersectionObserver==="function"){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))void refresh().catch(()=>{});});observer.observe(host);window.addEventListener("pagehide",()=>observer.disconnect(),{once:true});}
-  buttons();
-  void refresh().catch(()=>{});
+  buttons();void refresh().catch(()=>{});
 }
 
 function setupAccountSyncFoundation() {

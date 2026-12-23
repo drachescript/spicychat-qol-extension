@@ -334,7 +334,7 @@ async function load() {
 
 
   setChecked("chatTopBarAddLaterButton", !!settings.chatTopBarAddLaterButton);
-  setChecked("chatTopBarPublicLorebook", settings.chatTopBarPublicLorebook !== false);
+  setChecked("chatTopBarPublicLorebook", settings.chatTopBarPublicLorebook === true);
   setChecked("closeChatTabAfterSavingLater", !!settings.closeChatTabAfterSavingLater);
   setChecked("showPerCharacterChatHistory", !!settings.showPerCharacterChatHistory);
   setChecked("showQuickNewChatButton", !!settings.showQuickNewChatButton);
@@ -356,6 +356,7 @@ async function load() {
   setChecked("chatJumpToStartShortcut", !!settings.chatJumpToStartShortcut);
   setChecked("chatOpenWindowShortcut", !!settings.chatOpenWindowShortcut);
   setChecked("chatGenerationSettingsShortcut", !!settings.chatGenerationSettingsShortcut);
+  setChecked("chatImageSettingsShortcut", !!settings.chatImageSettingsShortcut);
   setChecked("chatListTwoColumns", !!settings.chatListTwoColumns);
   setChecked("chatListPopoutShortcut", !!settings.chatListPopoutShortcut);
   setChecked("chatListRenameShortcut", !!settings.chatListRenameShortcut);
@@ -730,7 +731,15 @@ async function load() {
   setChecked("applyBotBlockingToLorebooks", settings.applyBotBlockingToLorebooks === true);
   setChecked("showLorebookBlockButtons", settings.showLorebookBlockButtons === true);
   setChecked("lorebookTrackHistory", settings.lorebookTrackHistory === true);
+  setChecked("enableListingNameSort", settings.enableListingNameSort === true);
+  setChecked("enableLorebookKeywordLayoutFix", settings.enableLorebookKeywordLayoutFix === true);
   setChecked("showLorebookConnections", settings.showLorebookConnections === true);
+  setChecked("rulebookCardNewTabLinks", settings.rulebookCardNewTabLinks === true);
+  setChecked("showPublicPersonalityFilterControl", settings.showPublicPersonalityFilterControl === true);
+  setChecked("showDiscoveryTagFilterShortcut", settings.showDiscoveryTagFilterShortcut === true);
+  setChecked("trackBrowsedBotMetadata", settings.trackBrowsedBotMetadata === true);
+  setChecked("enableMobileListingLayoutFix", settings.enableMobileListingLayoutFix === true);
+  setChecked("enableMobileChatLayoutFixes", settings.enableMobileChatLayoutFixes === true);
   setValue("lorebookBlockedIds", arrayToLines(settings.lorebookBlockedIds));
   setValue("blockedBotSortMode", settings.blockedBotSortMode || "newest");
   setValue("hiddenCardMode", settings.hiddenCardMode || "hide");

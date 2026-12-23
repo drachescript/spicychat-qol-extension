@@ -53,6 +53,7 @@ function dsReportStorageCall(method, value) {
       settled = true;
       clearTimeout(timeout);
       if (error) reject(error instanceof Error ? error : new Error(String(error)));
+      else if(result===false||result?.ok===false)reject(new Error("Collector storage rejected operation"));
       else resolve(result || {});
     };
     timeout = setTimeout(() => finish(null, new Error("Collector storage timed out")), 10000);
@@ -174,6 +175,7 @@ function dsqMergeMessageMetadata(cache, input) {
     const settings={};for(const k of settingsKeys){const v=raw.settings?.[k], p=prior.settings?.[k];if(typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=1000000)settings[k]=v;else if(typeof p==="number"&&Number.isFinite(p))settings[k]=p;}
     if(Object.keys(settings).length){next.settings=settings;const source=raw.settingsProvenance||prior.settingsProvenance;if(["native-request","native-response"].includes(source))next.settingsProvenance=source;}
     const prev=raw.previousId||prior.previousId;if(DS_REPORT_UUID.test(String(prev||"")))next.previousId=prev.toLowerCase();
+    if(["normal","regeneration","continuation"].includes(raw.generationKind)&&raw.modelResponseObserved===true)next.generationKind=raw.generationKind;else if(prior.generationKind)next.generationKind=prior.generationKind;
     next.continued=raw.continued===true||prior.continued===true;next.isAlternative=raw.isAlternative===true||prior.isAlternative===true;
     const unchanged=old&&Object.keys(next).every(k=>k==="updatedAt"||JSON.stringify(next[k])===JSON.stringify(old[k]))&&Object.keys(old).every(k=>k==="updatedAt"||Object.hasOwn(next,k));
     if(!unchanged){records[id]=next;accepted++;}
@@ -217,24 +219,32 @@ function dsqMessageMetadataPatch(message,sender,respond){
   const phases={submitted:message.rows.length,queueWaitMs:0,cacheReadMs:0,ledgerMs:0,mergeMs:0,cacheWriteMs:0,cacheWrites:0,ledgerCandidates:0,ledgerAdded:0,ledgerUpdated:0};
   const job=dsqMessageMetaWrites.catch(()=>{}).then(async()=>{
     started=performance.now(); phases.queueWaitMs=Math.round(started-queuedAt);
-    const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","contextWarningShowMeter","nativeMemoryQualityProbe"];
+    const keys=["dailyMessageLimitTrackerEnabled","showGenerationMetadata","showMessageTimestamps","showGenerationModel","showGenerationElapsed","showGenerationSettings","enableContextWindowWarning","contextWarningShowMeter","nativeMemoryQualityProbe","showChatExportButton","showChatCopyButton","showBulkChatResearchExport"];
     let phaseAt=performance.now();
-    const state=await dsReportStorageCall("get",[DSQ_MESSAGE_META_KEY,"settings","dsSettingV1:enabled",...keys.map(k=>"dsSettingV1:"+k)]);
+    const state=await dsReportStorageCall("get",["settings","dsSettingV1:enabled",...keys.map(k=>"dsSettingV1:"+k)]);
     phases.cacheReadMs=Math.round(performance.now()-phaseAt);
-    if((state["dsSettingV1:enabled"]??state.settings?.enabled)===false)return {ok:false,...phases,error:"QoL is disabled",writeDurationMs:Math.round(performance.now()-started)};
-    if(!keys.some((k,i)=>(state["dsSettingV1:"+k]??state.settings?.[k]??(i===0))===true))return {ok:false,...phases,error:"Metadata capture is disabled",writeDurationMs:Math.round(performance.now()-started)};
+    if((state["dsSettingV1:enabled"]??state.settings?.enabled)===false)return {ok:false,...phases,code:"metadata-disabled",error:"QoL is disabled",writeDurationMs:Math.round(performance.now()-started)};
+    if(!keys.some((k,i)=>(state["dsSettingV1:"+k]??state.settings?.[k]??(i===0))===true))return {ok:false,...phases,code:"metadata-disabled",error:"Metadata capture is disabled",writeDurationMs:Math.round(performance.now()-started)};
     // Retain scoped native model versions before the bounded display cache.
     // Only approved native response rows are eligible here.
     const groups=new Map();for(const v of message.rows){if(v?.role!=='bot'||v.modelResponseObserved!==true||!(/^[a-f0-9]{64}$/).test(v.accountScope||'')||!DSQYourStatsStorage.modelFieldsPresent(v))continue;const a=groups.get(v.accountScope)||[];a.push(v);groups.set(v.accountScope,a);}
     phaseAt=performance.now();
-    let ledgerSaved=0,ledgerError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({...v,observations:undefined,evidenceOrigin:"local-native"})));ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
+    let ledgerSaved=0,ledgerError=false,cacheError=false;for(const [scope,rows] of groups){phases.ledgerCandidates+=rows.length;try{const saved=await DSQYourStatsStorage.writeModelEvidence(scope,rows.map(v=>({...v,observations:undefined,evidenceOrigin:"local-native"})));ledgerSaved+=saved.retained;phases.ledgerAdded+=saved.added;phases.ledgerUpdated+=saved.updated;}catch{ledgerError=true;}}
     phases.ledgerMs=Math.round(performance.now()-phaseAt);
     phaseAt=performance.now();
-    const result=dsqMergeMessageMetadata(state[DSQ_MESSAGE_META_KEY],message.rows);
+    let cacheState;
+    try{cacheState=await dsReportStorageCall("get",[DSQ_MESSAGE_META_KEY]);}
+    catch{cacheError=true;}
+    const result=dsqMergeMessageMetadata(cacheState?.[DSQ_MESSAGE_META_KEY],message.rows);
     phases.mergeMs=Math.round(performance.now()-phaseAt);
-    if(result.accepted||result.evicted){phaseAt=performance.now();await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWriteMs=Math.round(performance.now()-phaseAt);phases.cacheWrites=1;}
+    if(!cacheError&&(result.accepted||result.evicted)){
+      phaseAt=performance.now();
+      try{await dsReportStorageCall("set",{[DSQ_MESSAGE_META_KEY]:result.records});phases.cacheWrites=1;}
+      catch{cacheError=true;}
+      phases.cacheWriteMs=Math.round(performance.now()-phaseAt);
+    }
     const retained=message.rows.filter(v=>{const r=result.records[String(v?.id||'').toLowerCase()];const time=x=>typeof x==='number'?x:Date.parse(x);return r&&r.conversationId===String(v.conversationId||'').toLowerCase()&&time(r.createdAt)===time(v.createdAt)&&r.role===v.role&&(!v.accountScope||r.accountScope===v.accountScope)&&(!v.modelResponseObserved||r.modelResponseObserved)&&['requestedModel','actualModel','responseEngine','serverModel'].every(k=>!v[k]||r[k]===v[k]);}).length;
-    return {ok:true,...phases,accepted:result.accepted,retained,ledgerSaved,ledgerError,ledgerAck:{schemaVersion:1,committed:ledgerSaved,requested:phases.ledgerCandidates,complete:!ledgerError&&ledgerSaved===phases.ledgerCandidates},modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
+    return {ok:true,...phases,accepted:result.accepted,retained:cacheError?0:retained,cacheError,ledgerSaved,ledgerError,ledgerAck:{schemaVersion:1,committed:ledgerSaved,requested:phases.ledgerCandidates,complete:!ledgerError&&ledgerSaved===phases.ledgerCandidates},modelBearing:result.modelBearing,evicted:result.evicted,writeDurationMs:Math.max(0,Math.round(performance.now()-started))};
   });
   dsqMessageMetaWrites=job;job.then(respond,()=>respond({ok:false,error:"Metadata storage failed",...phases,writeDurationMs:Math.max(0,Math.round(performance.now()-started))}));return true;
 }

@@ -45,7 +45,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function getChatDropdownButton() {
-    return passQuery("dropdown", "button[aria-label='chat-dropdown']");
+    return passQuery("dropdown", "button[aria-label='chat-dropdown'], button[data-testid='ChatTopMenu-MoreButton']");
   }
 
   // SpicyChat renders the owner-only "Edit Chatbot" menu entry as a button.
@@ -189,6 +189,52 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   }
 
+  // A user-initiated shortcut only. Prefer the native image settings menu
+  // action; if the site groups it beneath Generation Settings, open that
+  // dialog and choose its image settings tab. Never click a generation or
+  // model-selection action and never change a setting on the user's behalf.
+  let imageSettingsOpening=false;
+  async function openNativeImageSettings() {
+    if(imageSettingsOpening)return;
+    imageSettingsOpening=true;
+    const route=location.href,active=()=>route===location.href&&DS.isSingleChatPage?.()&&DS.state?.settings?.enabled&&DS.state.settings.chatImageSettingsShortcut&&!DS.isQolPausedForTab?.();
+    const norm=v=>cleanText(v).toLowerCase();
+    const directLabels=new Set(['image generation settings','image settings','photo settings','photo model settings','image model settings']);
+    const labelOf=el=>norm(el.getAttribute('aria-label')||el.textContent);
+    const usable=el=>isVisible(el)&&!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&!el.closest('.ds-chat-title-buttons');
+    const nativeActions=()=>Array.from(document.querySelectorAll('button,[role="menuitem"]')).filter(usable);
+    const selectImageTab=()=> {
+      for(const dialog of document.querySelectorAll('[role="dialog"],[aria-modal="true"],[data-testid*="GenerationSettings"]')){
+        if(!isVisible(dialog))continue;
+        const tab=[...dialog.querySelectorAll('[role="tab"],button,[role="menuitem"]')].find(el=>usable(el)&&(directLabels.has(labelOf(el))||['image generation','photo model','image model','image','images','photo'].includes(labelOf(el))&&el.getAttribute('role')==='tab'));
+        if(tab){if(tab.getAttribute('aria-selected')!=='true')DS.realClick?.(tab);return true;}
+        if([...dialog.querySelectorAll('h1,h2,h3,[role="heading"]')].some(el=>isVisible(el)&&directLabels.has(norm(el.textContent))))return true;
+      }
+      return false;
+    };
+    try{
+      if(!active()||selectImageTab())return;
+      let direct=nativeActions().find(el=>directLabels.has(labelOf(el)));
+      let general=nativeActions().find(el=>labelOf(el)==='generation settings');
+      if(!direct&&!general){
+        const menu=getChatDropdownButton();
+        if(!menu||!usable(menu)){DS.setQuickStatus?.('Chat menu is not available yet.');return;}
+        if(menu.getAttribute('aria-expanded')!=='true')DS.realClick?.(menu);
+        for(let i=0;i<16&&active()&&!direct&&!general;i++){
+          await DS.sleep(70);
+          direct=nativeActions().find(el=>directLabels.has(labelOf(el)));
+          general=nativeActions().find(el=>labelOf(el)==='generation settings');
+        }
+      }
+      if(!active())return;
+      if(direct){DS.realClick?.(direct);return;}
+      if(!general){DS.setQuickStatus?.('Image settings are unavailable in this chat.');return;}
+      DS.realClick?.(general);
+      for(let i=0;i<20&&active();i++){await DS.sleep(70);if(active()&&selectImageTab())return;}
+      if(active())DS.setQuickStatus?.('Generation Settings opened. Choose its image settings section if available.');
+    }finally{imageSettingsOpening=false;}
+  }
+
   function findChatHeaderRoot() {
     const profile = getBotProfileAnchor();
     const dropdown = getChatDropdownButton();
@@ -303,7 +349,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanupChatHistoryButtons() {
-    DS.qsa(".ds-chat-history-button, .ds-chat-new-chat-button, .ds-chat-profile-button, .ds-chat-jump-start-button, .ds-chat-open-window-button, .ds-chat-generation-settings-button").forEach(button => button.remove());
+    DS.qsa(".ds-chat-history-button, .ds-chat-new-chat-button, .ds-chat-profile-button, .ds-chat-jump-start-button, .ds-chat-open-window-button, .ds-chat-generation-settings-button, .ds-chat-image-settings-button").forEach(button => button.remove());
   }
 
   function cleanupChatExportButtons() {
@@ -311,23 +357,92 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   let lorebookShortcut=null;
-  function cleanupPublicLorebookButton(){document.querySelectorAll('.ds-chat-public-lorebook').forEach(n=>n.remove());lorebookShortcut=null;}
+  function cleanupPublicLorebookButton(){
+    lorebookShortcut?.closeMenu?.();
+    document.querySelectorAll('.ds-chat-public-lorebook').forEach(n=>n.remove());
+    lorebookShortcut=null;
+  }
+  // The live endpoint may expose owner-only books too. Never display a
+  // preview unless the returned book itself confirms both ID and visibility.
+  function publicLorebookPreview(response,id){
+    const raw=response?.data,outer=raw?.data||raw,book=outer?.lorebook||outer;
+    if(!book||String(book.id||book.uuid||book.lorebook_id||book.lorebookId||'').toLowerCase()!==id||
+      String(book.visibility||'').toLowerCase()!=='public')return null;
+    const entries=book.entries??book.lorebookEntries??book.lorebook_entries??outer.entries??outer.lorebookEntries??outer.lorebook_entries??book.items??raw.entries;
+    const rows=Array.isArray(entries)?entries:[];
+    const text=(v,n)=>typeof v==='string'?v.slice(0,n):'';
+    return {description:text(book.description,4000),entries:rows.filter(v=>v&&v.is_private!==true&&v.isPrivate!==true&&v.hidden!==true&&v.is_hidden!==true&&v.isHidden!==true&&(!v.visibility||v.visibility==='public')&&(!v.privacy||v.privacy==='public')&&(!v.lorebookId||String(v.lorebookId).toLowerCase()===id)&&(!v.lorebook_id||String(v.lorebook_id).toLowerCase()===id)).slice(0,20).map(v=>({
+      name:text(v.name||v.title||v.label||v.comment||v.key,160)||'Entry',content:text(v.content??v.text??v.value??v.body,4000)
+    })),total:Number(book.num_entries??book.numEntries??book.entries_count??book.entriesCount)||rows.length};
+  }
   function applyPublicLorebookButton(){
     const profile=getBotProfileAnchor(),host=profile?.parentElement,id=getCurrentBotId();
-    if(DS.state.settings.chatTopBarPublicLorebook===false||!host||!id){cleanupPublicLorebookButton();return;}
-    const render=()=>{if(!lorebookShortcut||lorebookShortcut.id!==id||!host.isConnected||getCurrentBotId()!==id||!lorebookShortcut.books?.length||!DS.state.settings.chatTopBarPublicLorebook)return;
+    if(DS.state.settings.chatTopBarPublicLorebook!==true||!host||!id){cleanupPublicLorebookButton();return;}
+    const route=location.pathname;
+    const active=entry=>lorebookShortcut===entry&&host.isConnected&&location.pathname===route&&getCurrentBotId()===id&&DS.state.settings?.enabled&&DS.state.settings.chatTopBarPublicLorebook===true&&!DS.isQolPausedForTab?.();
+    const render=entry=>{
+      if(!active(entry)||!entry.books?.length)return;
       const actions=getTitleActionsContainer(host,profile);if(!actions||actions.querySelector('.ds-chat-public-lorebook'))return;
       DS.setClassState?.(host,'ds-chat-title-actions-host',true);
       const menu=document.createElement('details');menu.className='ds-chat-public-lorebook';menu.style.cssText='position:relative;display:inline-block';
-      const summary=document.createElement('summary');summary.className='ds-chat-title-mini-button';summary.textContent='Lorebook';summary.title='Open public attached Lorebook without leaving the chat';
-      const list=document.createElement('div');list.style.cssText='position:absolute;top:100%;left:0;min-width:150px;max-width:75vw;padding:8px;background:Canvas;color:CanvasText;border:1px solid #777;border-radius:8px;z-index:100;display:grid;gap:8px';
-      for(const b of lorebookShortcut.books){const a=document.createElement('a');a.textContent=b.name;a.href=location.origin+'/lorebook/'+b.id;a.target='_blank';a.rel='noopener noreferrer';list.append(a);}
-      menu.append(summary,list);actions.append(menu);
+      const summary=document.createElement('summary');summary.className='ds-chat-title-mini-button';summary.textContent='Lorebook';summary.title='Preview public attached Lorebooks without leaving the chat';
+      const panel=document.createElement('div');panel.style.cssText='position:fixed;z-index:2147483000;width:min(560px,calc(100vw - 24px));max-height:min(420px,65vh);overflow:auto;padding:10px;background:Canvas;color:CanvasText;border:1px solid #777;border-radius:8px;box-sizing:border-box;text-align:left';
+      const list=document.createElement('div');list.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px';
+      const preview=document.createElement('div');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font-size:0.9em';
+      let selected=null,hoverTimer,loading=false,pending=null;
+      const draw=(b,data)=>{
+        if(!active(entry)||!menu.isConnected||!menu.open||selected!==b.id)return;
+        preview.replaceChildren();
+        const title=document.createElement('strong');title.textContent=b.name;preview.append(title);
+        const link=document.createElement('a');link.href=location.origin+'/lorebook/'+b.id;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open Lorebook';link.style.cssText='display:block;text-decoration:underline;margin:6px 0';preview.append(link);
+        if(!data){const p=document.createElement('p');p.textContent='Public preview unavailable. Open the Lorebook or select it again to retry.';preview.append(p);return;}
+        if(data.description){const p=document.createElement('p');p.textContent=data.description;preview.append(p);}
+        for(const v of data.entries){const d=document.createElement('details'),h=document.createElement('summary'),body=document.createElement('div');h.textContent=v.name;body.textContent=v.content||'No public text available.';d.append(h,body);preview.append(d);}
+        if(data.total>data.entries.length){const p=document.createElement('p');p.textContent='Showing available entries from the first page. Open the Lorebook for the complete list.';preview.append(p);}
+      };
+      const choose=async b=>{
+        if(!active(entry)||!menu.open)return;
+        selected=b.id;for(const btn of list.children)btn.setAttribute('aria-pressed',String(btn.dataset.book===b.id));
+        if(entry.previews.has(b.id)){draw(b,entry.previews.get(b.id));return;}
+        preview.textContent='Loading public preview…';
+        if(loading){pending=b;return;}
+        loading=true;
+        try{const data=publicLorebookPreview(await DS.fetchLorebookArchiveData(b.id),b.id);
+          if(active(entry)&&menu.open&&data){if(entry.previews.size>=8)entry.previews.delete(entry.previews.keys().next().value);entry.previews.set(b.id,data);}draw(b,data);
+        }catch{draw(b,null);}
+        finally{loading=false;const next=pending;pending=null;if(next&&next.id!==b.id&&selected===next.id&&menu.open&&active(entry))void choose(next);}
+      };
+      for(const b of entry.books){
+        const button=document.createElement('button');button.type='button';button.textContent=b.name;button.dataset.book=b.id;button.className='ds-chat-title-mini-button';button.setAttribute('aria-pressed','false');
+        button.onclick=()=>{clearTimeout(hoverTimer);void choose(b);};
+        button.onpointerenter=e=>{if(e.pointerType==='mouse'){clearTimeout(hoverTimer);hoverTimer=setTimeout(()=>void choose(b),180);}};
+        button.onpointerleave=()=>clearTimeout(hoverTimer);
+        button.onfocus=()=>{clearTimeout(hoverTimer);hoverTimer=setTimeout(()=>void choose(b),180);};
+        button.onblur=()=>clearTimeout(hoverTimer);list.append(button);
+      }
+      const dismiss=e=>{if(!menu.contains(e.target))menu.open=false;};
+      entry.closeMenu=()=>{clearTimeout(hoverTimer);document.removeEventListener('pointerdown',dismiss,true);};
+      menu.addEventListener('toggle',()=>{
+        clearTimeout(hoverTimer);
+        if(!menu.open){entry.closeMenu();selected=null;pending=null;preview.replaceChildren();entry.previews.clear();return;}
+        document.addEventListener('pointerdown',dismiss,true);
+        const r=summary.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';
+        if(innerHeight-r.bottom<Math.min(300,innerHeight*.35)&&r.top>innerHeight-r.bottom){panel.style.top='auto';panel.style.bottom=Math.max(8,innerHeight-r.top)+'px';}else{panel.style.bottom='auto';panel.style.top=r.bottom+4+'px';}
+        preview.textContent='Choose a Lorebook to preview it.';
+        if(entry.books.length===1)void choose(entry.books[0]);
+      });
+      menu.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();menu.open=false;summary.focus();}});
+      if(innerWidth>=640){panel.style.display='grid';panel.style.gridTemplateColumns='minmax(125px, 35%) minmax(0, 1fr)';panel.style.gap='10px';list.style.flexDirection='column';list.style.alignItems='stretch';list.style.alignContent='start';}
+      panel.append(list,preview);menu.append(summary,panel);actions.append(menu);
     };
-    if(lorebookShortcut?.id===id){render();return;}
-    cleanupPublicLorebookButton();const entry={id,books:null};lorebookShortcut=entry;
+    if(lorebookShortcut?.id===id&&lorebookShortcut.route===route&&lorebookShortcut.host===host){render(lorebookShortcut);return;}
+    cleanupPublicLorebookButton();const entry={id,route,host,books:null,previews:new Map()};lorebookShortcut=entry;
     if(typeof DS.fetchPublicCharacterFieldsDetailed!=='function'){lorebookShortcut=null;return;}
-    void DS.fetchPublicCharacterFieldsDetailed(id).then(r=>{if(lorebookShortcut!==entry||getCurrentBotId()!==id)return;entry.books=r?.ok&&r.fields?.characterId?.toLowerCase()===id.toLowerCase()?r.fields.publicLorebooks||[]:[];render();}).catch(()=>{});
+    void DS.fetchPublicCharacterFieldsDetailed(id).then(r=>{
+      if(!active(entry))return;
+      entry.books=r?.ok&&r.fields?.characterId?.toLowerCase()===id.toLowerCase()?(r.fields.publicLorebooks||[]).filter(b=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(b.id)):[];
+      render(entry);
+    }).catch(()=>{});
   }
 
   function applyHeaderLaterButton() {
@@ -395,8 +510,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const wantsStart = settings.chatJumpToStartShortcut === true;
     const wantsWindow = settings.chatOpenWindowShortcut === true;
     const wantsGeneration = settings.chatGenerationSettingsShortcut === true;
+    const wantsImageSettings = settings.chatImageSettingsShortcut === true;
 
-    if (!wantsHistory && !wantsNewChat && !wantsProfile && !wantsStart && !wantsWindow && !wantsGeneration) {
+    if (!wantsHistory && !wantsNewChat && !wantsProfile && !wantsStart && !wantsWindow && !wantsGeneration && !wantsImageSettings) {
       cleanupChatHistoryButtons();
       return;
     }
@@ -517,6 +633,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       });
       actions.appendChild(generationButton);
     } else if (!wantsGeneration) generationButton?.remove();
+
+    let imageSettingsButton = actions.querySelector(".ds-chat-image-settings-button");
+    if (wantsImageSettings && !imageSettingsButton) {
+      imageSettingsButton=document.createElement("button");
+      imageSettingsButton.type="button";
+      imageSettingsButton.className="ds-chat-title-mini-button ds-chat-image-settings-button";
+      imageSettingsButton.textContent="Image settings";
+      imageSettingsButton.title="Open SpicyChat Image Generation Settings";
+      imageSettingsButton.setAttribute("aria-label",imageSettingsButton.title);
+      imageSettingsButton.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();void openNativeImageSettings();});
+      actions.appendChild(imageSettingsButton);
+    }else if(!wantsImageSettings)imageSettingsButton?.remove();
   }
 
   function applyChatExportButtons() {
@@ -784,7 +912,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyChatTopBarTools = function applyChatTopBarTools() {
     const settings = DS.state.settings || {};
     const onChat = !!settings.enabled && DS.isSingleChatPage?.();
-    if(!onChat||settings.chatTopBarPublicLorebook===false)cleanupPublicLorebookButton();
+    if(!onChat||settings.chatTopBarPublicLorebook!==true)cleanupPublicLorebookButton();
     if(!onChat||settings.showChatSummaryButton!==true)DS.closeChatSummary?.();
     applyNativeChatHeaderVisibility(onChat, settings);
     applyNativePersonaPillVisibility(onChat, settings);
@@ -796,7 +924,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.chatAlwaysShowProfileLink ||
       settings.chatJumpToStartShortcut ||
       settings.chatOpenWindowShortcut ||
-      settings.chatGenerationSettingsShortcut ||
+      settings.chatGenerationSettingsShortcut || settings.chatImageSettingsShortcut ||
       settings.showChatExportButton || settings.showChatCopyButton === true || settings.showChatSummaryButton === true ||
       settings.showChatTopBarTools
     );

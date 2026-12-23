@@ -404,7 +404,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   // These hooks attach to the existing Load all chats API importer. They NEVER
   // issue duplicate conversation API requests and never mount native chat cards.
   DS.chatIndexImportStart = async function chatIndexImportStart() {
-    if (DS.state?.settings?.enabled !== true || (DS.state?.settings?.enableChatIndex !== true && DS.state?.settings?.showChatListTools !== true)) return;
+    if (DS.state?.settings?.enabled !== true || (DS.state?.settings?.enableChatIndex !== true && !(DS.state?.settings?.showChatListTools === true && DS.state.settings.chatIndexEnhanceNativeSearch === true))) return;
     await loadIndex();
     indexActive = true;
     pendingPages = 0;
@@ -417,7 +417,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.chatIndexCaptureRows = async function chatIndexCaptureRows(rows) {
     if (!indexActive) return;
-    if (DS.state?.settings?.enabled !== true || (DS.state?.settings?.enableChatIndex !== true && DS.state?.settings?.showChatListTools !== true)) {
+    if (DS.state?.settings?.enabled !== true || (DS.state?.settings?.enableChatIndex !== true && !(DS.state?.settings?.showChatListTools === true && DS.state.settings.chatIndexEnhanceNativeSearch === true))) {
       // Preserve buffered pages, then stop if both optional list features
       // are turned off while the manual API import continues.
       await DS.chatIndexImportFinish?.({ complete: false, full: false });
@@ -688,7 +688,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       host?.remove(); host = null;
       createHost(toolbar);
     }
-    const deep=location.hash.match(/^#dsq-persona-history=([a-f0-9-]{36})$/i);if(personaEnabled()&&deep&&goodId(deep[1])&&personaLinkHandled!==location.href){personaLinkHandled=location.href;personaMode=true;searchMode="conversations";searchText="";filter="all";multiChatOnly=false;personaQuery=deep[1].toLowerCase();void setOpen(true,"standalone");}
+    const deep=location.hash.match(/^#dsq-persona-history=([a-f0-9-]{36}(?:,[a-f0-9-]{36})*)$/i);if(personaEnabled()&&deep&&deep[1].split(',').every(id=>goodId(id))&&personaLinkHandled!==location.href){personaLinkHandled=location.href;personaMode=true;searchMode="conversations";searchText="";filter="all";multiChatOnly=false;personaQuery=deep[1].toLowerCase();void setOpen(true,"standalone");}
   }
 
   function scheduleHostCheck() {

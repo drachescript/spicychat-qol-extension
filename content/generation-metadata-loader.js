@@ -133,19 +133,19 @@ if (!(() => { try {
   const outboxKey=row=>`dsqModelRecovery:${row.accountScope}:${row.conversationId}`;
   const rowKey=row=>`${row.id}:${row.createdAt}`;
   const liveWriteKey=row=>[row.accountScope||"unscoped",row.conversationId,row.id,row.createdAt].join(":");
-  const noticeCooldownMs=5*60*1000;
+  const unsavedScopes=new Set();
   let lastNotice=null;
   function countRecovery(key,n=1){storageMeasurements[key]=(storageMeasurements[key]||0)+n;}
   function recoveryStatus(text,kind="pending",scope=null){
     if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
     // Confirmed local recovery is routine, not a user-actionable failure.
     // Never let a later pending row overwrite an unresolved loss warning.
-    if(lastNotice?.kind==='unconfirmed'&&kind!=='unconfirmed'){
+    if(lastNotice?.kind==='unconfirmed'&&kind!=='unconfirmed'&&unsavedScopes.size){
       countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
     }
     storageMeasurements.generationMetadataRecoveryStatus=text;
     const root=document.documentElement;if(!root)return;
-    root.dataset.dsqModelRecoveryStatus=text;
+    if(root.dataset.dsqModelRecoveryStatus!==text)root.dataset.dsqModelRecoveryStatus=text;
     let notice=document.getElementById('dsq-model-recovery-notice');
     const now=Date.now();
     if(kind==='pending'){
@@ -155,7 +155,7 @@ if (!(() => { try {
       countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
     }
     // Dismiss applies to the current incident, not just the current DOM node.
-    if(lastNotice?.kind===kind&&(notice||now-lastNotice.at<noticeCooldownMs)){
+    if(lastNotice?.kind===kind){
       countRecovery('generationMetadataRecoveryNoticesSuppressed');return;
     }
     lastNotice={kind,scope,at:now};
@@ -163,12 +163,13 @@ if (!(() => { try {
     notice.replaceChildren(document.createTextNode(text+' '));const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';dismiss.onclick=()=>notice.remove();notice.append(dismiss);
   }
   function clearPendingNotice(row){
-    if(lastNotice?.kind!=="pending"||lastNotice.scope!==outboxKey(row))return;
+    const key=outboxKey(row);
+    if(unsavedScopes.size||!lastNotice||lastNotice.scope!==key)return;
     // Another conversation's pending records may still exist. This only
     // resolves the notice for the exact drained outbox.
     document.getElementById('dsq-model-recovery-notice')?.remove();
     storageMeasurements.generationMetadataRecoveryStatus='QoL generation evidence recovered.';
-    if(document.documentElement)document.documentElement.dataset.dsqModelRecoveryStatus='QoL generation evidence recovered.';
+    if(document.documentElement&&document.documentElement.dataset.dsqModelRecoveryStatus!==storageMeasurements.generationMetadataRecoveryStatus)document.documentElement.dataset.dsqModelRecoveryStatus=storageMeasurements.generationMetadataRecoveryStatus;
     lastNotice=null;
   }
   function recoveryStorage(method,arg){return new Promise((resolve,reject)=>{let done=false;const timer=setTimeout(()=>finish(Error('Local recovery storage timed out')),8000);function finish(err,value){if(done)return;done=true;clearTimeout(timer);err?reject(err):value===false||value?.ok===false?reject(Error("Recovery storage rejected operation")):resolve(value);}try{const ret=chrome.storage.local[method](arg,value=>finish(chrome.runtime.lastError?Error(chrome.runtime.lastError.message):null,value));ret?.then?.(v=>finish(null,v),e=>finish(e));}catch(e){finish(e);}});}
@@ -237,7 +238,9 @@ if (!(() => { try {
   }
   async function withRecovery(row,fn){
     if(!row.accountScope||!navigator.locks?.request)throw Error('Scoped recovery storage unavailable');
-    const key=outboxKey(row);return navigator.locks.request(key,async()=>{
+    const key=outboxKey(row),controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+    try{return await navigator.locks.request(key,{signal:controller.signal},async()=>{
+      clearTimeout(timer);
       const data=await recoveryStorage('get',[key]);if(!data||typeof data!=='object'||Array.isArray(data)||data.ok===false)throw Error('Invalid recovery read');
       const saved=data[key];if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid recovery queue');
       const entries={...(saved||{})};
@@ -248,7 +251,7 @@ if (!(() => { try {
         const readback=await recoveryStorage('get',[key]);
         if(!readback||typeof readback!=='object'||JSON.stringify(readback[key])!==JSON.stringify(entries))throw Error('Recovery storage readback mismatch');
       });
-    });
+    });}finally{clearTimeout(timer);}
   }
   async function queueRecovery(row){
     await withRecovery(row,async(entries,save)=>{const k=rowKey(row);if(Object.hasOwn(entries,k)&&JSON.stringify(entries[k])!==JSON.stringify(row))throw Error('Conflicting pending model evidence');if(Object.hasOwn(entries,k))return;if(Object.keys(entries).length>=128)throw Error('Recovery queue full');entries[k]=row;await save();});
@@ -267,12 +270,12 @@ if (!(() => { try {
     void withRecovery(row,async(entries,save)=>{
       // Exact request-derived account/conversation only. Invalid records stay
       // untouched; no full storage scans and no unscoped replay.
-      const rows=Object.entries(entries).filter(([k,v])=>v?.accountScope===row.accountScope&&v.conversationId===row.conversationId&&rowKey(v)===k&&nativeGenerationPatch(v)&&modelFields.some(f=>!!v[f])&&!liveWrites.has(liveWriteKey(v))&&rowKey(v)!==rowKey(row)).slice(0,32);
+      const rows=Object.entries(entries).filter(([k,v])=>v?.accountScope===row.accountScope&&v.conversationId===row.conversationId&&rowKey(v)===k&&nativeGenerationPatch(v)&&modelFields.some(f=>!!v[f])&&!liveWrites.has(liveWriteKey(v))&&(rowKey(v)!==rowKey(row)||!row.id)).slice(0,32);
       if(!enabled||window.__DSQ_TAB_GATE__?.paused)return;
-      if(!rows.length){if(!Object.keys(entries).length){recoveryChecked.set(key,Infinity);clearPendingNotice(row);}return;}
-      const result=await new Promise(resolve=>{let settled=false;const timer=setTimeout(()=>finish(null),15000);function finish(v){if(settled)return;settled=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_PATCH',rows:rows.map(([,v])=>v)},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
-      if(durableLedgerAck(result,rows.length)){for(const [k] of rows)delete entries[k];await save();countRecovery('generationMetadataRecoveryCommitted',rows.length);if(!Object.keys(entries).length){recoveryChecked.set(key,Infinity);clearPendingNotice(row);}}
-      else {classifySaveFailure(result,rows.length,true);recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',key);}
+      if(!rows.length){if(!Object.keys(entries).length){recoveryChecked.set(key,Infinity);clearPendingNotice(row);}else scheduleMetadataRetry();return;}
+      const result=await new Promise(resolve=>{let settled=false;const timer=setTimeout(()=>finish(null),65000);function finish(v){if(settled)return;settled=true;clearTimeout(timer);resolve(v);}try{chrome.runtime.sendMessage({type:'DSQ_MESSAGE_METADATA_PATCH',rows:rows.map(([,v])=>v)},v=>finish(chrome.runtime.lastError?null:v));}catch{finish(null);}});
+      if(durableLedgerAck(result,rows.length)){for(const [k] of rows)delete entries[k];await save();countRecovery('generationMetadataRecoveryCommitted',rows.length);if(!Object.keys(entries).length){recoveryChecked.set(key,Infinity);clearPendingNotice(row);}else scheduleMetadataRetry();}
+      else {classifySaveFailure(result,rows.length,true);if(result?.code!=='metadata-disabled')scheduleMetadataRetry();recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',key);}
     }).catch(()=>{storageMeasurements.generationMetadataRecoveryReadFailures=(storageMeasurements.generationMetadataRecoveryReadFailures||0)+1;}).finally(()=>recoveryInFlight.delete(key));
   }
   function classifySaveFailure(reply,expected,requiresLedger){
@@ -285,10 +288,43 @@ if (!(() => { try {
     else countRecovery('generationMetadataLedgerAckRejected');
   }
   let overflowRecoveryWrites=0;
+  const retryRows=new Map();
+  let recoveryAnchor=null,retryTimer;
+  function retainRetry(key,row){
+    if(retryRows.size<64){retryRows.set(key,row);unsavedScopes.add(key);scheduleMetadataRetry();}
+  }
+  function markQueued(key,row){
+    retryRows.delete(key);unsavedScopes.delete(key);
+    if(!unsavedScopes.size&&lastNotice?.kind==='unconfirmed')clearPendingNotice({accountScope:row.accountScope,conversationId:row.conversationId});
+    scheduleMetadataRetry();
+  }
+  function resumeMetadataWrites(){
+    clearTimeout(retryTimer);retryTimer=null;
+    if(!enabled||document.hidden||window.__DSQ_TAB_GATE__?.paused||lifecycle?.canStart()===false)return;
+    // Only replay the currently observed account/conversation. An account or
+    // conversation switch must not authorize old private rows for replay.
+    const anchor=recoveryAnchor;if(!anchor||anchor.route!==location.pathname)return;
+    recoverOnce({accountScope:anchor.accountScope,conversationId:anchor.conversationId});
+    const rows=[...retryRows.values()].filter(row=>outboxKey(row)===outboxKey(anchor));
+    for(const row of rows.slice(0,4))if(!liveWrites.has(liveWriteKey(row)))persistNativeGeneration(row);
+    if(rows.length||Number.isFinite(recoveryChecked.get(outboxKey(anchor))))scheduleMetadataRetry();
+  }
+  function scheduleMetadataRetry(){
+    if(!retryTimer&&!document.hidden)retryTimer=setTimeout(resumeMetadataWrites,60000);
+  }
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeMetadataWrites();});
+  window.addEventListener('pageshow',resumeMetadataWrites);
   function persistNativeGeneration(value) {
     if (!enabled || window.__DSQ_TAB_GATE__?.paused) return;
     const row=nativeGenerationPatch(value);if(!row)return;
-    recoverOnce(row);
+    // Ignore identity-only observations. History readers already provide IDs
+    // and timestamps; an empty generation row is never a lost statistic.
+    if(!modelFields.some(k=>!!row[k])&&!numberFields.some(k=>Number.isFinite(row[k]))&&!Object.keys(row.settings||{}).length&&!row.previousId&&!row.continued&&!row.isAlternative)return;
+    for(const k of Object.keys(row))if(row[k]===undefined)delete row[k];
+    if(row.accountScope){
+      recoveryAnchor={accountScope:row.accountScope,conversationId:row.conversationId,route:location.pathname};
+      recoverOnce(row);
+    }else recoveryAnchor=null;
     const key=liveWriteKey(row);if(liveWrites.has(key))return;
     storageMeasurements.generationMetadataLiveCaptured=(storageMeasurements.generationMetadataLiveCaptured||0)+1;
     if(!row.accountScope)storageMeasurements.generationMetadataLiveUnscoped=(storageMeasurements.generationMetadataLiveUnscoped||0)+1;
@@ -296,8 +332,11 @@ if (!(() => { try {
       const dropped=()=>{storageMeasurements.generationMetadataPendingDropped=(storageMeasurements.generationMetadataPendingDropped||0)+1;};
       if(row.accountScope&&modelFields.some(k=>!!row[k])&&overflowRecoveryWrites<8){
         overflowRecoveryWrites++;
-        void queueRecovery(row).then(()=>recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row))).catch(()=>{dropped();recoveryStatus('QoL generation statistics could not be confirmed in local recovery storage. This warning does not indicate lost chat messages. Keep this tab open.','unconfirmed');}).finally(()=>overflowRecoveryWrites--);
-      }else{dropped();recoveryStatus('QoL generation statistics could not be confirmed in local recovery storage. This warning does not indicate lost chat messages. Keep this tab open.','unconfirmed');}return;
+        void queueRecovery(row).then(()=>{markQueued(key,row);recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row));}).catch(()=>{dropped();retainRetry(key,row);recoveryStatus('Some generation statistics could not be saved. Your chat messages are unaffected.','unconfirmed',outboxKey(row));}).finally(()=>overflowRecoveryWrites--);
+      }else{dropped();if(row.accountScope&&modelFields.some(k=>!!row[k])){
+        retainRetry(key,row);
+        recoveryStatus('Some generation statistics could not be saved. Your chat messages are unaffected.','unconfirmed',outboxKey(row));
+      }}return;
     }
     const requiresLedger=!!row.accountScope&&modelFields.some(k=>!!row[k]);
     const job={attempts:0,queued:false};liveWrites.set(key,job);
@@ -306,18 +345,29 @@ if (!(() => { try {
       job.attempts++;
       if(job.attempts>1)storageMeasurements.generationMetadataRetries=(storageMeasurements.generationMetadataRetries||0)+1;
       const sentAt=performance.now();
-      let settled=false;const timer=setTimeout(()=>finish(null),15000);
+      let settled=false;const timer=setTimeout(()=>finish(null),65000);
       async function finish(reply){if(settled)return;settled=true;clearTimeout(timer);window.__DSQ_REPORT_MODEL_STORAGE__(reply,"live",1,performance.now()-sentAt);
-        if(reply?.ok&&(requiresLedger?durableLedgerAck(reply,1):reply.retained===1)){liveWrites.delete(key);if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+        if(reply?.ok&&(requiresLedger?durableLedgerAck(reply,1):reply.retained===1)){liveWrites.delete(key);retryRows.delete(key);unsavedScopes.delete(key);
+          if(!unsavedScopes.size&&lastNotice?.kind==='unconfirmed'&&lastNotice.scope===outboxKey(row)){
+            document.getElementById('dsq-model-recovery-notice')?.remove();lastNotice=null;storageMeasurements.generationMetadataRecoveryStatus='QoL generation evidence recovered.';
+            if(document.documentElement)document.documentElement.dataset.dsqModelRecoveryStatus=storageMeasurements.generationMetadataRecoveryStatus;
+          }
+          if(job.queued)void acknowledgeRecovery(row).catch(()=>{});const root=document.documentElement;if(root){root.dataset.dsqNativeModelSaved=String(Number(root.dataset.dsqNativeModelSaved||0)+1);if(root.dataset.dsqNativeModelCacheSize!==String(reply.modelBearing||0))root.dataset.dsqNativeModelCacheSize=String(reply.modelBearing||0);}return;}
+        if(reply?.code==='metadata-disabled'){liveWrites.delete(key);retryRows.delete(key);unsavedScopes.delete(key);countRecovery('generationMetadataDisabledReplies');return;}
         classifySaveFailure(reply,1,requiresLedger);
-        if(!job.queued&&requiresLedger){try{await queueRecovery(row);job.queued=true;}catch{countRecovery('generationMetadataRecoveryQueueFailures');}}
+        if(!job.queued&&requiresLedger){try{await queueRecovery(row);job.queued=true;markQueued(key,row);}catch{countRecovery('generationMetadataRecoveryQueueFailures');}}
         // Save to the outbox immediately, but do not interrupt the user for a
         // transient acknowledgement failure while bounded retries remain.
         if(job.attempts<3){setTimeout(attempt,job.attempts*1500);return;}
         countRecovery('generationMetadataTerminalFailures');liveWrites.delete(key);
         const root=document.documentElement;if(root)root.dataset.dsqNativeModelSaveFailures=String(Number(root.dataset.dsqNativeModelSaveFailures||0)+1);
         if(job.queued)recoveryStatus('QoL generation evidence is saved locally and awaiting durable recovery.','pending',outboxKey(row));
-        else recoveryStatus('QoL generation statistics could not be confirmed in local recovery storage. This warning does not indicate lost chat messages. Keep this tab open.','unconfirmed');}
+        else if(requiresLedger){
+          if(unsavedScopes.size<64)unsavedScopes.add(key);
+          recoveryStatus('Some generation statistics could not be saved. Your chat messages are unaffected. QoL will retry while this tab remains open.','unconfirmed',outboxKey(row));
+          // Keep a bounded in-memory retry receipt; replay only on an awake tab.
+          retainRetry(key,row);
+        }else{countRecovery('generationMetadataCacheOnlyFailures');}}
       try{chrome.runtime.sendMessage({type:"DSQ_MESSAGE_METADATA_PATCH",rows:[row]},reply=>finish(chrome.runtime.lastError?null:reply));}catch{finish(null);}
     }attempt();
   }
@@ -387,6 +437,7 @@ if (!(() => { try {
       return;
     }
     enabled = next; quotaEnabled = quota;
+    if(!enabled){clearTimeout(retryTimer);retryTimer=null;recoveryAnchor=null;document.getElementById('dsq-model-recovery-notice')?.remove();lastNotice=null;}
     if (enabled || quotaEnabled || openedTracking || personaHistory || desktopActivity || lifecycle?.managed) injectBridge();
     else if (injected) sendState();
   }
@@ -408,6 +459,7 @@ if (!(() => { try {
   function metadataRequested(settings) {
     return !!(
       settings?.dailyMessageLimitTrackerEnabled === true ||
+      settings?.showChatExportButton === true || settings?.showChatCopyButton === true || settings?.showBulkChatResearchExport === true ||
       settings?.showGenerationMetadata ||
       settings?.showMessageTimestamps ||
       settings?.showGenerationModel ||
@@ -422,7 +474,7 @@ if (!(() => { try {
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "enablePersonaChatHistory", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
+  const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "showChatExportButton", "showChatCopyButton", "showBulkChatResearchExport", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "enablePersonaChatHistory", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];
   const watchedSettings = {};
 
   function settingStorageKey(name) { return `${GRANULAR_SETTING_PREFIX}${name}`; }
@@ -462,7 +514,8 @@ if (!(() => { try {
   lifecycle?.subscribe((next,previous,reason)=>{
     if(!previous)injectBridge();
     else if(injected)sendState();
-    if(lifecycle.canStart()&&(!previous||!previous.foreground||!previous.appVisible||previous.handoff||reason==='account-change')){refreshWatched();if(personaPending.size&&!personaFlush&&!personaSaving)personaFlush=setTimeout(flushPersonaHistory,500);}
+    if(reason==='account-change')recoveryAnchor=null;
+    if(lifecycle.canStart()&&(!previous||!previous.foreground||!previous.appVisible||previous.handoff||reason==='account-change')){refreshWatched();resumeMetadataWrites();if(personaPending.size&&!personaFlush&&!personaSaving)personaFlush=setTimeout(flushPersonaHistory,500);}
   });
   refreshWatched();
   compat?.watchLocal?.((changes, areaName) => {

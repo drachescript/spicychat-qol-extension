@@ -142,7 +142,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function inspect() {
     const settings = window.DragonScriptQoL?.state?.settings;
-    if (!mobile.matches || !mobileViewport() || settings?.enabled === false ||
+    if (!mobile.matches || !mobileViewport() || settings?.enabled !== true || settings.enableMobileListingLayoutFix !== true ||
         window.__DSQ_TAB_GATE__?.paused) { cleanup(); return; }
     if (document.hidden || DS?.canStartForegroundWork?.() === false || !DS?.state?.persistedSettingsReady) return;
 
@@ -175,16 +175,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function viewportChanged() {
     DS.syncForegroundChecks?.();
-    if (!mobile.matches) { cleanup(); return; }
+    if (!mobile.matches || DS.state?.settings?.enableMobileListingLayoutFix !== true) { cleanup(); return; }
     DS.requestForegroundCheck?.("mobile-listing-layout", 120);
   }
   function start() {
     if (!document.body) return;
     DS.registerForegroundCheck?.("mobile-listing-layout", {
-      wanted: () => mobile.matches && !!mobileViewport(),
+      wanted: () => DS.state?.settings?.enabled === true && DS.state.settings.enableMobileListingLayoutFix === true && mobile.matches && !!mobileViewport(),
       initialDelay: 0, interval: 3000, minInterval: 250, run: inspect,
       onInactive: () => {
-        if (!mobile.matches || DS.state?.settings?.enabled === false || activationRoute !== location.pathname) cleanup();
+        if (!mobile.matches || DS.state?.settings?.enabled !== true || settings.enableMobileListingLayoutFix !== true || activationRoute !== location.pathname) cleanup();
       }
     });
     if (mobile.addEventListener) mobile.addEventListener('change', viewportChanged);

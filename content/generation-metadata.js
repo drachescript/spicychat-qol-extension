@@ -210,6 +210,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       promptTokens: numberOrNull(value.promptTokens),
       contextLimit: numberOrNull(value.contextLimit),
       previousId: value.previousId ? String(value.previousId) : null,
+      generationKind: ["normal","regeneration","continuation"].includes(value.generationKind)?value.generationKind:null,
       continued: !!value.continued,
       isAlternative: !!value.isAlternative,
       updatedAt: Date.now()
@@ -303,6 +304,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       previousId: incoming.previousId || previous.previousId || null,
       createdAt: incoming.createdAt || previous.createdAt || null,
       conversationId: incoming.conversationId || previous.conversationId || null,
+      generationKind: incoming.generationKind || previous.generationKind || null,
       continued: incoming.continued || previous.continued === true,
       isAlternative: incoming.isAlternative || previous.isAlternative === true,
       updatedAt: Date.now()

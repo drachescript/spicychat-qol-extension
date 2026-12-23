@@ -207,7 +207,7 @@ const SETTING_DEPENDENCY_GROUPS = [
   { parent: "enableRecommendationHelpers", name: "Recommendation helpers", children: ["recommendationHideFavoriteBots", "recommendationHideOwnBots", "recommendationOnlyUnopened", "recommendationOnlyLorebook", "recommendationSessionHideButtons", "recommendationRandomButton", "recommendationHideLaterBots", "recommendationHideNotInterested", "recommendationPreferFavoriteCreators", "recommendationPreferredTags", "recommendationAvoidTags", "recommendationAvoidWords", "recommendationShowReasonBadges"] },
   { parent: "reduceAnimatedBotImages", name: "Animated bot images", children: ["animatedImagesListings", "animatedImagesChats", "animatedImagesProfiles", "animatedImagesChatMedia"] },
   { parent: "textNormalizationEnabled", name: "Text normalization", children: ["normalizeFancyUnicode", "normalizePunctuation", "normalizeInvisibleCharacters", "normalizeDecorativeSymbols", "normalizeEmojis"] },
-  { parent: "autoFillListings", name: "Listing refill", children: ["showListingRefillButton"] },
+  { parent: "enableMainFooterManagement", name: "Main site footer", children: ["hideMainFooterEntirely", "hideMainFooterCompany", "hideMainFooterResources", "hideMainFooterCommunity", "hideMainFooterJoinUs", "hideMainFooterAppDownload", "hideMainFooter2257"] },
   { parent: "showListingFilterStats", name: "Listing filter stats", children: ["showListingFilterStatsDetails"] },
   { parent: "blockCards", name: "Blocked tag / word / creator rules", children: ["autoBlockWordMatches", "autoBlockTagMatches"] },
   { parent: "showRandomChatButton", name: "Random Chat", children: ["randomChatUseLastHomeFilters", "randomChatIncludeOpened", "randomChatIncludeLater", "randomChatIncludeFavorites"] },
@@ -259,14 +259,12 @@ const SETTINGS_NO_DIRECT_CONTROL_KEYS = new Set([
   "autoAfkHours", "featureIndexCollapsedCategories",
   "autoAfkAction", "botEditorSnippets", "blockedBotIds", "blockedBotNames",
   "cardTokenShowDescription", "cardTokenShowCombined", "allowedLanguages",
-  "showListingRefillButton", "quickPanelCustomX", "quickPanelCustomY",
+  "quickPanelCustomX", "quickPanelCustomY",
   "showBlockCurrentBotButton", "quickDislikeIdleEnabled", "chatListSearchMode",
-  "autoLoadAllOpenedChats", "deepImportMaxPages", "chatExportLoadPreviousMessages",
+  "chatIndexStandaloneLauncher", "showAsteriskButton", "autoLoadAllOpenedChats", "deepImportMaxPages", "chatExportLoadPreviousMessages",
   "oocTemplates", "replyInstructionBotOverrides",
   "chatBubblePreserveActionColors", "hideSidebarSocialLinks", "hideSidebarFooterLinks",
-  "hideSidebarAppDownload", "enableMainFooterManagement", "hideMainFooterEntirely",
-  "hideMainFooterCompany", "hideMainFooterResources", "hideMainFooterCommunity",
-  "hideMainFooterJoinUs", "hideMainFooterAppDownload", "hideMainFooter2257",
+  "hideSidebarAppDownload",
   "translationChatLanguageOverrides", "chatTextReplacementChatAssignments"
 ]);
 

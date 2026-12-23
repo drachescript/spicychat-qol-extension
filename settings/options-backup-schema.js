@@ -69,6 +69,14 @@ const SETTINGS_BACKUP_GROUPS = {
 };
 const SETTINGS_BACKUP_SCOPE_IDS = Object.keys(SETTINGS_BACKUP_GROUPS);
 const SETTINGS_BACKUP_OVERRIDES = {
+  enableLorebookKeywordLayoutFix: "settingsSavedBots",
+  enableListingNameSort: "settingsDiscovery",
+  rulebookCardNewTabLinks: "settingsSavedBots",
+  showPublicPersonalityFilterControl: "settingsDiscovery",
+  showDiscoveryTagFilterShortcut: "settingsDiscovery",
+  trackBrowsedBotMetadata: "settingsSavedBots",
+  enableMobileListingLayoutFix: "settingsAppearance",
+  enableMobileChatLayoutFixes: "settingsAppearance",
   // Keep existing scoped backups compatible when controls move between Settings pages.
   scCreatorsCompatibility: "settingsDiscovery",
   enableChatLorebookManager: "settingsWriting",

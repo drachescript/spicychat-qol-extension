@@ -823,6 +823,7 @@ Testing"></textarea></label>
 <legend>Opened history tracking</legend>
 <div id="ds-feature-panel-previously-chatted-indicator" data-dsq-feature-panel="previously-chatted-indicator"></div>
 <label class="row"><input id="trackOpenedChats" type="checkbox"/><span>Track confirmed chat interactions in Bot Status Center</span></label>
+<label class="row"><input id="trackBrowsedBotMetadata" type="checkbox"/><span>Remember public chatbot card and profile details locally for Bot Status and recovery</span></label>
 <label class="row"><input id="importOpenedFromChatsPage" type="checkbox"/><span>When I visit /chat or /chats, import confirmed interaction evidence when available</span></label>
 <label class="row"><input id="hideOpenedChats" type="checkbox"/><span>Hide temporarily open and permanently seen bots from recommendations/listings</span></label>
 <p class="hint">Just opening a greeting is temporary. The bot returns when its last chat tab closes unless you send a message, save an edited greeting, or mark it as seen. Previously saved history is preserved.</p><label class="row"><input id="compactAfterHiding" type="checkbox"/><span>Compact card grids after hiding cards</span></label>
@@ -1065,6 +1066,7 @@ Testing"></textarea></label>
 <legend>Lorebook history tracking</legend>
 <label class="row"><input id="lorebookTrackHistory" type="checkbox"/><span>Track and save Lorebooks I encounter</span></label>
 <label class="row"><input id="showLorebookConnections" type="checkbox"/><span>Show public Lorebook discovery and local bot links</span></label>
+<label class="row"><input id="enableLorebookKeywordLayoutFix" type="checkbox"/><span>Keep the native Lorebook keyword clear button on the right</span></label>
 <p class="hint">Show public Lorebook creators and locally known bot connections. Filter loaded public Lorebooks by creator; no extra bot scans.</p>
 <p class="hint">Off by default. When enabled, QoL saves exposed Lorebook metadata and meaningful changes in IndexedDB. A missing listing result is not treated as proof that a Lorebook was deleted.</p>
 </fieldset>
@@ -1267,7 +1269,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 <label class="row"><input id="personaOrgSearch" type="checkbox"/><span>Extra Persona search</span></label>
 <label class="row"><input id="personaOrgFavorites" type="checkbox"/><span>Persona favorites</span></label>
 <label class="row"><input id="personaOrgFolders" type="checkbox"/><span>Persona folders</span></label>
-<label class="row"><input id="personaOrgLibrary" type="checkbox"/><span>Local Persona Library and Save Local Copy</span></label>
+<label class="row"><input id="personaOrgLibrary" type="checkbox"/><span>Local Persona Library, Wardrobe, automatic backups, revision history, image URLs and Save Local Copy (configure on My Personas)</span></label>
 <label class="row"><input id="personaOrgDuplicate" type="checkbox"/><span>Duplicate Persona</span></label>
 <label class="row"><input id="personaOrgProfileLinks" type="checkbox"/><span>Clickable Persona names in chat</span></label>
 <label class="row">Persona name shown in chat<select id="personaOrgChatNameMode"><option value="native">Native Persona name</option><option value="alias">QoL display name</option><option value="title">QoL title</option></select></label>
@@ -1319,6 +1321,7 @@ Testing" spellcheck="false"></textarea></label>
 <p class="hint" id="maximumPerformancePresetNote">If Maximum performance is enabled, some of the options will turn on automatically. You can turn them off individually, and those choices will be remembered.</p>
 <label class="row"><input id="chatPerformanceMode" type="checkbox"/><span>Use lighter rendering on long chat pages</span></label>
 <label class="row"><input id="showChatWindowControls" type="checkbox" checked/><span>Show floating long-chat folding controls (Show older / Show all)</span></label>
+<label class="row"><input id="enableMobileChatLayoutFixes" type="checkbox"/><span>Adjust mobile composer and message editor layout</span></label>
 <p class="hint">Turning this off hides only the floating bar. Long-chat Performance Mode still folds older messages by default. Re-enable the bar to use Show older or Show all; no messages are deleted.</p>
 <label class="row"><input id="desktopAppPerformanceGuard" type="checkbox"/><span>Reduce QoL work while messages stream in the installed desktop web app</span></label>
 <label class="row"><input id="pauseQolInHiddenTabs" type="checkbox"/><span>Pause most QoL checks while this tab is not visible</span></label>
@@ -1354,6 +1357,16 @@ Testing" spellcheck="false"></textarea></label>
 <div id="ds-chat-backgrounds-settings-slot" data-dsq-feature-panel="chat-backgrounds"></div>
 </div>
 <div class="tab-page" data-page="appearance"><p class="page-intro">Appearance, navigation cleanup, Mini Panel, ambience, premium/promo cleanup, and other interface controls.</p>
+<section class="card" id="mainFooterManagementCard"><h2>Main site footer</h2>
+<label class="row"><input id="enableMainFooterManagement" type="checkbox"/><span>Enable main footer customization</span></label>
+<label class="row"><input id="hideMainFooterEntirely" type="checkbox"/><span>Hide entire main footer</span></label>
+<label class="row"><input id="hideMainFooterCompany" type="checkbox"/><span>Hide Company section</span></label>
+<label class="row"><input id="hideMainFooterResources" type="checkbox"/><span>Hide Resources section</span></label>
+<label class="row"><input id="hideMainFooterCommunity" type="checkbox"/><span>Hide Community section</span></label>
+<label class="row"><input id="hideMainFooterJoinUs" type="checkbox"/><span>Hide Join Us section</span></label>
+<label class="row"><input id="hideMainFooterAppDownload" type="checkbox"/><span>Hide app download links</span></label>
+<label class="row"><input id="hideMainFooter2257" type="checkbox"/><span>Hide 2257 disclosure link (local display only)</span></label>
+</section>
 <div id="ds-feature-panel-accessibility" data-dsq-feature-panel="accessibility"></div>
 <div id="ds-feature-panel-chat-width-controls" data-dsq-feature-panel="chat-width-controls"></div>
 
@@ -1377,6 +1390,8 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="chatJumpToStartShortcut" type="checkbox"/><span>Show a Start button to jump toward the first message</span></label>
 <label class="row"><input id="chatOpenWindowShortcut" type="checkbox"/><span>Show an Open window button for the current chat</span></label>
 <label class="row"><input id="chatGenerationSettingsShortcut" type="checkbox"/><span>Show a Generation Settings shortcut in chats</span></label>
+<label class="row"><input id="chatImageSettingsShortcut" type="checkbox"/><span>Show an Image Settings shortcut in chats</span></label>
+<p class="hint">Opens the native image generation settings, including model and reference options. Does not generate an image.</p>
 <p class="hint">Start uses the existing scroll navigation and only loads older messages if you have enabled that option. Opening a window is controlled by the browser.</p>
 </section>
 <div id="ds-feature-panel-chat-topbar" data-dsq-feature-panel="chat-topbar"></div>
@@ -1409,7 +1424,7 @@ Testing" spellcheck="false"></textarea></label>
 <div id="ds-feature-panel-native-rating-helpers" data-dsq-feature-panel="native-rating-helpers"></div>
 <section class="card" id="characterShortcutsCard">
 <h2>Character shortcuts</h2>
-<label class="row"><input id="chatTopBarPublicLorebook" type="checkbox"/><span>Show public attached Lorebooks in the chat header</span></label>
+<label class="row"><input id="chatTopBarPublicLorebook" type="checkbox"/><span>Show a public Lorebook menu with previews in the chat header</span></label>
 <label class="row"><input id="chatTopBarAddLaterButton" type="checkbox"/><span>Show a Later button beside the bot name in chats</span></label>
 <label class="row"><input id="closeChatTabAfterSavingLater" type="checkbox"/><span>Close the current chat tab after saving the bot for Later</span></label>
 <label class="row"><input id="showPerCharacterChatHistory" type="checkbox"/><span>Show a Chats button beside the bot name for this character's saved chat history</span></label>
@@ -1650,6 +1665,7 @@ Testing" spellcheck="false"></textarea></label>
 </div>
 <label class="row"><input id="hideGroupChats" type="checkbox"/><span>Hide group chats / multiple participant bots</span></label>
 <label class="row"><input id="publicPersonalityOnly" type="checkbox"/><span>Only show bots with a publicly visible Personality on listing pages</span></label>
+<label class="row"><input id="showPublicPersonalityFilterControl" type="checkbox"/><span>Show a Public Personality toggle in the native Features filter</span></label>
 <p class="hint">Uses SpicyChat's existing “definition visible” marker on loaded cards. Does not request private definitions or scan bot profiles. Also available in Narrow by Features. Unknown markers are left visible.</p>
 <label class="row"><input id="showLorebookFilters" type="checkbox"/><span>Add Lorebook filter/sort tools to My Creations</span></label>
 <label class="row"><input id="showRulebookFilters" type="checkbox"/><span>Add Rulebook Has / confirmed No / Unknown filter to My Creations (no profile requests)</span></label>
@@ -1670,7 +1686,11 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="blockCards" type="checkbox"/><span>Block character cards by tag / word / creator rules</span></label>
 <div class="sub-card" id="listingFilterStatsSettings">
 <h3>Listing filter stats</h3>
+<label class="row"><input id="showListingRefillButton" type="checkbox"/><span>Show manual listing refill button</span></label>
 <label class="row"><input id="showListingFilterStats" type="checkbox"/><span>Show QoL blocked/filtered bot count beside SpicyChat's result count</span></label>
+<label class="row"><input id="enableListingNameSort" type="checkbox"/><span>Enable alphabetical sorting of loaded chatbot cards</span></label>
+<label class="row"><input id="enableMobileListingLayoutFix" type="checkbox"/><span>Repair native listing overflow on narrow screens</span></label>
+<label class="row"><input id="showDiscoveryTagFilterShortcut" type="checkbox"/><span>Show a shortcut to QoL blocked tags on Discover</span></label>
 <label class="row"><input id="showListingFilterStatsDetails" type="checkbox"/><span>Show detailed blocked/filter breakdown</span></label>
 <p class="hint">Separate from Listing Refill. Shows how many bots QoL filtered on this page; the detailed view separates explicit blocks, creators, tag/word rules, language, opened/saved-state filters, Smart Filters, and other reasons when available.</p>
 </div>
@@ -1712,6 +1732,7 @@ step sister" spellcheck="false"></textarea></label>
 <label class="row"><input id="rulebookBlockingEnabled" type="checkbox"/><span>Block Rulebook cards with QoL rules</span></label>
 <label class="row"><input id="applyBotBlockingToRulebooks" type="checkbox"/><span>Use my normal blocked words, tags, and creators for Rulebooks too</span></label>
 <label class="row"><input id="showRulebookBlockButtons" type="checkbox"/><span>Show a quick Block × on Rulebook cards</span></label>
+<label class="row"><input id="rulebookCardNewTabLinks" type="checkbox"/><span>Open your Rulebook cards in new tabs with modified clicks</span></label>
 <label>Blocked Rulebook UUIDs, one per line<textarea id="rulebookBlockedIds" spellcheck="false" placeholder="12f13d54-5738-5c46-b7a7-9ac6dd00b52f"></textarea></label>
 <p class="hint">Local Rulebook blocking by ID, blocked words or creator. Meter names are not treated as tags.</p>
 </div>

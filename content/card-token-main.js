@@ -475,11 +475,12 @@ if (!(() => { try {
     quotaProfileWanted=event.data.quotaEnabled===true;if(!quotaProfileWanted)invalidateQuotaProfile();
   });
   window.addEventListener('ds-qol-quota-profile-read-v1',event=>{
-    const requestId=event.detail?.requestId;if(typeof requestId!=='string'||requestId.length>80||!active||quotaProfileWanted===false||!quotaProfileRoute())return;
+    const requestId=bridgeDetail(event).requestId;if(typeof requestId!=='string'||requestId.length>80||!active||quotaProfileWanted===false||!quotaProfileRoute())return;
     if(quotaProfile&&quotaProfile.bearer!==quotaBearerIdentity(capturedToken))invalidateQuotaProfile();
     rememberQuotaScope(capturedToken);
     const q=quotaProfile;
-    window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt}}));
+    const detail=q?{requestId,accountKey:q.accountKey,scopeKey:q.scopeKey,scopeAt:capturedAt,tier:q.tier,verifiedAt:q.verifiedAt}:{requestId,scopeKey:quotaScopeIdentity===quotaBearerIdentity(capturedToken)?quotaScopeKey:null,scopeAt:capturedAt,invalidatedAt:quotaProfileInvalidatedAt};
+    window.dispatchEvent(new CustomEvent('ds-qol-quota-profile-response-v1',{detail:typeof event.detail==='string'?JSON.stringify(detail):detail}));
   });
 
   // Read-only local identity for Persona history and exact model recovery.
@@ -1152,10 +1153,17 @@ if (!(() => { try {
     const personaRoute = location.pathname, personaToken = capturedToken, personaGuest = capturedGuest;
     let cloneAttempt=null,mutationAttempt=null,memoryAttempt=null,createAttempt=null;try{cloneAttempt=nativeCloneAttempt(input,init);mutationAttempt=historyMutationAttempt(input,init?.method||(input instanceof Request?input.method:'GET'),String(new Headers(init?.headers??(input instanceof Request?input.headers:undefined)).get('authorization')||'').replace(/^bearer\s+/i,''));}catch{}
     try{const method=init?.method||(input instanceof Request?input.method:'GET'),token=String(new Headers(init?.headers??(input instanceof Request?input.headers:undefined)).get('authorization')||'').replace(/^bearer\s+/i,'');memoryAttempt=memoryObservationAttempt(input,method,token);createAttempt=creationAttempt(input,method,token);}catch{}
+    let personaWrite=false;
+    if(active&&document.documentElement?.hasAttribute('data-dsq-persona-backups'))try{
+      const method=init?.method||(input instanceof Request?input.method:'GET');
+      const u=new URL(input instanceof Request?input.url:input,location.href);
+      personaWrite=/^(POST|PUT|PATCH|DELETE)$/i.test(method)&&u.origin==='https://prod.nd-api.com'&&/^\/(?:v2\/)?personas(?:\/|$)/.test(u.pathname);
+    }catch{}
     const pending = nativeFetch(input, init);
-    if (!historySeq && !favoritesSettings && !favoritePage && !importAttempt && !quotaRead && !personaBot && !cloneAttempt && !mutationAttempt && !memoryAttempt && !createAttempt) return pending;
+    if (!personaWrite && !historySeq && !favoritesSettings && !favoritePage && !importAttempt && !quotaRead && !personaBot && !cloneAttempt && !mutationAttempt && !memoryAttempt && !createAttempt) return pending;
     return pending.then(
       response => {
+        if(personaWrite&&response.ok&&personaToken===capturedToken)window.dispatchEvent(new Event('dsq-persona-mutation'));
         if(createAttempt)void boundedObservedResponse(response,65536).then(data=>creationReceipt(createAttempt,data,response.status)).catch(()=>{});
         if(memoryAttempt)void observeMemoryResponse(memoryAttempt,response).catch(()=>{});
         if(mutationAttempt)void historyMutationReceipt(mutationAttempt,response?.status).catch(()=>{});
@@ -1442,9 +1450,9 @@ if (!(() => { try {
   // This is not an authorization proof and never returns a token, account name or ID.
   let managedHealthLastAt=0, managedHealthBusy=false;
   window.addEventListener('ds-qol-managed-health-read-v1', async event => {
-    const {requestId,expectedHash}=event?.detail||{};
+    const {requestId,expectedHash}=bridgeDetail(event);
     if(!/^[a-f0-9-]{36}$/i.test(requestId||'')||!/^[a-f0-9]{64}$/.test(expectedHash||''))return;
-    const send=status=>window.dispatchEvent(new CustomEvent('ds-qol-managed-health-result-v1',{detail:{requestId,status}}));
+    const send=status=>window.dispatchEvent(new CustomEvent('ds-qol-managed-health-result-v1',{detail:typeof event.detail==='string'?JSON.stringify({requestId,status}):{requestId,status}}));
     if(!active||!nativeFetch||managedHealthBusy||Date.now()-managedHealthLastAt<60000){send('session-verification-unavailable');return;}
     if(!isJwt(capturedToken)){send('session-verification-unavailable');return;}
     const token=capturedToken;
@@ -1981,6 +1989,7 @@ if (!(() => { try {
       if (!response.ok) {
         historySend({
           requestId, ok: false, status: "http", httpStatus: response.status,
+          retryAfterMs: response.status===429 ? nativeRetryAfter(response) : 0,
           elapsedMs, authSource, authProvided: !!headers.Authorization, limit, authRefreshes
         });
         return;

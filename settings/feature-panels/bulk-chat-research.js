@@ -13,7 +13,8 @@
   const launch=document.createElement('button');launch.type='button';launch.textContent='Open research export in a separate tab';
   launch.addEventListener('click',()=>{ if(!checkbox.checked){alert('Enable this feature and save Settings before opening the exporter.');return;}
     window.open('https://spicychat.ai/chats?ds-research-export=1','_blank','noopener'); });
-  section.append(launch);host.replaceWith(section);
+  const merge=document.createElement("button");merge.type="button";merge.textContent="Merge already exported Research ZIPs";merge.addEventListener("click",()=>window.open(chrome.runtime.getURL("shared/speed-zip-merge.html"),"_blank","noopener"));
+  section.append(launch,merge);host.replaceWith(section);
   (window.__DSQ_FEATURE_SETTINGS_READERS__||={}).showBulkChatResearchExport=()=>checkbox.checked;
   (window.__DSQ_FEATURE_SETTINGS_LOADERS__||={}).showBulkChatResearchExport=values=>{checkbox.checked=values.showBulkChatResearchExport===true;};
 })();

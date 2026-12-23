@@ -71,7 +71,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyMainFooterManagement = function applyMainFooterManagement() {
     reset();
     const settings = DS.state?.settings || {};
-    if (!settings.enabled || !settings.enableMainFooterManagement) return;
+    if (!settings.enabled || !settings.enableMainFooterManagement) { DS.removeMainFooterManagement(); return; }
     const root = mainFooterRoot();
     if (!root) return;
 

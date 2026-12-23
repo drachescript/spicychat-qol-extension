@@ -201,7 +201,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     // Never pair a newly detected live avatar URL with stale local bytes from
     // the previous picture. Re-capture when the Persona image changed.
     let avatarDataUrl = avatarChanged ? "" : String(source.avatarDataUrl || "");
-    if ((!avatarDataUrl || !avatarDataUrl.startsWith("data:image/")) && avatar) avatarDataUrl = await captureAvatarDataUrl(avatar);
+    if (source.libraryCapture && avatar && !avatar.startsWith('data:')) {
+      try {
+        const url=new URL(avatar);
+        if (url.protocol!=='https:' || url.username || url.password || url.port || !['cdn.nd-api.com','spicychat.ai','www.spicychat.ai'].includes(url.hostname)) source.skipAvatar=true;
+      } catch { source.skipAvatar=true; }
+    }
+    if (!source.skipAvatar && (!avatarDataUrl || !avatarDataUrl.startsWith("data:image/")) && avatar) avatarDataUrl = await captureAvatarDataUrl(avatar);
     if (location.href !== callerRoute) return { ...source, source: "current-persona-editor-unavailable" };
     const text = String(snapshot.highlights ?? "");
 

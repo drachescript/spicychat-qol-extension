@@ -2,7 +2,7 @@
 // are installed on normal chat pages; the owner terminates this worker after the run.
 'use strict';
 const encoder = new TextEncoder();
-const MAX_ZIP_BYTES = 300_000_000;
+const MAX_ZIP_BYTES = 250_000_000;
 const table = Array.from({length: 256}, (_, n) => {
   let crc = n;
   for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
@@ -95,7 +95,7 @@ function zipBlob(entries, metrics) {
   u32(ev, 0, 0x06054b50); u16(ev, 8, entries.length); u16(ev, 10, entries.length);
   u32(ev, 12, centralSize); u32(ev, 16, offset);
   const blob = new Blob([...parts, ...central, end], {type: 'application/zip'});
-  if (blob.size > MAX_ZIP_BYTES) throw new Error('ZIP part exceeded 300 MB');
+  if (blob.size > MAX_ZIP_BYTES) throw new Error('ZIP part exceeded 250 MB');
   metrics.zipAssembly += performance.now() - start;
   return blob;
 }

@@ -384,9 +384,46 @@
   }
   // Separate durable model ledger. The display cache may be pruned; these
   // account-scoped message versions are never automatically evicted.
-  async function modelDb(){const q=indexedDB.open('dsq-model-evidence-v1',1);q.onupgradeneeded=()=>q.result.createObjectStore('models',{keyPath:['scope','conversationId','id','createdAt']});const db=await openResult(q);db.onversionchange=()=>db.close();return db;}
+  // Bound the open and write separately. Reopening per operation also avoids
+  // retaining an IndexedDB connection across browser suspend/resume.
+  async function modelDb(){
+    const q=indexedDB.open('dsq-model-evidence-v1',1);
+    q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('models'))q.result.createObjectStore('models',{keyPath:['scope','conversationId','id','createdAt']});};
+    return new Promise((resolve,reject)=>{
+      let settled=false;
+      const finish=(db,error)=>{if(settled){db?.close();return;}settled=true;clearTimeout(timer);if(error)reject(error);else{db.onversionchange=()=>db.close();resolve(db);}};
+      const timer=setTimeout(()=>finish(null,Error('Model evidence database open timed out')),8000);
+      q.onsuccess=()=>finish(q.result);q.onerror=()=>finish(null,q.error||Error('Model evidence open failed'));q.onblocked=()=>finish(null,Error('Model evidence database upgrade blocked'));
+    });
+  }
+  async function modelWrite(scope,clean){
+    const db=await modelDb();let tx,timer,abandoned=false;
+    try{
+      tx=db.transaction('models','readwrite');const finished=done(tx),store=tx.objectStore('models');finished.catch(()=>{});
+      const work=(async()=>{
+        let added=0,updated=0;
+        for(const v of clean){
+          if(abandoned)throw Error('Model evidence write expired');
+          const old=await req(store.get([scope,v.conversationId,v.id,v.createdAt]));
+          if(abandoned)throw Error('Model evidence write expired');
+          const next=mergeMessageEvidence(old?[old]:[],[v],v.conversationId)[0];
+          if(!old){await req(store.put({...next,scope}));added++;}
+          else{const {scope:_,...prior}=old;if(JSON.stringify(prior)!==JSON.stringify(next)){await req(store.put({...next,scope}));updated++;}}
+        }
+        await finished;return {added,updated,retained:clean.length};
+      })();
+      return await Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>{abandoned=true;try{tx.abort();}catch{}reject(Error('Model evidence transaction timed out'));},12000);})]);
+    }catch(e){abandoned=true;try{tx?.abort();}catch{}throw e;}
+    finally{clearTimeout(timer);db.close();}
+  }
   const modelScope=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
-  async function writeModelEvidence(scope,rows){requireValue(modelScope(scope)&&Array.isArray(rows)&&rows.length<=500,'Invalid model evidence batch');const clean=rows.map(v=>cleanMessageEvidence(v,uuid(v?.conversationId))).filter(v=>v&&modelFieldsPresent(v));const db=await modelDb();try{const tx=db.transaction('models','readwrite'),finished=done(tx),store=tx.objectStore('models');let added=0,updated=0;try{for(const v of clean){const old=await req(store.get([scope,v.conversationId,v.id,v.createdAt]));const next=mergeMessageEvidence(old?[old]:[],[v],v.conversationId)[0];if(!old){await req(store.put({...next,scope}));added++;}else{const {scope:_,...prior}=old;if(JSON.stringify(prior)!==JSON.stringify(next)){await req(store.put({...next,scope}));updated++;}}}await finished;return {added,updated,retained:clean.length};}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}}finally{db.close();}}
+  async function writeModelEvidence(scope,rows){
+    requireValue(modelScope(scope)&&Array.isArray(rows)&&rows.length<=500,'Invalid model evidence batch');
+    const clean=rows.map(v=>cleanMessageEvidence(v,uuid(v?.conversationId))).filter(v=>v&&modelFieldsPresent(v));
+    // Idempotent exact scoped keys make retry safe even after a late commit.
+    try{return await modelWrite(scope,clean);}catch(e){if(e?.name==='QuotaExceededError'||e?.name==='DataError')throw e;}
+    await new Promise(resolve=>setTimeout(resolve,350));return modelWrite(scope,clean);
+  }
   // Exact indexed key lookup; never scan a whole account ledger or match by
   // message ID alone. Keep the lookup bounded to the existing export batch.
   async function lookupModelEvidence(scope,conversationId,refs){

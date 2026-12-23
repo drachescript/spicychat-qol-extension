@@ -38,7 +38,7 @@
       entries.set(name,{name,flags,method,crc,compressed,size,local});p=next;
     }
     fail(p===length,'ZIP directory length mismatch');
-    async function json(name){
+    async function readVerifiedJson(name){
       const entry=entries.get(name);fail(entry,'Missing ZIP entry: '+name);
       const {local,flags,method,crc,compressed,size}=entry;
       const header=await read(blob,local,30),h=view(header),n=h.getUint16(26,true),extra=h.getUint16(28,true);
@@ -47,8 +47,9 @@
       fail(decoder.decode(await read(blob,local+30,n))===name,'ZIP filename mismatch');
       const raw=await read(blob,start,compressed),bytes=method===0?raw:await inflate(raw,size);
       fail(bytes.length===size&&crc32(bytes)===crc,'ZIP CRC mismatch: '+name);
-      try{return JSON.parse(decoder.decode(bytes));}catch{throw Error('Invalid JSON: '+name);}
+      try{return {value:JSON.parse(decoder.decode(bytes)),packed:{name,method,crc,size,compressed,data:blob.slice(start,start+compressed)}};}catch{throw Error('Invalid JSON: '+name);}
     }
+    const json=async name=>(await readVerifiedJson(name)).value;
     const manifest=await json('manifest.json');
     fail(manifest?.format==='ds-chat-memory-character-research-v2'&&Number.isSafeInteger(manifest.part)&&manifest.part>0&&typeof manifest.generatedAt==='string'&&Number.isFinite(Date.parse(manifest.generatedAt))&&Array.isArray(manifest.files)&&manifest.files.length===entries.size-1,'Not a supported Research Export v2 part');
     const declared=new Set(),groups=new Map(),characterFiles=new Map();
@@ -69,7 +70,7 @@
     // Never join unrelated anonymous files by conversation ID alone.
     const filename=typeof blob.name==='string'?blob.name:'';
     const legacy=/^spicychat-research-(?:speed-)?([a-f0-9]{32})-part-(\d+)(?: \(\d+\))?\.zip$/i.exec(filename);
-    return {owner,scope,run:run||(legacy&&Number(legacy[2])===manifest.part?legacy[1].toLowerCase():null),part:manifest.part,generatedAt:manifest.generatedAt,filename,groups:[...groups.values()],json,characterMetadata,inventoryFiles:[...declared].filter(n=>/^characters\/[0-9a-f-]{36}\.json$/i.test(n)||/^conversations\/[0-9a-f-]{36}\/(?:memories|rulebook-states|story-moments|ooc-directives)\.json$/i.test(n)),localFiles:[...entries.keys()].filter(n=>/^local-observations\/(?:coverage|(?:generations|actions)-\d{6,})\.json$/.test(n))};
+    return {manifest,declaredPaths:[...declared],readVerifiedJson,owner,scope,run:run||(legacy&&Number(legacy[2])===manifest.part?legacy[1].toLowerCase():null),part:manifest.part,generatedAt:manifest.generatedAt,filename,groups:[...groups.values()],json,characterMetadata,inventoryFiles:[...declared].filter(n=>/^characters\/[0-9a-f-]{36}\.json$/i.test(n)||/^conversations\/[0-9a-f-]{36}\/(?:memories|rulebook-states|story-moments|ooc-directives)\.json$/i.test(n)),localFiles:[...entries.keys()].filter(n=>/^local-observations\/(?:coverage|(?:generations|actions)-\d{6,})\.json$/.test(n))};
   }
   async function planArchives(archives,check=()=>{},pause=async()=>{}){
     const runs=new Map();

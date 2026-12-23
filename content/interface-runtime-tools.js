@@ -259,7 +259,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.removeListingSortTools = function removeListingSortTools() {
+    if (listingSortState.routeKey === listingRouteKey() && listingSortState.lastAppliedMode !== "native" && listingSortState.lastAppliedMode) {
+      for (const grid of listingSortState.lastAppliedGrids) if (grid.isConnected) sortGrid(grid, "native");
+    }
     document.getElementById(SORT_CONTROL_ID)?.remove();
+    listingSortState.lastAppliedMode = "";
     listingSortState.lastAppliedRevision = -1;
     listingSortState.lastAppliedSkipCount = 0;
     listingSortState.lastAppliedControl = null;
@@ -267,7 +271,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.applyListingSortTools = function applyListingSortTools() {
-    if (DS.isSingleChatPage?.() || DS.isBotProfilePage?.()) {
+    if (!DS.state?.settings?.enabled || DS.state.settings.enableListingNameSort !== true || DS.isSingleChatPage?.() || DS.isBotProfilePage?.()) {
       DS.removeListingSortTools?.();
       return;
     }
