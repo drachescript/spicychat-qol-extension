@@ -754,8 +754,7 @@
         "randomChatUseLastHomeFilters",
         "randomChatIncludeOpened",
         "randomChatIncludeLater",
-        "randomChatIncludeFavorites",
-        "showChatListBlockedBadge"
+        "randomChatIncludeFavorites"
       ],
       "fullyIndependent": false
     },
@@ -982,9 +981,7 @@
         "hideChatTopBarContextDot",
         "hideChatTopBarModelButton",
         "hideChatTopBarRatingButton",
-        "showChatTopBarTools",
-        "hideChatReplyRatingButton",
-        "hideChatReplyVoiceButton"
+        "showChatTopBarTools"
       ],
       "fullyIndependent": false
     },
