@@ -2,6 +2,9 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.36
+- Fix Lorebook import continuation and backup count verification when the native counter uses singular “entry”; guard import reader initialization and allow cancellation during preparation.
+
 ## 0.3.35
 - Restore focused stale-runtime recovery after extension reloads, with a grace period, runtime rechecks and one automatic reload attempt per tab/update.
 - Set new Auto-AFK defaults to four hours while retaining saved settings; added browser-confirmed discard lifecycle diagnostics. <!-- qol-setting:autoAfkEnabled -->

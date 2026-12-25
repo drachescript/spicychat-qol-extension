@@ -904,7 +904,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return header?.closest("[data-testid='EntriesListServer']") || header?.parentElement || null;
   }
   function parseNativeEntryCounter(text) {
-    const match = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?$/i.exec(String(text || '').replace(/\u00a0/g,' ').trim());
+    const match = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entr(?:y|ies))?$/i.exec(String(text || '').replace(/\u00a0/g,' ').trim());
     if (!match) return null;
     const count = Number(match[1].replace(/[,.]/g,'')), limit = Number(match[2].replace(/[,.]/g,''));
     if (!Number.isSafeInteger(count) || !Number.isSafeInteger(limit) || count < 0 || limit < 1 || count > limit || count > 5000) return null;

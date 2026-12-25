@@ -225,8 +225,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const node of candidates) {
       if (!node || node.closest?.("[id^='ds-']")) continue;
       const text = String(node.textContent || "").replace(/\u00a0/g, " ").trim();
-      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?\s*$/i.exec(text);
-      const simple = !fraction && /^(?:([\d,.]+)\s+entries|entries\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
+      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entr(?:y|ies))?\s*$/i.exec(text);
+      const simple = !fraction && /^(?:([\d,.]+)\s+entr(?:y|ies)|entr(?:y|ies)\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
       if (fraction && Number(fraction[1].replace(/[,.]/g, "")) > Number(fraction[2].replace(/[,.]/g, ""))) continue;
       const raw = fraction?.[1] || simple?.[1] || simple?.[2] || "";
       const count = raw ? Number(raw.replace(/[,.]/g, "")) : null;
@@ -2504,7 +2504,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const hiddenDuration=hiddenSince?at-Math.max(hiddenSince,lastProgress):0;hiddenSince=0;
       if(uiOnlyPhase()&&routeMatches()&&(suspendedAt||hiddenDuration>90000)&&at-lastProgress<300000){tracePhase('background-resumed',{previousPhase:phase,waitMs:Math.max(hiddenDuration,at-(suspendedAt||at))});lastProgress=at;suspendedAt=0;render('Resuming native editor…',true);}
     };
-    const requestStop=(p)=>{stopRequested=p;render(p==='cancelled'?'Cancelling after current entry…':'Pausing after current entry…',true);if(!busyEntry)controller.abort();};
+    const requestStop=(p)=>{stopRequested=p;render(p==='cancelled'?'Cancelling after current entry…':'Pausing after current entry…',true);if(!busyEntry){controller.abort();rejectStall(Error(p==='cancelled'?'Import cancelled':'Import paused'));}};
     importStopRequest=requestStop;
     try{
       const auth=await importAccount(info);accountId=auth.accountId;
@@ -2549,7 +2549,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       },5000);
       // Read the API snapshot once at a fresh/resumed boundary if pagination is
       // available. A partial read never establishes an ID baseline.
-      await ensureLiveLorebookReader();
+      progress('initializing-reader','Initializing live Lorebook reader…');
+      if(!await guarded(ensureLiveLorebookReader()))throw Error('Live Lorebook reader unavailable. Saved progress retained.');
+      progress('checking-existing','Checking existing entries…');
       let baseline=null;
       try{baseline=await guarded(DS.getCurrentOwnLorebookBackupDataApiOnly?.(info.id,{persistCapture:true,progress:()=>progress('checking-existing')}));}catch{if(controller.signal.aborted)throw Error(lastFailure||'Import paused');}
       const completeIds=baseline?.completeness?.entries===true&&String(baseline?.lorebook?.id||'').toLowerCase()===info.id.toLowerCase()&&baseline?.completeness?.entryCountVerified===true&&Array.isArray(baseline.entries)&&baseline.entries.length===baseline?.lorebook?.entryCount&&baseline.entries.every(x=>UUID_RE.test(x.id))&&new Set(baseline.entries.map(x=>x.id)).size===baseline.entries.length;
@@ -2634,7 +2636,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         for(const v of proposed)approvedUpdates.set(v.index,v);
       }
       if(job.nextIndex===0||!job.pending){const n=Number(auth.book.num_entries??auth.book.numEntries);if(completeIds)await msg('baseline',{count:baseline.entries.length,ids:baseline.entries.map(x=>x.id)});else if(Number.isSafeInteger(n)&&n>=0&&n<=5000)await msg('baseline',{count:n});}
-      if(typeof DS.importLorebookEntryBatch!=='function')await DS.optionalModuleLoader?.ensure?.('wiki-lorebook-importer');
+      if(typeof DS.importLorebookEntryBatch!=='function')await guarded(DS.optionalModuleLoader?.ensure?.('wiki-lorebook-importer'));
       if(typeof DS.importLorebookEntryBatch!=='function')throw Error('Native entry importer unavailable. Saved job can be resumed later.');
       const initialCursor=job.nextIndex, initialNativeCount=completeIds?baseline.entries.length:null, initialCreatedCount=job.results.filter(v=>v.action==='created').length;
       if(job.nextIndex<job.total){
@@ -2690,7 +2692,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       progress('verifying','Verifying saved entries and IDs…');
       if(!routeMatches())throw Error('Editor changed before final verification.');
-      if(!await ensureLiveLorebookReader())throw Error('Live Lorebook reader unavailable. Saved entries will not be resent.');
+      if(!await guarded(ensureLiveLorebookReader()))throw Error('Live Lorebook reader unavailable. Saved entries will not be resent.');
       const full=await guarded(DS.getCurrentOwnLorebookBackupData(info.id,{persistCapture:true,progress:()=>progress('verifying')}));
       if(controller.signal.aborted||!routeMatches())throw Error('Verification interrupted; saved entries will not be resent.');
       if(full?.completeness?.entries!==true||full?.completeness?.entryCountVerified!==true||String(full?.lorebook?.id||'').toLowerCase()!==info.id.toLowerCase()||!Array.isArray(full.entries))throw Error('Final Lorebook read was incomplete; resume verification without resending entries.');

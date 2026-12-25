@@ -1838,8 +1838,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for (const node of candidates) {
       if (!node || node.closest?.("[id^='ds-']")) continue;
       const text = String(node.textContent || "").replace(/\u00a0/g, " ").trim();
-      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entries)?\s*$/i.exec(text);
-      const simple = !fraction && /^(?:([\d,.]+)\s+entries|entries\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
+      const fraction = /^([\d,.]+)\s*\/\s*([\d,.]+)(?:\s+entr(?:y|ies))?\s*$/i.exec(text);
+      const simple = !fraction && /^(?:([\d,.]+)\s+entr(?:y|ies)|entr(?:y|ies)\s*\(\s*([\d,.]+)\s*\))$/i.exec(text);
       if (fraction && Number(fraction[1].replace(/[,.]/g, "")) > Number(fraction[2].replace(/[,.]/g, ""))) continue;
       const raw = fraction?.[1] || simple?.[1] || simple?.[2] || "";
       const count = raw ? Number(raw.replace(/[,.]/g, "")) : null;
