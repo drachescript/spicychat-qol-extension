@@ -9,6 +9,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let routePresentationRecoveryTimers = [];
     let recoveryEpoch = 0;
   function clearStaleRouteScopedUi(source = "route") {
+    DS.syncRpLiveRoute?.();
+    for(const dialog of document.querySelectorAll(".ds-chat-rp-assistant-dialog"))if(dialog.dataset.route!==location.pathname)dialog.remove();
     const page = DS.getPageState?.({ refresh: true }) || {};
     const listing = ["listing", "creator-listing", "lorebook-listing"].includes(page.routeType);
     let changed = false;

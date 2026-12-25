@@ -297,7 +297,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await runFeatureStep("Android app controls", !!env.android || !!settings.androidTopBarMenu || String(settings.androidAppControlsMode || "auto") === "always" || !!DS.state.androidAppControlsWasActive, () => DS.applyAndroidAppControls?.());
         }
         if (settings.enableContinueQueue || document.getElementById("ds-qol-continue-queue")) DS.applyContinueQueue?.();
-        await runStep("auto images", () => DS.applyAutoImage?.());
+        await runFeatureStep("auto images", DS.autoImageNeedsPass?.()!==false, () => DS.applyAutoImage?.());
         await runFeatureStep("composer", composerWanted(settings) || !!DS.state.composerControlWasActive, () => DS.applyComposerControl?.());
         if (optionalMobileStep("mobile chat layout", 2400)) await runFeatureStep("mobile chat layout", true, () => DS.applyMobileChatLayoutFixes?.());
         optionalChatSliceAt = performance.now();
@@ -375,7 +375,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await runStep("selection remember cleanup", () => DS.removeSelectionRemember?.());
         }
         await runFeatureStep("auto voice cleanup", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
-        await runStep("auto images cleanup", () => DS.applyAutoImage?.());
+        await runFeatureStep("auto images cleanup", DS.autoImageNeedsPass?.()!==false, () => DS.applyAutoImage?.());
         if (DS.state.chatTextReplacementsWasActive) {
           await runStep("chat text replacements cleanup", () => DS.removeChatTextReplacements?.());
         }

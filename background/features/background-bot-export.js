@@ -8,6 +8,9 @@ const BOT_EXPORT_PARAM = "dsQolBotBackupWorker";
 const BOT_EXPORT_TAB_IDLE_MS = 30000;
 const BOT_EXPORT_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let botExportCloseGeneration = 0;
+let botExportVerifiedSinceRecycle = 0;
+const BOT_EXPORT_RECYCLE_COUNT = 12;
+const BOT_EXPORT_HEAP_LIMIT = 384 * 1024 * 1024;
 const botExportPending = new Set();
 function botExportSourcePath(url) {
   try {
@@ -64,6 +67,7 @@ async function closeBotExportTab(generation = botExportCloseGeneration) {
   const tab = id ? await tabsGet(id) : null;
   if (generation !== botExportCloseGeneration || botExportHelperTabId !== id) return;
   botExportHelperTabId = 0;
+  botExportVerifiedSinceRecycle = 0;
   if (reusableBotExportTab(tab)) await tabsRemove(id);
 }
 function scheduleBotExportClose() {
@@ -147,6 +151,13 @@ async function requestFreshBotEditor(message, job) {
         return { ok: false, error: "Owner editor helper changed during verification; retry the backup." };
       }
       qolBackgroundTrace?.("worker", "bot-backup", { action: "verified-editor-fields", durationMs: Date.now() - jobStartedAt, status: "verified" });
+      botExportVerifiedSinceRecycle++;
+      const heap = Number(response.workerHeapBytes);
+      delete response.workerHeapBytes;
+      if (botExportVerifiedSinceRecycle >= BOT_EXPORT_RECYCLE_COUNT || heap >= BOT_EXPORT_HEAP_LIMIT) {
+        qolBackgroundTrace("worker", "bot-backup", {action:"helper-recycle", reason:heap >= BOT_EXPORT_HEAP_LIMIT ? "heap-budget" : "reuse-budget", verifiedCount:botExportVerifiedSinceRecycle});
+        await closeBotExportTab();
+      }
       return response;
     }
     if (response && response.retryable === false) return response;

@@ -74,8 +74,9 @@
   async function recordHistoryInvalidation(d){
     if(!DS.state.settings?.enabled||!navigator.locks?.request||!cloneUuid(d.bot)||!cloneUuid(d.conversation)||!Number.isSafeInteger(d.at)||Math.abs(Date.now()-d.at)>30000)return;
     const scope=await cloneScope();if(!scope||scope!==d.scope)return;
-    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;
-    if(cfg?.key!==scope||cfg.history!==true)return;
+    const manualKey='dsqStatsHistoryTrackingV1:'+scope,rpKey='dsqRpConfigV1:'+scope;
+    const config=await DS.storageGet(['dsqIdleReadConfigV1',manualKey,rpKey],{strict:true}),cfg=config.dsqIdleReadConfigV1,rp=config[rpKey];
+    if(!(cfg?.key===scope&&cfg.history===true)&&config[manualKey]!==true&&!(rp?.enabled===true&&rp.history===true))return;
     const key='dsqHistoryInvalidationsV1:'+scope;
     await navigator.locks.request(key,async()=>{if(await cloneScope()!==scope)return;
       const old=(await DS.storageGet([key],{strict:true}))[key],rows={...(old?.version===1?old.rows:{})},prior=rows[d.conversation];
@@ -104,14 +105,67 @@
         await DS.storageSet({[key]:{version:1,rows}},{immediate:true});
       });
     }
-    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;
-    if(cfg?.history===true)await recordHistoryInvalidation({...d,scope});
+    await recordHistoryInvalidation({...d,scope});
+  })().catch(()=>{});});
+  // A separate explicit permission enables local observations of confirmed
+  // native generation receipts. Never count a generated alternative as an
+  // accepted message, and never fetch history or retain response text here.
+  async function recordLiveRp(d,route,scope){
+    if(!DS.state.settings?.enabled||!navigator.locks?.request)return;
+    const ck='dsqRpConfigV1:'+scope,lk='dsqRpStageV1:'+scope+':live',cloneKey='dsqCloneAncestryV1:'+scope;
+    const config=(await DS.storageGet([ck],{strict:true}))[ck];
+    if(!config?.enabled||!config.live||!(config.bot||config.user)||!config.style)return;
+    await navigator.locks.request('dsq-rp:'+scope,async()=>{
+      if(await cloneScope()!==scope||(await DS.readObservedAccountScope?.())?.scope!==d.accountScope||location.pathname.toLowerCase()!==route[0])return;
+      const values=await DS.storageGet([ck,lk,cloneKey],{strict:true}),c=values[ck];
+      if(c?.revision!==config.revision||!c.enabled||!c.live||!(c.bot||c.user)||!c.style||(c.excluded||[]).some(id=>id===route[1]||id===route[2])||values[cloneKey]?.rows?.[route[2]])return;
+      if(/\b(?:counter bot|test driver|automated test)\b/i.test(document.querySelector('[data-testid="ChatV2Header-Name"]')?.textContent||''))return;
+      const old=values[lk],events=old?.revision===c.revision&&Array.isArray(old.events)?old.events:[];
+      if(events.some(e=>e.id===d.id))return;
+      const cutoff=Date.now()-(Number(c.retainDays)||0)*86400000;
+      const retained=events.filter(e=>!c.retainDays||e.at>=cutoff).slice(-Math.min(999,Math.max(24,(Number(c.retainCount)||500)-1)));
+      const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
+      const kind=['continuation','regeneration','normal'].includes(d.generationKind)?d.generationKind:'unknown';
+      const observation={id:d.id,bot:route[1],conversation:route[2],at:Date.now(),kind,alternative:d.isAlternative===true||!!d.alternativeMessageId};
+      if(c.bot&&count(d.botWords))observation.botWords=d.botWords;
+      if(c.bot&&Number.isFinite(d.estimatedTokens)&&d.estimatedTokens>=0&&d.estimatedTokens<=1000000)observation.estimatedTokens=Math.round(d.estimatedTokens);
+      if(c.user&&kind==='normal'&&count(d.submittedWords))observation.submittedWords=d.submittedWords;
+      if(!['botWords','submittedWords'].some(k=>Object.hasOwn(observation,k)))return;
+      retained.push(observation);
+      await DS.storageSet({[lk]:{version:1,revision:c.revision,events:retained}},{immediate:true});
+      DS.trace?.('your-stats').event('rp-live-observation',{processed:1,stored:retained.length});
+    });
+  }
+  let liveRpEpoch=0;
+  async function updateLiveRpGate(){
+    const epoch=++liveRpEpoch;window.__DSQ_SET_RP_LIVE_SCOPE__?.(null);
+    if(!DS.state.settings?.enabled||!/^\/(?:[a-z]{2}\/)?chat\//i.test(location.pathname)||!navigator.locks?.request||DS.isQolWorkerTab?.())return;
+    try{
+      const scope=await cloneScope();if(!scope||epoch!==liveRpEpoch)return;
+      const ck='dsqRpConfigV1:'+scope,c=(await DS.storageGet([ck],{strict:true}))[ck];
+      if(!c?.enabled||!c.live||!c.style||!(c.bot||c.user))return;
+      const bearer=await DS.readObservedAccountScope?.();
+      if(epoch===liveRpEpoch&&bearer?.scope&&await cloneScope()===scope)window.__DSQ_SET_RP_LIVE_SCOPE__?.(bearer.scope,c);
+    }catch{}
+  }
+  // Refresh only on focus, navigation or permission changes; no polling or native reads.
+  window.addEventListener('focus',()=>void updateLiveRpGate());
+  window.addEventListener('popstate',()=>void updateLiveRpGate());
+  window.addEventListener('pageshow',()=>void updateLiveRpGate());
+  chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k.startsWith('dsqRpConfigV1:')||k==='settings'||k==='dsSettingV1:enabled'))void updateLiveRpGate();});
+  let liveRpRoute=null;DS.syncRpLiveRoute=()=>{if(location.pathname!==liveRpRoute){liveRpRoute=location.pathname;void updateLiveRpGate();}};
+  void updateLiveRpGate();
+  window.addEventListener('ds-qol-rp-live-v1',e=>{void(async()=>{
+    const d=JSON.parse(e.detail),route=location.pathname.toLowerCase().match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i);
+    if(!route||!cloneUuid(route[1])||!cloneUuid(route[2])||!cloneUuid(d.id)||d.modelResponseObserved!==true||d.conversationId?.toLowerCase()!==route[2]||!/^[a-f0-9]{64}$/.test(d.accountScope||''))return;
+    const scope=await cloneScope();if(!scope||(await DS.readObservedAccountScope?.())?.scope!==d.accountScope||await cloneScope()!==scope)return;
+    await recordLiveRp(d,route,scope);
   })().catch(()=>{});});
   window.addEventListener('ds-qol-native-model-v1',e=>{void (async()=>{
     const d=JSON.parse(e.detail),route=location.pathname.toLowerCase().match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i);
     if(!route||d.modelResponseObserved!==true||!cloneUuid(d.id)||d.conversationId?.toLowerCase()!==route[2]||!/^[a-f0-9]{64}$/.test(d.accountScope||''))return;
-    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;if(cfg?.history!==true)return;
     const scope=await cloneScope(),bearer=await DS.readObservedAccountScope?.();if(!scope||bearer?.scope!==d.accountScope||await cloneScope()!==scope)return;
+    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;if(cfg?.history!==true)return;
     await recordHistoryInvalidation({scope,bot:route[1],conversation:route[2],at:Date.now(),kind:'generation',eventId:d.id});
   })().catch(()=>{});});
   window.addEventListener('ds-qol-native-clone-evidence-v1',e=>{void (async()=>{

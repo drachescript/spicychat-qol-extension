@@ -87,7 +87,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(!next||next.disabled||next.getAttribute("aria-disabled")==="true"){stopNativeJump("That page is not available in this listing.");return;}
     job.waiting=current;job.clickedAt=Date.now();job.hops++;next.click();job.timer=setTimeout(()=>stepNativeJump(job),350);
   }
-  function navigateToPage(page, settings = DS.state?.settings || {}, allowHops=false) {
+  function navigateToPage(page, settings = DS.state?.settings || {}, allowHops=false, beforeUrlNavigation=null) {
     const max = Math.min(ABSOLUTE_MAX_PAGE, pageLimit(settings));
     let target = Math.min(ABSOLUTE_MAX_PAGE, Math.max(1, Math.floor(Number(page) || 1)));
     if (settings.paginationHardCap !== false) target = Math.min(target, max);
@@ -105,6 +105,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         DS.setQuickStatus?.("This Favorites view does not expose direct navigation to that page. Use the available native page buttons."); return false;
       }
       url.searchParams.set(key, String(target));
+      beforeUrlNavigation?.();
       location.assign(url.href); return true;
     } catch {}
     return false;
@@ -623,7 +624,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return;
     }
     if(currentPage()!==saved.page){
-      if(!r.pageTried){r.pageTried=true;navigateToPage(saved.page,DS.state?.settings||{},true);}
+      if(!r.pageTried){r.pageTried=true;navigateToPage(saved.page,DS.state?.settings||{},true,()=>{try{sessionStorage.setItem(BROWSE_KEY,JSON.stringify({...saved,restoring:true}));}catch{}});}
       return;
     }
     returnAttempt=null;

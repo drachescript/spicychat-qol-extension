@@ -19,10 +19,10 @@ chrome.runtime.onInstalled.addListener(details => {
       }
     });
   if (details?.reason === "update") {
-    // Mark stale, then verify without navigating or reloading any user tab.
+    // Mark stale, verify, then recover the focused tab after a grace period.
     markOpenSpicyTabsStaleAfterUpdate(
       chrome.runtime.getManifest?.().version || "", details?.previousVersion || ""
-    ).then(() => verifyOpenSpicyTabRuntimes()).catch(() => {});
+    ).then(() => verifyOpenSpicyTabRuntimes()).then(() => autoReloadFocusedStaleTab()).catch(() => {});
   }
   dsqObserveBackgroundTask("installed-auto-afk", syncAutoAfkTabs().finally(() => configureAutoAfkAlarm(false)));
   getDuplicateTabSettings().then(settings => {

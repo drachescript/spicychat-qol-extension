@@ -480,17 +480,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     runNotificationGuard(false);
   }
 
+  let lastPremiumPass=null;
   DS.hidePremiumStuff = function hidePremiumStuff() {
     const { settings } = DS.state;
 
     if (!settings.enabled) {
-      restorePremiumVisibility();
+      lastPremiumPass=null;restorePremiumVisibility();
       unhideIfReason("premium:floating-upgrade-cta");
       unhideIfReason("premium:floating-context-limit");
       return;
     }
 
-    if (DS.isNativeEditorAttachmentPickerOpen?.()) return;
+    if (DS.isNativeEditorAttachmentPickerOpen?.()){lastPremiumPass=null;return;}
+    const revision=DS.state.domRevision,route=location.href,now=performance.now(),signature=[settings.enabled,settings.hidePremium,settings.hideFloatingPremiumPopups].join("|");
+    if(Number.isFinite(revision)&&lastPremiumPass?.revision===revision&&lastPremiumPass.route===route&&lastPremiumPass.signature===signature&&now-lastPremiumPass.at<500)return;
+    lastPremiumPass={revision,route,signature,at:now};
     // Repair anything older versions accidentally hid.
     unhideIfReason("premium:floating-context-limit", isModelSelector);
     restoreSubscriptionPageContent();

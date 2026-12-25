@@ -317,7 +317,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (maintenanceListing) {
         await runThrottledFeatureStep("sidebar", sidebarWanted || !!document.querySelector("[data-ds-reason^='sidebar:'],#ds-qol-sidebar-btn,#ds-qol-sidebar-later"), listingMaintenanceInterval, () => { if (chatList && (settings.redesignedSidebarEnabled || document.getElementById("ds-qol-navigation-redesign"))) DS.applyRedesignedSidebar?.(); return DS.applySidebarCleanup?.(); }, !!options.force);
       } else {
-        await runFeatureStep("sidebar", sidebarWanted || !!document.querySelector("[data-ds-reason^='sidebar:'],#ds-qol-sidebar-btn,#ds-qol-sidebar-later"), () => DS.applySidebarCleanup?.());
+        await runThrottledFeatureStep("sidebar", sidebarWanted || !!document.querySelector("[data-ds-reason^='sidebar:'],#ds-qol-sidebar-btn,#ds-qol-sidebar-later"), 1000, () => DS.applySidebarCleanup?.(), !!options.force);
       }
       await runFeatureStep("main footer", !!settings.enableMainFooterManagement || !!document.querySelector("[data-ds-reason^='main-footer:'],[data-ds-main-footer-root]"), () => DS.applyMainFooterManagement?.());
 
@@ -340,7 +340,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await runThrottledFeatureStep("advert banners", !!settings.hideAdvertBanners || !!document.querySelector("[data-ds-reason^='advert']") || !!DS.isAdvertBannerCleanupDirty?.(), listingMaintenanceInterval, () => DS.applyAdvertBannerCleanup?.(), !!options.force);
         }
       } else {
-        await runFeatureStep("premium cleanup", !!settings.hidePremium || !!settings.hideFloatingPremiumPopups || !!document.querySelector("[data-ds-reason^='premium']"), () => DS.hidePremiumStuff?.());
+        await runThrottledFeatureStep("premium cleanup", !!settings.hidePremium || !!settings.hideFloatingPremiumPopups || !!document.querySelector("[data-ds-reason^='premium']"), 1000, () => DS.hidePremiumStuff?.(), !!options.force);
         if (options.force || DS.isAdvertBannerCleanupDirty?.()) {
           await runFeatureStep("advert banners", true, () => DS.applyAdvertBannerCleanup?.());
         }
@@ -365,6 +365,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!creatorProfileStartupQuietActive() && (settings.botArchiveOnProfileVisit || !!settings.botArchiveRememberSeenPublic) && plan.profiles) {
         await runThrottledFeatureStep("bot archive profile capture", true, 2500, () => DS.applyBotArchive?.(), !!options.force);
       }
+      DS.applyActualNsfwBadge?.();
       if (plan.profiles) {
         await runThrottledFeatureStep(
           "bot profile creation date",
@@ -392,9 +393,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       if (chatList) {
-        await runFeatureStep("chat list", !!settings.showChatListTools || !!settings.enableChatOrganizer || !!settings.enableChatPins || !!settings.chatListTwoColumns || !!settings.chatListPopoutShortcut || !!settings.chatListRenameShortcut || !!document.querySelector("[data-ds-chat-list-tools],#ds-chat-organizer-toolbar,#ds-qol-pinned-chats,.ds-chat-pin-toggle,.ds-qol-chat-grid-two,.ds-qol-chat-card-extras,.ds-chat-folder-card-action,#ds-chat-folder-dialog"), () => DS.applyChatListTools?.());
+        await runFeatureStep("chat list", !!settings.showChatListTools || !!settings.showChatListBlockedBadge || !!settings.enableChatOrganizer || !!settings.enableChatPins || !!settings.chatListTwoColumns || !!settings.chatListPopoutShortcut || !!settings.chatListRenameShortcut || !!document.querySelector("[data-ds-chat-list-tools],#ds-chat-organizer-toolbar,#ds-qol-pinned-chats,.ds-chat-pin-toggle,.ds-qol-chat-grid-two,.ds-qol-chat-card-extras,.ds-qol-chat-row-blocked,.ds-chat-folder-card-action,#ds-chat-folder-dialog"), () => DS.applyChatListTools?.());
         await runFeatureStep("chat pins", !!settings.enableChatPins || !!document.querySelector("#ds-qol-pinned-chats,.ds-chat-pin-toggle"), () => DS.applyChatPins?.());
       } else {
+        if (DS.state.chatListBlockedBadgesWereActive) DS.applyChatListBlockedBadges?.();
         if (document.getElementById("ds-chat-organizer-toolbar") || document.querySelector(".ds-chat-row-hidden-by-folder,.ds-chat-org-select,.ds-chat-folder-card-action,#ds-chat-folder-dialog")) DS.removeChatOrganizer?.();
         if (document.getElementById("ds-qol-pinned-chats") || document.querySelector(".ds-chat-pin-toggle")) DS.removeChatPins?.();
       }

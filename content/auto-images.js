@@ -141,6 +141,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   document.addEventListener('input',e=>{if(job&&e.isTrusted&&!panel?.contains(e.target))stopJob('Stopped · manual input');},true);
   window.addEventListener('popstate',()=>{if(job)stopJob('Stopped · chat changed');});
   DS.isAutoImageJobRunning=()=>!!job;
+  DS.autoImageNeedsPass=()=>{
+    const current=route(),settings=DS.state?.settings||{};
+    if(!configured())return !!(s.route||panel?.isConnected||job);
+    // Read the per-conversation override once on route entry even when the
+    // global option is off. Once settled, inactive controls need no reply pass.
+    if(current!==s.route||!s.ready||job||s.enabled||s.forced||panel?.isConnected||s.global!==(settings.autoImageEveryReply===true))return true;
+    return settings.showAutoImageInlineButton===true;
+  };
+
   DS.applyAutoImage=()=>{if(!configured()){if(s.route||panel)DS.removeAutoImage();return;}if(s.route!==route())reset();if(!s.ready){mount();return;}if(job&&!s.forced&&!s.enabled&&!DS.state.settings.showAutoImageInlineButton&&!DS.state.settings.autoImageEveryReply){stopJob('Stopped · controls disabled');}if(s.global!==(DS.state.settings.autoImageEveryReply===true)){stopJob('Stopped · settings changed',false);halted=false;prefs();seed();setStatus(s.enabled?'Waiting for next reply':'Off');}mount();if(job){advanceJob();return;}if(!singleBot()){clearCandidate();s.armed=false;return;}if(!s.enabled||s.saving||halted)return;if(!foreground()||DS.state.bulkChatHistoryLoadActive||DS.isContinueQueueRunning?.()){if(!s.suspended)setStatus(DS.isContinueQueueRunning?.()?'Paused · Continue queue':'Paused · chat inactive');suspend();return;}if(s.suspended){s.suspended=false;const count=s.count;seed();s.count=count;setStatus(count?`${count}/${s.every} completed replies`:'Waiting for next reply');return;}const item=latest();if(!item)return;if(!s.last){s.last=item;remember(item.id);return;}if(item===s.last&&s.seen.has(item.id)){if(s.pending)schedule(item);return;}const old=s.last,wasSeen=s.seen.has(item.id);const appended=old.isConnected&&!!(old.compareDocumentPosition(item)&Node.DOCUMENT_POSITION_FOLLOWING);clearCandidate();s.last=item;remember(item.id);if(wasSeen||!appended){s.armed=false;return;}if(!s.armed)return;if(item.querySelector('[data-chat-side="user"],[data-chat-bubble-side="user"]'))return;s.pending={item};setStatus('Waiting for reply completion');schedule(item);};
 })();
 }

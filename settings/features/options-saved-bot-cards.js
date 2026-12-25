@@ -36,6 +36,11 @@ function botManagerCardElement(entry, kind, membership = null) {
   if (entry.title) main.appendChild(makeElement("div", { className: "bot-manager-creator", text: displayNormalizedSavedText(entry.title) }));
   if (entry.creator) main.appendChild(makeElement("div", { className: "bot-manager-creator", text: displayNormalizedSavedText(entry.creator) }));
   main.appendChild(makeElement("div", { className: "bot-manager-id", text: entry.id || "name-only block" }));
+  if (kind === "blocked") {
+    const reason = entry.blockReason || blockedBotReason();
+    main.appendChild(makeElement("div", { className: "bot-manager-block-reason", text: "Reason: " + reason.label,
+      attrs: { title: reason.detail }, dataset: { reason: reason.kind } }));
+  }
   if (kind === "opened" && entry.greeting) {
     const greeting = makeElement("details", { className: "bot-history-details" });
     greeting.appendChild(makeElement("summary", { text: "Greeting" }));
@@ -329,6 +334,7 @@ async function addManagedBot(kind) {
     store.meta[`name:${name}`] = {
       ...(store.meta[`name:${name}`] || {}),
       name,
+      manualBlocked: true,
       savedAt: Date.now()
     };
   }
@@ -340,6 +346,7 @@ async function addManagedBot(kind) {
       name: name || store.meta[id]?.name || id,
       chatUrl: `https://spicychat.ai/chat/${id}`,
       profileUrl: `https://spicychat.ai/chatbot/${id}`,
+      ...(isBlocked ? {manualBlocked: true} : {}),
       savedAt: Date.now()
     };
   }

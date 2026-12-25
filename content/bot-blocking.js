@@ -589,6 +589,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     blockedBots.meta = blockedBots.meta || {};
+    if (name && !beforeBlocked.names?.includes(name)) {
+      blockedBots.meta["name:" + name] = { name, savedAt: Date.now(), manualBlocked: true };
+    }
     if (id) {
       blockedBots.meta[id] = {
         ...(blockedBots.meta[id] || {}),
@@ -613,6 +616,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       if (name && !(beforeBlocked.names || []).includes(name)) {
         DS.state.blockedBots.names = (DS.state.blockedBots.names || []).filter(value => value !== name);
+        if (DS.state.blockedBots.meta) delete DS.state.blockedBots.meta["name:" + name];
       }
       DS.setQuickStatus?.("Could not save that block. Please retry.");
       return { ok: false, error: "storage-failed", id };

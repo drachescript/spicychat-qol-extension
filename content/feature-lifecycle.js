@@ -200,6 +200,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     await runStep("remove generation metadata", () => DS.removeGenerationMetadata?.());
     await runStep("remove model quick menu", () => DS.removeModelSelectorQuickMenu?.());
     await runStep("chat top bar cleanup", () => DS.applyChatTopBarTools?.());
+    await runStep("chat list blocked badge cleanup", () => DS.applyChatListBlockedBadges?.());
     await runStep("chat UI cleanup", () => DS.applyChatUiCleanup?.());
     await runStep("chat search cleanup", () => DS.removeChatSearch?.());
     await runStep("chat bookmarks cleanup", () => DS.removeChatBookmarks?.());

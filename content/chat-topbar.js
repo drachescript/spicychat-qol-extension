@@ -349,7 +349,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanupChatHistoryButtons() {
-    DS.qsa(".ds-chat-history-button, .ds-chat-new-chat-button, .ds-chat-profile-button, .ds-chat-jump-start-button, .ds-chat-open-window-button, .ds-chat-generation-settings-button, .ds-chat-image-settings-button").forEach(button => button.remove());
+    document.querySelectorAll(".ds-chat-rp-assistant-dialog").forEach(d=>d.remove());
+    DS.qsa(".ds-chat-history-button, .ds-chat-new-chat-button, .ds-chat-profile-button, .ds-chat-jump-start-button, .ds-chat-open-window-button, .ds-chat-generation-settings-button, .ds-chat-image-settings-button, .ds-chat-rp-review-button, .ds-chat-rp-assistant").forEach(button => button.remove());
   }
 
   function cleanupChatExportButtons() {
@@ -511,8 +512,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const wantsWindow = settings.chatOpenWindowShortcut === true;
     const wantsGeneration = settings.chatGenerationSettingsShortcut === true;
     const wantsImageSettings = settings.chatImageSettingsShortcut === true;
+    const rpRoute=location.pathname.match(/^\/(?:[a-z]{2}\/)?chat\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i);
+    const wantsRp = settings.chatRpReviewShortcut === true && !isGroup && !!rpRoute && typeof chrome?.runtime?.getURL==='function';
 
-    if (!wantsHistory && !wantsNewChat && !wantsProfile && !wantsStart && !wantsWindow && !wantsGeneration && !wantsImageSettings) {
+    const wantsRpAssistant=settings.chatRpInlineAssistant===true&&!isGroup&&!!rpRoute;
+    if (!wantsHistory && !wantsNewChat && !wantsProfile && !wantsStart && !wantsWindow && !wantsGeneration && !wantsImageSettings && !wantsRp && !wantsRpAssistant) {
       cleanupChatHistoryButtons();
       return;
     }
@@ -521,6 +525,34 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const actions = getTitleActionsContainer(host, profile);
     if (!actions) return;
 
+    let rpButton=actions.querySelector('.ds-chat-rp-review-button');
+    if(wantsRp){
+      if(!rpButton){rpButton=document.createElement('a');rpButton.className='ds-chat-title-mini-button ds-chat-rp-review-button';rpButton.textContent='RP review';rpButton.title='Open local RP Intelligence review for this conversation';rpButton.target='_blank';rpButton.rel='noopener';rpButton.addEventListener('click',e=>e.stopPropagation());actions.append(rpButton);}
+      const href=chrome.runtime.getURL('your-stats.html')+'#rpChat='+rpRoute[1].toLowerCase()+'/'+rpRoute[2].toLowerCase();if(rpButton.href!==href)rpButton.href=href;
+    }else rpButton?.remove();
+    let assistant=actions.querySelector('.ds-chat-rp-assistant');
+    if(wantsRpAssistant){
+      if(!assistant){
+        assistant=document.createElement('button');assistant.type='button';assistant.className='ds-chat-title-mini-button ds-chat-rp-assistant';assistant.textContent='RP help';assistant.title='Review a local instruction draft; never changes or sends chat text';
+        assistant.addEventListener('click',async e=>{
+          e.preventDefault();e.stopPropagation();const route=location.pathname;
+          try{
+            const id=await DS.readPersonaHistoryAccount?.({cachedOnly:true});if(!id)throw Error('Open Your Stats and verify this account first.');
+            const scope=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('dsq-your-stats-native-account-v1:'+(/^[a-f0-9-]{36}$/i.test(id)?id.toLowerCase():id)))),x=>x.toString(16).padStart(2,'0')).join('');
+            const ck='dsqRpConfigV1:'+scope,dk='dsqRpEvidenceV1:'+scope,raw=await DS.storageGet([ck,dk],{strict:true}),c=raw[ck];
+            if(route!==location.pathname||await DS.readPersonaHistoryAccount?.({cachedOnly:true})!==id||DS.state.settings.chatRpInlineAssistant!==true)return;
+            if(!c?.enabled||!c.suggestions)throw Error('Enable RP Intelligence and instruction suggestions in Your Stats first.');
+            const m=route.match(/([a-f0-9-]{36})\/([a-f0-9-]{36})\/?$/i),r=m&&raw[dk]?.records?.[m[2].toLowerCase()];
+            if(!r||r.botId!==m[1].toLowerCase()||(c.excluded||[]).some(x=>x===r.botId||x===m[2].toLowerCase()))throw Error('No reviewed observations for this conversation. Use RP review to analyse it.');
+            const lines={agency:'Leave my character’s decisions, actions and dialogue to me.',perspective:'Keep the agreed narrative perspective consistent.',length:'Follow the response length I explicitly request.',pacing:'Ask before major time skips.',repetition:'Avoid unnecessary repetition.',formatting:'Follow my explicitly requested formatting.',knowledge:'Limit character knowledge to established in-story information.',consistency:'Preserve established facts and character consistency.',boundaries:'Respect explicitly stated boundaries and avoid forced outcomes.',assumptions:'Avoid inventing unestablished facts or my character’s actions.'};
+            const text=Object.keys(lines).filter(k=>Number(r.roles?.user?.corrections?.[k])>=2).map(k=>lines[k]).join('\n');if(!text)throw Error('No repeated explicit correction markers in this conversation.');
+            document.querySelectorAll('.ds-chat-rp-assistant-dialog').forEach(d=>d.remove());const dialog=document.createElement('dialog');dialog.className='ds-chat-rp-assistant-dialog';dialog.dataset.route=route;dialog.style.cssText='max-width:min(92vw,530px);width:92vw;padding:16px;background:#202124;color:#eee;border:1px solid #666;border-radius:12px';
+            const title=document.createElement('h3');title.textContent='Review local RP instructions';const input=document.createElement('textarea');input.value=text;input.rows=8;input.style.cssText='width:100%;box-sizing:border-box';const copy=document.createElement('button');copy.type='button';copy.textContent='Copy draft';const close=document.createElement('button');close.type='button';close.textContent='Close';
+            copy.onclick=async()=>{const current=(await DS.storageGet([ck],{strict:true}))[ck];if(route!==location.pathname||await DS.readPersonaHistoryAccount?.({cachedOnly:true})!==id||current?.revision!==c.revision||!current.suggestions||!DS.state.settings.chatRpInlineAssistant){dialog.close();return;}try{await navigator.clipboard.writeText(input.value);copy.textContent='Copied';}catch{input.select();}};close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.append(title,input,copy,close);document.body.append(dialog);dialog.showModal();
+          }catch(err){DS.setQuickStatus?.(String(err.message||err));}
+        });actions.append(assistant);
+      }
+    }else{assistant?.remove();document.querySelectorAll('.ds-chat-rp-assistant-dialog').forEach(x=>x.remove());}
     let profileButton = actions.querySelector(".ds-chat-profile-button");
     if (wantsProfile) {
       if (!profileButton) {
@@ -909,6 +941,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
+  // Native reply TTS only; never hide composer microphone or other voice controls.
+  function applyReplyVoiceVisibility(onChat, settings) {
+    const root = document.documentElement;
+    const attr = "data-ds-hide-reply-voice";
+    if (onChat && settings.hideChatReplyVoiceButton === true) {
+      if (!document.getElementById("ds-native-reply-voice-style")) {
+        const style = document.createElement("style");
+        style.id = "ds-native-reply-voice-style";
+        style.textContent = `html[${attr}="1"] button[data-testid="ReplyActionRow-VoiceButton"] { display: none !important; }
+          html[${attr}="1"] [data-testid="ActionGlow"]:has(> button[data-testid="ReplyActionRow-VoiceButton"]):not(:has(> :not(button[data-testid="ReplyActionRow-VoiceButton"]))) { display: none !important; }`;
+        (document.head || root).appendChild(style);
+      }
+      if (root.getAttribute(attr) !== "1") root.setAttribute(attr, "1");
+    } else if (root.hasAttribute(attr)) root.removeAttribute(attr);
+  }
+
   DS.applyChatTopBarTools = function applyChatTopBarTools() {
     const settings = DS.state.settings || {};
     const onChat = !!settings.enabled && DS.isSingleChatPage?.();
@@ -917,6 +965,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     applyNativeChatHeaderVisibility(onChat, settings);
     applyNativePersonaPillVisibility(onChat, settings);
     applyReplyRatingVisibility(onChat, settings);
+    applyReplyVoiceVisibility(onChat, settings);
     const hasTools = !!(
       settings.chatTopBarAddLaterButton || settings.chatTopBarPublicLorebook ||
       settings.showPerCharacterChatHistory ||
@@ -924,7 +973,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.chatAlwaysShowProfileLink ||
       settings.chatJumpToStartShortcut ||
       settings.chatOpenWindowShortcut ||
-      settings.chatGenerationSettingsShortcut || settings.chatImageSettingsShortcut ||
+      settings.chatGenerationSettingsShortcut || settings.chatImageSettingsShortcut || settings.chatRpReviewShortcut || settings.chatRpInlineAssistant ||
       settings.showChatExportButton || settings.showChatCopyButton === true || settings.showChatSummaryButton === true ||
       settings.showChatTopBarTools
     );
@@ -934,7 +983,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     pendingRestores = reasons;
     topBarPass = {};
     try {
-      DS.state.chatTopBarWasActive = !!(onChat && (hasTools || settings.keepChatHeaderVisibleWhileTyping === true || settings.hideChatPlayingAsPersona === true || settings.hideChatReplyRatingButton === true));
+      DS.state.chatTopBarWasActive = !!(onChat && (hasTools || settings.keepChatHeaderVisibleWhileTyping === true || settings.hideChatPlayingAsPersona === true || settings.hideChatReplyRatingButton === true || settings.hideChatReplyVoiceButton === true));
       DS.state.chatTopBarActionsWereActive = !!(onChat && hasTools);
       if (!onChat || !hasTools) {
         if (hadActions) {

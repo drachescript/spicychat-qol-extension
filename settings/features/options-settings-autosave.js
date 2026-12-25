@@ -120,6 +120,8 @@ function readSettingsFromPage() {
     chatOpenWindowShortcut: checked("chatOpenWindowShortcut"),
     chatGenerationSettingsShortcut: checked("chatGenerationSettingsShortcut"),
     chatImageSettingsShortcut: checked("chatImageSettingsShortcut"),
+    chatRpReviewShortcut: checked("chatRpReviewShortcut"),
+    chatRpInlineAssistant: checked("chatRpInlineAssistant"),
 
 
     enableBulkMemoryManager: checked("enableBulkMemoryManager"),
@@ -128,6 +130,7 @@ function readSettingsFromPage() {
     memoryAutoLoadAll: checked("memoryAutoLoadAll"),
 
     showChatListTools: checked("showChatListTools"),
+    showChatListBlockedBadge: checked("showChatListBlockedBadge"),
     enableChatOrganizer: checked("enableChatOrganizer"),
     enableChatPins: checked("enableChatPins"),
     chatListTwoColumns: checked("chatListTwoColumns"),
@@ -410,6 +413,7 @@ function readSettingsFromPage() {
     personaOrgSearch: checked("personaOrgSearch", true),
     personaOrgFavorites: checked("personaOrgFavorites", true),
     personaOrgFolders: checked("personaOrgFolders", true),
+    personaOrgFolderNavigator: checked("personaOrgFolderNavigator", false),
     personaOrgLibrary: checked("personaOrgLibrary", true),
     personaOrgDuplicate: checked("personaOrgDuplicate", true),
     personaOrgProfileLinks: checked("personaOrgProfileLinks", true),
@@ -466,6 +470,7 @@ function readSettingsFromPage() {
     showExactMessageCounts: checked("showExactMessageCounts"),
     showBotRatingScores: checked("showBotRatingScores"),
     showBotCreationDates: checked("showBotCreationDates"),
+    showActualNsfwBadge: checked("showActualNsfwBadge"),
     showNewBotBadge: checked("showNewBotBadge"),
     expandBotNamesOnHover: checked("expandBotNamesOnHover"),
     cardTokenShowGreeting: checked("cardTokenShowGreeting", true),
@@ -699,6 +704,7 @@ function readSingleSettingFromPage(settingKey) {
     case "memoryAutoLoadAll": return (checked("memoryAutoLoadAll"));
 
     case "showChatListTools": return (checked("showChatListTools"));
+    case "showChatListBlockedBadge": return checked("showChatListBlockedBadge");
     case "enableChatOrganizer": return (checked("enableChatOrganizer"));
     case "chatListPopoutShortcut": return checked("chatListPopoutShortcut");
     case "chatListRenameShortcut": return checked("chatListRenameShortcut");
@@ -973,6 +979,7 @@ function readSingleSettingFromPage(settingKey) {
     case "personaOrgSearch": return checked("personaOrgSearch", true);
     case "personaOrgFavorites": return checked("personaOrgFavorites", true);
     case "personaOrgFolders": return checked("personaOrgFolders", true);
+    case "personaOrgFolderNavigator": return checked("personaOrgFolderNavigator", false);
     case "personaOrgLibrary": return checked("personaOrgLibrary", true);
     case "personaOrgDuplicate": return checked("personaOrgDuplicate", true);
     case "personaOrgProfileLinks": return checked("personaOrgProfileLinks", true);
@@ -1100,6 +1107,8 @@ function readSingleSettingFromPage(settingKey) {
     case "chatOpenWindowShortcut": return checked("chatOpenWindowShortcut");
     case "chatGenerationSettingsShortcut": return checked("chatGenerationSettingsShortcut");
     case "chatImageSettingsShortcut": return checked("chatImageSettingsShortcut");
+    case "chatRpReviewShortcut": return checked("chatRpReviewShortcut");
+    case "chatRpInlineAssistant": return checked("chatRpInlineAssistant");
 
     case "showNewBotBadge": return checked("showNewBotBadge");
     case "debug": return (checked("debug"));

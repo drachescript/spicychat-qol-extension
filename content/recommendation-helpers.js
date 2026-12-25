@@ -408,19 +408,37 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     topics.sort((a,b)=>b.weight-a.weight||b.n-a.n||a.term.localeCompare(b.term));const selected=[];
     for(const row of topics){if(selected.some(r=>r.term===row.term||r.term.includes(row.term+' ')||row.term.includes(r.term+' ')))continue;selected.push(row);if(selected.length>=limit)break;}return selected;
   }
+  const rpAliases=Object.freeze({fantasy:['fantasy','magic'],dragons:['dragon','dragons'],mystery:['mystery','detective'],adventure:['adventure','quest'],scienceFiction:['science fiction','sci fi','cyberpunk'],medieval:['medieval','knight','castle'],horror:['horror','haunted'],supernatural:['supernatural','vampire','werewolf','ghost'],sliceOfLife:['slice of life','coffee shop','roommate'],romance:['romance','romantic','love story'],space:['space station','starship','space travel']});
+  function localRpDecisions(rp,p,now=Date.now()){
+    const result={rpConfirmed:[],rpAvoided:[],rpWeight:0,rpPersonaScoped:false};
+    if(rp?.enabled!==true||rp.forYou!==true||p.learn===false)return result;
+    const ids=selectedPersonas(p);if(ids.length&&rp.personas!==true)return result;
+    result.rpPersonaScoped=ids.length>0;result.rpWeight=Math.min(2,Math.max(0,Number(rp.weight)||0));
+    const scopes=ids.length?ids:['all'],prefer=new Set(),avoid=new Set();
+    for(const scope of scopes){
+      const decisions=rp.themeDecisions?.[scope];
+      if(scope==='all'&&!decisions){for(const t of Array.isArray(rp.confirmedThemes)?rp.confirmedThemes:[])if(Object.hasOwn(rpAliases,t))prefer.add(t);continue;}
+      for(const t of Object.keys(rpAliases)){const v=decisions?.[t];if(!v||v.expiresAt!==undefined&&(!Number.isFinite(v.expiresAt)||v.expiresAt<=now))continue;if(v.kind==='avoid')avoid.add(t);else if(v.kind==='prefer')prefer.add(t);}
+    }
+    result.rpAvoided=[...avoid];result.rpConfirmed=[...prefer].filter(t=>!avoid.has(t));return result;
+  }
+  function personalProfileReady(model, profile) {
+    return (model.positiveRows||0)>=3||[...model.taste].some(([k,v])=>k.startsWith("explicit:")&&v>0)||tagTerms(profile.preferredTags).length>0||Object.values(explicitTraits(profile)).some(v=>v==='prefer'||v==='okay');
+  }
   function rankPersonalCandidates(candidates, model, profile, excluded, limit=24, rejection=null, quality=false) {
     const seen=new Set(), ranked=[], explicit=[...model.taste].filter(([key])=>key.startsWith("explicit:"));
     const reject=key=>{if(rejection)rejection[key]=(rejection[key]||0)+1;};
     const facetCache=new Map(),frequency=new Map();if(quality){for(const row of candidates){if(!validBot(row.id)||facetCache.has(row.id))continue;const fs=facets(row);facetCache.set(row.id,fs);for(const key of fs.keys())frequency.set(key,(frequency.get(key)||0)+1);}}
     const distinct=k=>quality?Math.min(2,Math.max(.30,Math.log((facetCache.size+2)/((frequency.get(k)||0)+1)))):1;
     const traits=explicitTraits(profile),strictTerms=terms(profile.interests),preferredTags=new Set(tagTerms(profile.preferredTags)),excludedTags=new Set(tagTerms(profile.excludedTags)),softTags=new Set([...terms(profile.softAvoidTags),...tagTerms(profile.avoidedTags)]),corrections=preferenceCorrections(profile);
+    const ready=personalProfileReady(model,profile),traitEntries=Object.entries(traits),explicitTraitAliases=new Set(traitEntries.flatMap(([t])=>personalityTraits[t]||[])),dislikeTerms=terms(profile.dislikes);
     for(const row of candidates){
       const id=String(row.id||'').toLowerCase();
       if(!validBot(id)){reject('invalidId');continue;}if(seen.has(id)){reject('duplicate');continue;}if(excluded.has(id)){reject('excluded');continue;}if(['never','seen','not-interested'].includes(profile.feedback?.[id])){reject('feedback');continue;}
       seen.add(id);const fs=facetCache.get(row.id)||facets(row);let score=0,meaningful=0,explicitMatch=false;const reasons=[];
       for(const [k,w] of fs){
         if(k.startsWith('trait:')&&Object.hasOwn(traits,k.slice(6)))continue;
-        if((k.startsWith('tag:')||k.startsWith('text:'))&&Object.keys(traits).some(t=>personalityTraits[t].includes(k.slice(k.indexOf(':')+1))))continue;
+        if((k.startsWith('tag:')||k.startsWith('text:'))&&explicitTraitAliases.has(k.slice(k.indexOf(':')+1)))continue;
         const v=model.taste.get(k)||0,n=model.positiveEvidence?.get(k)||0;
         const repeatText=k.startsWith('text:')&&n>=2;
         const contribution=v*w*distinct(k)*(quality&&k.startsWith('text:')&&!repeatText&&corrections.get(k)?.verdict!=='agree'?.35:1);
@@ -436,7 +454,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       const rowTraits=personalityEvidence(row),matchedTraits=[];
       let excludedTrait=false;
-      for(const [trait,level] of Object.entries(traits)){
+      for(const [trait,level] of traitEntries){
         if(trait==='dominant'&&traits['gentle dom']&&rowTraits.has('gentle dom'))continue;
         const strength=rowTraits.get(trait)||0;if(!strength)continue;
         if(level==='exclude'){excludedTrait=true;break;}
@@ -456,8 +474,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(match){const hint=v*(match.confidence==='explicit-tag'?.55:.25);score+=hint;explicitMatch=true;reasons.push({value:hint,text:term,sources:['historical Archive theme hint']});}
         }
       }
+      // Reviewed local RP decisions are bounded. A negative decision wins
+      // over a conflicting positive decision across selected Personas.
+      if(model.rpWeight>0){
+        const aliases=rpAliases,negative=(model.rpAvoided||[]).find(name=>Object.hasOwn(aliases,name)&&aliases[name].some(t=>whole.includes(' '+t+' ')));
+        // Explicit preferred interests/tags win; avoid is only a soft nudge.
+        if(negative&&!explicitMatch){score-=model.rpWeight;reasons.push({value:-model.rpWeight,text:negative,sources:['RP theme set to soft avoid by you']});}
+        if(!negative&&score>=0&&!(row.tags||[]).some(t=>softTags.has(norm(t)))&&!dislikeTerms.some(t=>whole.includes(' '+t+' '))){
+          for(const name of model.rpConfirmed||[]){
+            if(!Object.hasOwn(aliases,name))continue;const allowed=aliases[name].filter(t=>corrections.get('tag:'+t)?.verdict!=='disagree'&&corrections.get('text:'+t)?.verdict!=='disagree'&&!excludedTags.has(t)&&!softTags.has(t));
+            if(allowed.some(t=>whole.includes(' '+t+' '))){score+=model.rpWeight;meaningful++;reasons.push({value:model.rpWeight,text:name==='scienceFiction'?'science fiction':name,sources:[model.rpPersonaScoped?'RP theme confirmed for selected Persona':'RP theme confirmed by you']});break;}
+          }
+        }
+      }
       score-=Math.max(3,score*.55)*(row.tags||[]).filter(tag=>softTags.has(norm(tag))).length;
-      const ready=(model.positiveRows||0)>=3||explicit.some(([,v])=>v>0)||preferredTags.size>0||Object.values(traits).some(v=>v==='prefer'||v==='okay');
       const explore=profile.strictInterests!==true&&Number(profile.exploration)>0;
       if(quality&&ready&&!explicitMatch&&(meaningful===0||score<=0)){
         if(!explore||score<0){reject('weakRelevance');continue;}
@@ -471,13 +501,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     for(const row of ranked){const key=norm(row.creator)||row.id,count=creators.get(key)||0;if(count>=cap){deferred.push(row);continue;}creators.set(key,count+1);out.push(row);if(out.length===limit)break;}
     if(rejection)rejection.eligible=ranked.length;
     const result=out.concat(deferred).slice(0,limit),explore=Math.min(0.5,Math.max(0,Number(profile.exploration)||0));
-    const slots=Math.min(Math.floor(limit*(profile.strictInterests===true?0:explore)),result.length),remaining=ranked.filter(r=>!result.some(x=>x.id===r.id)&&r.score>=0&&!r.reasons.length);
+    const selectedIds=new Set(result.map(x=>x.id)),slots=Math.min(Math.floor(limit*(profile.strictInterests===true?0:explore)),result.length),remaining=ranked.filter(r=>!selectedIds.has(r.id)&&r.score>=0&&!r.reasons.length);
     // Explicitly allocate only neutral, unfamiliar candidates; never override hard exclusions.
     for(let i=0;i<slots&&remaining.length;i++){const position=result.length-1-i;const used=new Set(result.filter((_,j)=>j!==position).map(r=>norm(r.creator)||r.id));const ix=remaining.findIndex(r=>!used.has(norm(r.creator)||r.id));if(ix<0)break;const row=remaining.splice(ix,1)[0];result[position]={...row,exploration:true};}
     if(quality){let used=0;const allowed=Math.floor(limit*(profile.strictInterests===true?0:explore));return result.filter(r=>!r.exploration||used++<allowed);}
     return result;
   }
-  DS.personalForYouEngine = Object.freeze({deriveTaste,rankPersonalCandidates,defaultProfile,profileWeights,parseSignalExclusions,discoverInterestProfiles,personalityEvidence});
+  DS.personalForYouEngine = Object.freeze({deriveTaste,rankPersonalCandidates,defaultProfile,profileWeights,parseSignalExclusions,discoverInterestProfiles,personalityEvidence,localRpDecisions,personalProfileReady});
   const personalEnabled = () => DS.state?.settings?.enabled === true && ['both','home','recommendations'].includes(DS.state?.settings?.personalForYouPlacement) && !DS.isQolPausedForTab?.() && DS.canStartForegroundWork?.()!==false;
   let activePersonal = null, personalSession = null,personalOrdinal=0;
   let publicSample = [], publicSampleAt = 0, publicSampleFlight = null;
@@ -675,8 +705,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     session.refresh=()=>{if(current()){removePersonalListing();ensurePersonalToolbar();}};
     try{
       const a=await personalAccount();if(!current())return;session.accountReady=true;
-      const key='dsqRecommendationPrefsV1:'+a.key,reviewKey='dsqPrivateReviewsV1:'+a.key,idleKey='dsqIdleFavoritesV1:'+a.key,usageKey='dsqForYouUsageV1:'+a.key,collectionsKey='dsqScannerCollectionsV2:'+a.key,metadataKey='dsqScannerMetadataV2:'+a.key,importedKey='dsqScannerImportedV1:'+a.key;
-      let data=await DS.storageGet([key,reviewKey,'dsFavoritesCoverageV1',idleKey,usageKey,collectionsKey,metadataKey,importedKey],{strict:true});if(!current())return;
+      const key='dsqRecommendationPrefsV1:'+a.key,reviewKey='dsqPrivateReviewsV1:'+a.key,idleKey='dsqIdleFavoritesV1:'+a.key,usageKey='dsqForYouUsageV1:'+a.key,collectionsKey='dsqScannerCollectionsV2:'+a.key,metadataKey='dsqScannerMetadataV2:'+a.key,importedKey='dsqScannerImportedV1:'+a.key,rpKey='dsqRpConfigV1:'+a.key;
+      let data=await DS.storageGet([key,reviewKey,'dsFavoritesCoverageV1',idleKey,usageKey,collectionsKey,metadataKey,importedKey,rpKey],{strict:true});if(!current())return;
       let store=preferenceStore(data[key]);
       let original=JSON.stringify(data[key]??null),nativeRows=publicSample.slice(),busy=false;
       const suppressedPublicIds=new Set();let archiveRows=[],category="all";
@@ -1013,6 +1043,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       function render(preserveOrder=false){
         const p=profile(),reviews=reviewRows(data[reviewKey]);let cov=data.dsFavoritesCoverageV1?.accountKey===a.favoritesKey&&!data.dsFavoritesCoverageV1.partial?data.dsFavoritesCoverageV1:null;
         const evidence=mergedScannerEvidence();const favoriteOverrides=session.favoriteOverrides||new Map();if(favoriteOverrides.size){evidence.favorites={...evidence.favorites,ids:[...new Set([...(evidence.favorites?.ids||[]),...[...favoriteOverrides].filter(([,v])=>v).map(([id])=>id)])].filter(id=>favoriteOverrides.get(id)!==false)};if(cov)cov={...cov,apiIds:(cov.apiIds||[]).filter(id=>favoriteOverrides.get(id)!==false)};}const rows=historicalRows(reviews,cov,evidence.favorites,p,evidence.usage,evidence.collections,evidence.metadata),model=deriveTaste(rows,p);
+        // Only explicit, locally confirmed fictional themes affect ranking.
+        // Do not add these to the preference store, discovery queries or sync.
+        Object.assign(model,localRpDecisions(data[rpKey],p));
         renderEvidence(model,p);
         if(activePersonal===dialog||!session.learnedReady){renderLearned(model,p);session.learnedReady=true;}
         const st=DS.state||{},blocked=new Set([...(st.blockedBots?.ids||[]),...(st.notInterestedBots?.ids||[])].map(id=>String(id).toLowerCase()));
@@ -1055,8 +1088,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         const rankSignature=JSON.stringify([category,store.selected,ranked.map(r=>[r.id,r.name,r.title,r.description,r.tags,r.reasons,r.avatarUrl,r.archiveTimestamps]),ranked.length?null:[independent.length,rejections]]);
         session.lastRows=ranked;session.lastRejections=rejections;
-        if(!session.lastSupportAt||Date.now()-session.lastSupportAt>30000){session.lastSupportAt=Date.now();void Promise.resolve(DS.storageSet?.({dsqForYouSupportV1:{at:Date.now(),rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady:true,coldSample:independent.length===0,evidenceRows:rows.length,positiveFacets:[...model.taste.values()].filter(v=>v>0).length,eligible:rejections.eligible||0,firstRecommendationMs:session.firstRecommendationAt?session.firstRecommendationAt-session.startedAt:null,firstCardsMs:session.firstCardsAt?session.firstCardsAt-session.startedAt:null}})).catch(()=>{});}
-        DS.trace?.('shared-scanner').event('scanner-ranking-end',{scannerSchema:1,runOrdinal:session.ordinal,rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady:true,coldSample:independent.length===0,evidenceRows:rows.length,positiveFacets:[...model.taste.values()].filter(v=>v>0).length,rejections,eligible:rejections.eligible||0});
+        const rankModel=categoryModel||model,profileReady=personalProfileReady(rankModel,p),coldSample=!profileReady&&independent.length>0;
+        const positiveFacets=[...rankModel.taste.values()].filter(v=>v>0).length;
+        const allowedReasons=new Set('invalidId duplicate excluded feedback profileExcludedTrait profileExcludedTag strictInterest weakRelevance blockedId nativeDuplicate alreadySeen expiredArchive category missingNsfw missingText missingTags missingCreator rulesNotReady blockedNsfw blockedName blockedWord blockedTag blockedCreator blockedRule nativeTagFilter nativeTokenSize missingTokenSize'.split(' '));
+        const rejectionReasons={};for(const [reason,count] of Object.entries(rejections)){if(reason==='eligible'||!Number.isSafeInteger(count)||count<0)continue;const key=allowedReasons.has(reason)?reason:'other';rejectionReasons[key]=(rejectionReasons[key]||0)+count;}
+        const firstPersonal=!session.firstRecommendationAt&&ranked.some(r=>r.score>0&&r.reasons.some(x=>x.value>0));
+        if(firstPersonal){session.firstRecommendationAt=Date.now();session.firstRecommendations=true;}
+        const rankingMetrics={scannerSchema:1,runOrdinal:session.ordinal,rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady,coldSample,coldStartSample:coldSample,evidenceRows:rows.length,positiveFacets,positivePreferenceFacets:positiveFacets,eligible:rejections.eligible||0,eligibleCandidates:rejections.eligible||0,prefilterEligible:eligible.length,rejections:rejectionReasons,rejectionReasons};
+        const timingMetrics=()=>({firstRecommendationMs:session.firstRecommendationAt?session.firstRecommendationAt-session.startedAt:null,firstCardsMs:session.firstCardsAt?session.firstCardsAt-session.startedAt:null,firstRenderedCardMs:session.firstRenderedCardAt?session.firstRenderedCardAt-session.startedAt:null});
+        const saveSupport=()=>{session.lastSupportAt=Date.now();void Promise.resolve(DS.storageSet?.({dsqForYouSupportV1:{at:Date.now(),...rankingMetrics,...timingMetrics()}})).catch(()=>{});};
+        if(firstPersonal||!session.lastSupportAt||Date.now()-session.lastSupportAt>30000)saveSupport();
+        DS.trace?.('shared-scanner').event('scanner-ranking-end',{...rankingMetrics,...timingMetrics()});
+        if(firstPersonal)DS.trace?.('shared-scanner').event('scanner-first-recommendations',{scannerSchema:1,runOrdinal:session.ordinal,...timingMetrics(),recommendations:ranked.length});
         if(activePersonal===dialog||!session.reviewsReady){refreshReviewManagement(reviews);session.reviewsReady=true;}
         if(session.rankSignature===rankSignature&&results.querySelector(".ds-personal-card-grid")&&!results.querySelector("[inert]"))return;
         session.rankSignature=rankSignature;
@@ -1123,8 +1166,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             for(const r of missingHearts){if(session.favoriteOverrides?.has(r.id))continue;const favorite=liked.has(r.id);verified.set(r.id,{favorite,at:Date.now()});r.apply(favorite);}
           }).catch(()=>{}).finally(()=>{session.favoriteReadBusy=false;session.favoriteReadPromise=null;});
         }
-        if(!session.firstCardsAt&&ranked.length)session.firstCardsAt=Date.now();
-        if(!session.firstRecommendations&&ranked.some(r=>r.reasons.length)){session.firstRecommendations=true;session.firstRecommendationAt=Date.now();void Promise.resolve(DS.storageSet?.({dsqForYouSupportV1:{at:Date.now(),rankMs:Math.round(performance.now()-rankAt),recommendations:ranked.length,candidates:independent.length,profileReady:true,coldSample:independent.length===0,evidenceRows:rows.length,positiveFacets:[...model.taste.values()].filter(v=>v>0).length,eligible:rejections.eligible||0,firstRecommendationMs:session.firstRecommendationAt-session.startedAt,firstCardsMs:session.firstCardsAt-session.startedAt}})).catch(()=>{});DS.trace?.('shared-scanner').event('scanner-first-recommendations',{scannerSchema:1,runOrdinal:session.ordinal,firstRecommendationMs:Date.now()-session.startedAt,firstCardsMs:session.firstCardsAt-session.startedAt,recommendations:ranked.length});}
+        if(!session.firstCardsAt&&grid.isConnected&&grid.children.length){
+          session.firstCardsAt=Date.now();saveSupport();
+          DS.trace?.('shared-scanner').event('scanner-first-cards-mounted',{scannerSchema:1,runOrdinal:session.ordinal,...timingMetrics(),recommendations:grid.children.length});
+        }
+        if(!session.firstRenderedCardAt&&grid.isConnected&&grid.children.length&&typeof requestAnimationFrame==='function'){
+          // A frame after mounting while visible, not a network completion or
+          // proof that image downloads finished. Ignore obsolete renders.
+          requestAnimationFrame(()=>{if(document.hidden||!grid.isConnected||!grid.children.length||session.firstRenderedCardAt)return;
+            session.firstRenderedCardAt=Date.now();saveSupport();
+            DS.trace?.('shared-scanner').event('scanner-first-rendered-card',{scannerSchema:1,runOrdinal:session.ordinal,...timingMetrics(),recommendations:grid.children.length});
+          });
+        }
       }
       function refreshReviewManagement(reviews){
         while(management.children.length>1)management.lastElementChild.remove();
@@ -1177,7 +1230,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const verified=await personalAccount(true);
           if(!current())return;if(verified.key!==a.key){if(personalSession===session)removePersonalListing();return;}
           // Reload verified account data on explicit refresh, including newly scanned history.
-          const next=await DS.storageGet([key,reviewKey,'dsFavoritesCoverageV1',idleKey,usageKey,collectionsKey,metadataKey,importedKey],{strict:true});
+          const next=await DS.storageGet([key,reviewKey,'dsFavoritesCoverageV1',idleKey,usageKey,collectionsKey,metadataKey,importedKey,rpKey],{strict:true});
           if(!current())return;
           data=next;store=preferenceStore(data[key]);original=JSON.stringify(data[key]??null);
           nativeRows=mergePersonalCandidates(nativeRows,extra);
@@ -1202,7 +1255,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
       };
       let updateTimer,pendingUpdate=false;
-      const updateKeys=new Set([key,reviewKey,'dsFavoritesCoverageV1',idleKey,usageKey,collectionsKey,metadataKey,importedKey]);
+      const updateKeys=new Set([key,reviewKey,'dsFavoritesCoverageV1',idleKey,usageKey,collectionsKey,metadataKey,importedKey,rpKey]);
       const onStorage=(changes,area)=>{
         if(area!=='local'||personalSession!==session||!Object.keys(changes).some(k=>updateKeys.has(k)))return;
         pendingUpdate=true;applyNew.hidden=false;if(!session.lastRows?.length)session.flushPending?.();

@@ -42,6 +42,7 @@ async function markOpenSpicyTabsStaleAfterUpdate(version = "", previousVersion =
     markRuntimeReloadBadge(tab.id, true);
   }
   await writeStaleRuntimeTabs(stale);
+  scheduleRuntimeRecovery();
   return stale;
 }
 
@@ -57,9 +58,48 @@ async function writeStaleRuntimeAutoReloads(value = {}) {
   return clean;
 }
 
-// Never reload a user's chat automatically after an extension update.
-async function maybeAutoReloadStaleActiveTab() { return false; }
-async function autoReloadFocusedStaleTab() { return false; }
+const DSQ_RUNTIME_RECOVERY_ALARM = "dsq-runtime-recovery";
+const DSQ_RUNTIME_RECOVERY_GRACE = 15000;
+const dsqRuntimeRecoveryInFlight = new Set();
+function scheduleRuntimeRecovery(delay = DSQ_RUNTIME_RECOVERY_GRACE) {
+  try { chrome.alarms.create(DSQ_RUNTIME_RECOVERY_ALARM, {when: Date.now() + Math.max(1000, delay)}); } catch {}
+}
+async function maybeAutoReloadStaleActiveTab(tab, reason = "activation") {
+  const id = Number(tab?.id || 0), key = String(id);
+  if (!id || !tab.active || tab.discarded || isDedicatedWorkerTab(tab) || dsqRuntimeRecoveryInFlight.has(id)) return false;
+  dsqRuntimeRecoveryInFlight.add(id);
+  try {
+    const stale = await readStaleRuntimeTabs(), row = stale[key];
+    if (!row || row.reloadAttemptedAt) return false;
+    const age = Date.now() - Number(row.firstSeenAt || row.at || Date.now());
+    if (age < DSQ_RUNTIME_RECOVERY_GRACE) { scheduleRuntimeRecovery(DSQ_RUNTIME_RECOVERY_GRACE - age); return false; }
+    if ((await getAutoAfkSettings()).enabled === false) return false;
+    const current = await tabsGet(id);
+    if (!current?.active || current.discarded || current.status !== "complete" || current.pendingUrl || current.audible || !isSpicyChatUrl(current.url) || current.url !== tab.url || isDedicatedWorkerTab(current)) { scheduleRuntimeRecovery(30000); return false; }
+    const expected = String(chrome.runtime.getManifest?.().version || "");
+    const ping = await sendTabMessage(id, {type:"DS_TAB_DIAGNOSTIC_PING"}, 2500, true);
+    if (currentRuntimePing(ping.response, expected)) { await clearStaleRuntimeTab(id); return false; }
+    // A slow or ambiguous response is not proof that the runtime is gone.
+    if (ping.outcome !== "no-receiver" && !ping.response?.ok) { scheduleRuntimeRecovery(30000); return false; }
+    const permission = await dsqCheckAutomaticTabOperation(id, {allowActive:true, expectedTab:current, activityChecked:ping.outcome === "no-receiver" && row.reason === "extension-update"});
+    if (!permission.ok) { scheduleRuntimeRecovery(60000); return false; }
+    const latest = await tabsGet(id);
+    if (!latest?.active || latest.url !== current.url || latest.status !== "complete" || latest.pendingUrl || latest.discarded) return false;
+    const records = await readStaleRuntimeTabs();
+    if (!records[key] || records[key].reloadAttemptedAt) return false;
+    records[key] = {...records[key], reloadAttemptedAt:Date.now()};
+    await writeStaleRuntimeTabs(records);
+    const result = await tabsReload(id);
+    qolBackgroundTrace("runtime-recovery", "extension-update", {action:"reload", confirmed:!!result.ok});
+    return !!result.ok;
+  } finally { dsqRuntimeRecoveryInFlight.delete(id); }
+}
+async function autoReloadFocusedStaleTab() {
+  const tabs = await tabsQuery({active:true,lastFocusedWindow:true});
+  const tab = tabs[0];
+  if (tab?.id && isSpicyChatUrl(tab.url)) return maybeAutoReloadStaleActiveTab(tab, "focused");
+  return false;
+}
 const DSQ_RUNTIME_PROTOCOL = '0.3.7-runtime-2';
 function currentRuntimePing(response, expected) {
   return !!(response?.ok && String(response.version || '') === expected && response.protocol === DSQ_RUNTIME_PROTOCOL);
@@ -98,10 +138,12 @@ async function verifyOneSpicyTabRuntime(tabId) {
     : (response?.ok ? "runtime-version-mismatch" : "runtime-not-responding");
   const stale = await readStaleRuntimeTabs();
   stale[String(id)] = {
+    ...stale[String(id)],
     at: Date.now(),
+    firstSeenAt: stale[String(id)]?.firstSeenAt || stale[String(id)]?.at || Date.now(),
     version: expected,
     url: String(tab.url || tab.pendingUrl || "").slice(0, 500),
-    reason: staleReason
+    reason: stale[String(id)]?.reason === "extension-update" ? "extension-update" : staleReason
   };
   await writeStaleRuntimeTabs(stale);
   markRuntimeReloadBadge(id, true);

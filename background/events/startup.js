@@ -8,7 +8,7 @@ chrome.runtime.onStartup.addListener(() => {
   // Restored/pinned tabs can occasionally survive browser startup without the
   // current content runtime. Detect that case passively and show a reload badge
   // instead of pretending QoL is active or forcing a page reload.
-  setTimeout(() => verifyOpenSpicyTabRuntimes().catch(() => {}), 4500);
+  setTimeout(() => verifyOpenSpicyTabRuntimes().then(() => autoReloadFocusedStaleTab()).catch(() => {}), 4500);
   getDuplicateTabSettings().then(settings => {
     if (settings.enabled !== false && settings.duplicateTabGuardEnabled) return queueDuplicateTabScan({ focusExisting: false });
   }).catch(error => dsqBackgroundTaskFailed("startup-duplicate", error));

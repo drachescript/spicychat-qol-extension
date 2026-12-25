@@ -59,7 +59,7 @@ if (!(() => { try {
       chrome.runtime.sendMessage({type:'DSQ_STATS_ACTION',action:'record',row},()=>{void chrome.runtime.lastError;});}catch{}
   });
   let injected = false;
-  let enabled = false;
+  let enabled = false, rpLiveScope=null,rpLiveUser=false,rpLiveBot=false;
   let quotaEnabled = false, openedTracking = false, performanceDiagnostics = false, personaHistory = false, desktopActivity = false;
   window.__DSQ_OPENED_EVIDENCE_BUFFER__ ||= [];
   window.addEventListener("ds-qol-opened-evidence-v1",event=>{if(window.DragonScriptQoL?.state?.openedClickTrackerInstalled)return;try{const row=JSON.parse(event.detail);const buffer=window.__DSQ_OPENED_EVIDENCE_BUFFER__;if(buffer.length<32)buffer.push(row);}catch{}});
@@ -390,7 +390,7 @@ if (!(() => { try {
     window.postMessage({
       source: CONTROL_SOURCE,
       type: "DSQ_GENERATION_METADATA_ENABLED",
-      enabled, quotaEnabled, openedTracking, performanceDiagnostics, personaHistory, androidActivity: lifecycle?.managed === true, desktopActivity
+      enabled, quotaEnabled, openedTracking, performanceDiagnostics, personaHistory, rpLiveScope, rpLiveUser, rpLiveBot, androidActivity: lifecycle?.managed === true, desktopActivity
     }, "*");
   }
 
@@ -433,12 +433,12 @@ if (!(() => { try {
   function setEnabled(nextEnabled, nextQuota = quotaEnabled) {
     const next = !!nextEnabled, quota = !!nextQuota;
     if (enabled === next && quotaEnabled === quota) {
-      if ((next || quota || openedTracking || personaHistory || desktopActivity || lifecycle?.managed) && !injected) injectBridge();
+      if ((next || quota || openedTracking || personaHistory || desktopActivity || lifecycle?.managed || rpLiveScope) && !injected) injectBridge();
       return;
     }
     enabled = next; quotaEnabled = quota;
     if(!enabled){clearTimeout(retryTimer);retryTimer=null;recoveryAnchor=null;document.getElementById('dsq-model-recovery-notice')?.remove();lastNotice=null;}
-    if (enabled || quotaEnabled || openedTracking || personaHistory || desktopActivity || lifecycle?.managed) injectBridge();
+    if (enabled || quotaEnabled || openedTracking || personaHistory || desktopActivity || lifecycle?.managed || rpLiveScope) injectBridge();
     else if (injected) sendState();
   }
 
@@ -472,6 +472,11 @@ if (!(() => { try {
   }
 
   window.__DSQ_SET_GENERATION_METADATA_ENABLED__ = setEnabled;
+  window.__DSQ_SET_RP_LIVE_SCOPE__ = (value,permissions={}) => {
+    const next=/^[a-f0-9]{64}$/.test(value||'')?value:null,user=!!next&&permissions.user===true,bot=!!next&&permissions.bot===true;
+    if(next===rpLiveScope&&user===rpLiveUser&&bot===rpLiveBot)return;rpLiveScope=next;rpLiveUser=user;rpLiveBot=bot;
+    if(next)injectBridge();else if(injected)sendState();
+  };
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
   const watchedSettingNames = ["enabled", "saiToolkitCompatibility", "showGenerationMetadata", "showMessageTimestamps", "showGenerationModel", "showGenerationElapsed", "showGenerationSettings", "enableContextWindowWarning", "contextWarningShowMeter", "nativeMemoryQualityProbe", "showChatExportButton", "showChatCopyButton", "showBulkChatResearchExport", "dailyMessageLimitTrackerEnabled", "trackOpenedChats", "performanceDiagnostics", "rememberLastPersonaPerBot", "enablePersonaChatHistory", "adaptiveTabLifecycle", "pauseQolInHiddenTabs", "autoAfkEnabled", "lowMemoryProtectionEnabled", "duplicateTabGuardEnabled"];

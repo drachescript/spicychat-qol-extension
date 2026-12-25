@@ -6,7 +6,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const BUTTON_ID = "ds-full-persona-backup";
   let active = false;
 
-  function listPage() { return /^\/personas\/?$/.test(location.pathname); }
+  function listPage() { return /^\/(?:[a-z]{2}(?:-[a-z0-9]{2,8})?\/)?personas\/?$/i.test(location.pathname); }
   function clean(value) { return String(value || "").replace(/\s+/g, " ").trim(); }
   function entries() {
     const seen = new Set();
@@ -17,7 +17,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       seen.add(id);
       const card = link.closest("[data-testid='MyPersonasCard'],div[tabindex='-1'][class*='rounded-large'],div[tabindex='-1'],div[class*='rounded-large']");
       const saved = (DS.state?.savedPersonas || []).find(item => String(item?.id || "") === id) || {};
-      const name = clean(card?.querySelector("span.font-bold")?.textContent || card?.querySelector("img[alt]")?.alt || saved.name || id);
+      const name = clean(card?.querySelector("[data-testid='PersonaName'] > span:first-child:not(.ds-persona-alias)")?.textContent || card?.querySelector("span.font-bold:not(.ds-persona-alias)")?.textContent || card?.querySelector("img[alt]")?.alt || saved.name || id);
       const text = String(card?.querySelector("span.line-clamp-3,span[class*='line-clamp-3']")?.textContent || saved.highlights || saved.description || "").trim();
       const image = String(card?.querySelector("img[src]")?.src || saved.avatar || "");
       const defaultBadge = [...(card?.querySelectorAll("span,button") || [])].some(el => /^default$/i.test(clean(el.textContent)));
@@ -103,6 +103,27 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
     } catch { return null; }
   }
+  async function readQolOrganization(source) {
+    const stored = await DS.storageGet(["personaOrganization"], {strict:true});
+    if (!stored || typeof stored !== "object") throw Error("QoL Persona organization unavailable");
+    const org = stored.personaOrganization || {};
+    const ids = new Set(source.map(p => p.id));
+    const meta = {};
+    const rules = String(DS.state.settings.autoPersonaRules || "").split(/\r?\n/);
+    for (const id of ids) {
+      const m = org.meta?.[id] || {};
+      meta[id] = { alias: String(m.alias || ""), title: String(m.title || ""), note: String(m.note || ""),
+        folder: String(m.folder || ""), favorite: m.favorite === true,
+        order: Array.isArray(org.order) ? org.order.indexOf(id) : -1,
+        rules: rules.filter(line => line.split("|")[0].trim().toLowerCase() === id.toLowerCase()).join("\n") };
+    }
+    const used = new Set(Object.values(meta).map(m => m.folder).filter(Boolean));
+    const order = Array.isArray(org.order) ? org.order.filter(id => ids.has(id)) : [];
+    const folders = [...new Set([...(Array.isArray(org.folders) ? org.folders : []), ...used])].filter(f => used.has(f));
+    const folderOrder = Array.isArray(org.folderOrder) ? org.folderOrder.filter(f => used.has(f)) : [];
+    return {version:1, availability:"available", meta, order, folders, folderOrder, customOrder:org.customOrder===true};
+  }
+
   async function start(button) {
     if (active || !listPage() || !DS.state?.settings?.enabled || !DS.state?.settings?.personaFullBackupEnabled) return;
     const sourceRoute=location.href;
@@ -120,6 +141,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       complete: 0, partial: 0, failed: 0, personas: [], integrityAlgorithm: "SHA-256", associationObservationVersion: 1
     };
     try {
+      try { manifest.qolOrganization = await readQolOrganization(source); }
+      catch { manifest.qolOrganization = {version:1,availability:"unavailable"}; }
       for (let index = 0; index < source.length; index++) {
         const item = source[index];
         button.textContent = `Backup ${index + 1}/${source.length}...`;
@@ -133,6 +156,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             id: item.id, name: live.name, highlights: String(live.highlights ?? live.description ?? ""),
             description: String(live.highlights ?? live.description ?? ""),
             isDefaultOnList: item.isDefault,
+            qolOrganization: manifest.qolOrganization.meta?.[item.id] || null,
             avatar: avatarUrl, avatarDataUrl,
             lorebookAttachment: live.lorebookAttachment || { status: "unavailable" },
             rulebookAttachment: live.rulebookAttachment || { status: "unavailable" },
@@ -158,7 +182,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       files.unshift({ name: "manifest.json", content: JSON.stringify(manifest, null, 2) + "\n" });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       download(zipBlob(files), `spicychat-personas-${stamp}.zip`);
-      const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} partial (avatar, book association or integrity), ${manifest.failed} failed. See manifest.json.`;
+      const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} partial (avatar, book association or integrity), ${manifest.failed} failed. See manifest.json.` + (manifest.qolOrganization.availability === "unavailable" ? " QoL organization could not be read." : " Includes QoL display names, titles, notes and folders.");
       DS.setQuickStatus?.(msg);
       button.title = msg;
     } finally {

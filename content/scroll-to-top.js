@@ -126,8 +126,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function visibleChatComposer() {
     if (!DS.isSingleChatPage?.()) return null;
-    const candidates = [...document.querySelectorAll("textarea")]
-      .filter(el => !el.closest?.("#ds-qol-panel, #ds-chat-export-modal, [role='dialog']"))
+    const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-placeholder]')]
+      .filter(el => !el.closest?.("#ds-qol-panel, #ds-chat-export-modal, [role='dialog'], div[id^='message-']"))
       .filter(el => {
         const rect = el.getBoundingClientRect?.();
         if (!rect || rect.width < 80 || rect.height < 20) return false;
@@ -143,9 +143,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       for (let depth = 0; node && depth < 5; depth += 1, node = node.parentElement) {
         const rect = node.getBoundingClientRect?.();
         const hasSend = !!node.querySelector?.("button[type='submit'], button[aria-label*='send' i]");
-        if (rect && rect.width >= textarea.getBoundingClientRect().width && (hasSend || rect.height >= textarea.getBoundingClientRect().height)) {
+        if (rect && rect.width >= textarea.getBoundingClientRect().width && hasSend) {
           host = node;
-          if (hasSend) break;
+          break;
         }
       }
     }
@@ -165,51 +165,45 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function resetMobilePlacement() {
     for (const button of [document.getElementById(TOP_BUTTON_ID), document.getElementById(BOTTOM_BUTTON_ID)]) {
-      if (button?.dataset.dsMobileBottom === "1") {
-        button.style.removeProperty("bottom");
-        delete button.dataset.dsMobileBottom;
-      }
+      if (!button || button.dataset.dsMobileBottom !== "1") continue;
+      for (const property of ["bottom","top","visibility","pointer-events","transition-property"]) button.style.removeProperty(property);
+      delete button.dataset.dsMobileBottom;
     }
   }
 
   function updateMobilePlacement() {
-    if (!mobileViewport() || !DS.isSingleChatPage?.()) {
-      resetMobilePlacement();
-      return;
-    }
-
-    const composer = visibleChatComposer();
-    if (!composer) {
-      resetMobilePlacement();
-      return;
-    }
-
-    const rect = composer.getBoundingClientRect();
-    const visual = window.visualViewport;
-    const viewportHeight = Number(visual?.height || window.innerHeight || document.documentElement.clientHeight || 0);
-    const viewportOffsetTop = Number(visual?.offsetTop || 0);
-    // getBoundingClientRect is layout-viewport based while Firefox Android may
-    // expose a shifted/shrunken visual viewport. Convert the composer top into
-    // visual-viewport coordinates before calculating the fixed bottom gap.
-    const composerTopInVisualViewport = rect.top - viewportOffsetTop;
-    // The composer can be taller than its textarea (shortcut row, send button, etc.).
-    // Keep the lower arrow above the whole visible composer, then add a user-set
-    // lift so Firefox Android users can clear native generation-attempt controls.
-    const extraLift = Math.max(0, Math.min(220, Number(DS.state?.settings?.scrollNavMobileExtraLift ?? 56)));
-    const automaticBase = Math.max(78, Math.min(Math.max(78, viewportHeight - composerTopInVisualViewport + 12), Math.max(78, viewportHeight - 56)));
-    const base = Math.min(Math.max(78, viewportHeight - 56), automaticBase + extraLift);
-    applyHorizontalPlacement();
-    const topButton = document.getElementById(TOP_BUTTON_ID);
-    const bottomButton = document.getElementById(BOTTOM_BUTTON_ID);
-    const both = !!topButton && !!bottomButton;
-    if (bottomButton) {
-      bottomButton.style.bottom = `calc(${Math.round(base)}px + env(safe-area-inset-bottom, 0px))`;
-      bottomButton.dataset.dsMobileBottom = "1";
-    }
-    if (topButton) {
-      const topBase = both ? base + 48 : base;
-      topButton.style.bottom = `calc(${Math.round(topBase)}px + env(safe-area-inset-bottom, 0px))`;
-      topButton.dataset.dsMobileBottom = "1";
+    if (!mobileViewport() || !DS.isSingleChatPage?.()) { resetMobilePlacement(); return; }
+    const buttons = [document.getElementById(BOTTOM_BUTTON_ID), document.getElementById(TOP_BUTTON_ID)].filter(Boolean);
+    const composer = visibleChatComposer(), visual = window.visualViewport;
+    const viewportTop = Number(visual?.offsetTop || 0);
+    const viewportBottom = viewportTop + Number(visual?.height || window.innerHeight || 0);
+    const focused = document.activeElement;
+    const typing = !!focused?.matches?.("textarea, input, [contenteditable=true]");
+    const keyboard = typing || (visual && document.documentElement.clientHeight - visual.height > 100);
+    // Do not compete with the native Send button while the keyboard is open.
+    // No native element is repositioned, hidden, or clicked.
+    if (!composer && !keyboard) { resetMobilePlacement(); return; }
+    let ceiling = Math.min(composer?.getBoundingClientRect().top ?? viewportBottom, viewportBottom) - 12
+      - Math.max(0, Math.min(220, Number(DS.state?.settings?.scrollNavMobileExtraLift ?? 56)));
+    for (const button of buttons) {
+      button.dataset.dsMobileBottom = "1";
+      if (keyboard || ceiling - 42 < viewportTop + 12) {
+        button.style.visibility = "hidden"; button.style.pointerEvents = "none";
+        continue;
+      }
+      button.style.removeProperty("visibility"); button.style.removeProperty("pointer-events");
+      button.style.transitionProperty = "opacity, transform, visibility";
+      button.style.bottom = "auto";
+      const height = button.offsetHeight || 42;
+      button.style.top = Math.round(ceiling - height) + "px";
+      // Fixed positioning differs across mobile WebViews. If the actual
+      // element still overlaps the composer or viewport, suppress it.
+      const rect = button.getBoundingClientRect();
+      if (rect.bottom > (composer?.getBoundingClientRect().top ?? viewportBottom) - 4 ||
+          rect.top < viewportTop || rect.bottom > viewportBottom) {
+        button.style.visibility = "hidden"; button.style.pointerEvents = "none";
+      }
+      if (button.classList.contains("ds-visible")) ceiling -= height + 8;
     }
   }
 
@@ -240,12 +234,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     updateVisibility();
   }
 
+  function scheduleFocusPlacement() { requestAnimationFrame(() => { if (installed) updateVisibility(); }); }
+
   function install() {
     if (installed) return;
     installed = true;
     document.addEventListener("scroll", onScroll, true);
     window.addEventListener("scroll", updateVisibility, { passive: true });
     window.addEventListener("resize", updateVisibility, { passive: true });
+    document.addEventListener("focusin", updateVisibility);
+    document.addEventListener("focusout", scheduleFocusPlacement);
     window.visualViewport?.addEventListener?.("resize", updateVisibility, { passive: true });
     window.visualViewport?.addEventListener?.("scroll", updateVisibility, { passive: true });
   }
@@ -256,6 +254,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     document.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("scroll", updateVisibility);
     window.removeEventListener("resize", updateVisibility);
+    document.removeEventListener("focusin", updateVisibility);
+    document.removeEventListener("focusout", scheduleFocusPlacement);
     window.visualViewport?.removeEventListener?.("resize", updateVisibility);
     window.visualViewport?.removeEventListener?.("scroll", updateVisibility);
     activeScroller = null;

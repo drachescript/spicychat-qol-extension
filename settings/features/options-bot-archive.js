@@ -1984,3 +1984,59 @@ function safeBotExportName(archiveValue) {
   return String(archive.name || archive.fields?.name || archive.id || "spicychat-bot")
     .replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 90) || "spicychat-bot";
 }
+
+// Explicit local analysis export. Membership comes only from the saved block
+// list and legacy rules, never from an archive or the current filtered page.
+async function exportBlockedBotsForAnalysis() {
+  const button = $("exportBlockedBotsJson"), status = $("blockedBotsJsonStatus");
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  status.textContent = "Reading saved blocks…";
+  const str = (v, max = 12000) => typeof v === "string" ? v.slice(0, max) : "";
+  const list = v => Array.isArray(v) ? v.filter(x=>typeof x==="string" && x.trim()) : [];
+  try {
+    const result = await storageGetChecked([BLOCKED_BOTS_KEY, "settings"]);
+    if (!result?.ok || !result.data) throw Error("Saved block storage unavailable");
+    const raw = result.data[BLOCKED_BOTS_KEY];
+    if (raw != null && (typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.ids) || (raw.names !== undefined && !Array.isArray(raw.names)))) throw Error("Saved block list format unavailable");
+    const saved = normalizeBotStore(raw), settings = result.data.settings || {};
+    let archive = {}, availability = {}, discovery = {}, coverage = "saved block metadata only";
+    if (saved.ids.length) {
+      const extra = await storageGetChecked([BOT_ARCHIVE_KEY, BOT_AVAILABILITY_KEY, BOT_DISCOVERY_INDEX_KEY]);
+      if (extra?.ok) {
+        archive = extra.data?.[BOT_ARCHIVE_KEY]?.meta || {};
+        availability = extra.data?.[BOT_AVAILABILITY_KEY]?.meta || {};
+        discovery = extra.data?.[BOT_DISCOVERY_INDEX_KEY]?.meta || {};
+        coverage = "saved block and available local Bot Status metadata";
+      }
+    }
+    const ids = [...new Set([...saved.ids, ...list(settings.blockedBotIds)].map(x=>x.trim().toLowerCase()))];
+    const names = [...new Set([...saved.names, ...list(settings.blockedBotNames)])];
+    const has = (obj,k) => Object.hasOwn(obj,k) ? obj[k] : undefined;
+    const savedById = new Map(Object.entries(saved.meta).map(([k,v])=>[k.toLowerCase(),v]));
+    const evidence = m => {
+      const manual = m?.manualBlocked === true || m?.source === "bulk-select" || m?.source === "manual", word = m?.autoBlockedByWord === true || m?.source === "blocked-word", tag = m?.autoBlockedByTag === true || m?.source === "blocked-tag";
+      return { type: manual ? (word || tag ? "manual-and-automatic" : "manual") : word || tag ? "automatic" : "unknown",
+        matchedWord: word ? str(m.autoBlockedWord,240) || null : null, matchedTag: tag ? str(m.autoBlockedTag,240) || null : null };
+    };
+    const bots = ids.map(id=>{
+      const m=savedById.get(id)||{}, a=has(archive,id)||{}, v=has(availability,id)||{}, d=has(discovery,id)||{}, f=a.fields||{};
+      const pick=(...values)=>values.map(x=>str(x)).find(x=>x.trim())||null;
+      const tags=f.tags||d.tags||m.tags;
+      return {id, name:pick(f.name,a.name,d.name,m.name===id?"":m.name), title:pick(f.title,d.title,m.title),
+        description:pick(f.description,d.description,m.description), creator:pick(f.creator,a.creator,d.creator,m.creator,m.creatorHandle),
+        tags:Array.isArray(tags)?list(tags):str(tags)||null, metadataSource:a.fields?"local Bot Status copy (with saved metadata fallback)":Object.keys(d).length?"local discovery cache":"saved block",
+        metadataCapturedAt:Number(a.lastSavedAt)||null, availability:str(v.status,80)||null,
+        savedAt:Number(m.savedAt)||null, blockEvidence:evidence(m)};
+    });
+    const nameRules=names.map(name=>({name,blockEvidence:evidence(has(saved.meta,"name:"+name)||has(saved.meta,name)||{})}));
+    const payload={schema:"spicychat-qol-blocked-bots-analysis",version:1,exportedAt:new Date().toISOString(),
+      coverage, scope:"browser-local saved block list (may contain shared or synced records)",
+      blockedWords:list(settings.blockedWords),blockedTags:list(settings.blockedTags),
+      blockedCreators:list(settings.blockedCreators),counts:{botIds:bots.length,nameRules:nameRules.length},
+      bots,nameRules};
+    downloadJsonFile(payload, "spicychat-qol-blocked-bots-"+new Date().toISOString().slice(0,10)+".json");
+    status.textContent = "Exported "+bots.length+" blocked IDs and "+nameRules.length+" name rules.";
+  } catch(e) { status.textContent = "Export failed: "+String(e.message||e); }
+  finally { button.disabled=false; }
+}

@@ -912,7 +912,7 @@ async function copyPerformanceReport({ returnOnly = false } = {}) {
       `Composer shortcuts: ${context.pageDiagnostics.chatLayout.shortcutPlacement || "none"}; holder ${Number(context.pageDiagnostics.chatLayout.shortcutWidth || 0)} px; ${Number(context.pageDiagnostics.chatLayout.shortcutControls || 0)} controls; textarea right padding ${context.pageDiagnostics.chatLayout.textareaPaddingRight || "unknown"}; overlap ${context.pageDiagnostics.chatLayout.shortcutOverlap ? "YES" : "no"}`
     ] : []),
     `Opened-history persistence: queued ${Number(runtime.openedSaveQueued || 0)}; coalesced ${Number(runtime.openedSaveCoalesced || 0)}; flushes ${Number(runtime.openedSaveFlushes || 0)}; pending ${Number(runtime.openedSavePending || 0)}; last ${Number(runtime.openedSaveLastMs || 0)} ms`,
-    `Auto-AFK: ${settings.autoAfkEnabled ? "on" : "off"}; ${Math.min(43200, Math.max(15, Number(settings.autoAfkMinutes) || 720))} min; action ${settings.autoAfkAction === "close" ? "close" : "discard"}; scopes ${(() => { const scopes = [settings.autoAfkChats !== false ? "chats" : "", settings.autoAfkHome ? "home" : "", settings.autoAfkProfiles ? "profiles" : ""].filter(Boolean); return scopes.length ? scopes.join(", ") : (settings.autoAfkEnabled ? "chats (legacy fallback)" : "none"); })()}; low-memory ${settings.lowMemoryProtectionEnabled ? `on @ ${Math.min(20, Math.max(1, Number(settings.maxAwakeSpicyTabs) || 3))} awake tabs` : "off"}`,
+    `Auto-AFK: ${settings.autoAfkEnabled ? "on" : "off"}; ${Math.min(43200, Math.max(15, Number(settings.autoAfkMinutes) || 240))} min; action ${settings.autoAfkAction === "close" ? "close" : "discard"}; scopes ${(() => { const scopes = [settings.autoAfkChats !== false ? "chats" : "", settings.autoAfkHome ? "home" : "", settings.autoAfkProfiles ? "profiles" : ""].filter(Boolean); return scopes.length ? scopes.join(", ") : (settings.autoAfkEnabled ? "chats (legacy fallback)" : "none"); })()}; low-memory ${settings.lowMemoryProtectionEnabled ? `on @ ${Math.min(20, Math.max(1, Number(settings.maxAwakeSpicyTabs) || 3))} awake tabs` : "off"}`,
     `Disabled-feature deep sleep: always on; ${Number(runtime.disabledFeatureStepSkips || 0)} scheduler steps skipped`,
     `Saved/opened lane: ${Number(runtime.savedOpenedLaneSchedules || 0)} schedules; ${Number(runtime.savedOpenedLaneRuns || 0)} runs; last source ${runtime.lastSavedOpenedLaneSource || "none"}`,
     `Blocked-bot refresh batching: ${Number(runtime.blockedBotRefreshDeferrals || 0)} deferred single-block changes; ${Number(runtime.blockedBotRefreshFlushes || 0)} settled refreshes; ${Number(runtime.blockedBotMutationSkips || 0)} immediate listing mutations skipped; ${runtime.blockedBotRefreshPending ? `pending (${Math.max(0, Math.ceil((Number(runtime.blockedBotRefreshSettleAt || 0) - Date.now()) / 1000))}s remaining)` : "idle"}`,
@@ -1047,7 +1047,7 @@ async function buildFastSupportSnapshot() {
     formatNativeMemoryImportResult(stored[DS_MEMORY_IMPORT_RESULT_KEY]),
     `Options DOM: ${document.getElementsByTagName("*").length} nodes`,
     `chrome.storage.local: ${Number.isFinite(bytes) ? `${(bytes / 1024 / 1024).toFixed(bytes > 10 * 1024 * 1024 ? 1 : 2)} MB` : "size read timed out"}`,
-    `Auto-AFK: ${settings.autoAfkEnabled ? "on" : "off"} @ ${Math.min(43200, Math.max(15, Number(settings.autoAfkMinutes) || 720))} min`,
+    `Auto-AFK: ${settings.autoAfkEnabled ? "on" : "off"} @ ${Math.min(43200, Math.max(15, Number(settings.autoAfkMinutes) || 240))} min`,
     largeStatsReady
       ? `Large-data ${largeStorageBackendLabel()}: ${storageCountLabel(largeStats, BOT_AVAILABILITY_KEY)} availability · ${storageCountLabel(largeStats, BOT_ARCHIVE_KEY)} archive records · ${storageCountLabel(largeStats, LOREBOOK_STATUS_KEY)} Lorebook status records`
       : `Large-data ${largeStorageBackendLabel()}: count unavailable; full support sections continue independently`,
@@ -1283,8 +1283,9 @@ async function buildAllSupportInfo({ history = null, historyPromise: suppliedHis
   const sr=scan?.dsqIdleReadStatusV1, cfg=scan?.dsqIdleReadConfigV1, sc=scan?.dsqScannerSyncConfigV1, ss=scan?.dsqScannerSyncStatusV1;
   sections.push('Scanner: '+fields(sr,['state','at','requests','phase'])+' · '+fields(cfg,['enabled','mode','history','interval']));
   for(const [name,task] of Object.entries(sr?.tasks||{}).slice(0,20))if(/^[a-z-]{1,40}$/i.test(name))sections.push('Task '+name+': '+fields(task,['state','done','total','requests','retries','at']));
-  sections.push('Scanner sync: '+fields(sc,['role','interval'])+' · '+fields(ss,['at','state','status','lastSuccessAt','lastUploadAt','lastDownloadAt','uploaded','downloaded','bytes']));
-  sections.push('For You: '+fields(scan?.dsqForYouSupportV1,['at','rankMs','recommendations','candidates','eligible','evidenceRows','positiveFacets','profileReady','coldSample','firstRecommendationMs','firstCardsMs']));
+  sections.push('Scanner sync: '+fields(sc,['role','interval'])+' · '+fields(ss,['at','state','status','lastSuccessAt','lastUploadAt','lastDownloadAt','uploaded','downloaded','bytes','fullRead','changedCloudKeys','uploadBytes','downloadBytes','serializationMs','encryptionMs']));
+  sections.push('For You: '+fields(scan?.dsqForYouSupportV1,['at','rankMs','recommendations','candidates','eligible','evidenceRows','positiveFacets','profileReady','coldSample','firstRecommendationMs','firstCardsMs','firstRenderedCardMs','prefilterEligible']));
+  const rejection=scan?.dsqForYouSupportV1?.rejectionReasons;for(const [reason,count] of Object.entries(rejection||{})){if(/^[a-zA-Z]{1,40}$/.test(reason)&&Number.isSafeInteger(count)&&count>=0)sections.push('For You rejection: '+reason+'='+count);}
   const state=scan?.qolSyncStateV1, receipt=state?.lastReceipt;
   sections.push('Cloud sync: '+fields(state,['automatic','paused','lastSyncAt','lastSyncAttemptAt','lastErrorAt']));
   sections.push('Last verified receipt: '+fields(receipt,['at','verified','settingsDownloaded']));

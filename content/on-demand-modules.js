@@ -128,7 +128,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     "showChatTopBarTools", "keepChatHeaderVisibleWhileTyping", "chatTopBarInlineCreator",
     "chatTopBarAddLaterButton", "chatTopBarPublicLorebook", "showPerCharacterChatHistory", "showQuickNewChatButton",
     "chatAlwaysShowProfileLink", "chatJumpToStartShortcut", "chatOpenWindowShortcut",
-    "chatGenerationSettingsShortcut", "chatImageSettingsShortcut", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatPlayingAsPersona",
+    "chatGenerationSettingsShortcut", "chatImageSettingsShortcut", "chatRpReviewShortcut", "chatRpInlineAssistant", "showChatExportButton", "showChatCopyButton", "showChatSummaryButton", "hideChatTopBarRatingButton", "hideChatReplyRatingButton", "hideChatReplyVoiceButton", "hideChatPlayingAsPersona",
     "hideChatTopBarModelButton", "hideChatTopBarContextDot", "hideChatDropdownVoiceUpsell",
     "hideChatDropdownMemoryItem", "hideUnlockCustomVoices"
   ]);
@@ -297,7 +297,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       DS.state?.rpFormatRepairWasActive === true));
     add("text-replacements", chat && (any(s, ["enableChatTextReplacements",
       "enableChatMutedWords", "enableChatWordCensor"]) || DS.state?.chatTextReplacementsWasActive === true));
-    add("chat-list", CHATS.test(path));
+    add("chat-list", CHATS.test(path) || !!page.isChatListPage);
     add("language-filter", s.enableLanguageFilter === true &&
       (listingOrProfile || lorebookEditor || page.isLorebookPage || page.isRulebookExplorePage || page.routeType === "rulebook-public"));
     const cardWorkflowDemand=any(s,["trackRecentlySeenBots","enablePrivateReviews","showQuickBotPreview","showCopyBotInfoButtons","showRecentlySeenButton","enableBotComparison","showQuickNotInterestedButtons","showQuickLessLikeButtons","showQuickMoreLikeButtons","showQuickDislikeButtons","showQuickUnblockButtons"]) || (s.cardDensityMode&&s.cardDensityMode!=="normal") || DS.state?.cardWorkflowWasActive===true;

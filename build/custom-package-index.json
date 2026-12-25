@@ -1,6 +1,6 @@
 {
   "schema": "spicychat-qol-custom-package-assets/v1",
-  "sourceVersion": "0.3.34",
+  "sourceVersion": "0.3.35",
   "status": "experimental-not-browser-certified",
   "preserveSavedSettings": true,
   "newFeaturesDefaultOff": true,
@@ -754,7 +754,8 @@
         "randomChatUseLastHomeFilters",
         "randomChatIncludeOpened",
         "randomChatIncludeLater",
-        "randomChatIncludeFavorites"
+        "randomChatIncludeFavorites",
+        "showChatListBlockedBadge"
       ],
       "fullyIndependent": false
     },
@@ -981,7 +982,9 @@
         "hideChatTopBarContextDot",
         "hideChatTopBarModelButton",
         "hideChatTopBarRatingButton",
-        "showChatTopBarTools"
+        "showChatTopBarTools",
+        "hideChatReplyRatingButton",
+        "hideChatReplyVoiceButton"
       ],
       "fullyIndependent": false
     },

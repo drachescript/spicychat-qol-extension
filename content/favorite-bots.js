@@ -363,15 +363,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const root=document.getElementById('ds-favorite-qol-controls');if(root)root.dataset.signature='';
   });
 
-  let observedAdditions = DS.state?.favoriteObservedAdditions || {};
-  const ADDITIONS_KEY='dsFavoritesObservedAdditionsV1';
-  void Promise.resolve(DS.storageGet?.([ADDITIONS_KEY])).then(values=>{
-    observedAdditions=values?.[ADDITIONS_KEY]?.at||{};
-    if(DS.state)DS.state.favoriteObservedAdditions=observedAdditions;
-    if(favoritePageSort.startsWith('added-'))applyFavoritePageExtras();
-  }).catch(()=>{});
+  let observedAdditions = {}, additionsLoaded = false, additionsEpoch = 0;
+  function loadObservedAdditions() {
+    if(additionsLoaded || !DS.loadFavoriteObservedAdditions) return;
+    additionsLoaded=true;const epoch=additionsEpoch;
+    Promise.resolve(DS.loadFavoriteObservedAdditions()).then(at=>{
+      if(epoch!==additionsEpoch)return;
+      observedAdditions=at||{};
+      if(favoritePageSort.startsWith('added-'))applyFavoritePageExtras();
+    }).catch(()=>{if(epoch===additionsEpoch)additionsLoaded=false;});
+  }
+  window.addEventListener('ds-qol-private-session-changed-v1',()=>{
+    additionsEpoch++;additionsLoaded=false;observedAdditions={};
+  });
   window.addEventListener('ds-qol-favorites-additions-updated',()=>{
-    observedAdditions=DS.state?.favoriteObservedAdditions||{};
+    additionsEpoch++;additionsLoaded=false;observedAdditions={};
     if(favoritePageSort.startsWith('added-'))applyFavoritePageExtras();
   });
 
@@ -427,6 +433,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       heading.insertAdjacentElement("afterend", controls);
     }
     restoreFavoriteBrowse();
+    if(sorting && favoritePageSort.startsWith("added-"))loadObservedAdditions();
     const names = favoriteFolderNames();
     const signature = JSON.stringify([folders, sorting, names]);
     if (controls.dataset.signature !== signature) {
@@ -465,7 +472,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (sorting) {
         const sortSelect = document.createElement("select");
         sortSelect.setAttribute("aria-label", "Sort loaded Favorites");
-        for (const [id,label] of [["native","SpicyChat order"],["added-new","Recently added to Favorites (observed)"],["added-old","Oldest observed additions"],["newest","QoL newest first (first-seen estimate)"],["oldest","QoL oldest first (first-seen estimate)"]]) {
+        for (const [id,label] of [["native","SpicyChat order"],["added-new","Recently Favorited (observed)"],["added-old","Date Added — oldest observed"],["newest","QoL newest first (first-seen estimate)"],["oldest","QoL oldest first (first-seen estimate)"]]) {
           const opt = document.createElement("option");opt.value=id;opt.textContent=label;sortSelect.appendChild(opt);
         }
         sortSelect.value = favoritePageSort;
@@ -473,7 +480,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         controls.appendChild(sortSelect);
       }
       const help = document.createElement("small");
-      help.textContent = "Only loaded cards. Observed additions are recorded when a bot appears between account snapshots; older dates are unknown.";
+      help.textContent = "Only loaded cards. Refresh the complete native Favorites and collections scan to record additions between snapshots. Unknown dates stay last.";
       controls.appendChild(help);
     }
     const orgMeta = DS.state?.botOrganization?.meta || {};

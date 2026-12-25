@@ -375,6 +375,8 @@ async function cleanLocalData() {
   const cleanedPersonaOrg = {
     meta: pruneMeta(rawPersonaOrg.meta, personaIds),
     order: uniqueClean(Array.isArray(rawPersonaOrg.order) ? rawPersonaOrg.order : []).filter(id => personaIds.includes(id)),
+    folders: uniqueClean(Array.isArray(rawPersonaOrg.folders) ? rawPersonaOrg.folders : []),
+    folderOrder: uniqueClean(Array.isArray(rawPersonaOrg.folderOrder) ? rawPersonaOrg.folderOrder : []),
     customOrder: !!rawPersonaOrg.customOrder
   };
   const currentSettings = { ...DEFAULT_SETTINGS, ...(result.settings || {}) };

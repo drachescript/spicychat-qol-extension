@@ -9,6 +9,7 @@ chrome.windows.onFocusChanged.addListener(windowId => {
     const tabs = await tabsQuery({ active: true, windowId });
     const tab = tabs[0];
     if (tab?.id && isSpicyChatUrl(tab.url) && !isDedicatedWorkerTab(tab)) {
+      if (await maybeAutoReloadStaleActiveTab(tab, "window-focus")) return;
       if (settings.autoAfkEnabled || settings.lowMemoryProtectionEnabled) {
         await markAutoAfkActivity(tab.id);
       }

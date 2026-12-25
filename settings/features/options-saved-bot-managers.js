@@ -1,4 +1,16 @@
 
+function blockedBotReason(meta = {}) {
+  const manual = meta.manualBlocked === true || meta.source === "bulk-select" || meta.source === "manual";
+  const word = meta.autoBlockedByWord === true || meta.source === "blocked-word";
+  const tag = meta.autoBlockedByTag === true || meta.source === "blocked-tag";
+  const clean = (value, fallback) => String(value || fallback).replace(/\s+/g, " ").trim().slice(0, 240);
+  const terms = [...new Set([word ? clean(meta.autoBlockedWord, "word rule") : "", tag ? clean(meta.autoBlockedTag, "tag rule") : ""].filter(Boolean))];
+  const automatic = terms.length > 0 ? "Auto " + terms.join(" · ") : "";
+  if (manual) return { kind: "manual", label: "Manual", detail: automatic ? "Manual block; previous automatic evidence: " + automatic : "Manually blocked" };
+  if (automatic) return { kind: "automatic", label: automatic, detail: "Automatically blocked by: " + terms.join(" · ") };
+  return { kind: "unknown", label: "Unknown", detail: "No recorded block reason (older, imported or synced entry)." };
+}
+
 function botEntriesFromStore(store, includeNames = true, kindlessOpenedStore = false) {
   const entries = [];
   const seen = new Set();
@@ -18,6 +30,7 @@ function botEntriesFromStore(store, includeNames = true, kindlessOpenedStore = f
       description: local?.description || item.description || "",
       profileUrl: item.profileUrl || (id ? `https://spicychat.ai/chatbot/${id}` : ""),
       chatUrl: item.chatUrl || (id ? `https://spicychat.ai/chat/${id}` : ""),
+      blockReason: blockedBotReason(item),
       savedAt: Number(item.savedAt || 0) || 0,
       index
     });
@@ -35,6 +48,7 @@ function botEntriesFromStore(store, includeNames = true, kindlessOpenedStore = f
         image: "",
         profileUrl: "",
         chatUrl: "",
+        blockReason: blockedBotReason(item),
         savedAt: Number(item.savedAt || 0) || 0,
         index: (store.ids || []).length + index
       });
@@ -279,6 +293,7 @@ function getBotManagerEntries(kind, baseEntries = null, membership = null) {
       entry.creator,
       entry.description,
       entry.type,
+      isBlocked ? entry.blockReason?.label : "",
       ...(organizer.collections || []),
       ...(organizer.tags || []),
       organizer.note || "",

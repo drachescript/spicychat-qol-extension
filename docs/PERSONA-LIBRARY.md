@@ -47,3 +47,14 @@ Simulated storage tests covered account isolation, failed writes, retention, dup
 ### Android integration
 
 Bundle the changed content scripts, stylesheet and settings label. Check the verified account bridge, Web Locks, strict reads, write acknowledgements and round trips of multi-megabyte image values. Keep Library, image, consent and inbox keys private and account-scoped. Support the existing rendered-editor request and file selection workflow or report incomplete captures. Verify JSON downloads, helper lifecycle, SPA navigation, process restarts and the receiver preset. Hosts with a separate sync implementation need the Persona Library transport, consent binding and encryption domain from shared/sync-service.js. Scheduled file downloads are disabled on the Android host. No APK or Archive service change is included.
+
+
+## Persona organization and folder order
+
+Persona Organizer continues to store local display names, titles, notes, favorites and folder membership separately from native Persona definitions. Under its own **Quick folder browser** setting, both My Personas and the native chat Persona picker expose folder buttons with counts of currently loaded Personas. The browser only filters existing native cards or radio options; it does not select a Persona, change the native draft or load additional pages.
+
+Use **Manage folders** to create, rename, remove or bulk move Personas into folders. Reorder folders with a drag handle or up/down buttons. Existing folders defined in Settings are still edited there; their order can be changed in the folder manager. Folder ordering is preserved by the existing organization JSON backup/import and storage cleanup. Existing Persona ordering remains available separately.
+
+Sort by native creation time after explicitly reading saved usage/dates where a settled account-verified local revision has a native creation timestamp. Missing dates stay unknown, not substituted with local backup or discovery dates. The in-chat picker uses visual ordering without rearranging native radio DOM ownership.
+
+Existing private Persona Library sync can share captured per-Persona folder/title/note fields in its separately opted-in encrypted snapshots. Under the existing private Persona sync consent, a producing device can explicitly choose **Share folder order snapshot** in Library preferences. Only folders used by a freshly verified native Persona roster for that account are included. Review the exact order before sharing. Receive-only devices can review and apply a received order to matching local folders; other folder positions remain unchanged. No native Persona or folder is created, deleted, or moved between folders. Empty and unrelated folders are not shared. The latest snapshot wins, with a deterministic tie-break; applying a received order never automatically republishes it. Older devices may not understand this optional field. Local backup/import still preserves the complete order.

@@ -601,6 +601,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         const largest=[prior?.largestNativeCollectionObservation,earlier,prior?.nativeCollectionPartialObservation,snapshot].filter(x=>x?.accountKey===native.accountKey&&x.encoding==='uuid16/base64').sort((a,b)=>b.count-a.count)[0];
         const next={...(prior||{version:1,previous:[]}),[field]:snapshot,...(largest?{largestNativeCollectionObservation:largest}:{}),...(full?{previousNativeCollections:previousNative}:{})};
         await putChecked(BACKUP,next,v=>v?.[field]?.checksum===pack.checksum&&unpackIds(v[field]).length===pack.count);
+        // Compare only complete, same-account union snapshots. Collection moves
+        // must not be mistaken for new favorites.
+        if(full){
+          const key=OBSERVED_ADDED+':'+native.accountKey;
+          const previousLog=await get(key);
+          const at={...(previousLog?.at||{})};
+          if(earlier?.accountKey===native.accountKey&&earlier.scope==='native-collection-read'&&earlier.observedAt<snapshot.observedAt){
+            const oldIds=unpackIds(earlier);
+            if(oldIds.length===earlier.count){
+              const oldSet=new Set(oldIds);
+              for(const id of Object.keys(at))if(!nativeIdSet.has(id))delete at[id];
+              for(const id of apiIds)if(!oldSet.has(id))at[id]=snapshot.observedAt;
+            }
+          }
+          const identity=await currentOrganizerIdentity(true);
+          if(identity.accountKey!==native.accountKey)throw Error("Account changed during addition-date tracking.");
+          await putChecked(key,{version:1,at},v=>v?.version===1&&sameStoredRecord(v.at,at));
+          observedAdditions=at;DS.state.favoriteObservedAdditions=at;
+          window.dispatchEvent(new Event('ds-qol-favorites-additions-updated'));
+        }
       }else await captureIdBackup(ids,'manual-recovery');
       const scan=await get(SCAN),previous=await readCoverage()||{};
       const localRecoveredIds=era?uniq([...(previous.accountKey===native.accountKey?retainedIds(previous):[]),...membershipRecords.flatMap(s=>[...(s.ids||[]),...(s.retainedIds||[])])]).filter(id=>!accountSet.has(id)):[];
@@ -3082,6 +3102,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     if(active&&panel.hidden===false&&document.documentElement.dataset.dsFullFavoritesActive!=='1'&&viewMode==='separate')applyMode();
   }
   DS.applyFavoritesRecovery=mount;
+  DS.loadFavoriteObservedAdditions=async()=>{
+    if(!collectionEra())return (await get(OBSERVED_ADDED))?.at||{};
+    const identity=await currentOrganizerIdentity(true);
+    const result=await get(OBSERVED_ADDED+':'+identity.accountKey);
+    const current=await currentOrganizerIdentity(true);
+    return current.accountKey===identity.accountKey&&current.scopeKey===identity.scopeKey?result?.at||{}:{};
+  };
   document.addEventListener('click',e=>{
     if(!active)return;
     const tab=e.target?.closest?.(':is([data-testid="SearchClientCharacterListing"],[data-testid="SearchClientCharacterListingBody"]) [role="tablist"] [role="tab"]');
@@ -3103,7 +3130,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     recoveryHydration = Promise.all([readCoverage(),get(QUEUE),get('dsQolChatIndexV1'),get(EXCLUSIONS),get(VIEW_MODE),get(AUTO_TITLES),get(HISTORY_STATUS),get(OBSERVED_ADDED),get(NATIVE_QUEUE),get('dsFavoritesNativeMembershipV1'),get(COLLECTION_RULE),get('dsFavoritesNativeMembershipPartialV1')]).then(([saved,queued,chatIndex,excluded,mode,autoPref,historySync,additions,nativeQueued,fullMembership,rule,partialMembership]) => {
       const membership=[fullMembership,partialMembership].filter(m=>m&&typeof m.membershipComplete==='boolean').sort((a,b)=>Number(b.observedAt||0)-Number(a.observedAt||0))[0];
       collectionRule=validCollectionRule(rule)?rule:null;
-      observedAdditions=additions?.at&&typeof additions.at==='object'?additions.at:{};
+      observedAdditions=collectionEra()?{}:(additions?.at&&typeof additions.at==='object'?additions.at:{});
       DS.state.favoriteObservedAdditions=observedAdditions;
       autoTitles=autoPref!==false;
       viewMode='separate';

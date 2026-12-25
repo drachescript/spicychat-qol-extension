@@ -195,6 +195,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function safeTraceValue(value, depth = 0, keyHint = "") {
     // Keys and bearer credentials must not retain even a stable fingerprint.
+    if (["nativeTokenSize","missingTokenSize"].includes(keyHint)&&Number.isSafeInteger(value)&&value>=0&&value<=10000000)return value;
     if (diagnosticSecretKey(keyHint)) return { redacted: true };
     if (safeRawDiagnosticNumber(keyHint, value)) return value;
     if (sensitiveKey(keyHint)) return summarizeSensitive(value);
@@ -788,6 +789,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function safeValue(value, depth = 0, keyHint = "") {
+    if (["nativeTokenSize","missingTokenSize"].includes(keyHint)&&Number.isSafeInteger(value)&&value>=0&&value<=10000000)return value;
     if (diagnosticSecretKey(keyHint)) return { redacted: true };
     if (safeRawDiagnosticNumber(keyHint, value)) return value;
     if (sensitiveKey(keyHint)) return summarizeSensitive(value);

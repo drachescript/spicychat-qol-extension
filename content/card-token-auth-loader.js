@@ -97,6 +97,11 @@ if (!(() => { try {
     return /^\/(?:[a-z]{2}\/)?chats?\/?$/i.test(String(location.pathname || ""));
   }
 
+  function isPersonaLibraryRoute() {
+    return /^\/(?:[a-z]{2}(?:-[a-z0-9]{2,8})?\/)?personas(?:\/(?:create|edit\/[0-9a-f-]{36}))?\/?$/i.test(location.pathname)
+      && !new URLSearchParams(location.search).has("dsPersonaRefresh");
+  }
+
   function isFavoritesRoute() {
     return /^\/(?:[a-z]{2}\/)?favorite-bots\/?$/i.test(String(location.pathname || ""));
   }
@@ -179,6 +184,7 @@ if (!(() => { try {
       publicArchiveNeedsProfileBridge ||
       chatExportNeedsAuthBridge ||
       chatListImportNeedsAuthBridge ||
+      (isPersonaLibraryRoute() && ((settings.enablePersonaOrganizer === true && settings.personaOrgLibrary !== false) || settings.personaFullBackupEnabled === true)) ||
       (isFavoritesRoute() && (!!settings.enableFavoritesRecovery || !!settings.enableFavoritesCollectionManager || !!settings.passiveFavoritesIdBackup)) ||
       myCreationsBackupNeedsAuthBridge ||
       lorebookEditorNeedsAuthBridge ||
@@ -195,13 +201,13 @@ if (!(() => { try {
   // SpicyChat performs the useful authenticated requests very early during page
   // boot. Start the lightweight MAIN-world bridge immediately on routes that can
   // later need that auth, before waiting for extension settings to hydrate.
-  if (isPersonalListingRoute() || isArchiveSetupRoute() || isChatRoute() || isChatListRoute() || isFavoritesRoute() || isMyCreationsBackupRoute() || isLorebookEditorRoute() || isLorebookBackupWorkerRoute() || isRecommendationWorkerRoute() || isBotStatusWorkerRoute()) {
+  if (isPersonalListingRoute() || isArchiveSetupRoute() || isChatRoute() || isChatListRoute() || isPersonaLibraryRoute() || isFavoritesRoute() || isMyCreationsBackupRoute() || isLorebookEditorRoute() || isLorebookBackupWorkerRoute() || isRecommendationWorkerRoute() || isBotStatusWorkerRoute()) {
     bridgeWanted = true;
     inject();
   }
 
   const GRANULAR_SETTING_PREFIX = "dsSettingV1:";
-  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "enableFavoritesCollectionManager", "passiveFavoritesIdBackup", "personalForYouPlacement"];
+  const watchedSettingNames = ["enabled", "showCardGreetingTokenInfo", "deepSleepDisabledFeatures", "botArchiveRememberSeenPublic", "enableMyCreationsBulkBackup", "enableFavoritesRecovery", "enableFavoritesCollectionManager", "passiveFavoritesIdBackup", "personalForYouPlacement", "enablePersonaOrganizer", "personaOrgLibrary", "personaFullBackupEnabled"];
   const watchedSettings = {};
   const MANAGED_HEALTH_FLAG="dsSctNativeHealthEnabledV1";let managedNativeHealthEnabled=false;
   function managedNativeHealthPlatform(){try{return !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'')&&/^chrome-extension:\/\/[a-p]{32}\/$/.test(globalThis.chrome?.runtime?.getURL?.('')||'');}catch{return false;}}

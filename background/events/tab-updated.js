@@ -8,6 +8,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     }
     const spicyUrl = tab?.url || changeInfo.url || tab?.pendingUrl;
     if (!isSpicyChatUrl(spicyUrl)) return;
+    if (typeof changeInfo.discarded === "boolean") {
+      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action: changeInfo.discarded ? "browser-discarded" : "browser-restored", confirmed: true});
+    }
     if (botStatusWorkerTabIds.has(Number(tabId))) {
       // The query parameter is bootstrap-only. SpicyChat's Home router is free to
       // replace the URL; the tab/session/heartbeat remain the worker identity.

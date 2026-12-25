@@ -262,8 +262,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     if (badge.dataset.status !== status) badge.dataset.status = status;
     let label = badge.querySelector(":scope > .ds-creation-audit-label");
-    if (!label) { label = document.createElement("span"); label.className = "ds-creation-audit-label"; badge.prepend(label); }
-    if (label.textContent !== text) label.textContent = text;
+    if (label?.tagName !== "BUTTON") { label?.remove(); label = document.createElement("button"); label.type="button"; label.className = "ds-creation-audit-label"; label.setAttribute("aria-expanded","false"); badge.prepend(label);
+      label.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); const details=badge.querySelector(":scope > .ds-creation-audit-details"); if(!details)return; details.hidden=!details.hidden; label.setAttribute("aria-expanded",String(!details.hidden)); label.textContent=label.textContent.replace(/[▴▾]$/,details.hidden?"▾":"▴"); });
+    }
+    const caption=text+" · Details "+(label.getAttribute("aria-expanded")==="true"?"▴":"▾");
+    if (label.textContent !== caption) label.textContent = caption;
+    let details=badge.querySelector(":scope > .ds-creation-audit-details");
+    if(!details){details=document.createElement("div");details.className="ds-creation-audit-details";details.hidden=true;details.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();});badge.append(details);}
+    if(details.textContent!==detail)details.textContent=detail;
     if (badge.title !== detail) badge.title = detail;
     ensureQuickStatus(entry, badge);
   }

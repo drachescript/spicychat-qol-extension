@@ -211,7 +211,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (settings.enableChatTextReplacements || settings.enableChatMutedWords || settings.enableChatWordCensor || DS.state.chatTextReplacementsWasActive) await guardedStep(runStep, "chat text replacements", () => DS.applyChatTextReplacements?.());
       if (settings.enableTranslation || DS.state.translationWasActive) await guardedStep(runStep, "translation", () => DS.applyTranslationTools?.());
       await guardedStep(runFeatureStep, "auto voice", !!(DS.isAutoVoiceEnabled?.() || DS.isVoiceControlsActive?.()), () => DS.applyAutoVoice?.());
-      await guardedStep(runStep, "auto images", () => DS.applyAutoImage?.());
+      await guardedStep(runFeatureStep, "auto images", DS.autoImageNeedsPass?.()!==false, () => DS.applyAutoImage?.());
       if (!laneRouteActive()) throw staleLane;
       DS.markMessageEnhancerVisited?.(laneRoots);
       laneVisitedRoots = laneRoots.filter(root => root?.isConnected).length;

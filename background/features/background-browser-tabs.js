@@ -146,16 +146,16 @@ function tabsQuery(queryInfo, observeAvailability) {
   }));
 }
 
-async function querySpicyChatTabsRobust() {
+async function querySpicyChatTabsRobust(observeAvailability) {
   const filtered = await tabsQuery({ url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"] });
-  if (filtered.length) return filtered;
+  if (filtered.length) { observeAvailability?.(true); return filtered; }
 
   // Some Chromium/Firefox extension-update states have returned an empty
   // URL-filtered query even while an allowed SpicyChat tab is visibly open.
   // Fall back to the ordinary tab list and filter locally before diagnostics
   // claims the browser has zero SpicyChat tabs. Host permission still limits
   // which URLs the extension can inspect.
-  const all = await tabsQuery({});
+  const all = await tabsQuery({}, observeAvailability);
   return all.filter(tab => isSpicyChatUrl(tab?.url || tab?.pendingUrl || ""));
 }
 
@@ -246,6 +246,7 @@ async function dsqCheckAutomaticTabOperation(tabId,{discard=false,allowActive=fa
 }
 async function tabsDiscard(tabId,{allowActive=false,expectedTab=null}={}) {
   const permission = await dsqCheckAutomaticTabOperation(tabId,{discard:true,allowActive,expectedTab});
+  qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-eligibility", eligible:!!permission.ok, reason:permission.protectionReason || (permission.ok ? "eligible" : "unavailable")});
   if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs.discard !== "function") {
@@ -253,9 +254,11 @@ async function tabsDiscard(tabId,{allowActive=false,expectedTab=null}={}) {
       return;
     }
 
+    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-attempt"});
     chrome.tabs.discard(tabId, tab => {
       const error = chrome.runtime.lastError?.message || "";
-      resolve({ ok: !!tab && !error, tab: tab || null, error });
+      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed:!!tab?.discarded && !error, apiError:!!error});
+      resolve({ ok: !!tab?.discarded && !error, tab: tab || null, error: error || (!tab?.discarded ? "Browser did not confirm discard" : "") });
     });
   });
 }
@@ -594,6 +597,9 @@ function dsqCleanupDiagnostics(feature) {
     else if (result?.protectionReason === 'unsent-draft') reason = 'unsentDraftSkipped';
     else if (result?.protectionReason === 'observed-chat-work') reason = 'observedChatWorkSkipped';
     else if (tab.pinned) reason = 'pinnedSkipped';
+    else if (tab.active) reason = 'activeSkipped';
+    else if (tab.audible) reason = 'audibleSkipped';
+    else if (tab.autoDiscardable === false) reason = 'browserNonDiscardableSkipped';
     else if (result?.protectionReason === 'conversation' || (ids instanceof Set && dsqProtectedConversationMatches(tab,ids))) reason = 'conversationProtectedSkipped';
     else if ((typeof isDedicatedWorkerTab === "function" && isDedicatedWorkerTab(tab)) || dsqReadWorkProtected(tab) || (typeof dsqChatExportTabProtected === "function" && dsqChatExportTabProtected(tab)) || (typeof dsqLorebookImportTabProtected === "function" && dsqLorebookImportTabProtected(tab))) reason = 'workProtectedSkipped';
     skips.set(key,reason);
@@ -606,13 +612,13 @@ function dsqCleanupDiagnostics(feature) {
     try { qolBackgroundTrace('feature-event',feature,{
       event:'scan-summary', checked:size(checked), eligible:size(eligible), cleaned:size(cleaned),
       discarded:size(discarded), closed:size(closed), protected:size(skips), failed:size(failed),
-      pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
+      activeSkipped:count('activeSkipped'), audibleSkipped:count('audibleSkipped'), browserNonDiscardableSkipped:count('browserNonDiscardableSkipped'), otherSkipped:count('other'), pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
       workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'), tabChangedSkipped:count('tabChangedSkipped'),
       activityUnconfirmedSkipped:count('activityUnconfirmedSkipped'), unsentDraftSkipped:count('unsentDraftSkipped'), observedChatWorkSkipped:count('observedChatWorkSkipped'),
       preferencesAvailable, durationMs:Math.max(0,Date.now()-started), outcome:inventoryAvailable===false?"inventory-unavailable":outcome
     },{critical:true}); } catch {}
   }
-  return {checked,eligible,cleaned,discarded,closed,failed,skip,observePreferences,observeInventory,finish};
+  return {checked,eligible,cleaned,discarded,closed,failed,skip,observePreferences,observeInventory,finish,reasonCounts:()=>Object.fromEntries([...new Set(skips.values())].map(reason=>[reason,[...skips.values()].filter(v=>v===reason).length]))};
 }
 
 async function runDuplicateTabScan(options = {}) {

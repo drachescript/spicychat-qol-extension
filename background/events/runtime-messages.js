@@ -1247,10 +1247,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "DSQ_STATS_DIAGNOSTIC") {
-    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("your-stats.html")) { sendResponse({ok:false}); return false; }
-    const kinds = ['account','dashboard','import-progress','import-finished','scan-finished','scan-progress','storage'];
+    if (sender.id !== chrome.runtime.id || String(sender.url||"").split(/[?#]/)[0] !== chrome.runtime.getURL("your-stats.html")) { sendResponse({ok:false}); return false; }
+    const kinds = ['account','dashboard','import-progress','import-finished','scan-finished','scan-progress','storage','rp-analysis'];
     if (!kinds.includes(message.kind)) { sendResponse({ok:false}); return false; }
-    const allowed = ['ok','changedAccount','durationMs','conversations','records','processed','stored','duplicate','older','conflict','complete','partial','failed','fileIndex','fileCount','bots','visited','skipped','cancelled','checkpoint','requests','accountCheckFailed','connectionLost'];
+    const allowed = ['ok','changedAccount','durationMs','conversations','records','processed','stored','duplicate','older','conflict','complete','partial','failed','fileIndex','fileCount','bots','visited','skipped','cancelled','checkpoint','requests','accountCheckFailed','connectionLost','analysisMs','checkpointMs','processedPages','reusedPages','cancelledPages'];
     const meta = {};
     for (const k of allowed) { const v=message.meta?.[k]; if (typeof v === 'boolean' || (Number.isFinite(v) && v>=0 && v<=1e12)) meta[k]=v; }
     try { qolBackgroundTrace('your-stats-'+message.kind,'your-stats',meta); } catch {}

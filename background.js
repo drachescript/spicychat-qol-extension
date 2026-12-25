@@ -78,8 +78,8 @@ const cardTokenDiag = {
 
 const AUTO_AFK_DEFAULTS = {
   autoAfkEnabled: false,
-  autoAfkHours: 12,
-  autoAfkMinutes: 720,
+  autoAfkHours: 4,
+  autoAfkMinutes: 240,
   lowMemoryProtectionEnabled: false,
   maxAwakeSpicyTabs: 3,
   autoAfkChats: true,

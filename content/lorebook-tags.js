@@ -888,9 +888,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function fetchEditorLorebookEntries(lorebookId) {
     const id = clean(lorebookId).toLowerCase();
-    const cached = editorEntryCache.get(id);
+    const account=await DS.readPersonaHistoryAccount?.({cachedOnly:true});
+    const cacheId=account?account+":"+id:null;
+    const cached = cacheId?editorEntryCache.get(cacheId):null;
     if (cached && Date.now() - Number(cached.checkedAt || 0) < EDITOR_ENTRY_CACHE_MAX_AGE) return cached.entries || [];
-    if (editorEntryInFlight.has(id)) return editorEntryInFlight.get(id);
+    if (cacheId&&editorEntryInFlight.has(cacheId)) return editorEntryInFlight.get(cacheId);
 
     const task = (async () => {
       let entries = [];
@@ -922,26 +924,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         } catch {}
       }
 
-      editorEntryCache.set(id, { entries, source, checkedAt: Date.now() });
+      if(cacheId&&account===await DS.readPersonaHistoryAccount?.({cachedOnly:true})){editorEntryCache.set(cacheId, { entries, source, checkedAt: Date.now() });while(editorEntryCache.size>16)editorEntryCache.delete(editorEntryCache.keys().next().value); }
       return entries;
-    })().finally(() => editorEntryInFlight.delete(id));
+    })().finally(() => {if(cacheId)editorEntryInFlight.delete(cacheId);});
 
-    editorEntryInFlight.set(id, task);
+    if(cacheId)editorEntryInFlight.set(cacheId, task);
     return task;
   }
 
+  let editorExpansion = null;
   async function expandEditorKeywordRows(lorebookId) {
+    const route=location.href;
+    if(editorExpansion?.route===route)return editorExpansion.task;
+    const token={route};editorExpansion=token;
+    token.task=expandEditorKeywordRowsCurrent(lorebookId,route).finally(()=>{if(editorExpansion===token)editorExpansion=null;});
+    return token.task;
+  }
+  async function expandEditorKeywordRowsCurrent(lorebookId,route) {
     const rows = findEditorCollapsedKeywordRows().filter(rowInfo => !rowInfo.row.classList.contains("ds-lorebook-tags-expanded"));
     if (!rows.length) return;
 
+    const account=await DS.readPersonaHistoryAccount?.({cachedOnly:true});
     const entries = await fetchEditorLorebookEntries(lorebookId);
-    if (!entries.length || DS.state?.lorebookNativeCaptureActive || DS.state?.lorebookImportActive) return;
+    if (location.href!==route||account!==await DS.readPersonaHistoryAccount?.({cachedOnly:true})||!DS.state?.settings?.lorebookExpandTags||!entries.length || DS.state?.lorebookNativeCaptureActive || DS.state?.lorebookImportActive) return;
 
     const usedIds = new Set();
     for (const rowInfo of rows) {
       const entry = matchEditorEntry(entries, rowInfo, usedIds);
       if (DS.state?.lorebookNativeCaptureActive || DS.state?.lorebookImportActive) return;
-      if (!entry) continue;
+      if (!entry||!rowInfo.row.isConnected||location.href!==route||rowInfo.row.classList.contains("ds-lorebook-tags-expanded")) continue;
       showExpanded(rowInfo, entry.keywords || []);
     }
   }

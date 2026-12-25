@@ -975,7 +975,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         name: cardBotName(card) || id,
         chatUrl: `https://spicychat.ai/chat/${id}`,
         profileUrl: `https://spicychat.ai/chatbot/${id}`,
-        savedAt: Date.now()
+        savedAt: Date.now(),
+        manualBlocked: true
       };
       const pending = DS.notePendingBotBlock?.(id, store.meta[id]);
       DS.refreshFastLookupCaches?.();
@@ -1176,7 +1177,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         profileUrl: record?.profileUrl || existing.meta[id]?.profileUrl || `https://spicychat.ai/chatbot/${id}`,
         savedAt: existing.meta[id]?.savedAt || now,
         lastSeenAt: now,
-        source: "bulk-select"
+        source: "bulk-select",
+        manualBlocked: true
       };
       blocked.push({ id, card, name });
     }

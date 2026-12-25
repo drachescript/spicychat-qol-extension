@@ -33,7 +33,7 @@ async function getAutoAfkSettings() {
   };
   // Preserve old custom hour values until Settings has saved the new minute field.
   if (!Object.prototype.hasOwnProperty.call(raw, "autoAfkMinutes")) {
-    const legacyHours = Math.min(720, Math.max(0.25, Number(raw.autoAfkHours) || 12));
+    const legacyHours = Math.min(720, Math.max(0.25, Number(raw.autoAfkHours) || 4));
     settings.autoAfkMinutes = Math.round(legacyHours * 60);
   }
   return settings;
@@ -100,9 +100,7 @@ function dsqMergeAfkActivityChanges(before, after) {
 }
 
 async function syncAutoAfkTabs() {
-  const tabs = await tabsQuery({
-    url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
-  });
+  const tabs = await querySpicyChatTabsRobust();
   await dsqFlushAfkActivity().catch(() => {});
   const activity = await getAutoAfkActivity();
   const activityBefore = { ...activity };
@@ -161,7 +159,7 @@ function lowMemoryWakeGraceActive(tabId, now = Date.now()) {
 function normalizedAutoAfkMinutes(settings = {}) {
   const raw = Number(settings.autoAfkMinutes);
   if (Number.isFinite(raw) && raw > 0) return Math.min(43200, Math.max(15, Math.round(raw)));
-  const hours = Math.min(720, Math.max(0.25, Number(settings.autoAfkHours) || 12));
+  const hours = Math.min(720, Math.max(0.25, Number(settings.autoAfkHours) || 4));
   return Math.min(43200, Math.max(15, Math.round(hours * 60)));
 }
 
@@ -233,7 +231,12 @@ async function writeAutoAfkStatus(status) {
   } catch {}
 }
 
-async function runAutoAfkScan() {
+let dsqAutoAfkScanInFlight = null;
+function runAutoAfkScan() {
+  if (!dsqAutoAfkScanInFlight) dsqAutoAfkScanInFlight = runAutoAfkScanOnce().finally(() => { dsqAutoAfkScanInFlight = null; });
+  return dsqAutoAfkScanInFlight;
+}
+async function runAutoAfkScanOnce() {
   const diag = dsqCleanupDiagnostics("tab-cleanup");
   let outcome = "failed";
   try {
@@ -279,9 +282,7 @@ async function runAutoAfkScan() {
 
   await dsqRestoreLorebookImportProtection().catch(()=>{});
   const cutoff = now - minutes * 60 * 1000;
-  const tabs = await tabsQuery({
-    url: ["https://spicychat.ai/*", "https://www.spicychat.ai/*"]
-  },diag.observeInventory);
+  const tabs = await querySpicyChatTabsRobust(diag.observeInventory);
   summary.totalSpicyTabs = tabs.length;
   const protectedIds = await dsqReadProtectedConversations();
   diag.observePreferences(protectedIds);
@@ -408,19 +409,19 @@ async function runAutoAfkScan() {
   }
 
   if (timerEnabled) {
+    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"idle-eligibility-scan", thresholdMinutes:minutes, candidateCount:normalTabs.length});
     for (const tab of normalTabs) {
       if (!tab?.id || !autoAfkApplies(tab.url, settings)) continue;
       summary.monitored += 1; diag.checked.add(tab.id);
       const key = String(tab.id);
       const lastActive = autoAfkLastActivity(tab, activity);
 
-      if (autoAfkProtectedTab(tab, action, settings, protectedIds)) {
-        summary.protected += 1; diag.skip(tab,protectedIds);
+      if (diag.discarded.has(tab.id) || (action === "discard" && tab.discarded)) {
+        summary.alreadyDiscarded += 1;
         continue;
       }
-
-      if (action === "discard" && tab.discarded) {
-        summary.alreadyDiscarded += 1;
+      if (autoAfkProtectedTab(tab, action, settings, protectedIds)) {
+        summary.protected += 1; diag.skip(tab,protectedIds);
         continue;
       }
 
@@ -470,6 +471,7 @@ async function runAutoAfkScan() {
   }
 
   if (activityChanged) await dsqMergeAfkActivityChanges(activityBefore, activity);
+  summary.skipReasons = diag.reasonCounts();
   await writeAutoAfkStatus(summary);
   outcome = summary.failed ? "partial" : "completed"; return summary;
   } finally { diag.finish(outcome); }

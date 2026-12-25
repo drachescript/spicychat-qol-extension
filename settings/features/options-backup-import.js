@@ -872,6 +872,7 @@ async function importSettings() {
         meta: mode === "replace" ? importedMeta : { ...currentMeta, ...Object.fromEntries(Object.entries(importedMeta).map(([id,row])=>[id,{...(currentMeta[id]||{}),...(row||{})}])) },
         order: mode === "replace" ? importedOrder : uniqueClean([...currentOrder, ...importedOrder]),
         folders: uniqueClean([...(mode === "replace" ? [] : (Array.isArray(currentOrg.folders) ? currentOrg.folders : [])), ...(Array.isArray(parsed.personaOrganization.folders) ? parsed.personaOrganization.folders : [])]),
+        folderOrder: uniqueClean([...(mode === "replace" ? [] : (Array.isArray(currentOrg.folderOrder) ? currentOrg.folderOrder : [])), ...(Array.isArray(parsed.personaOrganization.folderOrder) ? parsed.personaOrganization.folderOrder : [])]),
         customOrder: mode === "replace" ? !!parsed.personaOrganization.customOrder : !!(currentOrg.customOrder || parsed.personaOrganization.customOrder)
       };
     }

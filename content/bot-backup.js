@@ -1352,6 +1352,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             ok: true, id: wanted, source: "current-rendered-owner-editor",
             fields: profile.fields, present,
             tagCount: profile.expectedTagCount,
+            workerHeapBytes: Number.isFinite(performance.memory?.usedJSHeapSize) ? performance.memory.usedJSHeapSize : null,
             capturedAt: Date.now()
           };
         }

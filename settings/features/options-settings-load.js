@@ -53,7 +53,7 @@ async function load() {
   }
   const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
   if (!Object.prototype.hasOwnProperty.call(rawSettings, "autoAfkMinutes")) {
-    const legacyHours = Math.min(720, Math.max(0.25, Number(rawSettings.autoAfkHours) || 12));
+    const legacyHours = Math.min(720, Math.max(0.25, Number(rawSettings.autoAfkHours) || 4));
     settings.autoAfkMinutes = Math.min(43200, Math.max(15, Math.round(legacyHours * 60)));
   }
   loadedSettingsSnapshot = { ...settings };
@@ -350,6 +350,7 @@ async function load() {
   if (deeplStatus) deeplStatus.textContent = result[DEEPL_API_KEY] ? "DeepL API key saved. Test it before relying on auto translate." : "DeepL is not configured yet.";
 
   setChecked("showChatListTools", settings.showChatListTools);
+  setChecked("showChatListBlockedBadge", !!settings.showChatListBlockedBadge);
   setChecked("enableChatOrganizer", !!settings.enableChatOrganizer);
   setChecked("enableChatPins", !!settings.enableChatPins);
   setChecked("chatAlwaysShowProfileLink", !!settings.chatAlwaysShowProfileLink);
@@ -357,6 +358,8 @@ async function load() {
   setChecked("chatOpenWindowShortcut", !!settings.chatOpenWindowShortcut);
   setChecked("chatGenerationSettingsShortcut", !!settings.chatGenerationSettingsShortcut);
   setChecked("chatImageSettingsShortcut", !!settings.chatImageSettingsShortcut);
+  setChecked("chatRpReviewShortcut", settings.chatRpReviewShortcut === true);
+  setChecked("chatRpInlineAssistant", settings.chatRpInlineAssistant === true);
   setChecked("chatListTwoColumns", !!settings.chatListTwoColumns);
   setChecked("chatListPopoutShortcut", !!settings.chatListPopoutShortcut);
   setChecked("chatListRenameShortcut", !!settings.chatListRenameShortcut);
@@ -462,6 +465,7 @@ async function load() {
   setChecked("showExactMessageCounts", !!settings.showExactMessageCounts);
   setChecked("showBotRatingScores", !!settings.showBotRatingScores);
   setChecked("showBotCreationDates", !!settings.showBotCreationDates);
+  setChecked("showActualNsfwBadge", !!settings.showActualNsfwBadge);
   setChecked("showNewBotBadge", !!settings.showNewBotBadge);
   setChecked("expandBotNamesOnHover", !!settings.expandBotNamesOnHover);
 
@@ -659,6 +663,7 @@ async function load() {
   setChecked("personaOrgSearch", settings.personaOrgSearch !== false);
   setChecked("personaOrgFavorites", settings.personaOrgFavorites !== false);
   setChecked("personaOrgFolders", settings.personaOrgFolders !== false);
+  setChecked("personaOrgFolderNavigator", settings.personaOrgFolderNavigator === true);
   setChecked("personaOrgLibrary", settings.personaOrgLibrary !== false);
   setChecked("personaOrgDuplicate", settings.personaOrgDuplicate !== false);
   setChecked("personaOrgProfileLinks", settings.personaOrgProfileLinks !== false);

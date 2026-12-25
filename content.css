@@ -1070,6 +1070,18 @@ html[data-ds-full-card-descriptions] div[class*="rounded-xl"][class*="group"][cl
   white-space: nowrap;
 }
 
+.bot-manager-block-reason {
+  color: var(--muted, #8fa4c8);
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-manager-block-reason[data-reason="automatic"] { color: #d6aa70; }
+.bot-manager-block-reason[data-reason="manual"] { color: #8fa4c8; }
+
 .bot-manager-card[data-kind="later"] .bot-manager-id {
   display: none;
 }
@@ -2537,3 +2549,5 @@ html.ds-qol-system-fonts body [id^="message-"] :is(p,em,strong):not(.chatV2Markd
 .ds-continue-queue [role=status]{flex:1 1 60px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
 .ds-continue-queue [role=status]:empty{display:none}
 @media (pointer:coarse){.ds-continue-queue input,.ds-continue-queue button{min-height:32px}}
+
+.ds-actual-nsfw-badge { display:inline-block; vertical-align:middle; margin-inline-start:.6em; padding:.25em .65em; border-radius:.4em; background:#451321; color:#ff9bb0; font-size:.42em; font-weight:700; line-height:1.4; white-space:nowrap; }

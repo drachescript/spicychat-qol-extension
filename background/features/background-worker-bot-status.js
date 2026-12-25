@@ -386,12 +386,14 @@ async function runBotStatusHelperCheck(message) {
   }
   if (!explicit) {
     const cached = botStatusRecentAnswers.get(id);
+    if (cached && Date.now() - cached.savedAt > BOT_STATUS_RECENT_TTL_MS) botStatusRecentAnswers.delete(id);
     if (cached && Date.now() - cached.savedAt <= BOT_STATUS_RECENT_TTL_MS) {
       botStatusCheckStats.cached++;
       return { ...cached.response, cacheHit: true, cachedAt: cached.savedAt };
     }
   }
-  const key = `${id}:${explicit ? "fresh" : "ordinary"}`;
+  // Do not coalesce an explicit owned-helper request with a different helper policy.
+  const key = `${id}:${explicit ? "fresh" : "ordinary"}:${message?.forceOwnHelper ? "owned" : "auto"}:${message?.keepHelper ? "keep" : "normal"}`;
   const pending = botStatusPendingAnswers.get(key);
   if (pending) { botStatusCheckStats.coalesced++; return pending; }
   const task = (async () => {

@@ -34,7 +34,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let performanceReloadRestoreTimer = 0;
   let autoReloadTimer = 0;
   const chunkedDomJobs = new Map();
-  let deferredPerformanceTimer = 0;
+  let deferredPerformanceTimer = 0, deferredPerformanceDeadline = 0;
 
   function settings() {
     return DS.state?.settings || {};
@@ -798,9 +798,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // render quiet window has ended.
     const replyQuietUntil = Number(DS.state?.chatReplyRenderQuietUntil || 0);
     if (active && replyQuietUntil > Date.now()) {
-      clearTimeout(deferredPerformanceTimer);
+      if(deferredPerformanceTimer&&deferredPerformanceDeadline===replyQuietUntil)return;
+      clearTimeout(deferredPerformanceTimer);deferredPerformanceDeadline=replyQuietUntil;
       deferredPerformanceTimer = setTimeout(() => {
-        deferredPerformanceTimer = 0;
+        deferredPerformanceTimer = 0;deferredPerformanceDeadline=0;
         try { DS.applyPerformanceMode?.(); } catch {}
       }, Math.max(40, replyQuietUntil - Date.now() + 40));
       return;

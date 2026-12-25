@@ -116,24 +116,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     return [...rows.values()];
   }
-  function directoryFor(rows,roster){
+  function directoryFor(rows,roster,aliases={}){
     const ids=new Set(rows.flatMap(r=>[r.personaId,...r.previousPersonas].filter(Boolean)));
     const names=new Map((roster||[]).filter(p=>canonical(p?.id)).map(p=>[canonical(p.id),String(p.name||'').slice(0,100)]));
-    for(const id of names.keys())ids.add(id);return [...ids].sort().map(id=>({id,name:names.get(id)||''}));
+    for(const id of names.keys())ids.add(id);return [...ids].sort().map(id=>{const name=names.get(id)||'',alias=names.has(id)&&typeof aliases[id]?.alias==='string'?aliases[id].alias.trim().slice(0,120):'';return {id,name,...(alias&&alias!==name?{displayName:alias}:{})};});
   }
   function personaTargets(query,people){
     if(!query.trim())return {ids:null,error:''};
     const ids=new Set();for(const part of query.split(/[,;\n]/).map(v=>v.trim()).filter(Boolean)){
       if(/^(unknown|unassigned)$/i.test(part)){ids.add('unknown');continue;}
       const id=canonical(part);if(id){ids.add(id);continue;}
-      const found=globalThis.DSQPersonaRules?.resolvePersonaTarget(part,people);
+      const variants=people.filter(p=>p.displayName&&p.displayName.toLowerCase()===part.toLowerCase());const found=globalThis.DSQPersonaRules?.resolvePersonaTarget(part,people);
+      if(variants.length){if(variants.length!==1||found?.status==='ambiguous'||found?.status==='resolved'&&found.id!==variants[0].id)return {ids:new Set(),error:'Ambiguous Persona; use its full UUID: '+part};ids.add(variants[0].id);continue;}
       if(found?.status!=='resolved')return {ids:new Set(),error:found?.status==='ambiguous'?'Ambiguous Persona; use its full UUID or extended Mini ID: '+part:'Unknown Persona reference: '+part};
       ids.add(found.id);
     }return {ids,error:''};
   }
   function personaMatches(row,ids,previous){if(!ids)return true;if(ids.has(row.personaId||'unknown'))return true;return previous&&row.previousPersonas.some(id=>ids.has(id));}
   function buildPersonaLabels(people){const engine=globalThis.DSQPersonaRules,bases=new Map();for(const p of people){const base=engine?.miniBase(p.id)||p.id;bases.set(base,(bases.get(base)||0)+1);}
-    return new Map(people.map(p=>{const base=engine?.miniBase(p.id)||p.id,mini=bases.get(base)>1?base+'-'+p.id.replace(/-/g,'').toUpperCase():base;return [p.id,(p.name||'Unavailable Persona')+' · '+mini];}));}
+    return new Map(people.map(p=>{const base=engine?.miniBase(p.id)||p.id,mini=bases.get(base)>1?base+'-'+p.id.replace(/-/g,'').toUpperCase():base;return [p.id,(p.displayName||p.name||'Unavailable Persona')+' · '+mini];}));}
   function personaLabel(id){return id?personaLabels.get(id)||('Unavailable Persona · '+id):'Unknown / Unassigned';}
   function historyStats(rows){return {conversations:rows.length,bots:new Set(rows.map(r=>r.botId)).size,lastActivity:rows.reduce((max,r)=>Math.max(max,r.lastActivity||0),0)};}
   // Testable pure functions; no network or saved data modified here.
@@ -155,11 +156,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       let roster=personaRoster;if(explicit){try{roster=await DS.readPersonaHistoryRoster?.(a.id)||[];}catch{roster=[];}}
       if(!personaStateCurrent(serial,epoch))return;
       const inventoryKey='dsqScannerInventoryV2:'+a.key,fixKey=PERSONA_OVERRIDE_PREFIX+a.key,importedKey=PERSONA_IMPORTED_PREFIX+a.key;
-      const data=await DS.storageGet([inventoryKey,fixKey,importedKey,PERSONA_HISTORY_KEY],{strict:true});
+      const aliasesEnabled=DS.state.settings.enablePersonaOrganizer===true&&DS.state.settings.personaOrgDisplayNames!==false;
+      const data=await DS.storageGet([inventoryKey,fixKey,importedKey,PERSONA_HISTORY_KEY,...(aliasesEnabled?["personaOrganization"]:[])],{strict:true});
       if(!personaStateCurrent(serial,epoch))return; if((await DS.readObservedAccountScope?.())?.scope!==a.scope)throw Error("Account changed during read.");if(!personaStateCurrent(serial,epoch))return;
       const group=data[PERSONA_HISTORY_KEY]?.accounts?.[a.scope],inv=data[inventoryKey];
       personaEntries=historyRows(inv,group?.rows,mergedCorrections(data[fixKey],data[importedKey]?.account===a.key?data[importedKey]:null));personaEntryMap=new Map(personaEntries.map(r=>[r.conversationId,r]));
-      personaRoster=roster;personaPeople=directoryFor(personaEntries,personaRoster);personaLabels=buildPersonaLabels(personaPeople);personaAccount=a;
+      personaRoster=roster;personaPeople=directoryFor(personaEntries,personaRoster,aliasesEnabled?data.personaOrganization?.meta:undefined);personaLabels=buildPersonaLabels(personaPeople);personaAccount=a;
       personaHint=personaEntries.length+' account-verified saved conversation identities · '+(inv?.finished?'scanner inventory completed at '+new Date(inv.checkedAt).toLocaleString():'partial inventory')+(group?.limited?' · native observation limit reached':'')+(personaRoster.length?'':' · Persona roster unavailable (IDs only)')+'. Last observed associations only; original Persona and message-level authorship unknown.';
       populatePersonaPicker();scheduleRender(0);
     }catch(e){if(personaStateCurrent(serial,epoch)){resetPersonaView();personaHint=e.message||'Persona history unavailable.';scheduleRender(0);}}

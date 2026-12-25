@@ -7,27 +7,27 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Reduced unnecessary work reading large saved collections. Troubleshooting reports now separate database, decoding and response times.
 - Improved My Creations page loading so duplicate jobs are avoided and stopped when leaving the page.
 - Reduced chat lag by refreshing custom pictures after essential chat updates and reusing recently found messages.
-- Chat exports now explain when history may be incomplete, counts disagree or messages were filtered, including in downloaded files.
+- Chat exports now explain when history may be incomplete, counts disagree or messages were filtered, including in downloaded files. <!-- qol-setting:showChatExportButton -->
 - Local Settings diagnostics now include QoL version/build and distinguish elapsed time from measured processing time.
-- Refined Settings layout choices: Classic, Sidebar, Ribbon, Picker, Underline and Pills, with Original/Outlined cards and a blue accent choice. Removed unused experiments with safe Classic/Original fallbacks.
+- Refined Settings layout choices: Classic, Sidebar, Ribbon, Picker, Underline and Pills, with Original/Outlined cards and a blue accent choice. Removed unused experiments with safe Classic/Original fallbacks. <!-- qol-setting:settingsNavigationStyle -->
 - Kept the active Settings section visible in scrollable navigation and improved keyboard focus when closing the section picker.
 - Added a double-click / double-tap message editing guard that preserves browser text selection and explicit Edit actions.
 - Protected native Lorebook attachment choices and conversation selectors from discovery and advert cleanup.
 - Scoped tag-filter controls to the native discovery filter, and improved route recognition for localized pages.
-- Added a numbered Settings Layout lab, including a sticky ribbon navigation setting.
+- Added a numbered Settings Layout lab, including a sticky ribbon navigation setting. <!-- qol-setting:settingsNavigationStyle -->
 - Made Settings section navigation lighter by skipping unchanged recent-section updates and unnecessary pin refreshes.
 - Added collapsible excluded tags, included-tag priority and search for loaded tags in the native tag filter.
 
 ## 0.2.98
-- Removed Later card buttons from My Creations, including after navigation.
+- Removed Later card buttons from My Creations, including after navigation. <!-- qol-setting:showLaterBotButtons -->
 - Made Saved Bots & Lists load recovery managers only when needed and reuse saved-copy and deleted-recovery indexes.
 - Deferred Bot Status queue reconciliation until the status manager is requested.
 - Added Settings performance timings for tab visibility, storage, indexing, rendering and Long Tasks.
 - Removed redundant card metadata extraction when importing opened chats.
 - Made Quick setup presets additive: existing enabled features and custom values stay intact.
 - Made the Archive / Recovery Lab export preset preserve selected media and censor options.
-- Added Copy for paste, Copy selected for paste and Paste entries to the Lorebook entry manager, with review, skip-existing imports and live verification.
-- Added a private Archive / Recovery Lab JSON preset to Chat export, including available bot information, OOC/directives and visible Rulebook context without changing export defaults.
+- Added Copy for paste, Copy selected for paste and Paste entries to the Lorebook entry manager, with review, skip-existing imports and live verification. <!-- qol-setting:lorebookEntryManager --> <!-- qol-setting:lorebookEntryCopyButton -->
+- Added a private Archive / Recovery Lab JSON preset to Chat export, including available bot information, OOC/directives and visible Rulebook context without changing export defaults. <!-- qol-setting:showChatExportButton -->
 - Prevented competing Bot Status scans from starting in multiple Settings pages where shared browser locks are supported.
 - Saved recovered list memberships before advancing Bot Status scan checkpoints.
 - Preserved the last saved queue when a checkpoint or result save cannot be verified; reopen Settings to resume safely.
@@ -36,7 +36,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Avoided rewriting unrelated Settings during blocked-membership recovery.
 
 ## 0.2.97
-- Added a separate floating long-chat controls toggle: hiding the bar keeps older-message folding enabled; re-enable it to reveal older messages.
+- Added a separate floating long-chat controls toggle: hiding the bar keeps older-message folding enabled; re-enable it to reveal older messages. <!-- qol-setting:showChatWindowControls -->
 - Combined overlapping read-only Bot Status refreshes without reusing outdated completed scan queues.
 - Reduced count-triggered queue rewrites for 2,000+ target scans (20 results or the unchanged 10-second checkpoint limit); unfinished IDs stay resumable.
 - Made resuming large interrupted Bot Status scans faster.
@@ -59,7 +59,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Reduced repeated card-menu DOM searches on mobile and large bot listings.
 - Stopped recreating unchanged recommendation preference badges on every update.
 - Reduced memory use when checking Favorites changes.
-- Show the Report Link Collector button only on Home and Recommendations.
+- Show the Report Link Collector button only on Home and Recommendations. <!-- qol-setting:enableReportLinkCollector -->
 - Made page updates lighter by reducing temporary allocations in DOM change handling.
 - Reduced slowdown when many bots share a display name in Bot Status.
 - Fixed Bot Status checks getting stuck when their original saved list changes.
@@ -68,7 +68,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Archive presets can now be browsed and chosen before turning on filtering.
 - Made Archive Blocking Presets easier to choose, search, and customize by franchise, character, group, or theme.
 - Improved persona picker responsiveness by skipping unchanged option refreshes.
-- Reduced repeated card scans when adding Later buttons to large bot listings.
+- Reduced repeated card scans when adding Later buttons to large bot listings. <!-- qol-setting:showLaterBotButtons -->
 - Reduced duplicate Bot Status helper checks during scans without changing result handling or rate limits.
 - Improved diagnostics for discarded, loading, and unresponsive browser tabs.
 - Improved Archive preset loading compatibility across supported browsers and Android WebView.
@@ -100,7 +100,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Improved Settings search and Saved Recovery cleanup.
 
 ## 0.2.92
-- Added a Report Link Collector for saving bot links from card pictures.
+- Added a Report Link Collector for saving bot links from card pictures. <!-- qol-setting:enableReportLinkCollector -->
 - Added Copy all and Clear list in the extension popup.
 - Made bot listings and Saved Bots Hub more responsive.
 - Reduced startup work by loading tools only when needed.
@@ -114,9 +114,9 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Prevented bots with unfinished or unverified scans from being sent to the Archive.
 - Improved Archive upload recovery after a partially completed upload.
 - Fixed Text Normalization unexpectedly changing chat replies.
-- Improved RP Format Repair and text replacement responsiveness.
+- Improved RP Format Repair and text replacement responsiveness. <!-- qol-setting:enableRpFormatRepair -->
 - Made Bot Status scans easier to resume after interruptions.
-- Improved Research Export reliability and backup reuse.
+- Improved Research Export reliability and backup reuse. <!-- qol-setting:showBulkChatResearchExport -->
 - Added clearer generation model information when SpicyChat reports it.
 - Improved S.AI Toolkit compatibility and chat appearance colors.
 - Improved Less Like and More Like helper reliability.
@@ -125,17 +125,17 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.90
 - Fixed Bot Organizer controls showing on Story Mode pages.
 - Improved persona limit detection for different subscriptions.
-- Fixed Lorebook backups missing some entry counts.
-- Improved Research Export resume, backup reuse, and missing Rulebook data.
-- Made large Research Export uploads more responsive.
+- Fixed Lorebook backups missing some entry counts. <!-- qol-setting:lorebookBackupsEnabled -->
+- Improved Research Export resume, backup reuse, and missing Rulebook data. <!-- qol-setting:showBulkChatResearchExport -->
+- Made large Research Export uploads more responsive. <!-- qol-setting:showBulkChatResearchExport -->
 - Reduced Settings startup work by loading more tools only when needed.
 - Improved the Features catalogue, bot listings, and long-chat performance.
 
 ## 0.2.89
-- Improved RP Format Repair for long greetings and mixed dialogue.
+- Improved RP Format Repair for long greetings and mixed dialogue. <!-- qol-setting:enableRpFormatRepair -->
 - Fixed Rulebook links opening incorrectly in new tabs.
 - Improved GitHub Backup setup, verification, and error messages.
-- Improved Research Export progress, resume, and GitHub checkpoints.
+- Improved Research Export progress, resume, and GitHub checkpoints. <!-- qol-setting:showBulkChatResearchExport -->
 - Made unchanged chat backups reuse verified copies.
 - Improved ZIP export options and recovery.
 - Fixed animated chat avatars restarting unexpectedly.
@@ -146,24 +146,24 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Added GitHub Backup with account sign-in, encryption, and recovery options.
 - Added safer backup snapshots and selective restore across devices.
 - Added manual backup and sync actions, with automatic checks every 12 hours.
-- Expanded Research Export to save verified chat histories, Memories, Rulebooks, and bot details.
+- Expanded Research Export to save verified chat histories, Memories, Rulebooks, and bot details. <!-- qol-setting:showBulkChatResearchExport -->
 - Added helpful tag explanations in searches and character creation.
 - Fixed Later navigation and filters not saving correctly.
-- Improved Memory import, RP Format Repair, and chat performance.
+- Improved Memory import, RP Format Repair, and chat performance. <!-- qol-setting:enableRpFormatRepair -->
 - Improved Inspector diagnostics and duplicate-event handling.
 
 ## 0.2.87
-- Improved Later buttons and performance on large bot listings.
+- Improved Later buttons and performance on large bot listings. <!-- qol-setting:showLaterBotButtons -->
 - Added Archive Blocking Presets with exceptions for characters and themes.
-- Added faster Research Export scans and improved resume options.
+- Added faster Research Export scans and improved resume options. <!-- qol-setting:showBulkChatResearchExport -->
 - Expanded research backups with Rulebooks, Story Moments, and OOC information.
-- Improved Lorebook backups with better handling of long lists and incomplete results.
+- Improved Lorebook backups with better handling of long lists and incomplete results. <!-- qol-setting:lorebookBackupsEnabled -->
 - Fixed Android Lorebook backup and JSON import issues.
 - Fixed mobile chat headers, reply controls, and Memory imports.
 - Improved Inspector timing reports and native banner dismissal.
 
 ## 0.2.86
-- Improved Research Export speed, progress, and recovery from incomplete downloads.
+- Improved Research Export speed, progress, and recovery from incomplete downloads. <!-- qol-setting:showBulkChatResearchExport -->
 - Fixed missing character metadata in saved backups.
 - Added a Character Token Optimizer with reviewable suggestions.
 - Made more creator, chat, and Lorebook tools load only when needed.
@@ -175,52 +175,52 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Added clearer guides for Memory, Lorebooks, Rulebooks, and creator tools.
 - Added adjustable native Memory checks and a Check now button.
 - Improved backup, import, and Cloud sync safety information.
-- Added Implied Blocked Themes for untagged relationship and cheating themes.
-- Expanded Research Export with character and Lorebook details.
+- Added Implied Blocked Themes for untagged relationship and cheating themes. <!-- qol-setting:filterImpliedBlockedTags -->
+- Expanded Research Export with character and Lorebook details. <!-- qol-setting:showBulkChatResearchExport -->
 - Fixed Tab Cleanup Settings failing to open.
 - Improved Bot Status, Favorites, and Dislike helper performance.
 
 ## 0.2.84
-- Kept SpicyChat's native chat header visible while typing by default, with an independent option to restore native hiding.
-- Added an option to hide SpicyChat's new * / quote formatting shortcut beside Send, without hiding Send or the + menu.
-- Added more selective, balanced Context Keeper continuity capture
+- Kept SpicyChat's native chat header visible while typing by default, with an independent option to restore native hiding. <!-- qol-setting:keepChatHeaderVisibleWhileTyping -->
+- Added an option to hide SpicyChat's new * / quote formatting shortcut beside Send, without hiding Send or the + menu. <!-- qol-setting:hideNativeChatQuickFormatting -->
+- Added more selective, balanced Context Keeper continuity capture <!-- qol-setting:enableContextKeeper -->
 - Added matching chat background opacity for user messages while keeping their original bubble color.
 - Added cloud sync storage estimates and clearer Blocked/Later sync status, including local and cloud list counts.
 
 ## 0.2.83
 - Added a one-line roleplay quality OOC command as the default preset.
-- Added Bulk Chat & Memory Research Export, including native Memories, multiple conversations per bot, resumable ZIP downloads, and a compact export window. Exports start at 50 bots, with no maximum.
-- Added Persona highlight text to Persona Organizer search.
+- Added Bulk Chat & Memory Research Export, including native Memories, multiple conversations per bot, resumable ZIP downloads, and a compact export window. Exports start at 50 bots, with no maximum. <!-- qol-setting:showBulkChatResearchExport -->
+- Added Persona highlight text to Persona Organizer search. <!-- qol-setting:enablePersonaOrganizer -->
 - Improved the Memory Manager layout report for SpicyChat's newer Memory window.
 - Improved chat background loading to reduce stuttering when opening conversations.
-- Added a Delete button beside message actions, with confirmation before deleting.
+- Added a Delete button beside message actions, with confirmation before deleting. <!-- qol-setting:showMessageQuickActions -->
 - Fixed Copy and Edit buttons opening the wrong menu or not responding, and restored original Markdown when copying messages.
-- Fixed Select bots on Android Home, Recommendations, and Favorites, and removed the duplicate mobile filters button.
+- Fixed Select bots on Android Home, Recommendations, and Favorites, and removed the duplicate mobile filters button. <!-- qol-setting:enableBulkCardBlocking -->
 
 ## 0.2.82
 - Fixed Favorites cards being pushed off-screen on some Android devices, while keeping the filters accessible.
 - Improved performance when blocking bots or browsing large lists of chatbot cards.
 - Improved support reports for tabs that don't respond after an update.
-- Fixed First/Last reply buttons appearing beside message editing controls.
+- Fixed First/Last reply buttons appearing beside message editing controls. <!-- qol-setting:showSwipeJumpButtons -->
 - Fixed mobile message editing, including misplaced text and the typing cursor.
 - Fixed the chat input cutting off text or covering the last word with a shortcut.
 - Fixed custom chat backgrounds disappearing with certain SpicyChat themes.
 - Restored access to the three-dot menu while editing a message.
 
 ## 0.2.81
-- Fixed RP Format Repair buttons appearing in the wrong place.
+- Fixed RP Format Repair buttons appearing in the wrong place. <!-- qol-setting:enableRpFormatRepair -->
 - Fixed message bookmark stars missing from newer chat layouts.
 - Fixed Copy/Edit controls disappearing after SpicyChat updates a message.
-- Prevented RP Format Repair from hiding messages it couldn't safely format.
+- Prevented RP Format Repair from hiding messages it couldn't safely format. <!-- qol-setting:enableRpFormatRepair -->
 
 ## 0.2.80
 - Fixed Quick Edit failing to open and restored the normal message menu when it can't.
-- Fixed RP Format Repair losing changes or hiding messages.
+- Fixed RP Format Repair losing changes or hiding messages. <!-- qol-setting:enableRpFormatRepair -->
 - Fixed Select bots on Home, Recommendations, and Favorites.
-- Improved performance while browsing bots and using Favorites recovery.
+- Improved performance while browsing bots and using Favorites recovery. <!-- qol-setting:enableFavoritesRecovery -->
 - Improved Memory Manager selection and responsiveness.
 - Added clearer cloud sync results showing which saved lists changed.
-- Fixed duplicate Copy/Edit buttons appearing on messages.
+- Fixed duplicate Copy/Edit buttons appearing on messages. <!-- qol-setting:showMessageQuickActions -->
 - Fixed message formatting colors when using Dark Reader.
 - Fixed a Settings startup issue that could prevent some tools from loading.
 - Added visible Rulebook updates to chat exports.
@@ -236,14 +236,14 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Made Android support reports clearer when information can't be checked.
 - Improved detection of missing files that could prevent QoL from starting.
 - Updated Memory Manager tools to recognize SpicyChat's newer layout and avoid making changes when the layout isn't supported.
-- Updated Copy, Edit, and Report buttons for SpicyChat's newer message menu.
+- Updated Copy, Edit, and Report buttons for SpicyChat's newer message menu. <!-- qol-setting:showMessageQuickActions -->
 
 ## 0.2.77
 - Updated Memory Manager selection, copy, pinning, imports, exports, and deletion for SpicyChat's new layout.
 - Updated Memory Manager help for the new memory system.
 - Fixed account sync feedback on Firefox for Android.
 - Split decorative-symbol removal and emoji removal into separate choices.
-- Fixed Context Keeper buttons overlapping messages.
+- Fixed Context Keeper buttons overlapping messages. <!-- qol-setting:enableContextKeeper -->
 - Fixed memory imports in the new inline editor.
 - Fixed Copy/Edit shortcuts moving into the chat header instead of staying on their messages.
 - Added a bookmark report to help find missing saved bookmarks.
@@ -251,7 +251,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.76
 - Improved performance while browsing cards and long chats.
 - Improved promo-banner hiding on Home, Chats, Rulebooks, and Lorebooks.
-- Added Open in Archive buttons to chatbot cards and profiles.
+- Added Open in Archive buttons to chatbot cards and profiles. <!-- qol-setting:showArchiveWebsiteLinks -->
 - Improved Settings and background performance.
 - Fixed some Android chat typing and cursor-position problems.
 
@@ -261,7 +261,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 
 ## 0.2.74
 - Improved performance while browsing bots and Rulebooks.
-- Fixed bot names with possessive endings being missed by blocked-word rules.
+- Fixed bot names with possessive endings being missed by blocked-word rules. <!-- qol-setting:blockedWords -->
 - Fixed Select bots highlighting pieces of a card instead of selecting the bot.
 - Improved Bot Status scan information.
 
@@ -269,21 +269,21 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Improved chat performance on Android without hiding messages.
 - Made Blocked and Later lists easier to sync between phone and PC.
 - Added clearer checks for bots that are unavailable or haven't been checked yet.
-- Added an overview and recovery review for saved message bookmarks.
+- Added an overview and recovery review for saved message bookmarks. <!-- qol-setting:enableMessageBookmarks -->
 - Improved model shortcuts and their sorting.
-- Added a guided backup for moving your own bots and Lorebooks to another account.
-- Fixed chat bubble styles changing when timestamps or generation details appear.
+- Added a guided backup for moving your own bots and Lorebooks to another account. <!-- qol-setting:lorebookBackupsEnabled -->
+- Fixed chat bubble styles changing when timestamps or generation details appear. <!-- qol-setting:showGenerationMetadata -->
 - Added extra protection against chats appearing blank.
 
 ## 0.2.72
-- Extended the language filter to public Lorebooks and Rulebooks.
+- Extended the language filter to public Lorebooks and Rulebooks. <!-- qol-setting:enableLanguageFilter -->
 - Improved support reports for blank chats and Android performance problems.
 - Improved performance when loading messages and using Settings.
 - Fixed Persona description buttons repeatedly refreshing.
-- Fixed message bookmarks being saved under the wrong conversation.
-- Made Context Keeper confirmations clearer.
-- Added two-column chat lists and quick Rename/Open Window buttons.
-- Added shortcuts for bot profiles, generation settings, and jumping to the start of chats.
+- Fixed message bookmarks being saved under the wrong conversation. <!-- qol-setting:enableMessageBookmarks -->
+- Made Context Keeper confirmations clearer. <!-- qol-setting:enableContextKeeper -->
+- Added two-column chat lists and quick Rename/Open Window buttons. <!-- qol-setting:chatListTwoColumns --> <!-- qol-setting:chatListRenameShortcut --> <!-- qol-setting:chatListPopoutShortcut -->
+- Added shortcuts for bot profiles, generation settings, and jumping to the start of chats. <!-- qol-setting:chatAlwaysShowProfileLink --> <!-- qol-setting:chatGenerationSettingsShortcut --> <!-- qol-setting:chatJumpToStartShortcut -->
 - Added a three-dot shortcut beside the bottom message controls.
 - Added New badges for recently created bots.
 - Improved compatibility with S.AI Toolkit.
@@ -291,21 +291,21 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.71
 - Improved performance in Rulebooks, long chats, Settings, and saved-bot lists.
 - Improved support reports when SpicyChat tabs don't respond.
-- Fixed long delays during Bulk Dislike runs.
-- Improved Bulk Dislike progress information.
+- Fixed long delays during Bulk Dislike runs. <!-- qol-setting:bulkDislikeBlockedBots -->
+- Improved Bulk Dislike progress information. <!-- qol-setting:bulkDislikeBlockedBots -->
 - Made Settings search easier to use, with individual feature results and clearer descriptions.
 
 ## 0.2.70
 - Improved Android support downloads and reduced stalls when collecting reports.
 - Fixed expanded chatbot descriptions staying inside unnecessary scroll boxes.
-- Added local Rulebook blocking and Block buttons in the chat's Attach Rulebook search.
+- Added local Rulebook blocking and Block buttons in the chat's Attach Rulebook search. <!-- qol-setting:rulebookBlockingEnabled --> <!-- qol-setting:showRulebookBlockButtons -->
 - Added image links to chat exports when available.
-- Fixed missing generation details in newer chat layouts.
+- Fixed missing generation details in newer chat layouts. <!-- qol-setting:showGenerationMetadata -->
 
 ## 0.2.69
-- Added pinned conversations to the top of Chats, including older conversations.
-- Made Settings descriptions shorter and clarified the difference between bot folders and chat folders.
-- Added local Rulebook blocking by words, creators, and Rulebook IDs.
+- Added pinned conversations to the top of Chats, including older conversations. <!-- qol-setting:enableChatPins -->
+- Made Settings descriptions shorter and clarified the difference between bot folders and chat folders. <!-- qol-setting:enableChatOrganizer -->
+- Added local Rulebook blocking by words, creators, and Rulebook IDs. <!-- qol-setting:rulebookBlockingEnabled -->
 
 ## 0.2.68
 - Added free, on-device greeting translation, with a Google Translate fallback.
@@ -320,7 +320,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Added private word and name filters for recommendations.
 - Added Memory Pack import/export, labels, categories, and splitting longer text.
 - Improved Lorebook moderation warnings.
-- Improved Dislike detection, confirmations, and Bulk Dislike error handling.
+- Improved Dislike detection, confirmations, and Bulk Dislike error handling. <!-- qol-setting:bulkDislikeBlockedBots -->
 
 ## 0.2.66
 - Added More Like This to chatbot cards.
@@ -332,8 +332,8 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.65
 - Added a full Later page with search, folders, sorting, filters, and pagination.
 - Improved Later cards with saved tags, pictures, and longer descriptions.
-- Added Full Favorites recovery for bots missing from SpicyChat's normal Favorites page.
-- Added a Recovered Favorites view with search, sorting, filtering, and cleanup tools.
+- Added Full Favorites recovery for bots missing from SpicyChat's normal Favorites page. <!-- qol-setting:enableFavoritesRecovery -->
+- Added a Recovered Favorites view with search, sorting, filtering, and cleanup tools. <!-- qol-setting:enableFavoritesRecovery -->
 - Improved recovery for missing bot names, descriptions, and tags.
 - Fixed switching between Favorites, Later, and Recovered views.
 - Improved Favorites saving, added safety backups, and protected saved lists against failed requests.
@@ -341,11 +341,11 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Added sorting by when a favorite was first noticed by QoL.
 - Improved Scan Favorites so it checks across pages and reports missing results.
 - Added mobile sync choices for Blocked and Later bots.
-- Fixed unfinished Bot Status scans and improved large Lorebook backups.
+- Fixed unfinished Bot Status scans and improved large Lorebook backups. <!-- qol-setting:lorebookBackupsEnabled -->
 
 ## 0.2.64
 - Expanded Chat Continuation with Memory Manager exports and Lorebook drafts.
-- Added a chat word censor with custom replacements, reveal controls, and chat-specific choices.
+- Added a chat word censor with custom replacements, reveal controls, and chat-specific choices. <!-- qol-setting:enableChatWordCensor -->
 - Added a choice to export chat text with censored words.
 - Added Skip, Merge, and Replace choices for Lorebook imports, with safety backups.
 - Fixed duplicate entries when importing large Lorebooks.
@@ -354,22 +354,22 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 
 ## 0.2.63
 - Added a Public Personality filter for chatbot discovery.
-- Added tools to move Favorites to Later, with bulk selection and recovery options.
+- Added tools to move Favorites to Later, with bulk selection and recovery options. <!-- qol-setting:showFavoritesBulkSelect -->
 - Added a Chat Continuation assistant that prepares story notes and memory exports.
-- Added expiration limits for Context Keeper details.
+- Added expiration limits for Context Keeper details. <!-- qol-setting:enableContextKeeper -->
 - Fixed Scan Favorites stopping before checking all pages.
 - Improved Favorites cleanup, including confirmation and recovery of unfinished changes.
 - Fixed sidebar link controls after a SpicyChat update.
-- Improved large Lorebook backups and imports.
+- Improved large Lorebook backups and imports. <!-- qol-setting:lorebookBackupsEnabled -->
 
 ## 0.2.62
 - Improved experimental chat-history navigation and reading.
 - Added phone sync shortcuts for Blocked bots.
 - Improved Android support reports and bookmark diagnostics.
-- Expanded message bookmarks with a manager, search, jumping to older messages, and saved history navigation.
+- Expanded message bookmarks with a manager, search, jumping to older messages, and saved history navigation. <!-- qol-setting:enableMessageBookmarks -->
 - Improved performance reports for background tabs and slow features.
-- Improved Bulk Dislike reliability and progress tracking.
-- Made Context Keeper save confirmations clearer.
+- Improved Bulk Dislike reliability and progress tracking. <!-- qol-setting:bulkDislikeBlockedBots -->
+- Made Context Keeper save confirmations clearer. <!-- qol-setting:enableContextKeeper -->
 
 ## 0.2.61
 - Reduced performance-monitoring overhead and unnecessary work in chats and listings.
@@ -380,15 +380,15 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 
 ## 0.2.60
 - Expanded Lorebook imports to include full private copies with names, descriptions, tags, covers, and entries.
-- Improved Lorebook backups and downloads, including cover pictures and large entries.
+- Improved Lorebook backups and downloads, including cover pictures and large entries. <!-- qol-setting:lorebookBackupsEnabled -->
 - Added replacement-cover choices for imported Lorebooks.
 - Fixed newly imported Lorebooks stopping partway through their entries.
-- Added safer backup and recovery checks for private Lorebooks and chat records.
+- Added safer backup and recovery checks for private Lorebooks and chat records. <!-- qol-setting:lorebookBackupsEnabled -->
 
 ## 0.2.59
 - Improved chat performance on Android while scrolling, typing, or receiving replies.
 - Reduced unnecessary background work and listing checks.
-- Fixed a startup issue involving Context Keeper and Memory Manager.
+- Fixed a startup issue involving Context Keeper and Memory Manager. <!-- qol-setting:enableContextKeeper -->
 - Improved support report downloads and history.
 
 ## 0.2.58
@@ -396,9 +396,9 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Made Settings descriptions and the feature guide easier to understand.
 - Improved experimental Memory Manager checks and error messages.
 - Added a context-usage meter with clearer limit estimates.
-- Fixed Listing Refill missing selected search tags.
-- Improved Context Keeper speed, saved facts, and handling of conflicting information.
-- Prevented Context Keeper changes in one tab from overwriting another conversation.
+- Fixed Listing Refill missing selected search tags. <!-- qol-setting:autoFillListings -->
+- Improved Context Keeper speed, saved facts, and handling of conflicting information. <!-- qol-setting:enableContextKeeper -->
+- Prevented Context Keeper changes in one tab from overwriting another conversation. <!-- qol-setting:enableContextKeeper -->
 - Improved Lorebook keyword testing and private Archive safety checks.
 - Fixed rapid bot blocking sometimes losing saved blocks.
 - Fixed simultaneous Lorebook edits overwriting each other.
@@ -408,16 +408,16 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.57
 - Improved chat performance and reduced unnecessary updates on mobile.
 - Added recent-message keyword matching and adjustable OOC context limits.
-- Added desktop chat width controls for messages, bubbles, and the typing area.
-- Added Smart Chat Folders with previews and refresh choices.
+- Added desktop chat width controls for messages, bubbles, and the typing area. <!-- qol-setting:enableChatWidthControls -->
+- Added Smart Chat Folders with previews and refresh choices. <!-- qol-setting:enableChatOrganizer -->
 - Added Memory Manager checks for possible conflicts and unclear memories.
-- Expanded Context Keeper with conversation history, local Lorebook drafts, and reviewable story facts.
+- Expanded Context Keeper with conversation history, local Lorebook drafts, and reviewable story facts. <!-- qol-setting:enableContextKeeper -->
 - Added a private Archive for storing and recovering approved conversation details.
 - Added tools to review Archive changes and transfer approved details into private Lorebooks.
 - Improved message controls and feedback tracking in long chats.
 
 ## 0.2.56
-- Improved First/Last reply buttons and jumping to a specific generated reply.
+- Improved First/Last reply buttons and jumping to a specific generated reply. <!-- qol-setting:showSwipeJumpButtons --> <!-- qol-setting:showSwipeJumpToNumber -->
 - Fixed older generated replies being missed during navigation.
 - Fixed unfinished Dislike and Less Like runs being marked complete.
 - Fixed blocked bots reappearing or Block buttons staying on the wrong card.
@@ -429,7 +429,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Added clearer support information and performance diagnostics.
 
 ## 0.2.55
-- Improved Lorebook backups and protected complete copies from being replaced by incomplete ones.
+- Improved Lorebook backups and protected complete copies from being replaced by incomplete ones. <!-- qol-setting:lorebookBackupsEnabled -->
 - Improved saved bot cards with pictures, names, and descriptions.
 - Fixed chatbot backups missing selected tags.
 - Reduced Custom Lite installation size and improved feature selection.
@@ -438,15 +438,15 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 
 ## 0.2.54
 - Added a Performance Troubleshooter to help find features slowing down a page.
-- Improved Context Keeper suggestions, story continuity, and conflicting-fact reviews.
+- Improved Context Keeper suggestions, story continuity, and conflicting-fact reviews. <!-- qol-setting:enableContextKeeper -->
 - Improved support reports for blank chats and Android downloads.
 - Reduced unnecessary work in chats and Settings.
-- Fixed OOC chat controls and moved the compact chat button to a clearer QoL label.
+- Fixed OOC chat controls and moved the compact chat button to a clearer QoL label. <!-- qol-setting:showOocTools -->
 
 ## 0.2.53
 - Maximum Performance now manages related performance settings together.
 - Fixed Dislike and Less Like being confused with each other.
-- Improved Bulk Dislike progress and reliability.
+- Improved Bulk Dislike progress and reliability. <!-- qol-setting:bulkDislikeBlockedBots -->
 - Reduced slowdowns from multiple open SpicyChat tabs.
 - Improved Custom Lite builds and feature selection.
 - Added local Lorebook drafts from chat messages and Memories.
@@ -455,30 +455,30 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.52
 - Fixed several Firefox, Settings, and creator-tool compatibility problems.
 - Improved Chats search so imported conversations can be found without loading every card.
-- Improved Chat Index with message search and manual refresh.
+- Improved Chat Index with message search and manual refresh. <!-- qol-setting:enableChatIndex -->
 - Added more Lorebook keyword checks and import/export protections.
 - Added backup choices for Settings, saved lists, creator content, and pictures.
 - Fixed backup and restore problems for custom pictures and backgrounds.
 - Added device-specific sync choices and clearer upload/download controls.
 - Improved Bot Status scans and saved results.
 - Fixed blocked-word and blocked-tag filters affecting the wrong bots.
-- Improved chat navigation and Context Keeper accuracy.
-- Added per-chat Scene Notes and a reviewable Apply & Save action for your own bots.
+- Improved chat navigation and Context Keeper accuracy. <!-- qol-setting:enableContextKeeper -->
+- Added per-chat Scene Notes and a reviewable Apply & Save action for your own bots. <!-- qol-setting:enableChatSceneNotes -->
 - Improved Custom Lite builds and independent feature controls.
 
 ## 0.2.51
 - Added Enter-to-search and better results in chat History search.
 - Added a Custom Pictures section with separate chat character and Persona pictures.
-- Added a Picture Library for saving and reusing images.
-- Added more Mini Panel shortcuts for chat and creator tools.
-- Expanded Context Keeper as a separate local memory system with review, import, and export tools.
+- Added a Picture Library for saving and reusing images. <!-- qol-setting:enableCustomPictureLibrary -->
+- Added more Mini Panel shortcuts for chat and creator tools. <!-- qol-setting:showQuickPanel -->
+- Expanded Context Keeper as a separate local memory system with review, import, and export tools. <!-- qol-setting:enableContextKeeper -->
 - Added automatic conversation-image controls and more background choices.
-- Added manual message search and indexing to Chat Index.
+- Added manual message search and indexing to Chat Index. <!-- qol-setting:enableChatIndex -->
 - Added a Lorebook keyword preview for testing which entries would match chat text.
 
 ## 0.2.50
 - Improved Bot Status counters and checks for unknown or unavailable bots.
-- Improved Bulk Dislike and Less Like results and recovery.
+- Improved Bulk Dislike and Less Like results and recovery. <!-- qol-setting:bulkDislikeBlockedBots -->
 - Improved Lorebook backup and export reliability.
 - Added bot import to the Create and Edit pages, including Character Cards and ZIP backups.
 - Added safety checkpoints when importing into an existing bot.
@@ -515,12 +515,12 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Improved full chat-list imports so they can continue where they stopped.
 
 ## 0.2.45
-- Fixed blocked words sometimes missing bot names or incorrectly hiding matching cards.
+- Fixed blocked words sometimes missing bot names or incorrectly hiding matching cards. <!-- qol-setting:blockedWords -->
 - Fixed Settings reopening in the wrong section or failing to navigate on mobile.
 - Improved language detection for short Portuguese and stylized bot descriptions.
 - Improved Bot Status progress, error handling, and saved scan results.
-- Improved Bulk Dislike and Less Like error messages.
-- Added Chat Index for searching and reviewing known conversations.
+- Improved Bulk Dislike and Less Like error messages. <!-- qol-setting:bulkDislikeBlockedBots -->
+- Added Chat Index for searching and reviewing known conversations. <!-- qol-setting:enableChatIndex -->
 - Added favorite stars for individual conversations.
 - Added more choices for bot blocking and device-specific cloud sync.
 
@@ -536,14 +536,14 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Improved the mobile Settings menu and small-screen page numbers.
 - Added better reading settings for QoL Settings, including font size, spacing, and contrast.
 - Added clickable bot folders with custom covers in Favorites and My Chatbots.
-- Added Memory Vault to save, review, and restore memories removed from active chats.
+- Added Memory Vault to save, review, and restore memories removed from active chats. <!-- qol-setting:enableMemoryVault -->
 - Fixed My Personas moving to the wrong place in the sidebar.
 
 ## 0.2.42
 - Added more translation services and per-chat translation choices.
 - Added background galleries and separate picture settings for each chat.
-- Added muted words and text replacement presets for chat messages.
-- Added Enable/Disable buttons for Lorebook entries.
+- Added muted words and text replacement presets for chat messages. <!-- qol-setting:enableChatMutedWords -->
+- Added Enable/Disable buttons for Lorebook entries. <!-- qol-setting:lorebookEntryQuickToggle -->
 - Improved compact chat controls and recovery when OOC disappears.
 - Fixed mobile editing controls and the message box layout.
 - Improved performance for inactive tabs and busy chats.
@@ -566,14 +566,14 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Improved Edit Chatbot links so normal right-click and open-in-new-tab actions work.
 - Fixed repeated Lorebook errors and improved saved-data storage.
 - Fixed a chat-formatting problem that could cause lag.
-- Restored chat Copy/Export shortcuts in the Mini Panel.
-- Added smaller backups and more choices for saving My Chatbots, Lorebooks, and Personas.
-- Added personal tag rules, improved Settings organization, and Edit buttons for My Chatbots.
+- Restored chat Copy/Export shortcuts in the Mini Panel. <!-- qol-setting:showChatCopyButton --> <!-- qol-setting:showChatExportButton --> <!-- qol-setting:quickPanelShowExport -->
+- Added smaller backups and more choices for saving My Chatbots, Lorebooks, and Personas. <!-- qol-setting:lorebookBackupsEnabled -->
+- Added personal tag rules, improved Settings organization, and Edit buttons for My Chatbots. <!-- qol-setting:showMyChatbotEditButtons --> <!-- qol-setting:enableTagAliases -->
 - Fixed message controls disappearing after chat updates.
 
 ## 0.2.38
 - Kept private bot and Lorebook editors out of automatic content scans.
-- Added Edit and favorite-creator buttons to My Chatbot cards.
+- Added Edit and favorite-creator buttons to My Chatbot cards. <!-- qol-setting:showMyChatbotEditButtons --> <!-- qol-setting:showCreatorFavoriteButtonsOnMyChatbots -->
 
 ## 0.2.37
 - Added early Rulebook support for accounts with access to the feature.
@@ -583,8 +583,8 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Fixed the keyword Clear button moving out of place.
 
 ## 0.2.36
-- Added bulk backups for My Chatbots and Lorebooks.
-- Added Edit shortcuts for your own Lorebooks.
+- Added bulk backups for My Chatbots and Lorebooks. <!-- qol-setting:lorebookBackupsEnabled -->
+- Added Edit shortcuts for your own Lorebooks. <!-- qol-setting:showMyLorebookEditButtons -->
 - Added a first-time setup choice for chat, creator, or both feature groups.
 - Improved bot and Lorebook backup completeness.
 - Added creation dates and moved backup controls to a more convenient place.
@@ -592,18 +592,18 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.35
 - Added automatic blocking for bots with matching words in their names or descriptions.
 - Fixed QoL controls sometimes stopping after an extension update.
-- Improved OOC button recovery without automatically reloading the page.
+- Improved OOC button recovery without automatically reloading the page. <!-- qol-setting:showOocTools -->
 - Improved support reports when saved-data counts aren't available.
 
 ## 0.2.34
-- Fixed Context Keeper buttons disappearing from messages.
+- Fixed Context Keeper buttons disappearing from messages. <!-- qol-setting:enableContextKeeper -->
 - Improved support reports and reading of decorative text.
 - Added safer cleanup for unavailable blocked bots while preserving their block status.
 - Added easier private Lorebook downloads and imports.
 
 ## 0.2.33
-- Fixed Context Keeper controls disappearing after message updates.
-- Restored separate Auto-AFK timers for each tab.
+- Fixed Context Keeper controls disappearing after message updates. <!-- qol-setting:enableContextKeeper -->
+- Restored separate Auto-AFK timers for each tab. <!-- qol-setting:autoAfkEnabled -->
 - Improved recovery after extension updates.
 - Fixed some JSON and text backups not downloading.
 - Fixed OOC controls getting stuck when SpicyChat temporarily disables them.
@@ -613,7 +613,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Fixed rare cases where the chat message box collapsed into a thin line.
 - Improved long-chat performance and message loading.
 - Improved the controls for showing older messages.
-- Fixed the OOC button disappearing when the Image button is hidden.
+- Fixed the OOC button disappearing when the Image button is hidden. <!-- qol-setting:hideChatImageButton --> <!-- qol-setting:showOocTools -->
 - Improved Settings speed with large saved collections.
 
 ## 0.2.31
@@ -648,8 +648,8 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Fixed Less Like progress getting stuck.
 - Improved Settings shortcuts and memory use.
 - Added PC Protection for keeping too many inactive SpicyChat tabs from using memory.
-- Added shorter Auto-AFK choices and better long-chat protection.
-- Fixed missing message quick-action buttons.
+- Added shorter Auto-AFK choices and better long-chat protection. <!-- qol-setting:autoAfkEnabled -->
+- Fixed missing message quick-action buttons. <!-- qol-setting:showMessageQuickActions -->
 
 ## 0.2.27 hotfix
 - Fixed Settings sometimes failing to open.
@@ -691,7 +691,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 
 ## 0.2.22
 - Fixed recurring freezes when the Persona picker is open.
-- Improved Persona Organizer responsiveness.
+- Improved Persona Organizer responsiveness. <!-- qol-setting:enablePersonaOrganizer -->
 - Fixed chat layout alignment and cut-off bot descriptions.
 - Improved Bot Status scan reliability and speed choices.
 - Fixed the changelog not loading in the Android app.
@@ -723,7 +723,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 - Improved Chat Export errors when older chat history isn't available.
 
 ## 0.2.17
-- Fixed Chat Export buttons disappearing and exports missing older messages.
+- Fixed Chat Export buttons disappearing and exports missing older messages. <!-- qol-setting:showChatExportButton -->
 - Improved long-chat export progress and cancellation.
 - Added a message counter to the Mini Panel.
 - Added separate fonts for chat dialogue, actions, and regular text.
@@ -733,7 +733,7 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 ## 0.2.16
 - Fixed Bot Organizer controls overlapping bot names and descriptions.
 - Improved saved folder backups and sorting.
-- Fixed Listing Refill loading too many pages or skipping filtered results.
+- Fixed Listing Refill loading too many pages or skipping filtered results. <!-- qol-setting:autoFillListings -->
 - Added a page-number box for chatbot listings.
 - Improved listing performance and bot creation dates.
 
@@ -743,53 +743,53 @@ Archived v0.2 and v0.1 release history. [Current changelog](CHANGELOG.md).
 
 ## 0.2.14
 - Improved Quick Dislike reliability and protection against duplicate ratings.
-- Improved Listing Refill speed, filters, and statistics.
+- Improved Listing Refill speed, filters, and statistics. <!-- qol-setting:autoFillListings -->
 - Added drag-and-drop sorting for pinned Memories.
 - Added bot creation dates to cards and profiles.
-- Improved Language Filter and expanded descriptions.
+- Improved Language Filter and expanded descriptions. <!-- qol-setting:enableLanguageFilter -->
 - Made Settings, backups, and Help easier to use.
 - Improved performance on listings and chat pages.
 
 ## 0.2.13
-- Improved Listing Refill filtering and paging.
-- Improved Language Filter and blocked-word matching.
+- Improved Listing Refill filtering and paging. <!-- qol-setting:autoFillListings -->
+- Improved Language Filter and blocked-word matching. <!-- qol-setting:blockedWords --> <!-- qol-setting:enableLanguageFilter -->
 - Updated Creator Moderation Warnings.
 - Fixed Lorebook exports missing entries and improved download reliability.
 - Added detection of SpicyChat beta features.
-- Added new Context Keeper cleanup and category choices.
+- Added new Context Keeper cleanup and category choices. <!-- qol-setting:enableContextKeeper -->
 - Improved Settings and performance.
 
 ## 0.2.11
 - Added support for SpicyChat beta features.
 - Added tools for preparing Chrome and Firefox builds.
-- Improved Context Keeper and Lorebook exports.
-- Improved Listing Refill and favorites-based bot discovery.
-- Added a Hard no-control + formatting OOC preset.
-- Improved typing controls, package sizes, and Bulk Dislike reliability.
+- Improved Context Keeper and Lorebook exports. <!-- qol-setting:enableContextKeeper -->
+- Improved Listing Refill and favorites-based bot discovery. <!-- qol-setting:autoFillListings -->
+- Added a Hard no-control + formatting OOC preset. <!-- qol-setting:showOocTools -->
+- Improved typing controls, package sizes, and Bulk Dislike reliability. <!-- qol-setting:bulkDislikeBlockedBots -->
 
 ## 0.2.1
 - Added sorting and filtering inside the chat Persona picker.
 - Fixed missing model choices on mobile.
 - Improved animated bot pictures and blocking from bot profiles.
-- Improved Listing Refill.
+- Improved Listing Refill. <!-- qol-setting:autoFillListings -->
 - Added Bot Version History, with comparison, renaming, deletion, and restore.
 - Improved page performance.
 
 ## 0.2.0
 First major v0.2 release after the earlier v0.1 development versions.
 
-- Added Context Keeper, story tracking, RP formatting, chat search, message bookmarks, and chat export tools.
+- Added Context Keeper, story tracking, RP formatting, chat search, message bookmarks, and chat export tools. <!-- qol-setting:enableMessageBookmarks --> <!-- qol-setting:enableContextKeeper -->
 - Added Memory Manager, Persona management, and Lorebook tools.
-- Added creator backups, Draft History, Creation Audit, and other creator shortcuts.
+- Added creator backups, Draft History, Creation Audit, and other creator shortcuts. <!-- qol-setting:enableBotEditorDraftHistory --> <!-- qol-setting:enableCreationAudit -->
 - Added bot folders, Favorites tools, blocking, filters, and saved-bot management.
 - Added performance improvements, data backups, and better browser and Android support.
 
 ## Older 0.1.x development history
 The early development updates have been grouped together.
 
-- Started with the QoL switch, bot blocking, premium cleanup, and basic chat tools.
-- Added Favorites, Later, folders, filters, Language Filter, and Listing Refill.
-- Added Persona tools, Memory Manager, Context Keeper, and story tracking.
-- Added Bot Status, creator backups, Lorebook tools, and recovery features.
+- Started with the QoL switch, bot blocking, premium cleanup, and basic chat tools. <!-- qol-setting:hidePremium --> <!-- qol-setting:blockCards -->
+- Added Favorites, Later, folders, filters, Language Filter, and Listing Refill. <!-- qol-setting:autoFillListings --> <!-- qol-setting:enableLanguageFilter -->
+- Added Persona tools, Memory Manager, Context Keeper, and story tracking. <!-- qol-setting:enableContextKeeper -->
+- Added Bot Status, creator backups, Lorebook tools, and recovery features. <!-- qol-setting:lorebookBackupsEnabled -->
 - Added chat search, bookmarks, export, quick actions, custom chat appearance, and Soundscapes.
 - Added performance improvements, Android and Firefox support, backup tools, and support reports.

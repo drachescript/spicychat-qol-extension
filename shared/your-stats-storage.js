@@ -344,7 +344,7 @@
       return {rows:rows.map(({accountKey:_,...record})=>record),next:rows.length===limit?rows.at(-1).conversationId:null};
     }
     async function get(id){requireValue(uuid(id)===id,'Invalid conversation ID');const {store,finished}=transaction('readonly');const row=await req(store.get([accountKey,id]));await finished;return row||null;}
-    const laneValid=lane=>['shared','dashboard','recent'].includes(lane);
+    const laneValid=lane=>['shared','dashboard','recent','rp-target'].includes(lane);
     function checkpointRange(lane){requireValue(laneValid(lane),'Invalid checkpoint lane');return IDBKeyRange.bound([accountKey,lane,0],[accountKey,lane,2000]);}
     async function checkpointHeader(lane){
       requireValue(laneValid(lane),'Invalid checkpoint lane');const {store,finished}=transaction('readonly',CHECKPOINT);const v=await req(store.get([accountKey,lane,0]));await finished;return v?.header||null;
@@ -369,7 +369,7 @@
     async function checkpointClear(lane,identity=null){
       const {tx,store,finished}=transaction('readwrite',CHECKPOINT);try{const h=(await req(store.get([accountKey,lane,0])))?.header;if(identity===null||h?.identity===identity)await req(store.delete(checkpointRange(lane)));await finished;}catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
     }
-    async function clear(){const {store,finished}=transaction('readwrite');await req(store.delete(range(null)));await finished;for(const lane of ['shared','dashboard','recent'])await checkpointClear(lane);}
+    async function clear(){const {store,finished}=transaction('readwrite');await req(store.delete(range(null)));await finished;for(const lane of ['shared','dashboard','recent','rp-target'])await checkpointClear(lane);}
 
     async function countRows(){const {store,finished}=transaction('readonly');const n=await req(store.count(range(null)));await finished;return n;}
     async function latestPersona(botId){requireValue(uuid(botId)===botId,'Invalid bot ID');const {store,finished}=transaction('readonly');const range=IDBKeyRange.only([accountKey,botId]);const [a,b]=await Promise.all(['complete','partial'].map(kind=>req(store.index('accountBot_'+kind).getAll(range,257))));await finished;if(a.length>256||b.length>256)return null;const rows=[...new Map([...a,...b].map(row=>[row.conversationId,row])).values()];return latestPersonaFromRows(rows,botId);}

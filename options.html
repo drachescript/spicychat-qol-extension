@@ -438,6 +438,7 @@
 <section class="card">
 <h2>Conversation tools</h2>
 <label class="row"><input id="showChatListTools" type="checkbox"/><span>Enable conversation list tools</span></label>
+<label class="row"><input id="showChatListBlockedBadge" type="checkbox"/><span>Show a Blocked badge on conversations with blocked chatbots</span></label>
 <label class="row"><input id="enableChatOrganizer" type="checkbox"/><span>Enable conversation folders and bulk organizing</span></label>
 <label class="row"><input id="enableChatPins" type="checkbox"/><span>Show pinned conversations at the top of Chats</span></label>
 <label class="row"><input id="chatListTwoColumns" type="checkbox"/><span>Show conversations in two columns on wide screens</span></label>
@@ -915,15 +916,18 @@ Testing"></textarea></label>
 <div class="button-row">
 <button id="scanBotAvailability" type="button" title="Checks all eligible tracked bots in the selected scan scope, including unchecked. Outside-scope records require the separate manual action.">Scan / refresh tracked bots</button>
 <button id="scanUncheckedBotAvailability" type="button">Check unchecked bots</button>
-<button id="scanUnknownBotAvailability" type="button">Recheck unresolved results</button>
-<button id="resumePausedBotAvailability" type="button" hidden>Resume paused Bot Status scan</button>
-<button id="resumePausedStaleBotAvailability" type="button" hidden>Resume paused stale refresh</button>
-<button id="scanUnmonitoredBotAvailability" type="button" title="Manual one-time check of previously seen bots outside routine monitoring; blocked bots are excluded">Check outside routine scope</button>
 <button id="scanStaleBotAvailability" type="button">Refresh stale bots</button>
 <button disabled="" id="stopBotAvailabilityScan" type="button">Stop scan</button>
 <span class="count" id="botAvailabilityScanStatus"></span>
 </div>
-<p class="hint">Full tracked scans include unchecked bots in the selected scope. Use Check outside routine scope separately for previously seen unblocked bots outside monitoring. Held and excluded blocked records are not silently enrolled.</p>
+<p class="hint">Full tracked scans include unchecked bots in the selected scope. Held or excluded records are not automatically enrolled.</p>
+<details class="sub-card"><summary>Advanced scan recovery</summary><div class="button-row">
+<button id="scanUnknownBotAvailability" type="button">Recheck unresolved results</button>
+<button id="resumePausedBotAvailability" type="button" hidden>Resume paused Bot Status scan</button>
+<button id="resumePausedStaleBotAvailability" type="button" hidden>Resume paused stale refresh</button>
+<button id="scanUnmonitoredBotAvailability" type="button" title="Manual one-time check of previously seen bots outside routine monitoring; blocked bots are excluded">Check outside routine scope</button>
+
+</div><p class="hint">Use these only for saved paused scans, unresolved-only checks or previously seen unblocked bots outside routine monitoring.</p></details>
 <p class="hint" id="dsBotStatusPreparation" role="status">Scan counts load automatically when you reach these controls.</p>
 <button id="dsBotStatusPrepareRetry" type="button" hidden>Retry preparing scan counts</button>
 <p class="hint" id="botStatusPendingQueueSummary" role="status">Loading saved pending rechecks…</p>
@@ -1269,6 +1273,7 @@ Meta | &lt; | &gt;" spellcheck="false"></textarea>
 <label class="row"><input id="personaOrgSearch" type="checkbox"/><span>Extra Persona search</span></label>
 <label class="row"><input id="personaOrgFavorites" type="checkbox"/><span>Persona favorites</span></label>
 <label class="row"><input id="personaOrgFolders" type="checkbox"/><span>Persona folders</span></label>
+<label class="row"><input id="personaOrgFolderNavigator" type="checkbox"/><span>Quick folder browser on My Personas and in the chat picker</span></label>
 <label class="row"><input id="personaOrgLibrary" type="checkbox"/><span>Local Persona Library, Wardrobe, automatic backups, revision history, image URLs and Save Local Copy (configure on My Personas)</span></label>
 <label class="row"><input id="personaOrgDuplicate" type="checkbox"/><span>Duplicate Persona</span></label>
 <label class="row"><input id="personaOrgProfileLinks" type="checkbox"/><span>Clickable Persona names in chat</span></label>
@@ -1390,6 +1395,8 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="chatJumpToStartShortcut" type="checkbox"/><span>Show a Start button to jump toward the first message</span></label>
 <label class="row"><input id="chatOpenWindowShortcut" type="checkbox"/><span>Show an Open window button for the current chat</span></label>
 <label class="row"><input id="chatGenerationSettingsShortcut" type="checkbox"/><span>Show a Generation Settings shortcut in chats</span></label>
+<label class="row"><input id="chatRpReviewShortcut" type="checkbox"/><span>Show RP review shortcut in single chats (opens Your Stats)</span></label>
+<label class="row"><input id="chatRpInlineAssistant" type="checkbox"/><span>Show local RP instruction assistant in single chats</span></label>
 <label class="row"><input id="chatImageSettingsShortcut" type="checkbox"/><span>Show an Image Settings shortcut in chats</span></label>
 <p class="hint">Opens the native image generation settings, including model and reference options. Does not generate an image.</p>
 <p class="hint">Start uses the existing scroll navigation and only loads older messages if you have enabled that option. Opening a window is controlled by the browser.</p>
@@ -1653,6 +1660,8 @@ Testing" spellcheck="false"></textarea></label>
 <label class="row"><input id="showExactMessageCounts" type="checkbox"/><span>Show exact message counts on bot cards</span></label>
 <label class="row"><input id="showBotRatingScores" type="checkbox"/><span>Show bot rating scores where SpicyChat does not display them</span></label>
 <p class="hint">Keep native rating percentages when present. QoL adds a fallback to supported cards with missing ratings (including Favorites), reusing available public score data before requesting missing scores.</p>
+<label class="row"><input id="showActualNsfwBadge" type="checkbox"/><span>Show actual NSFW classification on chatbot profiles</span></label>
+<p class="hint">Uses the character API classification, independently of public tags. Unknown classifications are not labeled.</p>
 <label class="row"><input id="showBotCreationDates" type="checkbox"/><span>Show bot creation dates on bot cards and profiles</span></label>
 <label class="row"><input id="showNewBotBadge" type="checkbox"/><span>Mark bots created in the last 7 days as New (when a real date is available)</span></label>
 <label class="row"><input id="expandBotNamesOnHover" type="checkbox"/><span>Expand cut-off bot names horizontally on hover / tap</span></label>
@@ -1749,6 +1758,8 @@ step sister" spellcheck="false"></textarea></label>
 </section>
 <section class="card" id="blockedBotsCard">
 <h2>Blocked bots manager</h2>
+<div class="button-row"><button id="exportBlockedBotsJson" type="button">Export all blocked bots (JSON)</button><span id="blockedBotsJsonStatus" role="status" class="hint"></span></div>
+<p class="hint">Includes all saved blocks and blocked words, regardless of search or page, with available local bot metadata. No native requests; keep the file private.</p>
 <p class="hint">Bots here are hidden from listings. Profiles still stay normal if you open the profile page directly.</p>
 <div class="manager-add-row">
 <input id="blockedAddId" placeholder="Bot/chat ID" type="text"/>

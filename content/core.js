@@ -2662,7 +2662,7 @@ DS.normalizeOocTemplates = function normalizeOocTemplates(value) {
     const cosmeticOnly = !changes.settings && DS.state.persistedSettingsReady === true &&
       granularSettings.length > 0 && !(DS.pendingBlockedBotAdds?.size) && granularSettings.every(([name]) => [
         "adaptiveTabLifecycle", "adaptiveTabLifecyclePace", "keepChatPositionWhileTyping",
-        "hideChatReplyRatingButton", "showFormattingToolbar"
+        "hideChatReplyRatingButton", "hideChatReplyVoiceButton", "showFormattingToolbar"
       ].includes(name));
 
     if (changes.settings) {

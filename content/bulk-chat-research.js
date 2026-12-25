@@ -852,7 +852,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     return {httpStatus:r.httpStatus,data:{messages:r.rows,num_messages:r.expected,userPersona:r.personaId?{id:r.personaId,name:r.personaName}:null}};
   }
   const SPEED_HISTORY_MAX_ROWS=10000; // match the native bridge, independent of requested limit
-  const SPEED_FAILURE_CODES=new Set(['http','authentication','account-changed','account-unverified','session-changed','reader-busy','bridge-timeout','timeout','network-error','response-unavailable','response-too-large','malformed-json','unexpected-structure','page-too-large','empty-first-page','pagination-stalled','invalid-message','conflicting-message','incomplete-history','page-limit','native-read-failure','unclassified']);
+  const SPEED_FAILURE_CODES=new Set(['http','authentication','account-changed','account-unverified','session-changed','reader-busy','bridge-timeout','timeout','network-error','response-unavailable','response-too-large','malformed-json','unexpected-structure','page-too-large','empty-first-page','pagination-stalled','invalid-message','conflicting-message','incomplete-history','page-limit','native-read-failure','cancelled','interrupted','unclassified']);
   const SPEED_RESPONSE_SHAPES=new Set(['unknown','invalid-json','top-level-array','nested-messages-array','messages-array','null','non-object','messages-missing','messages-null','messages-not-array']);
   function speedPageError(code,message,detail={}){
     return Object.assign(Error(message),{code:SPEED_FAILURE_CODES.has(code)?code:'unclassified',httpStatus:Number(detail.httpStatus)||0,
@@ -860,6 +860,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       observedRows:Number.isSafeInteger(detail.observedRows)?detail.observedRows:null});
   }
   function speedFailureClass(error){
+    if(cancelled || error?.message==='cancelled')return 'cancelled';
+    if(error?.name==='AbortError' || error?.message==='Research Export page changed. Saved checkpoints are retained.')return 'interrupted';
     const status=Number(error?.httpStatus)||0;
     if(status===401||status===403)return 'authentication';
     if(status===429)return 'rate-limit';
@@ -919,6 +921,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           if(rows.length>pageSize)speedTrace('speed-history-expanded-page',{pageIndex:pages+1,retryCount:attempt,responseStatus:Number(res?.httpStatus)||200,requestedPageLimit:pageSize,observedStructure:'messages-array',observedRows:rows.length,...checkpointProgress()});
           accepted={data,count:known,batch,next,end,oldest};break;
         }catch(error){
+          if(cancelled)throw Error('cancelled');
           if(error?.message==='cancelled')throw error;
           const evidence={...speedPageEvidence(error,pages+1,attempt),requestedPageLimit:pageSize};
           const smaller=pageSize>50&&(['response-too-large','page-too-large'].includes(error?.code)||[413].includes(Number(error?.httpStatus))||(pages===0&&[400,422].includes(Number(error?.httpStatus))));
@@ -1219,8 +1222,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       discoveredConversations:selected.length,
       multipleBots:groups.filter(g=>g.entries.length>1).map(g=>({botId:g.botId,name:g.botName,conversations:g.entries.length}))};
     const selection={conversationId:'__pilot_selection__',mode:'per-bot-all-v2',limit,entries:selected,discovery,createdAt:Date.now()};
-    await withStore('put',selection);
-    await withStore('put',{conversationId:'__pilot_selection_summary__',limit,conversationCount:selected.length,at:Date.now()});
+    // Publish the catalog and its compact summary atomically.
+    const db=await openDb(), commitAt=performance.now();
+    try { await new Promise((resolve,reject)=>{
+      const tx=db.transaction('conversations','readwrite'), store=tx.objectStore('conversations');
+      tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Selection checkpoint interrupted'));
+      store.put(selection);store.put({conversationId:'__pilot_selection_summary__',limit,conversationCount:selected.length,at:Date.now()});
+    }); } finally { if(db!==exportDb)db.close();addPhase('checkpointWrite',performance.now()-commitAt); }
     return selection;
   }
   // A compact verified index separates the retained conversation catalog
@@ -3399,8 +3407,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       boundary('speed-complete',retained);
       update(`Speed export complete for discovered catalog: ${speedResult(state)}, ${state.messages} messages, ${state.parts} verified ZIP parts. ${state.delta?'Keep earlier backups and these new parts together.'+(state.parts?'':' No changes needed a ZIP.'):'Keep all parts from this snapshot.'} Native count discrepancies and legacy pagination evidence are recorded in ZIP metadata; ZIP verification is not proof of historical completeness. Full Research and GitHub backups are unchanged.`);
     }catch(error){
-      outcome=error?.message==='cancelled'?'cancelled':'failed';terminalFailure=error?.speedEvidence?.failureClass||speedFailureClass(error);progressStop(outcome==='cancelled'?'Cancelled':'Stopped');
-      boundary(outcome==='cancelled'?'speed-cancelled':'speed-interruption',{...retained,...(error?.speedEvidence||{failureClass:speedFailureClass(error)})});
+      outcome=speedFailureClass(error)==='cancelled'?'cancelled':'failed';terminalFailure=outcome==='cancelled'?'cancelled':error?.speedEvidence?.failureClass||speedFailureClass(error);progressStop(outcome==='cancelled'?'Cancelled':'Stopped');
+      boundary(outcome==='cancelled'?'speed-cancelled':'speed-interruption',{...retained,...(error?.speedEvidence||{}),failureClass:terminalFailure});
       const failure=error?.speedEvidence;
       const detail=failure?` (${failure.failureClass}; history page ${failure.pageIndex}; ${failure.retryCount} retries; HTTP ${failure.responseStatus||'unavailable'}${failure.observedRows!=null?'; '+failure.observedRows+' rows':''}${failure.requestedPageLimit!=null?'; requested '+failure.requestedPageLimit:''})`:'';
       update(`Speed export ${outcome==='cancelled'?'cancelled': 'stopped: '+String(error?.message||error)+detail}. ${verifiedParts} parts verified this attempt; ${retained?.verifiedConversations||0} conversations already verified in ZIPs, ${retained?.unchangedSkipped||0} unchanged skipped, ${retained?.stagedConversations||0} staged this attempt. Use Speed / Resume or Start / Resume saved mode to keep verified parts and reuse completed local histories from the unfinished batch.`);

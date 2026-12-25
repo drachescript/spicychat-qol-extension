@@ -5,8 +5,179 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 const initial=()=>({version:1,outer:'',seeds:null,seedIndex:0,inner:'',rows:null,rowIndex:0,seedFound:false,visited:0,stored:0,enriched:0,skipped:0,bots:0,outerSeen:[],innerSeen:[],finished:false});
 function marker(r){return r.last_message_id&&uuid(r.last_message_id)&&r.updatedAt?JSON.stringify([r.last_message_id,String(r.updatedAt).slice(0,80),r.num_messages??r.message_count??null]):null;}
 function normalize(r,bot){const id=uuid(r?.id), b=uuid(r?.character_id)||bot;need(id&&b&&(!bot||b===bot),'Invalid conversation or bot identity');return {...r,id,character_id:b};}
-async function scan({state=initial(),read,store,storage,checkpoint,check=()=>{},progress=()=>{},maxBots=Infinity,force=false,resume=null,checkpointLane=null,pageProgress=()=>{},invalidations={},inventoryRows=null,completeProgress=()=>{},inventoryProgress=()=>{},cloneIdentities=new Set()}){
+
+const rpThemes=Object.freeze({fantasy:/\b(?:fantasy|magic|wizard|sorcerer|spellcasting)\b/i,dragons:/\bdragons?\b/i,mystery:/\b(?:mystery|detective|investigation|suspect)\b/i,adventure:/\b(?:adventure|quest|expedition)\b/i,scienceFiction:/\b(?:sci[- ]?fi|spaceship|starship|cyberpunk)\b/i,medieval:/\b(?:medieval|kingdom|knight|castle)\b/i,horror:/\b(?:horror|haunted|ghost story)\b/i,supernatural:/\b(?:supernatural|vampires?|werewol(?:f|ves)|ghosts?)\b/i,sliceOfLife:/\b(?:slice of life|coffee shop|roommates?|daily life)\b/i,romance:/\b(?:romance|romantic|love story)\b/i,space:/\b(?:space station|starship|space travel|planetary)\b/i});
+const rpDirectives=Object.freeze({agency:/\b(?:agency|control my character|speak for me|write for me|my actions)\b/i,perspective:/\b(?:first person|third person|point of view|pov)\b/i,length:/\b(?:response length|shorter|longer|paragraphs|concise)\b/i,pacing:/\b(?:pacing|slow down|time skip|rush)\b/i,repetition:/\b(?:repeat|repetition|repeating)\b/i,formatting:/\b(?:formatting|asterisks|quotation marks|dialogue format)\b/i,knowledge:/\b(?:omniscien\w*|mind reading|character knowledge|cannot know|does not know)\b/i,consistency:/\b(?:consisten\w*|contradiction|established facts|stay in character)\b/i,boundaries:/\b(?:boundar(?:y|ies)|consent|forced outcome|force my character)\b/i,assumptions:/\b(?:assum\w*|invent\w*|unsupported)\b/i});
+const rpValidKey=k=>typeof k==='string'&&/^[0-9a-f]{64}$/.test(k);
+const rpKeys=k=>({config:'dsqRpConfigV1:'+k,data:'dsqRpEvidenceV1:'+k,stage:'dsqRpStageV1:'+k});
+function rpAllowed(c,mode){return c?.version===1&&c.enabled===true&&c.history===true&&(mode!=='idle'||c.idle===true)&&(c.user===true||c.bot===true)&&(c.style===true||c.format===true||c.themes===true||c.ooc===true||c.context===true||c.patterns===true||c.variants===true&&c.bot===true);}
+// Finite, local-only observation vocabulary. Never infer preferences from roleplay text.
+const rpThemeIds=Object.freeze(Object.keys(rpThemes));
+const rpDirectiveIds=Object.freeze(Object.keys(rpDirectives));
+// Bounded narrative cues, not inferred preferences, sentiment or consent determinations.
+const rpPatterns=Object.freeze({agency:/\b(?:own choice|your choice|my choice|decide for (?:myself|yourself)|free to leave)\b/i,boundaries:/\b(?:boundar(?:y|ies)|respect (?:my|your) (?:space|decision)|asked permission)\b/i,repair:/\b(?:apolog(?:y|ize|ise|ized|ised)|make amends|forgive|work things out)\b/i,conflict:/\b(?:argument|disagree(?:ment)?|confront(?:ation)?|misunderstanding)\b/i,comfort:/\b(?:reassur(?:e|ed|ance)|comfort(?:ed|ing)?|quiet companionship|safe space)\b/i,continuity:/\b(?:as (?:we|you|I) (?:agreed|discussed)|remember(?:ed)? when|earlier that (?:day|night)|last time)\b/i});
+const rpPatternIds=Object.freeze(Object.keys(rpPatterns));
+const rpStyleNums=['words','paragraphs','sentences','dialogue','actions','firstPerson','thirdPerson','lowercaseStart','questions','exclamations'];
+const rpStamp=v=>{if(v===null||v===undefined||v==='')return null;const n=typeof v==='number'?v:Date.parse(v);return Number.isFinite(n)&&n>=946684800000&&n<=Date.now()+86400000?n:null;};
+function rpMeasure(row,c){
+ if(!row||row.is_alternative===true||typeof row.content!=='string'||!['user','bot'].includes(row.role)||!c[row.role])return null;
+ if(!c.style&&!c.format&&!c.themes&&!c.patterns&&!((c.ooc||c.context)&&row.role==='user'))return null;
+ const text=row.content.slice(0,12000),r={role:row.role};
+ if(c.style){
+  const words=(text.match(/[\p{L}\p{N}]+/gu)||[]).length,first=text.match(/\p{L}/u)?.[0];
+  r.words=words;r.paragraphs=text.trim()?text.trim().split(/\n\s*\n/).length:0;
+  r.sentences=text.trim()?Math.max(1,(text.match(/[.!?]+(?=\s|$|["”])/g)||[]).length):0;
+  r.dialogue=/["“][^"”\n]+["”]/.test(text)?1:0;r.actions=/\*[^*\n]+\*|_[^_\n]+_/.test(text)?1:0;
+  r.firstPerson=/\b(?:I|me|my|mine|myself)\b/i.test(text)?1:0;r.thirdPerson=/\b(?:he|she|they|his|her|their)\b/i.test(text)?1:0;
+  r.lowercaseStart=first&&first.toLowerCase()===first&&first.toUpperCase()!==first?1:0;r.questions=(text.match(/\?/g)||[]).length;r.exclamations=(text.match(/!/g)||[]).length;
+ }
+ if(c.format)r.formatted=/\*[^*\n]+\*|_[^_\n]+_/.test(text)?1:0;
+ if(c.themes)r.themes=rpThemeIds.filter(k=>rpThemes[k].test(text));
+ if(c.patterns)r.patterns=rpPatternIds.filter(k=>rpPatterns[k].test(text));
+ if((c.ooc||c.context)&&row.role==='user'){
+  const explicit=text.split(/\r?\n/).filter(line=>/^\s*(?:[[(]?\s*ooc\s*[:\-]|\/cmd\b|\(\(\s*ooc\b)/i.test(line)).join('\n');
+  if(c.ooc){r.ooc=explicit?1:0;r.directives=explicit?rpDirectiveIds.filter(k=>rpDirectives[k].test(explicit)):[];}
+  if(c.context){
+   r.context=explicit?1:0;r.requests=[];r.corrections=[];r.praise=[];r.accept=[];r.reject=[];r.conflict=[];
+   // Restrict direction to explicit marked clauses; never interpret fictional
+   // dialogue, continuation, deletion or regeneration as satisfaction.
+   for(const clause of explicit.split(/[.!?;\n]+|\b(?:but|however|whereas|although|except that)\b/i).slice(0,60)){
+    const negative=/\b(?:do not|don't|dont|never|stop|avoid|please no|no more|not want|hate|dislike|unwanted)\b/i.test(clause)||/^\s*(?:not(?! only\b)|no)\s+/i.test(clause);
+    const positive=/\b(?:i (?:like|love|enjoy|prefer|want)|please (?:keep|continue|use|include)|more of)\b/i.test(clause);
+    const correction=/\b(?:stop|don't|do not|never|avoid|again|already told|instead|correct|wrong|not what)\b/i.test(clause);
+    const request=/\b(?:please|keep|use|make|should|prefer|want|stop|don't|do not|avoid|never)\b/i.test(clause);
+    for(const k of rpDirectiveIds)if(rpDirectives[k].test(clause)){if(request)r.requests.push(k);if(correction)r.corrections.push(k);}
+    for(const k of rpThemeIds)if(rpThemes[k].test(clause)){if(positive&&negative)r.conflict.push(k);else if(negative)r.reject.push(k);else if(positive)r.accept.push(k);}
+    if(!negative&&/\b(?:great response|good response|love this response|perfect response|well written|good job)\b/i.test(clause))r.praise.push('response');
+   }
+   for(const k of ['requests','corrections','praise','accept','reject','conflict'])r[k]=[...new Set(r[k])];
+   for(const k of r.accept.filter(k=>r.reject.includes(k))){r.conflict.push(k);r.accept=r.accept.filter(v=>v!==k);r.reject=r.reject.filter(v=>v!==k);}r.conflict=[...new Set(r.conflict)];
+  }
+ }
+ return r;
+}
+function rpAdd(stage,r){
+ const role=stage.roles[r.role]||{sample:0,words:0,paragraphs:0,formatted:0,ooc:0,themes:{},directives:{}};
+ role.sample++;for(const [field,coverage] of [["words","styleSamples"],["sentences","extendedStyleSamples"],["formatted","formatSamples"],["themes","themeSamples"],["ooc","oocSamples"],["context","contextSamples"],["patterns","patternSamples"]])if(Object.hasOwn(r,field))role[coverage]=(role[coverage]||0)+1;
+ for(const k of [...rpStyleNums,'formatted','ooc','context'])if(Object.hasOwn(r,k))role[k]=(role[k]||0)+r[k];
+ if(Object.hasOwn(r,'words')){const bins=role.lengthBins||(role.lengthBins=[0,0,0,0,0,0,0]);const bin=[10,25,50,100,250,500].findIndex(v=>r.words<=v);bins[bin<0?6:bin]++;}
+ for(const k of ['themes','directives','requests','corrections','praise','accept','reject','conflict','patterns'])for(const v of r[k]||[]){const out=role[k]||(role[k]={});out[v]=(out[v]||0)+1;}
+ stage.roles[r.role]=role;
+}
+// Stats are bounded by conversations rather than letting long chats dominate.
+function rpSummary(records,{scope='all',days=0,now=Date.now()}={}){
+ const totals={user:{},bot:{}},cohorts={recent:{chats:0,themes:{}},previous:{chats:0,themes:{}}},signals={},problems={},patterns={},bots=new Set();let chats=0,unknownDate=0,unknownPersona=0,alternativeRows=0,variantChats=0;
+ const number=v=>Number.isSafeInteger(v)&&v>=0?v:0,window=Number(days)>0?Math.min(3650,Number(days))*86400000:0;
+ for(const r of Object.values(records||{})){
+  if(!r||typeof r!=='object')continue;
+  if(scope==='unknown'?!!uuid(r.personaId):scope!=='all'&&scope!==uuid(r.personaId))continue;
+  const at=rpStamp(r.activityAt),u=r.roles?.user||{};
+  if(at&&at>=now-60*86400000&&number(u.themeSamples)>0){const c=at>=now-30*86400000?cohorts.recent:cohorts.previous;c.chats++;for(const k of rpThemeIds)if(number(u.themes?.[k]))c.themes[k]=(c.themes[k]||0)+1;}
+  if(window&&(!at||at<now-window))continue;
+  chats++;if(r.variants?.coverage===true){variantChats++;alternativeRows+=number(r.variants.alternativeRows);}if(!at)unknownDate++;if(!uuid(r.personaId))unknownPersona++;if(uuid(r.botId))bots.add(r.botId);
+  for(const role of ['user','bot']){
+   const x=r.roles?.[role];if(!x)continue;const t=totals[role];
+   for(const k of ['sample',...rpStyleNums,'formatted','ooc','context','styleSamples','extendedStyleSamples','formatSamples','themeSamples','oocSamples','contextSamples','patternSamples'])t[k]=(t[k]||0)+number(x[k]);
+   if(Array.isArray(x.lengthBins)&&x.lengthBins.length===7){const bins=t.lengthBins||(t.lengthBins=[0,0,0,0,0,0,0]);for(let i=0;i<7;i++)bins[i]+=number(x.lengthBins[i]);}
+   for(const field of ['themes','directives','requests','corrections','praise','accept','reject','conflict'])for(const k of (field==='praise'?['response']:['themes','accept','reject','conflict'].includes(field)?rpThemeIds:rpDirectiveIds)){const n=number(x[field]?.[k]);if(n){const out=t[field]||(t[field]={});out[k]=(out[k]||0)+n;}}
+  }
+  for(const role of ['user','bot'])for(const k of rpPatternIds){const n=number(r.roles?.[role]?.patterns?.[k]);if(n){const v=patterns[k]||(patterns[k]={user:0,bot:0,userMessages:0,botMessages:0});v[role]++;v[role+'Messages']+=n;}}
+  for(const k of rpThemeIds){
+   const v=signals[k]||(signals[k]={user:0,bot:0,accept:0,reject:0,conflict:0});
+   if(number(u.themes?.[k]))v.user++;if(number(r.roles?.bot?.themes?.[k]))v.bot++;
+   if(number(u.conflict?.[k])||number(u.accept?.[k])&&number(u.reject?.[k]))v.conflict++;else{if(number(u.accept?.[k]))v.accept++;if(number(u.reject?.[k]))v.reject++;}
+  }
+  for(const k of rpDirectiveIds)if(number(u.corrections?.[k])){const v=problems[k]||(problems[k]={chats:0,messages:0});v.chats++;v.messages+=number(u.corrections[k]);}
+
+ }
+ return {chats,bots:bots.size,unknownDate,unknownPersona,totals,signals,problems,cohorts,patterns,alternativeRows,variantChats};
+}
+// Revoking individual collection permissions removes derived evidence for those dimensions.
+function rpPrune(records,c){
+ const out={};
+ for(const [id,r] of Object.entries(records||{})){
+  if((c.excluded||[]).includes(id)||(c.excluded||[]).includes(r.botId))continue;
+  const roles={};
+  for(const name of ['user','bot']){
+   if(!c[name]||!r.roles?.[name])continue;
+   const x={...r.roles[name]};
+   for(const [enabled,fields] of [[c.style,[...rpStyleNums,'lengthBins','styleSamples','extendedStyleSamples']],[c.format,['formatted','formatSamples']],[c.themes,['themes','themeSamples']],[c.ooc,['directives','ooc','oocSamples']],[c.patterns,['patterns','patternSamples']],[c.context&&name==='user',['context','contextSamples','requests','corrections','praise','accept','reject','conflict']]])if(!enabled)for(const field of fields)delete x[field];
+   if(['styleSamples','formatSamples','themeSamples','oocSamples','contextSamples','patternSamples'].some(k=>x[k]>0))roles[name]=x;
+  }
+  if(!Object.keys(roles).length&&!(c.variants&&c.bot&&r.variants?.coverage))continue;
+  const row={...r,roles,sample:Object.values(roles).reduce((n,x)=>n+(x.sample||0),0)};
+  if(!c.variants||!c.bot)delete row.variants;
+  if(!c.personas){delete row.personaId;delete row.personaAttribution;}
+  out[id]=row;
+ }
+ return out;
+}
+function rpRetention(c){
+ const count=Number(c?.retainCount),days=Number(c?.retainDays);
+ return {count:Number.isSafeInteger(count)&&count>=25&&count<=1000?count:500,days:Number.isSafeInteger(days)&&days>=0&&days<=3650?days:0};
+}
+function rpRetain(records,c,now=Date.now()){
+ const {count,days}=rpRetention(c),cutoff=now-days*86400000;
+ return Object.fromEntries(Object.entries(records||{}).filter(([id,r])=>r&&(!days||!rpStamp(r.observedAt)||r.observedAt>=cutoff)).sort((a,b)=>(Number(b[1].observedAt)||0)-(Number(a[1].observedAt)||0)||a[0].localeCompare(b[0])).slice(0,count));
+}
+async function rpReader(account,mode,cloneIdentities,lane,diagnostic){
+ if(!rpValidKey(account)||typeof chrome==='undefined'||!chrome.storage?.local||!globalThis.navigator?.locks?.request)return null;
+ const k=rpKeys(account);if(lane==='rp-target')k.stage+=':target';const read=async key=>(await chrome.storage.local.get(key))[key];
+ let initial;try{initial=await read(k.config);}catch{return null;}
+ if(!rpAllowed(initial,mode))return null;
+ const active=async()=>{const c=await read(k.config);return rpAllowed(c,mode)&&c.revision===initial.revision?c:null;};
+ let stage=null,analysisMs=0,checkpointMs=0,processedPages=0,reusedPages=0,cancelledPages=0;const emit=meta=>{try{diagnostic(meta);}catch{}};
+ const allowed=(c,row)=>!(/\b(?:counter bot|test driver|automated test)\b/i.test(row.botName||""))&&!cloneIdentities.has(row.id)&&!(c.excluded||[]).includes(row.id)&&!(c.excluded||[]).includes(row.character_id);
+ return {
+  interrupted(error){
+   if(!stage&&!processedPages&&!reusedPages&&!cancelledPages)return;
+   emit({ok:false,cancelled:/pause|cancel|interrupt|stop/i.test(String(error?.message||'')),processedPages,reusedPages,cancelledPages,checkpointMs,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs)});
+  },
+  async page(row,identity,head,ordinal,rows){
+   if(stage?.identity===identity&&stage.head===head&&stage.sample>=600&&(!initial.variants||!initial.bot||stage.alternativeIds?.length>=600)){reusedPages++;return;}
+   const started=performance.now();
+   try{
+    const c=await active();if(!c||!allowed(c,row)){stage=null;cancelledPages++;return;}
+    if(!stage||stage.identity!==identity||stage.head!==head){
+     stage=await read(k.stage);
+     if(stage?.schema!==2||stage?.identity!==identity||stage.head!==head||stage.revision!==c.revision){stage=ordinal===1?{schema:2,revision:c.revision,identity,head,ordinal:0,ids:[],roles:{},sample:0}:null;}
+    }
+    if(!stage||stage.ordinal>=ordinal||stage.ordinal!==ordinal-1){reusedPages++;return;}
+    // The first 600 distinct eligible records per verified history are a
+    // bounded sample. No text, quotes or model prompts are retained.
+    if(stage.sample>=600&&(!c.variants||!c.bot||stage.alternativeIds?.length>=600))return;
+    const ids=new Set(stage.ids),alternativeIds=new Set(stage.alternativeIds||[]);
+    for(const row of rows){const id=uuid(row.id);if(!id)continue;
+     if(row.is_alternative===true){if(c.variants&&c.bot&&row.role==='bot'&&alternativeIds.size<600)alternativeIds.add(id);continue;}
+     if(stage.sample>=600||ids.has(id))continue;const r=rpMeasure(row,c);if(!r)continue;ids.add(id);rpAdd(stage,r);stage.sample++;}
+    if(c.variants&&c.bot)stage.alternativeIds=[...alternativeIds];
+    stage.ids=[...ids];stage.ordinal=ordinal;
+    const checkpointStarted=performance.now();
+    await navigator.locks.request('dsq-rp:'+account,async()=>{if(await active())await chrome.storage.local.set({[k.stage]:stage});else{stage=null;cancelledPages++;}});
+    checkpointMs+=performance.now()-checkpointStarted;processedPages++;
+   }catch{stage=null;}finally{analysisMs+=performance.now()-started;}
+  },
+  async complete(row,identity,snapshot,pages){
+   try{
+    const c=await active();if(!c||!allowed(c,row)||!snapshot.complete||snapshot.attribution!=='verified-native'){emit({ok:false,cancelled:true,processedPages,reusedPages,cancelledPages,checkpointMs,durationMs:analysisMs});return;}
+    await navigator.locks.request('dsq-rp:'+account,async()=>{
+     if(!await active())return;
+     const s=stage?.identity===identity?stage:await read(k.stage);
+     if(!s||s.schema!==2||s.identity!==identity||s.revision!==c.revision||s.ordinal!==pages&&(s.sample<600||c.variants&&c.bot&&(s.alternativeIds?.length||0)<600)){emit({ok:false,processed:0,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs),checkpointMs,processedPages,reusedPages,cancelledPages});return;}
+     const old=await read(k.data),records=old?.version===1&&old.records&&typeof old.records==='object'?old.records:{};
+     if(s.sample||c.variants&&c.bot)records[row.id]={schema:2,...(c.variants&&c.bot?{variants:{coverage:true,alternativeRows:s.alternativeIds?.length||0}}:{}),botId:row.character_id,observedAt:Date.now(),activityAt:rpStamp(snapshot.newest),...(c.personas===true&&uuid(snapshot.personaId)?{personaId:uuid(snapshot.personaId),personaAttribution:"conversation-association"}:{}),sample:s.sample,roles:s.roles,revision:c.revision};else delete records[row.id];
+     // Retain bounded, newest completed observations only; no additional reads.
+     const bounded=rpRetain(records,c);
+     await chrome.storage.local.set({[k.data]:{version:1,records:bounded}});await chrome.storage.local.remove(k.stage);stage=null;emit({ok:true,processed:s.sample,stored:Object.keys(bounded).length,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs),checkpointMs,processedPages,reusedPages,cancelledPages});
+    });
+   }catch{emit({ok:false,processed:0,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs),checkpointMs,processedPages,reusedPages,cancelledPages});}finally{analysisMs=checkpointMs=processedPages=reusedPages=cancelledPages=0;} // Optional learning never prevents native scan completion.
+  }
+ };
+}
+
+async function scan({state=initial(),read,store,storage,checkpoint,check=()=>{},progress=()=>{},maxBots=Infinity,force=false,resume=null,checkpointLane=null,pageProgress=()=>{},invalidations={},inventoryRows=null,completeProgress=()=>{},inventoryProgress=()=>{},cloneIdentities=new Set(),rpAccount=null,rpMode="manual",rpDiagnostic=()=>{}}){
 need(state.version===1,'Invalid scan checkpoint');
+const rp=await rpReader(rpAccount,rpMode,cloneIdentities,checkpointLane,rpDiagnostic);
 const durable=checkpointLane!==null;if(durable){need(!!store.checkpointAppend&&!!store.checkpointLoad&&!!store.checkpointClear&&!!globalThis.crypto?.subtle,'Durable history checkpoint unavailable');resume||={};}
 const resetResume=()=>{if(resume)for(const key of Object.keys(resume))delete resume[key];};
 async function headKey(r){
@@ -23,7 +194,7 @@ async function headKey(r){
 async function save(){await checkpoint(state);progress(state);}
 async function call(action,extra={}){check();const r=await read(action,extra);check();need(r?.ok,r?.error||'Native read failed');need(Array.isArray(r.rows)&&r.rows.length<=(action==='history'?10000:100),'Invalid native page');return r;}
 function nextCursor(rows,field,old,seen){const next=uuid(rows.at(-1)?.[field]);need(next&&next!==old&&!seen.includes(next),'Native pagination repeated or has no cursor');seen.push(next);need(seen.length<=10000,'Pagination limit reached');return next;}
-while(!state.finished&&state.bots-startBots<maxBots){
+try{while(!state.finished&&state.bots-startBots<maxBots){
  check();
  if(!state.seeds){const r=await call('list',{cursor:state.outer});state.seeds=r.rows.map(x=>normalize(x));state.seedIndex=0;if(!state.seeds.length){state.finished=true;await save();break;}await save();}
  if(state.seedIndex>=state.seeds.length){if(state.targeted||state.inventoryPlan||state.seeds.length<100){state.finished=true;await save();break;}state.outer=nextCursor(state.seeds,'character_id',state.outer,state.outerSeen);state.seeds=null;await save();continue;}
@@ -74,6 +245,7 @@ while(!state.finished&&state.bots-startBots<maxBots){
    try{
      const compact=acc.add({conversationId:row.id,messages:r.rows});
      const newCount=n+r.rows.length;
+     if(rp)await rp.page(row,identity,head,durable?header.pages+1:seen.size+1,r.rows);
      if(durable){const updated={...header,head,cursor:next,pages:header.pages+1,records:newCount,terminal};const at=Date.now();await store.checkpointAppend(checkpointLane,updated,compact);header=updated;pageProgress({pages:header.pages,records:newCount,checkpointMs:Date.now()-at});}
      n=newCount;if(!terminal)seen.add(next);cursor=next;complete=terminal;
      if(resume)Object.assign(resume,{identity,header,head,cursor,n,acc,seen,terminal});
@@ -85,12 +257,13 @@ while(!state.finished&&state.bots-startBots<maxBots){
   // statistics transaction AND outer conversation cursor have both committed.
   resetResume();
   const snapshot=acc.finish({reportedRetrieved:n,sourceComplete:true});snapshot.scanMarker=m;if(metadataMarker)snapshot.metadataMarker=metadataMarker;
-  const result=await store.putBatch([snapshot]);need(result[0].status!=='conflict','History identity or capture conflict');completedJournal=durable;completeProgress(snapshot);if(!snapshot.complete)state.partial=(state.partial||0)+1;if(result[0].status==='stored')state.stored++;else if(result[0].status==='enriched')state.enriched=(state.enriched||0)+1;
+  const result=await store.putBatch([snapshot]);need(result[0].status!=='conflict','History identity or capture conflict');completedJournal=durable;completeProgress(snapshot);if(rp)await rp.complete(row,identity,snapshot,durable?header.pages:seen.size+1);if(!snapshot.complete)state.partial=(state.partial||0)+1;if(result[0].status==='stored')state.stored++;else if(result[0].status==='enriched')state.enriched=(state.enriched||0)+1;
  }
  state.rowIndex++;state.visited++;await save();if(completedJournal)await store.checkpointClear(checkpointLane,identity);
 }
 if(durable&&state.finished)await store.checkpointClear(checkpointLane);
 return state;
+}catch(error){rp?.interrupted(error);throw error;}
 }
-const api={initial,scan,marker};if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQYourStatsScan=Object.freeze(api);
+const api={initial,scan,marker,rpMeasure,rpAllowed,rpSummary,rpPrune,rpRetention,rpRetain,rpThemeIds,rpDirectiveIds,rpPatternIds};if(typeof module==='object'&&module.exports)module.exports=api;else globalThis.DSQYourStatsScan=Object.freeze(api);
 })();

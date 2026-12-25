@@ -184,13 +184,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return Number.isFinite(value) ? value : null;
   }
 
+  function chatRowBotId(href) {
+    try {
+      const url = new URL(href, location.origin);
+      if (url.origin !== location.origin) return null;
+      return url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?chat\/([^/?#]+)/i)?.[1]?.toLowerCase() || null;
+    } catch { return null; }
+  }
+
+  function chatRowBlocked(id) {
+    return !!DS.state.blockedBotIdSet?.has(id);
+  }
+
+  // Only decorate confirmed blocked IDs. The badge is independent of sorting,
+  // search and filtering, and never hides or deletes a conversation.
+  DS.applyChatListBlockedBadges = function applyChatListBlockedBadges(rows = [], enabled = false) {
+    if (!enabled && !DS.state.chatListBlockedBadgesWereActive) return;
+    const wanted = new Set();
+    if (enabled) for (const item of rows) {
+      if (!chatRowBlocked(item.id) || DS.pendingBlockedBotAdds?.get(item.id)?.state === "pending") continue;
+      wanted.add(item.row);
+      setRowClass(item.row, "ds-qol-chat-row-blocked", true);
+    }
+    for (const row of DS.qsa(".ds-qol-chat-row-blocked")) {
+      if (!wanted.has(row)) setRowClass(row, "ds-qol-chat-row-blocked", false);
+    }
+    DS.state.chatListBlockedBadgesWereActive = enabled === true;
+  };
+
   DS.collectChatRows = function collectChatRows() {
     const rows = [];
     const seen = new Set();
     const tested = new WeakMap(); // Per-pass cache, never reused after React mutations.
 
     DS.qsa("a[href*='/chat/']").forEach(anchor => {
-      const id = DS.chatIdFromHref(anchor.href);
+      const id = chatRowBotId(anchor.href);
       if (!id) return;
 
       let el = anchor;
@@ -206,7 +234,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             // Most ancestors are not rows. Avoid querying descendants and
             // reading large text trees until they pass cheap class checks.
             const chatLinks = DS.qsa("a[href*='/chat/']", el);
-            const validLinks = chatLinks.filter(link => DS.chatIdFromHref(link.href)).length;
+            const validLinks = chatLinks.filter(link => chatRowBotId(link.href)).length;
             if (validLinks >= 1 && validLinks <= 3) {
               const textLen = DS.normalize(el.textContent).length;
               looksLikeRow = textLen > 10 && textLen < 2600;
@@ -447,13 +475,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let visible = 0;
 
     for (const item of rows) {
-      const blocked = !!DS.state.blockedBotIdSet?.has(item.id);
+      const blocked = chatRowBlocked(item.id);
       const count = messageFilter === "all" ? NaN : DS.getChatRowMessageCount(item.row);
       const messagesMatch = matchesMessageFilter(count, messageFilter);
       const savedMatches = matchesSavedFilter(item.id, savedFilter);
       const blockedMatches = blockedFilter === "all" || (blockedFilter === "blocked" ? blocked : !blocked);
       const matches = messagesMatch && savedMatches && blockedMatches;
-      setRowClass(item.row, "ds-qol-chat-row-blocked", blocked);
       setRowDataset(item.row, "dsQolBlocked", blocked ? "1" : "0");
       setRowClass(item.row, "ds-chat-row-hidden-by-filter", !matches);
       if (matches && !item.row.classList.contains("ds-chat-row-hidden-by-search")) visible += 1;
@@ -1055,8 +1082,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyChatListTools = function applyChatListTools() {
     const { settings } = DS.state;
     const onList = settings.enabled && DS.isChatListPage();
-    const needsRows = onList && (settings.showChatListTools || settings.enableChatOrganizer || settings.chatListTwoColumns || settings.chatListPopoutShortcut || settings.chatListRenameShortcut);
+    const needsRows = onList && (settings.showChatListTools || settings.showChatListBlockedBadge || settings.enableChatOrganizer || settings.chatListTwoColumns || settings.chatListPopoutShortcut || settings.chatListRenameShortcut);
     const sharedRows = needsRows ? DS.collectChatRows() : undefined;
+    DS.applyChatListBlockedBadges(sharedRows || [], onList && settings.showChatListBlockedBadge === true);
     DS.applyChatListExtras?.(sharedRows);
     if (!onList || !settings.showChatListTools) {
       DS.applyChatOrganizer?.(sharedRows);

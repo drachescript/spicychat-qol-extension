@@ -1411,6 +1411,41 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
+  // Profile-only classification; never infer from tags or avatar flags.
+  let nsfwVisit = null;
+  DS.applyActualNsfwBadge = function () {
+    const id = location.pathname.match(/^\/chatbot\/([0-9a-f-]{36})\/?$/i)?.[1]?.toLowerCase();
+    const enabled = DS.state?.settings?.enabled && DS.state.settings.showActualNsfwBadge;
+    const remove = () => document.querySelectorAll('.ds-actual-nsfw-badge').forEach(n => n.remove());
+    if (!enabled || !id) { nsfwVisit = null; remove(); return; }
+    if (nsfwVisit?.id !== id) { remove(); nsfwVisit = {id, next:0, pending:false, value:null}; }
+    const visit = nsfwVisit;
+    const render = () => {
+      if (nsfwVisit !== visit || !DS.state?.settings?.enabled || !DS.state.settings.showActualNsfwBadge || !location.pathname.match(/^\/chatbot\/([0-9a-f-]{36})\/?$/i) || !location.pathname.toLowerCase().includes(id)) return;
+      if (visit.value !== true) { remove(); return; }
+      const headings = [...document.querySelectorAll('main h1, h1')];
+      const heading = headings.find(h => h.textContent.trim() === visit.name) || (headings.length === 1 ? headings[0] : null);
+      if (!heading) return;
+      if (heading.querySelector('.ds-actual-nsfw-badge')) return;
+      remove();
+      const badge = document.createElement('span');
+      badge.className = 'ds-actual-nsfw-badge'; badge.dataset.dsOwned = '1';
+      badge.textContent = 'NSFW'; badge.title = 'SpicyChat API classification (independent of public tags)';
+      heading.append(badge);
+    };
+    render();
+    if (visit.pending || Date.now() < visit.next) return;
+    visit.pending = true;
+    void DS.fetchResearchCharacterMetadata(id).then(result => {
+      if (nsfwVisit !== visit) return;
+      const row = result?.record;
+      visit.value = result?.ok && typeof row?.is_nsfw === 'boolean' ? row.is_nsfw : null;
+      visit.name = String(row?.name || row?.character_name || '').trim();
+      visit.next = Date.now() + (visit.value === null ? 60000 : 300000);
+      render();
+    }).catch(() => { visit.next = Date.now() + 60000; visit.value = null; if (nsfwVisit === visit) remove(); }).finally(() => { visit.pending = false; });
+  };
+
   DS.fetchCharacterArchiveData = async function fetchCharacterArchiveData(botId) {
     const id = String(botId || "").trim().toLowerCase();
     if (!id) return null;

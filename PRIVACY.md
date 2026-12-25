@@ -1,11 +1,11 @@
 # SpicyChat QoL — Privacy Policy
 
 **Effective date:** July 7, 2026  
-**Last updated:** December 5, 2026
+**Last updated:** December 23, 2026
 
 ## 1. Overview and scope
 
-SpicyChat QoL is an independent DragonScript community project that adds user-configurable tools to the SpicyChat website. This **single policy applies to both** the Chrome/Chromium and Firefox browser extensions and the **SpicyChat QoL Android companion app**, including the shared QoL features and Android-native functionality described below. It may be published in both the extension and Android repositories; both copies refer to the same data-handling policy.
+SpicyChat QoL is an independent DragonScript community project that adds user-configurable tools to the SpicyChat website. This **single policy applies to both** the Chrome/Chromium and Firefox browser extensions and the **SpicyChat QoL Android companion app**, including the shared QoL features and Android-native functionality described below. It may be published in both the extension and Android repositories; both copies refer to the same data-handling policy. The canonical public version is [spicychatqol.drache.uk/privacy.html](https://spicychatqol.drache.uk/privacy.html).
 
 SpicyChat QoL is not affiliated with, endorsed by, or operated by SpicyChat or NextDay AI.
 
@@ -17,7 +17,7 @@ QoL does not collect centralized feature-usage telemetry: it does not automatica
 
 This does **not** mean that information can never reach DragonScript-operated services. When a user explicitly configures optional QoL Cloud synchronization, selected settings (including feature preferences), supported lists and account/device metadata may be transmitted and retained for synchronization (section 6). Other optional integrations, public Archive contributions, managed Creator Tools connections and voluntarily shared support reports have separate data flows described in this policy. Public catalog and update requests may also disclose ordinary network metadata. Configured workflows may run automatically after authorization, including on a schedule.
 
-The browser's SpicyChat host permissions allow the extension to access the site within the user's browser to deliver its features. They do not by themselves give the developer remote access to the user's device, local extension storage, account or private conversations. The developer has no routine access to data stored only on the user's device, but administrative access to data retained by DragonScript-operated services may be possible. Cloud sync should not be assumed to be inaccessible to the service operator. Ordinary local QoL functionality does not require a DragonScript account or Cloud Sync.
+The browser's SpicyChat host permissions allow the extension to access the site within the user's browser to deliver its features. They do not by themselves give the developer remote access to the user's device, local extension storage, account or private conversations. The developer has no routine access to data stored only on the user's device, but administrative access to data retained by DragonScript-operated services may be possible. Ordinary Cloud settings and list sync should not be assumed to be inaccessible to the service operator. Separately enabled private sync categories use client-side encryption as explained in section 6.1; that does not conceal all account or transfer metadata. Ordinary local QoL functionality does not require a DragonScript account or Cloud Sync.
 
 ## Privacy FAQ
 
@@ -39,11 +39,15 @@ No. Ordinary local QoL functionality does not require a DragonScript account or 
 
 **Can Cloud Sync receive my feature settings?**
 
-Yes. If you enable settings synchronization, the DragonScript-operated service receives and retains the selected settings, which may reveal which features are enabled, as well as selected list data and account/device metadata within the configured scope. This supports synchronization, not feature-usage analytics.
+Yes. If you enable settings synchronization, the DragonScript-operated service receives and retains the selected settings, which may reveal which features are enabled, as well as selected list data and account/device metadata within the configured scope. This supports synchronization, not feature-usage analytics. Private scanner, recommendation and supported Persona snapshots have separate encrypted synchronization controls.
+
+**Does QoL For You send my chats or interests to an AI service?**
+
+QoL For You ranks recommendations locally using enabled signals such as Favorites, usage counts, public bot metadata, reviews and preferences. The ordinary recommendation scanner does not send private conversation text to Archive. Optional topic-based discovery can send public search words reflecting your interests to SpicyChat's search infrastructure and, if separately enabled, to Archive. An encrypted private sync option can share selected profile and scanner data with your linked devices. See sections 5.2, 6.1 and 8.
 
 **Can the developer access my data?**
 
-The developer has no routine access to data that stays solely on your device. Administrative access to data stored by DragonScript-operated services may be possible; do not assume synchronized data is inaccessible to the operator. Data you deliberately share in support reports or other integrations may also be received.
+The developer has no routine access to data that stays solely on your device. Administrative access to data stored by DragonScript-operated services may be possible. Ordinary settings/list synchronization is distinct from encrypted private snapshots; encryption protects snapshot contents under the conditions described in section 6.1, not every item of service metadata. Data you deliberately share in support reports or other integrations may also be received.
 
 **Does local-first mean nothing ever leaves my device?**
 
@@ -75,6 +79,8 @@ Depending on enabled features, QoL may access or process:
 - Account-associated conversation statistics, message and word counts, activity dates, writing statistics, estimated session durations, character and Persona usage, and locally observed generation and interaction statistics.
 - Generation metadata, including requested or observed AI models, generation types, durations, outcomes, regenerations, continuations, and usage restriction observations.
 - Device idle-state information required for enabled background scanning and maintenance features.
+
+Additional local data may include recommendation profiles, inferred interests and feedback, private chatbot reviews, Persona associations and revisions, scanner progress, native conversation identity and clone evidence, and collection sorting or recovery records. Interests, ratings and Persona associations can be sensitive even when they contain no chat text.
 
 QoL does not intentionally inspect unrelated browsing history. Extra origin access is requested or used for a described feature, not for unrelated tracking.
 
@@ -123,6 +129,30 @@ Statistics and operation observations are associated with locally recognized acc
 
 Your Stats is not a DragonScript-operated analytics or advertising telemetry service. Its statistics are stored locally and are not automatically submitted to DragonScript merely because the feature is enabled. Users may generate and share aggregate statistics exports or activity summaries. Screenshot privacy controls can hide selected identifying information when displaying statistics; users should review exported statistics and screenshots before sharing them.
 
+### 5.2 Shared scanner and QoL For You
+
+QoL For You is an optional personalized discovery feature. The normal native recommendation view remains available. On a fresh supported desktop installation, QoL For You placement defaults to native recommendations and Archive-assisted discovery is off. Existing user settings may be preserved.
+
+When enabled, recommendation profiles can use selected signals including Favorites, Later and opened history, confirmed conversation and user-message counts, bot and creator metadata, names, titles, tags, available public greetings, personalities and scenarios, collections, user-entered interests and exclusions, Persona associations, ratings, review text and feedback. Profiles can be manually configured or suggested using local evidence. A recommendation is an estimate of interest, not a verified personal characteristic. Ranking and profile learning are performed locally.
+
+The shared scanner can retrieve accessible native information for Your Stats, QoL For You, Favorites, collections and public metadata. It can run manually or, where supported and enabled, incrementally or in the background. Deep-history tasks may retrieve actual conversation pages and temporarily process text to calculate derived statistics and verify message identity, speaker, counts, model and other supported evidence. Ordinary scanner summaries and checkpoints are designed to exclude raw private message text and message media URLs. They may retain account-scoped IDs, dates, counts, public metadata and progress. This differs from a deliberately requested chat export, which can retain actual messages. Optional saved Memory counts and similar evidence do not require sharing Memory text.
+
+Current recommendation learning uses interaction/activity evidence and available public bot descriptions; it is not a general semantic analysis service for the user's private conversation content. Disabling a recommendation or scanner task does not necessarily delete its previous records. Private reviews are private local data unless the user exports them or enables a supported private synchronization or backup.
+
+Optional public catalog lookups are a separate network operation: public bot IDs and public search/refinement words may be sent to SpicyChat or Archive to obtain candidates or metadata. Separate profile controls allow learned or user-selected topic words to be used in these searches; these topic searches are off by default on new profiles. Such terms can reveal interests even when no private review or message text is sent. See section 8 for Archive handling.
+
+### 5.3 Persona Library, backups, history and restoration
+
+Supported features can keep local Persona drafts and revisions, names, descriptions, notes, pictures, native IDs and QoL Mini IDs, assignment rules, historical conversation associations, corrections and linked Lorebook information. Local identifiers and saved associations are used to organize Personas without changing native identity merely because a name changes. A manual history correction adjusts QoL's local evidence rather than the native conversation.
+
+Optional automatic Persona backup can discover accessible native Personas, refresh changed copies and preserve a copy before certain user-initiated deletion workflows. These reads use the existing SpicyChat account; QoL does not itself delete a native Persona as part of the backup. Native creation or restoration requires review and a supported SpicyChat operation. Pictures may be loaded from user-selected files or HTTPS image URLs; remote hosts receive the requested URL and ordinary network metadata. Local copies and revisions can remain after the original Persona changes or disappears.
+
+Persona Library and history corrections are local unless the user chooses a portable backup, native operation or separately authorized synchronization. Supported encrypted Persona Library sync has separate consent for sharing avatar data, and received versions can be reviewed before import (section 6.1). Availability differs by platform. An imported or synced Persona copy is not automatically a native SpicyChat Persona.
+
+### 5.4 Export recovery and incremental backups
+
+Chat and research exporters may retain verified local checkpoints, recovered pages, saved ZIP baselines and conversation identifiers to resume interrupted exports, merge parts, detect changed histories or avoid re-exporting unchanged conversations. Unlike the shared statistics scanner, export recovery may contain actual chat messages, Memories and other selected private content. On supported Android builds, a locally stored chat-export journal may be offered with explicit acceptance; it is scoped to the verified account and conversation and is separate from ordinary cloud/list sync. These files and local records are sensitive even before they are exported. Choosing Fresh capture or clearing a checkpoint does not necessarily delete previously downloaded files or backups.
+
 ## 6. DragonScript Account & Sync (QoL Cloud)
 
 Account & Sync connects participating devices to `https://syncqol.drache.uk`. When used, the service may receive and retain:
@@ -134,9 +164,26 @@ Account & Sync connects participating devices to `https://syncqol.drache.uk`. Wh
 
 Devices may choose two-way, upload-only, download-only, or manual settings synchronization and supported category-specific list directions. Available scheduled intervals include approximately 6, 12, or 24 hours; changes may also trigger synchronization after settling. The service uses local device credentials and server-side account/device authentication data to authorize requests.
 
-This cloud sync system is not intended as an automatic upload destination for complete chat histories, bulk research ZIPs, all Saved Bot Copies, local media, raw diagnostic logs, or sensitive third-party keys. Data is transmitted to QoL Cloud only when that account and the relevant synchronization options are used.
+Ordinary cloud settings and list sync is not an automatic upload destination for full chat histories, bulk research ZIPs, all Saved Bot Copies, local media, raw diagnostic logs, or sensitive third-party keys. Separate encrypted private snapshots may contain selected derived scanner data, recommendation profiles and supported Persona records, including avatars only where separately authorized. Data is transmitted to QoL Cloud when that account and the relevant synchronization options are used. Ordinary sync should not be treated as end-to-end encrypted.
 
 Disconnecting a device removes or stops its local sync access as supported by the controls, but does not necessarily erase its previously synchronized records from the server or other devices.
+
+### 6.1 Optional encrypted private synchronization
+
+Supported builds offer additional, separate private sync options through QoL Cloud. These are not enabled simply by installing QoL:
+
+- **Shared scanner:** selected account-associated usage counts, confirmed Favorites IDs, verified collection names and membership, public bot metadata and inventory progress summaries. Private message text, message media URLs and individual scan checkpoints are not part of the intended shared projection.
+- **QoL For You:** recommendation profiles, interests, exclusions, feedback, Persona associations and chatbot ratings or private reviews. Manual transfer and automatic synchronization are separate controls; automatic profile/review sync is off by default.
+- **Persona history corrections:** manually corrected conversation-to-Persona associations where separately enabled.
+- **Persona Library:** supported local copies, revisions, notes, native links and related metadata where separately enabled; avatar sharing requires additional consent.
+
+Private scanner and supported Persona categories use account/device-scoped controls and a shared passphrase entered on participating devices. Supported desktop private sync uses AES-GCM authenticated encryption with PBKDF2-SHA-256 password derivation; the client encrypts the snapshot before transmission. The desktop browser can retain a non-extractable derived-key input in extension-origin IndexedDB for automatic sync. Supported Android private scanner/For You implementations can use an Android Keystore-backed vault to protect locally retained key material and restrict access to verified account and document contexts. Do not assume each implementation exposes every private category.
+
+The service receives encrypted snapshot contents plus the QoL account/device authentication, pseudonymous account scope, manifest/revision information, salts, initialization vectors, ciphertext sizes and ordinary request metadata needed to deliver the snapshots. A hashed account scope is a pseudonymous identifier, not proof of anonymity. The scoped encryption is distinct from ordinary settings/list sync and from GitHub encryption. Protect your shared passphrase; the service is not intended to recover it for you. Someone with the passphrase or access to an unlocked or compromised device may be able to read private records. Encryption does not prevent deletion, rollback or every metadata inference.
+
+Supported scanner device roles include scan/share, receive-only, both, local-only and disabled. Receive-only is intended to receive eligible encrypted snapshots without originating scanner uploads or initiating private scanner reads for enrichment; disabling a scanner does not necessarily prevent unrelated enabled QoL features from reading native data. Settings/list directions, private scanner roles, and For You choices are separate. Private snapshot downloads are designed not to overwrite unrelated scanner jobs, native lists or independent backups. Conflicts and incomplete snapshots may require review rather than automatic replacement.
+
+Private data can remain locally and on the service after a feature is disabled, a device unlinks, or the passphrase is forgotten. To remove it, use the applicable local and remote controls or contact support about retained service records. A reset of one profile does not automatically erase all reviews, lists, copies or remote backups.
 
 ## 7. Experimental GitHub backup and synchronization provider
 
@@ -172,6 +219,14 @@ Public Archive contribution is **not** the same as QoL Cloud sync, private GitHu
 
 Archive Blocking Presets and other public Archive catalogs may be fetched from `spicychatarchive.drache.uk` or related public data hosts. Downloading these catalogs does not itself upload the user's personal blocked list. Locally selected presets or matching results are synchronized externally only if a separately supported sync option includes that data.
 
+### 8.1 Public discovery and recommendation lookups
+
+QoL may download public catalogs and request public chatbot metadata, timestamp evidence, public candidate pools, community tags or bounded batches of public chatbot IDs from Archive. External services include the Archive website and data hosts, and the recommendation/import API at `spicychat-archive-import.dragongraf.workers.dev`. Read-only discovery requests are separate from public contributions. A lookup may disclose the requested public ID, tag, creator, keyword, theme, pool or pagination details, as well as connection metadata. Requested IDs or terms may indirectly reflect what a user is browsing or interested in.
+
+When QoL For You's optional Archive assistance and relevant topic-search controls are enabled, the explicit or learned public search words can be sent to the Archive recommendation API. Native public topic searches can similarly send words to SpicyChat's search infrastructure when enabled. Public candidate lookups are designed to omit site credentials and referrers when contacting Archive's recommendation API and reject unexpected private payload fields. The service does not need the user's private chat histories, review contents, complete profile or ranking scores to return public candidates. Recommendations are ranked on-device.
+
+Downloading public data is not consent to publish private content, and the existence of a public-data distribution mirror does not mean that QoL uploads its local profile to that mirror. Public visibility, data coverage and dates can be incomplete; QoL may verify public candidates against native sources.
+
 ## 9. DeepL translation
 
 If DeepL translation is enabled, selected message text and, where needed, limited surrounding context are sent directly to DeepL's API using a key supplied by the user. Results may be cached locally. DeepL receives the submitted text under its own terms. The key is intended to remain local and excluded from ordinary backups and diagnostic reports.
@@ -196,17 +251,11 @@ Where installed, the separate **SpicyChat Inspector** extension can observe Spic
 
 Diagnostic redaction is best-effort; technical URLs, filenames, identifiers, or errors may still contain sensitive context. Never share unreviewed reports, logs, screenshots, or exports.
 
-### 12.1 SpicyChat Creator Tools (SCT)
+### 12.1 Optional SpicyChat Creator Tools connection
 
-Supported browser builds include integration with the separate DragonScript-operated [SpicyChat Creator Tools](https://spicychat-creatortools.drache.uk/) service. Ordinary QoL users do not need an SCT account or a managed installation. Local creation packages can be prepared and reviewed without connecting to the service.
+Supported builds may connect to the separate DragonScript-operated [SpicyChat Creator Tools](https://spicychat-creatortools.drache.uk/) service when an authorized connection is explicitly configured. Ordinary users do not need a Creator Tools account or connection. Local creation packages can be prepared without connecting.
 
-The managed connection is intended for explicitly authorized dedicated installations. QoL sends requests directly to `https://spicychat-creatortools.drache.uk` using a separate revocable installation credential, not a SpicyChat password or website session cookie. The service may receive installation and authorized project identifiers, QoL version, supported capabilities, connection and health status, operation-context requests, timestamps, and normal network request information. The current client reports native session health as unknown rather than inspecting credentials to verify it.
-
-The installation credential and a pending replacement credential may be stored in dedicated extension-origin IndexedDB. Authorized automatic renewal can transmit a proposed replacement credential to SCT; credentials are designed to be excluded from page messaging, ordinary exports, and diagnostic reports. Disconnecting clears the local managed connection; server-side revocation and deletion of retained service data are separate actions.
-
-When enabled on an authorized managed installation, background test jobs retrieve synthetic test values and send job and lease identifiers, progress, sequence information and a completion hash to SCT. Local checkpoints and retrieved test chunks support recovery. These jobs do not retrieve private native creation packages, read chat histories, or modify native SpicyChat creations. Server maintenance and emergency-stop controls restrict managed work.
-
-Where an authorized Inspector recording exists, QoL may send aggregate synthetic job observations to that extension, including SCT-assigned recording, stream, context, job and operation identifiers, counts, timing, transfer sizes and status. Inspector handles any authorized onward diagnostic uploads and their retention under its own controls and policy. SCT may retain installation status and authorized job or diagnostic records independently of the local QoL installation. This integration does not enable automatic native publishing, unattended native writes, or personal SpicyChat account synchronization with SCT.
+If used, the service may receive authorized installation/project identifiers, supported capabilities, client version, connection status, operation context and normal request metadata. A separate revocable credential is used, not the user's SpicyChat password or session cookie. The credential is intended to remain in dedicated local storage and excluded from ordinary backups and diagnostics. Where the user authorizes compatible diagnostic sharing through Inspector, that service's own controls and privacy policy apply. Disconnecting locally does not automatically revoke server access or erase records already retained.
 
 ## 13. Browser extension and Android platform details
 
@@ -218,13 +267,13 @@ Browser features such as Auto-AFK, duplicate-tab protection, tab snapshots, inac
 
 Supported browser builds may request the optional `idle` permission for user-enabled background scanning and maintenance. The permission allows QoL to determine whether the device is active, idle, or locked using the browser's idle-state API. QoL does not use this permission to record keystrokes, mouse movements, or unrelated browsing activity.
 
-When Idle Scanning is enabled, QoL may perform limited background reads after approximately 30 minutes of device inactivity. Supported operations include refreshing locally stored conversation statistics and maintaining account-associated Favorites recovery snapshots when a corresponding Favorites feature is enabled.
+When Idle Scanning is enabled, QoL may perform bounded background reads after the configured inactivity period (approximately 30 minutes in the reviewed default desktop implementation). Supported operations depend on the selected scanner tasks and can include statistics, usage, Favorites/collection recovery and public metadata. Optional deep history has its own controls. Some manual scanner jobs run without waiting for device inactivity; Android scheduling differs.
 
 Idle scanning uses an existing authenticated SpicyChat tab and verifies that the active account matches the configured account before processing its data. Background work is performed in bounded batches with request pacing, account verification, interruption safeguards, and locally stored recovery checkpoints.
 
 Scanning pauses or stops when the user becomes active, the device is locked, the feature is disabled, the idle permission is revoked, the account changes, or an applicable request failure occurs. In-flight requests may finish before further work stops.
 
-Idle scanning does not automatically open new SpicyChat tabs, generate AI responses, send chat messages, or modify native conversations or Favorites. Idle-state information is used locally for scheduling and is not automatically transmitted to DragonScript or third parties. Requests to SpicyChat remain subject to section 4.
+The idle statistics and recovery scanner is designed for reads, not automatic AI generation, chat sending or native list changes. Idle-state information is used locally for scheduling. Requests to SpicyChat remain subject to section 4; separate enabled sync can transfer eligible derived data as described in section 6.1. Other expressly enabled helper workflows may use browser tabs or perform requested native actions.
 
 Users can disable Idle Scanning through QoL settings or revoke the optional `idle` permission through supported browser extension controls.
 
@@ -234,14 +283,14 @@ The Android companion app is a Flutter application that loads SpicyChat in an em
 
 The WebView uses SpicyChat's normal connection and session mechanisms. It may store website cookies (including third-party cookies needed for some login flows), website cache, DOM storage, local/session storage, and other site-managed data. SpicyChat and the relevant authentication providers control their own account login process. The app does not ask users to supply their SpicyChat passwords directly to DragonScript. Normal interactions with SpicyChat, its authentication services, and media providers are subject to those services' policies.
 
-Depending on the feature, the Android app can locally process app preferences, the selected start page, chat-tab/navigation state, supported QoL settings and lists, accessible chat and editor content, native clipboard text, selected import/export files, and technical diagnostics. The app does not scan unrelated device files or upload this information merely because the APK is installed.
+Depending on the feature, the Android app can locally process app preferences, the selected start page, chat-tab/navigation state, supported QoL settings and lists, accessible chat and editor content, native clipboard text, selected import/export files, and technical diagnostics. The app does not scan unrelated device files or upload this information merely because the APK is installed. Some WebView settings allow file/content access needed for app functionality; native document handling uses trusted context checks and Android file-selection or app-private storage mechanisms. App-private storage does not mean every local record is encrypted.
 
 ### 13.3 Android permissions and user-initiated access
 
 The Android APK currently declares the following native permissions:
 
 - **Internet (`INTERNET`):** Loads SpicyChat, obtains supported app/QoL updates and public Archive catalogs, and connects to optional services selected by the user.
-- **Microphone (`RECORD_AUDIO`):** Supports microphone functionality requested through SpicyChat. The current WebView permission handler verifies a SpicyChat origin and requests Android microphone permission before granting WebView microphone use. Other WebView origin/resource permission requests are denied by that handler. Audio used through a SpicyChat feature is handled by SpicyChat or its providers, not by a DragonScript-operated microphone recording service.
+- **Microphone (`RECORD_AUDIO`):** Supports microphone functionality requested through SpicyChat. The current WebView permission handler verifies a SpicyChat origin and requests Android microphone permission before granting WebView microphone use. The handler restricts microphone requests to eligible foreground SpicyChat contexts; unsupported permission requests are denied. Audio used through a SpicyChat feature is handled by SpicyChat or its providers, not by a DragonScript-operated microphone recording service.
 - **Modify audio settings (`MODIFY_AUDIO_SETTINGS`):** Supports compatible media/audio handling.
 - **Request package installation (`REQUEST_INSTALL_PACKAGES`):** Allows a supported APK update flow to hand an installation request to Android, subject to Android's installation controls.
 
@@ -253,9 +302,11 @@ The Android wrapper keeps a local persistent rotating diagnostic log to help tro
 
 The log resides in app-private support storage and currently rotates after approximately **1 MiB**, retaining one rotated file. Logs are **not automatically uploaded to DragonScript**. Users can copy/export and clear them through the application's available diagnostic controls.
 
-**Native diagnostic logs are not guaranteed to redact every token, URL, identifier, or private detail.** The current log writer records supplied diagnostic strings and exception details without a universal sensitive-data redaction pass. Users should review logs before sharing them. Clearing the in-app log does not remove copies already exported or sent elsewhere.
+**Native diagnostic logs are not guaranteed to redact every token, URL, identifier, or private detail.** Recent builds apply best-effort redaction when copying or staging log exports, including URL query strings and recognized credential patterns. Underlying rotating log files may contain less-redacted text. Exports may be compressed; compression is not encryption. Users should review logs before sharing them. Clearing the in-app log does not remove copies already exported or sent elsewhere.
 
 The shared QoL support-report system remains separate from the Android native log and uses its own sanitization and reporting controls as described in section 12.
+
+Android may also retain local app-process exit reasons, renderer recovery information, resource and storage measurements, generation/export/scanner progress and numeric diagnostic counters. These observations are for local troubleshooting, not automatic transmission to a crash analytics service. They may appear in a support report.
 
 ### 13.5 Android updates, downloaded code, and public catalogs
 
@@ -265,7 +316,7 @@ This Android-specific update mechanism differs from the packaged-code model of t
 
 ### 13.6 Android sync and backup availability
 
-Supported Android builds may use the same optional QoL Cloud account synchronization, experimental GitHub backup provider, or other explicitly enabled integrations described in sections 6–11. Feature availability depends on the APK, active compatible QoL bundle, and platform support. Selecting **Both** may transmit eligible selected data to both QoL Cloud and GitHub; those services retain their data independently. The use of any such provider is optional for ordinary Android browsing.
+Supported Android builds may use the same optional QoL Cloud account synchronization, experimental GitHub backup provider, or other explicitly enabled integrations described in sections 6–11. Feature availability depends on the APK, active compatible QoL bundle, and platform support. Selecting **Both** may transmit eligible selected data to both QoL Cloud and GitHub; those services retain their data independently. The use of any such provider is optional for ordinary Android browsing. Supported Android private scanner and For You synchronization uses separate consent, account-scoped native checks and receive-only safeguards; availability depends on the active bundle. The Android scanner uses existing verified foreground WebView contexts rather than assuming desktop background-worker parity. Local checkpoint and encrypted synchronization behavior may vary by APK and shared QoL version.
 
 ## 14. Permissions and remote assets
 
@@ -273,13 +324,31 @@ Depending on build and feature selection, the browser extension can request loca
 
 Browser-extension executable logic is packaged with the extension. Fetching a public Archive catalog or calling an API is not the same as executing arbitrary remote extension code. **The Android app differs:** it can download compatible QoL JavaScript/CSS updates from the supported GitHub/DragonScript channels after compatibility and integrity checks (section 13.5). Android-native permissions and their uses are detailed in section 13.3.
 
+### 14.1 External data at a glance
+
+| Destination | What may leave the device | When |
+| --- | --- | --- |
+| SpicyChat / NextDay AI and its authentication, search and media services | Native requests, account/session data, requested messages or editor content, public search terms and IDs | Native browsing and enabled QoL operations |
+| QoL Cloud | Account/device metadata, selected ordinary settings/lists, encrypted private snapshots when selected | Linked and configured sync |
+| GitHub | OAuth authorization, repository metadata and selected encrypted or explicitly readable backup content | Authorized backup/sync; Android update requests also contact GitHub |
+| SpicyChat Archive and related public data/API hosts | Public IDs, lookup filters or topic words; selected public contribution records and submission metadata | Enabled public lookups or contribution |
+| DeepL | Chosen text, optional context and API authorization | Configured translation |
+| Discord | Configured alert content and webhook authorization | Enabled webhook alerts |
+| User-selected website or media host | Requested URL and normal connection metadata | Article/image/media fetch |
+| Creator Tools / Inspector | Authorized connection or operation data and explicitly shared diagnostics | Configured integration or user-controlled sharing |
+| Android update services | Public release or asset requests and normal connection metadata | Supported update checks/downloads |
+
+Ordinary network metadata may include IP address, request times, headers or client information. A service may retain connection records for its own operational purposes; this is distinct from centralized QoL feature-usage analytics.
+
 ## 15. Retention, deletion, and security
 
 Local QoL data remains on a device until modified or removed through QoL controls, browser/app storage management, platform cleanup, or uninstall behavior. Android WebView cookies and site storage may require separate clearing. Files saved outside extension/app storage, such as documents in Downloads or files given to other apps, must be deleted separately. Clearing an Android diagnostic log does not erase previously exported copies.
 
-Locally stored Your Stats history summaries, generation observations, interaction statistics, account associations, metadata caches, and idle-scanning checkpoints may persist across browser restarts. Disabling statistics collection or idle scanning does not necessarily remove previously stored records. Users can manage supported datasets through QoL's available data-management controls or browser extension storage management. Deleting local statistics does not delete the original conversations or other native data held by SpicyChat. Previously exported or separately backed-up copies must be managed independently.
+Locally stored Your Stats history summaries, generation observations, interaction statistics, account associations, metadata caches, private recommendation profiles and reviews, Persona drafts and revisions, and scanner/export checkpoints may persist across browser or app restarts. Some local records preserve historical data until explicitly cleared. Disabling statistics collection or idle scanning does not necessarily remove previously stored records. Users can manage supported datasets through QoL's available data-management controls or browser extension storage management. Deleting local statistics does not delete the original conversations or other native data held by SpicyChat. Previously exported or separately backed-up copies must be managed independently.
 
 Cloud data, GitHub repository backups, Creator Tools records, Inspector recordings and transfers, SpicyChat-owned information, and public Archive contributions are separate from local copies. Stopping sync or uninstalling QoL does not guarantee deletion from those destinations. Users should manage deletion through the corresponding provider or repository controls; public copies and repository history may require additional action.
+
+Turning off a collection, backup, recommendation, scanner or synchronization feature stops future activity according to its controls; it is not a universal deletion request. Remote record retention, service backups and request logs may have different lifetimes. No fixed server-wide deletion or log-retention deadline is promised here. Contact support for questions about access, correction or deletion of data held by a DragonScript-operated service. Browser/OS backup and device settings can affect persistence of app-private storage; check those settings independently.
 
 QoL does not sell user information, run behavioral advertising, or use personal QoL data for creditworthiness, lending, data-broker profiles, or unrelated ad targeting. The developer has no routine access to local browser-extension or Android app-private storage, but may receive data deliberately sent to a DragonScript-operated feature or provided in a support request.
 
