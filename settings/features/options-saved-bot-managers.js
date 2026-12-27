@@ -429,9 +429,7 @@ async function applyBlockedBotBulkAction() {
     blockedState = normalizeBotStore(blockedState);
     const ids = new Set(entries.map(entry => entry.id));
     await rememberAutoBlockWordExceptions([...ids]);
-    blockedState.ids = blockedState.ids.filter(id => !ids.has(id));
-    entries.forEach(entry => delete blockedState.meta[entry.id]);
-    await storageSet({ [BLOCKED_BOTS_KEY]: blockedState });
+    try{await mutateManagedBlockedRecords({ids:[...ids],remove:true});}catch{showSettingsToast("Could not remove selected blocks.");return;}
     selected.clear();
     showSettingsToast(`Unblocked ${entries.length} bot${entries.length === 1 ? "" : "s"}.`);
   } else if (action === "dislike-selected") {

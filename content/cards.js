@@ -899,6 +899,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.syncDiscoveryFilterControl = syncDiscoveryFilterControl;
 
+  // Folder/sorting and native multi-select are management surfaces: show
+  // all native favorites so that discovery filters cannot hide candidates.
+  DS.favoriteManagementProtectsCards = function () {
+    const s = DS.state?.settings || {};
+    return !!DS.isFavoriteBotsPage?.() && (
+      (s.neverHideFavorites !== false && !s.publicPersonalityOnly) ||
+      (s.favoritePageFoldersEnabled && !s.botOrganizerExplorerFolders) ||
+      s.favoritePageSortEnabled ||
+      !!document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]'));
+  };
+  function restoreProtectedFavoriteCards() {
+    for (const node of document.querySelectorAll('[data-ds-reason^="card:"], [data-ds-reason^="language:"], [data-ds-reason="opened chat"]')) DS.unhideElement?.(node);
+    for (const node of document.querySelectorAll('[data-ds-language-allowed-passes]')) delete node.dataset.dsLanguageAllowedPasses;
+  }
+
   DS.shouldHideCard = function shouldHideCard(card, anchor, context = {}) {
     // The dedicated Less Like helper must be able to see the exact blocked bot
     // it is processing. It runs in a hidden SpicyChat tab and does not affect
@@ -923,7 +938,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return null;
     }
 
-    if (!discoveryContext && DS.isFavoriteBotsPage() && settings.neverHideFavorites !== false && !settings.publicPersonalityOnly) {
+    if (!discoveryContext && DS.favoriteManagementProtectsCards()) {
       return null;
     }
 
@@ -1892,6 +1907,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return [
       location.href,
       Number(DS.state?.cardFilterStateRevision || 0),
+      DS.favoriteManagementProtectsCards() ? 1 : 0,
       DS.state?.settings?.hideHomeForYouCards && DS.shouldDeferToSaiToolkit?.("home-for-you") ? 1 : 0,
       Number(DS.state?.archiveThemeRevision || 0),
       Number(DS.state?.archiveBlockingRevision || 0),
@@ -1915,6 +1931,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function cardFilterKey() {
     return [
       Number(DS.state?.cardFilterStateRevision || 0),
+      DS.favoriteManagementProtectsCards() ? 1 : 0,
       DS.state?.settings?.hideHomeForYouCards && DS.shouldDeferToSaiToolkit?.("home-for-you") ? 1 : 0,
       Number(DS.state?.archiveThemeRevision || 0),
       Number(DS.state?.archiveBlockingRevision || 0),
@@ -1939,7 +1956,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const ids = DS.state?.blockedBotIdSet;
     if (!DS.state?.settings?.enabled || !ids?.size ||
         DS.isSingleChatPage?.() || DS.isBotProfilePage?.() || DS.isChatListPage?.() ||
-        (DS.isFavoriteBotsPage?.() && DS.state.settings.neverHideFavorites !== false)) return 0;
+        DS.favoriteManagementProtectsCards()) return 0;
 
     const seen = new Set();
     let hidden = 0;
@@ -2195,6 +2212,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     cardHidingRetryReason="none";
     if (!DS.canStartForegroundWork() || cardFilterShouldSuspend() || !DS.state.settings.enabled || DS.isLaterFavoritesTabActive?.()) return;
     const ownership = DS.foregroundWorkToken();
+    if (DS.favoriteManagementProtectsCards()) restoreProtectedFavoriteCards();
     const stable = !options.force && DS.state.cardHidingHasFullPass === true &&
       !DS.state.listingDirtyNeedsFullPass && !DS.state.listingDirtyCards?.size &&
       DS.state.cardHidingLastPassKey === cardHidingPassKey() && !hasPendingLanguageUnhideVerification();
@@ -2216,8 +2234,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // normalization is requested, there is no reason to enumerate those cards
     // in either the critical or settled filter pass. Preserve cleanup if an
     // older filter left card markers behind.
-    if (DS.isFavoriteBotsPage?.() && DS.state.settings.neverHideFavorites !== false &&
-        !DS.state.settings.publicPersonalityOnly &&
+    if (DS.favoriteManagementProtectsCards() &&
         !(DS.state.settings.textNormalizationEnabled && (
           DS.state.settings.normalizeFancyUnicode || DS.state.settings.normalizePunctuation ||
           DS.state.settings.normalizeInvisibleCharacters || DS.state.settings.normalizeDecorativeSymbols ||
@@ -2320,7 +2337,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const normalizationYieldMs = traceYieldMs;
     let filterYieldMs = 0;
 
-    if (DS.isFavoriteBotsPage() && DS.state.settings.neverHideFavorites !== false && !DS.state.settings.publicPersonalityOnly) {
+    if (DS.favoriteManagementProtectsCards()) {
+      restoreProtectedFavoriteCards();
       if(passStale()){DS.state.cardHidingHasFullPass=false;DS.state.listingDirtyNeedsFullPass=true;traceOutcome='cancelled';return;}
       DS.state.cardHidingLastPassKey = passKey;
       DS.state.cardHidingLastFilterKey = filterKey;

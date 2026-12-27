@@ -43,10 +43,32 @@ const bubbleAppearanceControlIds = new Set([
   "chatBubbleUserActionMode", "chatBubbleUserDialogueMode", "chatBubbleUserDecorationMode",
   "chatBubbleUserShape", "alternateDialogueCustomColors"
 ]);
+function activateEditedAppearanceColor(event) {
+  const control = event.target;
+  if (control?.type !== "color" || !control.id) return;
+  const match = /^chatBubble(Ai|User)(Background|Text|ActionText|DialogueText|Border|DecorationColor)$/.exec(control.id);
+  if (match) {
+    const [, side, field] = match;
+    const mode = {Text:"TextMode",ActionText:"ActionMode",DialogueText:"DialogueMode",DecorationColor:"DecorationMode"}[field];
+    if (mode && value(`chatBubble${side}${mode}`, "") !== "custom") setControlValue(`chatBubble${side}${mode}`, "custom");
+    // Editing a live message color is an explicit request to use QoL colors.
+    // Borders and decorations do not require changing native color ownership.
+    if (["Background","Text","ActionText","DialogueText"].includes(field) && checked("chatBubblePreferNativeColors")) {
+      setControlValue("chatBubblePreferNativeColors", false);
+      showSettingsToast("QoL message colors selected; native Appearance color preference turned off.");
+    }
+    updateAppearanceColorControlStates();
+  } else if (["alternateDialogueTextColor","alternateDialogueBackgroundColor","alternateDialogueBorderColor"].includes(control.id)) {
+    if (!checked("alternateDialogueCustomColors")) setControlValue("alternateDialogueCustomColors", true);
+    updateAppearanceColorControlStates();
+  }
+}
 document.addEventListener("input", event => {
+  activateEditedAppearanceColor(event);
   if (bubbleContrastControlIds.has(event.target?.id)) updateBubbleContrastWarnings();
 });
 document.addEventListener("change", event => {
+  activateEditedAppearanceColor(event);
   const id = event.target?.id;
   if (bubbleContrastControlIds.has(id)) updateBubbleContrastWarnings();
   if (bubbleAppearanceControlIds.has(id)) updateAppearanceColorControlStates();
@@ -75,6 +97,18 @@ $("creatorBotStatusCenterCheckNow")?.addEventListener("click", runCreatorBotWatc
 $("enableCreatorBotNotifications")?.addEventListener("change", () => { renderCreatorBotWatchStatus(); if (savedListsDataLoaded) renderFollowedCreators(); });
 $("chatNudgeRefresh")?.addEventListener("click", () => renderChatNudgeManager());
 $("autoAfkCheckNow")?.addEventListener("click", runAutoAfkCheckNow);
+document.addEventListener("click", async event => {
+  const button = event.target?.closest?.("#autoAfkDiscardNow");
+  if (!button || button.disabled || button.dataset.dsPlatformUnsupported === "1" || !confirm("Unload eligible inactive SpicyChat tabs now, regardless of idle time? Active, pinned, audible, protected and working tabs stay open. Tabs are not closed.")) return;
+  button.disabled = true;
+  try {
+    if (!await flushSettingsAutosave({force:true})) throw Error("Could not save settings.");
+    const result = await runtimeMessage({type:"DS_AUTO_AFK_DISCARD_NOW"});
+    if (!result?.ok) throw Error(result?.error || "Discard unavailable");
+    renderAutoAfkStatus(result.summary);
+  } catch (error) { showSettingsToast(error.message || "Discard unavailable"); }
+  finally { button.disabled = false; }
+});
 $("duplicateTabCheckNow")?.addEventListener("click", runDuplicateTabCheckNow);
 installLazyTabCleanupPanel();
 

@@ -9,7 +9,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     const spicyUrl = tab?.url || changeInfo.url || tab?.pendingUrl;
     if (!isSpicyChatUrl(spicyUrl)) return;
     if (typeof changeInfo.discarded === "boolean") {
-      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action: changeInfo.discarded ? "browser-discarded" : "browser-restored", confirmed: true});
+      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action: changeInfo.discarded ? "browser-discarded" : "browser-restored", confirmed: true},{critical:true});
     }
     if (botStatusWorkerTabIds.has(Number(tabId))) {
       // The query parameter is bootstrap-only. SpicyChat's Home router is free to

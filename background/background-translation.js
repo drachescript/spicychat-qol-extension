@@ -86,7 +86,9 @@ async function libreTranslate(message) {
   const urlText = String(message?.settings?.libreTranslateUrl || "").trim();
   const url = new URL(urlText);
   if (url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new Error("LibreTranslate must use a trusted HTTPS server (localhost HTTP is allowed).");
-  const settingsResult = await storageLocalGet([LIBRE_TRANSLATE_KEY_BACKGROUND]);
+  const endpoint = new URL("translate", url.href.replace(/\/?$/, "/")).href;
+  const settingsResult = await storageLocalGet([LIBRE_TRANSLATE_KEY_BACKGROUND, "dsLibreTranslateApprovedEndpointV1"]);
+  if (settingsResult.dsLibreTranslateApprovedEndpointV1 !== endpoint) throw new Error("LibreTranslate destination is not approved on this device. Review and save the instance in Options before sending text.");
   const key = String(settingsResult[LIBRE_TRANSLATE_KEY_BACKGROUND] || "");
   const items = Array.isArray(message?.texts) ? message.texts.slice(0, 25) : [message?.text];
   const translations = [];
@@ -94,7 +96,8 @@ async function libreTranslate(message) {
     const text = String(item || "").trim();
     if (!text || text.length > 12000) throw new Error("LibreTranslate message is empty or over 12,000 characters.");
     const target = String(message?.targetLang || "EN-US").split("-")[0].toLowerCase();
-    const response = await fetch(new URL("translate", url.href.replace(/\/?$/, "/")).href, {
+    const response = await fetch(endpoint, {
+      redirect: "error",
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ q: text, source: "auto", target, format: "text", ...(key ? { api_key: key } : {}) })
     });

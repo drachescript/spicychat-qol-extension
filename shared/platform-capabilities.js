@@ -58,6 +58,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Real desktop-tab management.
     autoAfkEnabled: ["realBrowserTabs", "backgroundWorkers"],
     autoAfkHours: ["realBrowserTabs", "backgroundWorkers"],
+    autoAfkMinutes: ["realBrowserTabs", "backgroundWorkers"],
     autoAfkChats: ["realBrowserTabs", "backgroundWorkers"],
     autoAfkHome: ["realBrowserTabs", "backgroundWorkers"],
     autoAfkProfiles: ["realBrowserTabs", "backgroundWorkers"],
@@ -130,6 +131,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   });
 
   const EXPLICIT_ACTION_RULES = Object.freeze({
+    autoAfkDiscardNow: ["realBrowserTabs", "backgroundWorkers"],
+    autoAfkCheckNow: ["realBrowserTabs", "backgroundWorkers"],
     scanBotAvailability: ["bulkOperations", "helperTabs"],
     scanUncheckedBotAvailability: ["bulkOperations", "helperTabs"],
     scanStaleBotAvailability: ["bulkOperations", "helperTabs"],

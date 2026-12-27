@@ -13,6 +13,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let running = 0;
   let auditEpoch = 0;
   let renderTimer = null;
+  let ownerRefreshTimer = null;
   let auditDiagnosticPending = true;
 
   function clean(value) {
@@ -93,8 +94,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function analyzeProfile(profile) {
     if (!profile?.fields || typeof profile.fields !== "object") {
       return {
-        status: "check",
-        issues: ["Profile details could not be checked"],
+        status: "verification-incomplete",
+        issues: [], verification: ["Profile details could not be checked"], incomplete: true,
         totalTokens: 0,
         tagsKnown: false,
         tagCount: null,
@@ -104,15 +105,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const fields = profile.fields;
     const issues = [];
-    const incomplete = profile.incomplete === true;
+    const verification = [];
+    let incomplete = profile.incomplete === true;
     let coreMissing = 0;
 
     const addMissing = (key, label, core = false) => {
       const item = fields[key];
       if (item?.available) return;
       const verifiedMissing = item?.verified === true;
-      issues.push(`${verifiedMissing ? "Missing" : "Could not verify"} ${label}`);
-      if (core && verifiedMissing) coreMissing++;
+      if (!verifiedMissing) { verification.push(`Could not verify ${label}`); incomplete = true; }
+      else if (core) { issues.push(`Missing ${label}`); coreMissing++; }
     };
 
     const addShort = (key, label, minChars) => {
@@ -131,12 +133,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     addShort("greeting", "Greeting", 120);
     addShort("description", "Description", 40);
     addShort("personality", "Personality", 160);
-    addShort("scenario", "Scenario", 80);
-    addShort("examples", "Example Dialogue", 80);
+
 
     const availableFields = Object.values(fields).filter(item => item?.available);
     const totalTokens = availableFields.reduce((sum, item) => sum + Number(item.tokens || 0), 0);
-    if (availableFields.length && totalTokens < 350) issues.push(`Very small profile estimate (~${totalTokens} tok)`);
+    if (!incomplete && availableFields.length && totalTokens < 350) issues.push(`Very small profile estimate (~${totalTokens} tok)`);
     if (totalTokens > 3000) issues.push(`Large profile estimate (~${totalTokens.toLocaleString()} tok)`);
     if (Number(fields.personality?.tokens || 0) > 2400) issues.push(`Personality/definition is very large (~${Number(fields.personality.tokens).toLocaleString()} tok)`);
 
@@ -152,11 +153,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const text = clean(hint);
       if (text && !issues.includes(text)) issues.push(text);
     }
-    if (incomplete) issues.unshift("SpicyChat did not expose enough profile data to verify every field; unverified fields are not counted as missing");
+    if (incomplete && !verification.length) verification.push("Some profile data was unavailable.");
 
     return {
-      status: coreMissing > 0 ? "missing-core" : (issues.length ? "check" : "looks-good"),
-      issues,
+      status: coreMissing > 0 ? "missing-core" : (issues.length ? "check" : incomplete ? "verification-incomplete" : "looks-good"),
+      issues, verification, incomplete, fieldSources: Object.fromEntries(Object.entries(fields).map(([key,item]) => [key,item.source || (item.available ? "Present; source not individually known" : item.verified ? "Verified empty" : "Unverified")])),
       totalTokens,
       tagsKnown,
       tagCount,
@@ -245,11 +246,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       status = audit.status;
       if (audit.status === "missing-core") text = `Audit: core fields missing · ${audit.issues.length} ${audit.issues.length === 1 ? "check" : "checks"}`;
       else if (audit.status === "check") text = `Audit: ${audit.issues.length} ${audit.issues.length === 1 ? "thing" : "things"} to check`;
+      else if (audit.status === "verification-incomplete") text = "Audit: verification incomplete";
       else text = "Audit: looks good";
-      const sourceLine = `Verified from: ${auditSourceLabel(audit.source)}`;
+      const sourceLine = `Sources consulted: ${auditSourceLabel(audit.source)}`;
       detail = audit.issues.length
         ? `${sourceLine}\n${audit.status === "missing-core" ? "Core = Greeting + Description + Personality.\n" : ""}${audit.issues.join("\n")}`
         : `${sourceLine}\nNo obvious profile-field issues found${audit.totalTokens ? ` · ~${audit.totalTokens.toLocaleString()} tok` : ""}`;
+      if (audit.incomplete) detail += "\n" + (audit.verification || []).join("\n") + "\nUnverified information alone requires no creator action.";
+      if (audit.fieldSources) detail += "\n" + Object.entries(audit.fieldSources).map(([k,v]) => `${k}: ${v}`).join("\n");
     } else {
       badge?.remove();
       return;
@@ -291,6 +295,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (meta.audit?.status === "missing-core") return "Core fields missing";
     if (meta.audit?.status === "check") return "Check recommended";
     if (meta.audit?.status === "looks-good") return "Looks good";
+    if (meta.audit?.status === "verification-incomplete") return "Verification incomplete";
     return "Not checked";
   }
 
@@ -307,7 +312,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const rows = entries().map(entry => ({ entry, meta: baseMeta(entry) }));
     const lines = [[
       "Name", "Bot ID", "Audit", "Visibility", "Lorebook",
-      "Estimated tokens", "Tags", "Verification source", "Issues", "Profile"
+      "Estimated tokens", "Tags", "Sources consulted", "Issues", "Verification incomplete", "Field sources", "Profile"
     ].map(csvCell).join(",")];
 
     for (const { entry, meta } of rows) {
@@ -322,6 +327,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         audit?.tagsKnown ? Number(audit.tagCount || 0) : "",
         audit ? auditSourceLabel(audit.source) : "",
         audit?.issues?.join(" | ") || "",
+        audit?.verification?.join(" | ") || "",
+        Object.entries(audit?.fieldSources || {}).map(([k,v]) => `${k}: ${v}`).join(" | "),
         entry.profileUrl || ""
       ].map(csvCell).join(","));
     }
@@ -369,6 +376,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       check: rows.filter(row => row.meta.audit?.status === "check").length,
       attention: rows.filter(row => needsAttention(row.meta)).length,
       good: rows.filter(row => row.meta.audit?.status === "looks-good").length,
+      incomplete: rows.filter(row => row.meta.audit?.incomplete).length,
       checking: rows.filter(row => row.meta.checking && !row.meta.audit).length,
       lorebook: rows.filter(row => row.meta.lorebookState === "has").length,
       none: rows.filter(row => row.meta.lorebookState === "none").length
@@ -379,7 +387,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       "",
       `Generated: ${now.toLocaleString()}`,
       `Loaded bots: ${rows.length}`,
-      `Needs attention: ${counts.attention} · Core fields missing: ${counts.missing} · Check recommended: ${counts.check} · Looks good: ${counts.good} · Checking: ${counts.checking}`,
+      `Needs attention: ${counts.attention} · Core fields missing: ${counts.missing} · Check recommended: ${counts.check} · Looks good: ${counts.good} · Verification incomplete: ${counts.incomplete} · Checking: ${counts.checking}`,
       `Lorebooks: ${counts.lorebook} attached · ${counts.none} confirmed none · ${rows.length - counts.lorebook - counts.none} unknown`,
       "",
       "> Advisory local QA report only. These checks are not a quality score.",
@@ -396,7 +404,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       lines.push(`- Visibility: ${meta.visibility || "unknown"}`);
       lines.push(`- Lorebook: ${lorebookLabel(meta.lorebookState)}`);
       if (audit?.totalTokens) lines.push(`- Combined profile estimate: ~${Number(audit.totalTokens).toLocaleString()} tokens`);
-      if (audit) lines.push(`- Verified from: ${auditSourceLabel(audit.source)}`);
+      if (audit) lines.push(`- Sources consulted: ${auditSourceLabel(audit.source)}`);
+      if (audit?.incomplete) lines.push(`- Verification incomplete (not an issue): ${audit.verification.join("; ")}`);
+      if (audit?.fieldSources) lines.push(`- Field sources: ${Object.entries(audit.fieldSources).map(([k,v])=>`${k}: ${v}`).join("; ")}`);
       if (audit?.tagsKnown) lines.push(`- Tags detected: ${Number(audit.tagCount || 0)}`);
       if (audit?.issues?.length) {
         lines.push("- Review:");
@@ -555,6 +565,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       makeChip(active, "missing-core", "Core fields missing", stats.missingCore),
       makeChip(active, "check", "Things to check", stats.check),
       makeChip(active, "looks-good", "Looks good", stats.looksGood),
+      makeChip(active, "verification-incomplete", "Verification incomplete", stats.incomplete),
       makeChip(active, "checking", "Checking", stats.checking),
       makeChip(active, "missing-lorebook", "Missing Lorebook (confirmed)", stats.missingLorebook),
       makeChip(active, "unknown-lorebook", "Lorebook unknown", stats.unknownLorebook),
@@ -579,6 +590,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (filter === "missing-lorebook") return meta.lorebookState === "none";
     if (filter === "unknown-lorebook") return meta.lorebookState === "unknown";
     if (filter === "checking") return meta.checking && !meta.audit;
+    if (filter === "verification-incomplete") return !!meta.audit?.incomplete;
     if (["missing-core", "check", "looks-good"].includes(filter)) return meta.audit?.status === filter;
     return meta.visibility === filter;
   }
@@ -605,8 +617,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     } catch {
       if (task.epoch !== auditEpoch) return;
       auditById.set(task.id, {
-        status: "check",
-        issues: ["Profile check failed — use Refresh loaded to try again"],
+        status: "verification-incomplete",
+        issues: [], verification: ["Profile check unavailable — Refresh loaded can retry"], incomplete: true,
         totalTokens: 0,
         tagsKnown: false,
         tagCount: null,
@@ -638,6 +650,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function cleanup() {
+    clearTimeout(renderTimer); clearTimeout(ownerRefreshTimer);
     auditDiagnosticPending = true;
     auditEpoch++; auditById.clear(); pendingIds.clear(); taskQueue.length = 0;
     restore();
@@ -682,6 +695,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       check: metas.filter(item => item.meta.audit?.status === "check").length,
       attention: metas.filter(item => needsAttention(item.meta)).length,
       looksGood: metas.filter(item => item.meta.audit?.status === "looks-good").length,
+      incomplete: metas.filter(item => item.meta.audit?.incomplete).length,
       checking: metas.filter(item => item.meta.checking && !item.meta.audit).length
     };
 
@@ -698,6 +712,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
 
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.creationAuditOwnerCache || !DS.state?.settings?.enabled ||
+        !DS.state?.settings?.enableCreationAudit || !DS.isMyCreationsChatbotsPage?.()) return;
+    const before=changes.creationAuditOwnerCache.oldValue?.meta || {};
+    const after=changes.creationAuditOwnerCache.newValue?.meta || {};
+    for (const id of Object.keys(after)) {
+      if (!pendingIds.has(id) && auditById.get(id)?.incomplete && JSON.stringify(before[id])!==JSON.stringify(after[id])) { auditById.delete(id); queueProfile(id,false,true); }
+    }
+    clearTimeout(ownerRefreshTimer);
+    ownerRefreshTimer=setTimeout(()=>{if(DS.state?.settings?.enableCreationAudit && DS.isMyCreationsChatbotsPage?.())scheduleApply();},250);
+  });
   DS.removeCreationAudit = cleanup;
 })();
 

@@ -444,7 +444,10 @@ async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
     const labels = { blockedBots: "Blocked", laterBots: "Later", favoriteBots: "Favorites",
       notInterestedBots: "Not interested", openedChats: "Opened" };
     if (!receipt?.at) {
-      syncReceipt.textContent = "No completed sync receipt yet. Use Sync now to verify this device's changes.";
+      syncReceipt.textContent = state.lastError
+        ? "No completed sync receipt yet. The last attempt failed; see the error below. Local data is not confirmed synced."
+        : state.lastSyncAt ? "An earlier sync was reported, but this device has no verified receipt yet. Use Sync now to check it."
+        : "No completed sync receipt yet. Use Sync now to verify this device's changes.";
     } else {
       const parts = ["Last verified sync: " + formatSyncTime(receipt.at)];
       for (const [key, label] of Object.entries(labels)) {
@@ -650,14 +653,14 @@ function setupPrivateScannerSyncUi() {
       const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_CONFIGURE",role,scope,interval:Number($("accountSyncScannerInterval").value),personaCorrections:$("accountSyncPersonaCorrections").checked,passphrase},120000);
       if(!r?.ok)throw Error(r?.message||"Scanner preset could not be saved.");
       input.value="";pendingRole=null;intervalDirty=false;correctionsDirty=false;state=r;
-    }catch(e){failure=e.message;input.value="";}finally{busy=false;buttons();await refresh().catch(()=>{});if(failure)line(failure);}
+    }catch(e){failure=e.message;input.value="";}finally{busy=false;buttons();await refresh().catch(()=>{});if(failure)line(/sendAndroidMainTabMessage is not defined/i.test(failure)?"The installed Android bridge is missing its main-tab messaging function. Update the Android app and retry. Existing scanner data is retained.":failure);}
   }
   $("accountSyncScannerPresets").addEventListener("click",e=>{const role=e.target.closest("[data-scanner-role]")?.dataset.scannerRole;if(role)void apply(role);});
   $("accountSyncScannerInterval").addEventListener("change",()=>{intervalDirty=true;});
   $("accountSyncPersonaCorrections").addEventListener("change",()=>{correctionsDirty=true;});
   $("accountSyncScannerSave").addEventListener("click",()=>void apply(pendingRole||state?.role||"local"));
   $("accountSyncScannerRefresh").addEventListener("click",()=>void refresh());
-  $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy||!serviceReady)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(failure);}});
+  $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy||!serviceReady)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(/sendAndroidMainTabMessage is not defined/i.test(failure)?"The installed Android bridge is missing its main-tab messaging function. Update the Android app and retry. Existing scanner data is retained.":failure);}});
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&(changes.dsqScannerSyncConfigV1||changes.dsqScannerSyncStatusV1||changes.dsqScannerVerifiedSessionV1||changes.qolSyncStateV1)&&!busy&&!document.hidden&&host.getClientRects().length)void refresh().catch(()=>{});});
   // Also refresh after switching to the Account tab; no private network request is made here.
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh().catch(()=>{});});
@@ -765,7 +768,7 @@ function setupAccountSyncFoundation() {
         if (status) status.textContent = "Syncing Blocked + Later with linked devices…";
         const result = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_NOW" }, 120000);
         if (status) status.textContent = result?.ok
-          ? "Blocked + Later sync completed. Changes will also sync automatically."
+          ? (result.receipt?.at ? "Blocked + Later sync verified on this device. Changes will also sync automatically." : "Sync returned without a verified receipt. Check device directions and runtime compatibility.")
           : `List sync choices saved, but the first sync needs a retry: ${result?.message || result?.error || "unknown error"}`;
       }
     } catch (error) {
@@ -996,13 +999,20 @@ function setupAccountSyncFoundation() {
 
   $("accountSyncNow")?.addEventListener("click", async () => {
     setAccountSyncBusy(true, "Syncing now…");
-    const result = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_NOW" }, 120000);
-    setAccountSyncBusy(false);
-    $("accountSyncActionStatus").textContent = result?.ok
-      ? (result.receipt?.at ? "Sync verified on this device; see the receipt below." : "Sync checked; no changes applied.")
-      : (result?.message || "Sync failed.");
-    if (result?.ok) showSettingsToast("QoL sync check complete.");
-    await refreshAccountSyncUi({ refreshDevices: false });
+    try {
+      const result = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_NOW" }, 120000);
+      $("accountSyncActionStatus").textContent = result?.ok
+        ? (result.receipt?.at ? "Sync verified on this device; see the receipt below." :
+          result.skipped ? "No new verified sync: " + (result.reason || "no cloud operation") :
+          "Sync returned without a verified receipt; check the installed runtime and device directions.")
+        : (result?.message || "Sync failed.");
+      if (result?.receipt?.at && result?.ok) showSettingsToast("QoL sync verified on this device.");
+    } catch (error) {
+      $("accountSyncActionStatus").textContent = error?.message || "Sync failed.";
+    } finally {
+      setAccountSyncBusy(false);
+      await refreshAccountSyncUi({ refreshDevices: false });
+    }
   });
 
   $("accountSyncPause")?.addEventListener("click", async () => {

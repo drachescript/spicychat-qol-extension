@@ -1710,13 +1710,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try{
       for(let i=0;i<rows.length;i+=1){
         setManagerStatus(`Deleting ${i+1}/${rows.length}…`);
-        const parts=await openRow(rows[i]); const name=clean(parts.name.value,50);
+        const row=rows[i], before=findEntryRows();
+        const expectedName=rowInfo(row)?.name;
+        if(!row.isConnected||!expectedName||before.filter(r=>rowInfo(r)?.name===expectedName).length!==1)throw Error("Entry no longer uniquely identifiable. No further deletions attempted.");
+        const parts=await openRow(row); const name=clean(parts.name.value,50);
+        if(name!==expectedName)throw Error("Editor does not match the selected entry. No deletion attempted.");
         const del=parts.root.querySelector("button[aria-label='Delete']")||[...parts.root.querySelectorAll("button")].find(b=>/^delete$/i.test(textOf(b,30)));
         if(!del)throw new Error(`Could not find Delete for “${name}”.`);
-        suppressDraftGuard=true; del.click(); suppressDraftGuard=false; await sleep(120);
-        const visibleDeletes=[...document.querySelectorAll("button")].filter(b=>b.offsetParent!==null&&/^delete$/i.test(textOf(b,30)));
-        const confirmDelete=visibleDeletes[visibleDeletes.length-1]; if(confirmDelete&&confirmDelete!==del){suppressDraftGuard=true;confirmDelete.click();suppressDraftGuard=false;}
-        await sleep(180); analyzedEntries.delete(name); deleted+=1;
+        const route=location.href;
+        suppressDraftGuard=true; try{del.click();}finally{suppressDraftGuard=false;}
+        setManagerStatus(`Confirm the native deletion for “${name}” if shown. No other confirmation will be clicked by QoL.`);
+        await waitFor(()=>location.href===route && !entryModalParts() &&
+          findEntryRows().length===before.length-1 && !findEntryRows().some(r=>rowInfo(r)?.name===name),30000);
+        analyzedEntries.delete(name); deleted+=1;
       }
       setManagerStatus(`Deleted ${deleted} entr${deleted===1?'y':'ies'}.`);
     }catch(error){setManagerStatus(error?.message||String(error));}finally{bulkBusy=false;}

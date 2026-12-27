@@ -410,23 +410,9 @@ function preserveUnavailableRecoveryCopy(idValue, availabilityEntry = {}) {
   return true;
 }
 
-function blockedArchiveRemotePreservation(archiveEntry, availabilityEntry, uploadState, contributionState) {
-  const archive = archiveEntry && typeof archiveEntry === "object" ? archiveEntry : null;
-  const availability = availabilityEntry && typeof availabilityEntry === "object" ? availabilityEntry : null;
-  const id = String(archive?.id || availability?.id || "").trim();
-  if (!archive || !BOT_ID_RE.test(id) || !botStatusArchiveExportSourceAllowed(archive)) {
-    return { safe: false, id, fingerprint: "", source: "" };
-  }
-
-  const record = archiveUploadSavedCopyRecord(archive, availability);
-  const fingerprint = fastArchiveFingerprint(record);
-  if (fingerprint && uploadState?.fingerprints?.[id] === fingerprint) {
-    return { safe: true, id, fingerprint, source: "archive-import-queue" };
-  }
-  if (fingerprint && contributionState?.lastStatus === "approved" && contributionState?.fingerprints?.[id] === fingerprint) {
-    return { safe: true, id, fingerprint, source: "public-archive-approved" };
-  }
-  return { safe: false, id, fingerprint, source: "" };
+function blockedArchiveRemotePreservation(archiveEntry, availabilityEntry) {
+  // A public catalog receipt cannot establish preservation of private fields or revisions.
+  return {safe:false,id:String(archiveEntry?.id || availabilityEntry?.id || ""),fingerprint:"",source:""};
 }
 
 function compactUnavailableAvailabilityRecord(entryValue, recoveryEntry = null) {

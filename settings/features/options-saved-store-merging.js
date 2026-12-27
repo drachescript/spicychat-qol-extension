@@ -974,9 +974,7 @@ function renderSavedBotsHub({ filterOnly = false } = {}) {
       if (!id) return;
       blockedState = normalizeBotStore(blockedState);
       await rememberAutoBlockWordExceptions([id]);
-      blockedState.ids = blockedState.ids.filter(item => item !== id);
-      delete blockedState.meta[id];
-      await storageSet({ [BLOCKED_BOTS_KEY]: blockedState });
+      try{await mutateManagedBlockedRecords({ids:[id],remove:true});}catch{showSettingsToast("Could not remove saved block.");return;}
       renderBotManagers();
       renderSavedBotsHub();
     });

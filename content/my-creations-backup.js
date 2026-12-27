@@ -1033,6 +1033,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             // The rendered owner editor is the actual source of truth for
             // creator-editable fields, not an SSR shell or public API alone.
             snapshot.ownerEditorVerified = !!snapshot.ownerEditorVerified;
+            try{await DS.recordVerifiedOwnerAuditFields?.({...snapshot,id:item.id});}catch{/* Audit caching must not invalidate a verified backup. */}
             snapshot.reviewStatus = item.reviewStatus || (item.category === "review" ? "pending" : "");
             let usedIndexedMetadata = false;
             if (!snapshot.createdAt && indexed?.createdAt) {

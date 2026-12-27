@@ -10,7 +10,7 @@ async function readStaleRuntimeTabs() {
 
 async function writeStaleRuntimeTabs(value = {}) {
   const clean = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  await storageSet({ [STALE_RUNTIME_TABS_KEY]: clean });
+  if (!await storageSet({ [STALE_RUNTIME_TABS_KEY]: clean })) throw Error("Could not save runtime recovery state.");
   return clean;
 }
 
@@ -70,7 +70,7 @@ async function maybeAutoReloadStaleActiveTab(tab, reason = "activation") {
   dsqRuntimeRecoveryInFlight.add(id);
   try {
     const stale = await readStaleRuntimeTabs(), row = stale[key];
-    if (!row || row.reloadAttemptedAt) return false;
+    if (!row || row.reloadAttemptedAt || Number(row.reloadAttempts || 0) >= 3) return false;
     const age = Date.now() - Number(row.firstSeenAt || row.at || Date.now());
     if (age < DSQ_RUNTIME_RECOVERY_GRACE) { scheduleRuntimeRecovery(DSQ_RUNTIME_RECOVERY_GRACE - age); return false; }
     if ((await getAutoAfkSettings()).enabled === false) return false;
@@ -84,13 +84,23 @@ async function maybeAutoReloadStaleActiveTab(tab, reason = "activation") {
     const permission = await dsqCheckAutomaticTabOperation(id, {allowActive:true, expectedTab:current, activityChecked:ping.outcome === "no-receiver" && row.reason === "extension-update"});
     if (!permission.ok) { scheduleRuntimeRecovery(60000); return false; }
     const latest = await tabsGet(id);
-    if (!latest?.active || latest.url !== current.url || latest.status !== "complete" || latest.pendingUrl || latest.discarded) return false;
+    if (!latest?.active || latest.url !== current.url || latest.status !== "complete" || latest.pendingUrl || latest.discarded) { scheduleRuntimeRecovery(30000); return false; }
     const records = await readStaleRuntimeTabs();
     if (!records[key] || records[key].reloadAttemptedAt) return false;
-    records[key] = {...records[key], reloadAttemptedAt:Date.now()};
+    const attemptedAt = Date.now();
+    const attempts = Number(records[key].reloadAttempts || 0) + 1;
+    records[key] = {...records[key], reloadAttemptedAt:attemptedAt, reloadAttempts:attempts};
     await writeStaleRuntimeTabs(records);
     const result = await tabsReload(id);
-    qolBackgroundTrace("runtime-recovery", "extension-update", {action:"reload", confirmed:!!result.ok});
+    qolBackgroundTrace("runtime-recovery", "extension-update", {action:"reload", confirmed:!!result.ok, attempts});
+    if (!result.ok && attempts < 3) {
+      const retry = await readStaleRuntimeTabs();
+      if (retry[key]?.reloadAttemptedAt === attemptedAt) {
+        delete retry[key].reloadAttemptedAt;
+        await writeStaleRuntimeTabs(retry);
+        scheduleRuntimeRecovery(30000 * attempts);
+      }
+    }
     return !!result.ok;
   } finally { dsqRuntimeRecoveryInFlight.delete(id); }
 }
@@ -532,11 +542,12 @@ async function matchOpenTabSessionItems(items, protectPinned = true) {
   return { matches, pinnedSkipped, protectedSkipped, missing };
 }
 
-async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
+async function closeMatchedTabSessionItems(matches, protectPinned = true) {
   const diag = dsqCleanupDiagnostics('tab-cleanup');
   let outcome='failed';
   try {
-  const ids = [...new Set((Array.isArray(tabIds) ? tabIds : []).map(Number).filter(Number.isFinite))];
+  const expected = new Map((Array.isArray(matches) ? matches : []).filter(x => Number.isInteger(x?.tabId) && typeof x.url === "string" && Number.isInteger(x.windowId)).map(x => [x.tabId, x]));
+  const ids = [...expected.keys()];
   let closed = 0;
   let protectedSkipped = 0;
   let pinnedSkipped = 0;
@@ -545,7 +556,7 @@ async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
   for (const tabId of ids) {
     diag.checked.add(tabId);
     const tab = await tabsGet(tabId);
-    if (!tab) {
+    if (!tab || tab.url !== expected.get(tabId).url || tab.windowId !== expected.get(tabId).windowId || (tab.pendingUrl && tab.pendingUrl !== tab.url)) {
       failed += 1; diag.failed.add(tabId);
       continue;
     }
@@ -554,7 +565,7 @@ async function closeMatchedTabSessionItems(tabIds, protectPinned = true) {
       continue;
     }
     diag.eligible.add(tabId);
-    const result = await tabsRemove(tabId);
+    const result = await tabsRemove(tabId, {expectedTab: expected.get(tabId), protectPinned});
     if(result.protectionReason==='preferences-unavailable')diag.observePreferences(null);
     else diag.observePreferences(new Set());
     if (result.ok) {closed += 1;diag.cleaned.add(tabId);diag.closed.add(tabId);}

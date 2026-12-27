@@ -854,6 +854,7 @@ html[data-ds-card-density="dense"] .ds-card-density-target [class*="gap-4"] {
   opacity: 0.88;
 }
 
+.ds-creation-audit-card[data-status="verification-incomplete"],
 .ds-creation-audit-card[data-status="checking"] {
   border-style: dashed;
   opacity: 0.66;
@@ -2398,3 +2399,15 @@ html[data-ds-chat-bubbles="1"][data-ds-chat-bubble-user-dialogue-mode="custom"]
 #ds-context-window-warning .ds-context-meter-breakdown {max-width:min(88vw,480px);padding:8px 0;}
 #ds-context-window-warning[data-meter="0"] .ds-context-meter-details:not([open]) .ds-context-meter-label {display:none;}
 #ds-context-window-warning .ds-context-meter-breakdown button {font:inherit;color:inherit;border:1px solid currentColor;border-radius:5px;padding:3px 7px;margin-top:6px;}
+
+/* Native ChatMessageContentV2 ranges: keep explicit colors on message content only. */
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="ai"])[data-ds-chat-bubble-ai-text-mode="custom"] div[id^="message-"] [data-chat-bubble-side="bot"] [data-testid="ChatMessageContentV2"] { color:var(--ds-chat-bubble-ai-text) !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="ai"])[data-ds-chat-bubble-ai-action-mode="custom"] div[id^="message-"] [data-chat-bubble-side="bot"] [data-testid="ChatMessageContentV2"] [data-chat-range="narration"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:var(--ds-chat-bubble-ai-action-text) !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="ai"])[data-ds-chat-bubble-ai-action-mode="base"] div[id^="message-"] [data-chat-bubble-side="bot"] [data-testid="ChatMessageContentV2"] [data-chat-range="narration"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:inherit !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="ai"])[data-ds-chat-bubble-ai-dialogue-mode="custom"] div[id^="message-"] [data-chat-bubble-side="bot"] [data-testid="ChatMessageContentV2"] [data-chat-range="dialogue"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:var(--ds-chat-bubble-ai-dialogue-text) !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="ai"])[data-ds-chat-bubble-ai-dialogue-mode="base"] div[id^="message-"] [data-chat-bubble-side="bot"] [data-testid="ChatMessageContentV2"] [data-chat-range="dialogue"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:inherit !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="user"])[data-ds-chat-bubble-user-text-mode="custom"] div[id^="message-"] [data-chat-bubble-side="user"] [data-testid="ChatMessageContentV2"] { color:var(--ds-chat-bubble-user-text) !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="user"])[data-ds-chat-bubble-user-action-mode="custom"] div[id^="message-"] [data-chat-bubble-side="user"] [data-testid="ChatMessageContentV2"] [data-chat-range="narration"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:var(--ds-chat-bubble-user-action-text) !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="user"])[data-ds-chat-bubble-user-action-mode="base"] div[id^="message-"] [data-chat-bubble-side="user"] [data-testid="ChatMessageContentV2"] [data-chat-range="narration"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:inherit !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="user"])[data-ds-chat-bubble-user-dialogue-mode="custom"] div[id^="message-"] [data-chat-bubble-side="user"] [data-testid="ChatMessageContentV2"] [data-chat-range="dialogue"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:var(--ds-chat-bubble-user-dialogue-text) !important; }
+html[data-ds-chat-bubbles="1"]:not([data-ds-bubble-color-owners~="user"])[data-ds-chat-bubble-user-dialogue-mode="base"] div[id^="message-"] [data-chat-bubble-side="user"] [data-testid="ChatMessageContentV2"] [data-chat-range="dialogue"]:not(.ds-alt-dialogue):not(.ds-alt-dialogue *) { color:inherit !important; }

@@ -232,23 +232,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   async function quickUnblock(snapshot) {
     if (!snapshot?.id || !DS.state.blockedBotIdSet?.has(snapshot.id)) return;
     const before = JSON.parse(JSON.stringify(DS.state.blockedBots || { ids: [], names: [], meta: {} }));
-    const store = DS.state.blockedBots || { ids: [], names: [], meta: {} };
-    await DS.rememberAutoBlockWordException?.(snapshot.id);
-    DS.forgetPendingBotBlock?.(snapshot.id);
-    store.ids = (store.ids || []).filter(id => id !== snapshot.id);
-    if (store.meta) delete store.meta[snapshot.id];
-
-    const settings = DS.state.settings || {};
-    if (Array.isArray(settings.blockedBotIds) && settings.blockedBotIds.includes(snapshot.id)) {
-      settings.blockedBotIds = settings.blockedBotIds.filter(id => id !== snapshot.id);
-      await DS.storageSet?.({ settings });
-    }
-
-    await DS.saveBlockedBots?.();
+    try {
+      await DS.rememberAutoBlockWordException?.(snapshot.id);
+      if(!await DS.removeBlockedBotRecords?.([snapshot.id]))throw Error("Block removal unavailable.");
+    } catch(error){DS.setQuickStatus?.("Could not remove the saved block.");return;}
     await DS.recordLocalChange?.(
       `Unblocked bot: ${snapshot.name || snapshot.id}`,
       { [DS.BLOCKED_BOTS_KEY]: before },
-      { [DS.BLOCKED_BOTS_KEY]: JSON.parse(JSON.stringify(DS.state.blockedBots || store)) }
+      { [DS.BLOCKED_BOTS_KEY]: JSON.parse(JSON.stringify(DS.state.blockedBots || {ids:[],names:[],meta:{}})) }
     );
     DS.scheduleRun?.({ priority: "both", immediate: true, source: "quick-unblock" });
   }

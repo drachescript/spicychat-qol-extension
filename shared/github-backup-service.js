@@ -253,6 +253,7 @@
       // identity is fixed so all users authorize the same public GitHub App.
       clientId:BUILTIN_CLIENT_ID,
       repository: /^[\w.-]+\/[\w.-]+$/.test(String(source.repository||'')) ? String(source.repository):'',
+      repositoryId: Number.isSafeInteger(source.repositoryId) ? source.repositoryId : 0,
       automatic: source.automatic !== false,
       categories: Array.isArray(source.categories)?source.categories.filter(x=>['settings','lists','other','media','research'].includes(x)) : [...DEFAULT_CATEGORIES],
       plaintext: Array.isArray(source.plaintext)?source.plaintext.filter(x=>['settings','lists','other','media','research'].includes(x)) : [],
@@ -378,11 +379,12 @@
       throw Error('This private repository is not available to your GitHub App installation. Install the app with selected repository access first.');
     const p=await prefs();
     if(p.repository.toLowerCase()===repo.toLowerCase()) {
-      // Re-verifying the current repository must not reset snapshots or keys.
+      if(p.repositoryId && p.repositoryId!==details.id)throw Error('Repository identity changed; select a different repository first.');
+      if(!p.repositoryId)await storeSet({[PREF_KEY]:{...p,repositoryId:details.id,plaintext:[],readableResearchCopy:false}});
       return {ok:true,repository:p.repository,alreadySelected:true};
     }
     unlocked=null;
-    await storeSet({[PREF_KEY]:{...p,repository:repo,readableResearchCopy:false}});
+    await storeSet({[PREF_KEY]:{...p,repository:repo,repositoryId:details.id,plaintext:[],readableResearchCopy:false}});
     await patchState({repository:repo,base:{},lastSnapshot:'',lastSyncedAt:0,conflicts:[],lastError:'',
       researchBackupProgress:null,researchRetryCount:0,researchRetryAt:0,researchPending:false,researchLastSyncedAt:0,researchLastSnapshot:'',researchError:'',researchQueuedAt:0,
       readablePending:false,readableProgress:null,readableError:'',readableRetryAt:0,readableRetryCount:0});
@@ -397,6 +399,12 @@
     }catch(error){if(error.code===404)return null;throw error;}
   }
   async function fileWrite(repo,filepath,value,sha){
+    if(value?.encrypted===false || filepath.startsWith(readablePath(''))) {
+      const p=await prefs();
+      if(!p.repositoryId || p.repository.toLowerCase()!==repo.toLowerCase())throw Error('Re-select the private repository and approve plaintext backup on this device.');
+      const details=await api(`/repos/${repo}`);
+      if(details.id!==p.repositoryId || details.private!==true || !details.permissions?.push || details.archived || details.disabled)throw Error('Private repository identity or write permission could not be verified; plaintext upload stopped.');
+    }
     const content=b64(enc.encode(JSON.stringify(value)));
     const body={message:`DragonScript QoL backup: ${filepath.split('/').at(-1)}`,content,...(sha?{sha}:{})};
     return api(`/repos/${repo}/contents/${filepath}`,{method:'PUT',body});
@@ -777,7 +785,9 @@
               typeof existing[key].meta==='object' && typeof v.meta==='object'){
             // Blocked/Favorites/Later use per-ID meta dictionaries, not ids[].
             // Local versions win on the same ID; verified recovered IDs are added.
-            input[key]={...v,...existing[key],meta:{...v.meta,...existing[key].meta}};
+            input[key]={...v,...existing[key],meta:{...v.meta,...existing[key].meta},
+              ...(Array.isArray(v.ids)||Array.isArray(existing[key].ids)?{ids:[...new Set([...(existing[key].ids||[]),...(v.ids||[])])]}:{}),
+              ...(Array.isArray(v.names)||Array.isArray(existing[key].names)?{names:[...new Set([...(existing[key].names||[]),...(v.names||[])])]}:{})};
           }else if(category==='lists' && Array.isArray(existing[key]?.ids)&&Array.isArray(v?.ids)){
             input[key]={...existing[key],...v,ids:[...new Set([...existing[key].ids,...v.ids])],
               ...(Array.isArray(v.names)?{names:[...new Set([...(existing[key].names||[]),...v.names])]}:{})};
@@ -1129,7 +1139,7 @@
         results.invalid?'Failed checksum/completeness verification; no invalid records were saved.':'Research records verified and recovered to the private local cache.'};
   }
   async function setPrefs(next){
-    const previous=await prefs();const merged=normalizePrefs({...previous,...next});
+    const previous=await prefs();const merged=normalizePrefs({...previous,...next,repositoryId:previous.repositoryId});
     if(merged.plaintext.length){
       if(!next.plaintextConfirmed && JSON.stringify(previous.plaintext)!==JSON.stringify(merged.plaintext))
         throw Error('Plaintext storage requires explicit confirmation; sensitive data would be readable in GitHub');

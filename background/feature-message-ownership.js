@@ -12,6 +12,8 @@ const DSQ_BACKGROUND_MESSAGE_OWNERS = Object.freeze({
   "DS_AUTO_AFK_ACTIVITY": "performance-mode",
   "DS_AUTO_AFK_RUN_NOW": "performance-mode",
   "DS_BACKGROUND_JOB_ACQUIRE": "core",
+  "DS_BLOCKED_BOT_ADD_RECORDS": "core",
+  "DS_BLOCKED_BOT_REMOVE_RECORDS": "core",
   "DS_BACKGROUND_JOB_RELEASE": "core",
   "DS_BG_FETCH_IMAGE_URL": "chat-backgrounds",
   "DS_BG_REQUEST_IMAGE_PERMISSION": "chat-backgrounds",

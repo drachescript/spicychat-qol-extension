@@ -21,7 +21,7 @@ function scheduleLoadStep(tabId) {
   activeLoaders.add(tabId);
 
   chrome.alarms.create(alarmName(tabId), {
-    delayInMinutes: 0.1
+    delayInMinutes: 0.1, periodInMinutes: 1
   });
 }
 
@@ -30,6 +30,33 @@ function stopLoader(tabId) {
 
   activeLoaders.delete(tabId);
   chrome.alarms.clear(alarmName(tabId));
+}
+
+let blockedAdditionTail=Promise.resolve();
+function addBlockedBotRecords(message, removing=false) {
+  const add=async()=>{
+    const ids=Array.isArray(message.ids)?message.ids:[], names=Array.isArray(message.names)?message.names:[];
+    const validIds=ids.filter(id=>typeof id==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
+    const validNames=names.filter(n=>typeof n==="string"&&n.length<=500&&n.trim());
+    if(validIds.length!==ids.length||validNames.length!==names.length||ids.length>5000||names.length>5000)throw Error("Invalid block additions");
+    const saved=await dsqReadSettingsPart(["blockedBots","settings",settingStorageKey("blockedBotIds"),settingStorageKey("blockedBotNames")]);
+    const current=saved.blockedBots;
+    if(current!==undefined&&(!current||!Array.isArray(current.ids)||!Array.isArray(current.names)||!current.meta||typeof current.meta!=="object"))throw Error("Blocked store unavailable or invalid");
+    const next={ids:[...new Set([...(current?.ids||[]),...validIds])],names:[...new Set([...(current?.names||[]),...validNames])],meta:{...(current?.meta||{})}};
+    for(const id of [...validIds,...validNames.map(n=>"name:"+n)])if(Object.hasOwn(message.meta||{},id)&&message.meta[id]&&typeof message.meta[id]==="object")next.meta[id]={...(next.meta[id]||{}),...message.meta[id]};
+    if(removing){
+      const idSet=new Set(validIds.map(id=>id.toLowerCase())),nameSet=new Set(validNames);
+      const keepId=id=>!idSet.has(String(id).toLowerCase()),keepName=name=>!nameSet.has(name);
+      next.ids=(current?.ids||[]).filter(keepId);next.names=(current?.names||[]).filter(keepName);
+      for(const key of Object.keys(next.meta))if(idSet.has(key.toLowerCase())||nameSet.has(key)||key.startsWith("name:")&&nameSet.has(key.slice(5)))delete next.meta[key];
+      const legacyIds=saved[settingStorageKey("blockedBotIds")]??saved.settings?.blockedBotIds??[];
+      const legacyNames=saved[settingStorageKey("blockedBotNames")]??saved.settings?.blockedBotNames??[];
+      if(!Array.isArray(legacyIds)||!Array.isArray(legacyNames))throw Error("Legacy block list unavailable");
+      if(!await storageSet({blockedBots:next,settings:{blockedBotIds:legacyIds.filter(keepId),blockedBotNames:legacyNames.filter(keepName)}}))throw Error("Block removal not saved");
+    }else if(!await storageSet({blockedBots:next}))throw Error("Blocked additions not saved");
+    return {ok:true,store:next};
+  };
+  const result=blockedAdditionTail.then(add,add);blockedAdditionTail=result.catch(()=>{});return result;
 }
 
 function settingStorageKey(name) {
@@ -103,7 +130,10 @@ async function unpackLargeStorageRows(rows) {
   const packed = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (!row.codec) result[i] = {id:row.id,value:row.value && typeof row.value === "object" ? row.value : null};
+    if (!row.codec) {
+      if(!row.id||!row.value||typeof row.value!=="object"||Array.isArray(row.value))throw Error("Invalid stored record; read aborted instead of dropping data.");
+      result[i]={id:row.id,value:row.value};
+    }
     else packed.push([i,row]);
   }
   let cursor = 0, failed = false;
@@ -348,7 +378,16 @@ async function readLargeStorageRecords(key, ids = [], { strict = false } = {}) {
   return out;
 }
 
-async function removeLargeStorageRecords(key, ids = []) {
+function canonicalArchiveRecord(value) {
+  return JSON.stringify(value,(_k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+}
+function sameRawArchiveRecord(a,b) {
+  if (!a || !b || a.id!==b.id || a.codec!==b.codec) return false;
+  if (!a.codec) return canonicalArchiveRecord(a.value)===canonicalArchiveRecord(b.value);
+  const x=new Uint8Array(a.payload||[]),y=new Uint8Array(b.payload||[]);
+  return a.bytesBefore===b.bytesBefore&&x.length===y.length&&x.every((v,i)=>v===y[i]);
+}
+async function removeLargeStorageRecords(key, ids = [], expectedRecords = null) {
   if (!LARGE_STORAGE_KEYS.has(key)) return { ok: false, key, removed: 0, count: 0 };
   const startedAt = Date.now();
   await ensureLargeStorageMigrated(key);
@@ -356,20 +395,30 @@ async function removeLargeStorageRecords(key, ids = []) {
   if (!cleanIds.length) return { ok: true, key, removed: 0, count: Number((await largeStorageMeta(key).catch(() => null))?.count || 0) };
 
   const db = await openLargeStorageDb(key);
+  const verified = new Map();
+  if (key === "botArchive" || expectedRecords) {
+    if (!expectedRecords || typeof expectedRecords !== "object") throw Error("Exact archive revisions required for deletion.");
+    const reading = db.transaction(key,"readonly").objectStore(key);
+    const raw = await Promise.all(cleanIds.map(id=>idbRequest(reading.get(id))));
+    for (const r of raw) if (r && Object.hasOwn(expectedRecords,r.id)) {
+      const decoded=await unpackLargeStorageRecord(r);
+      if(canonicalArchiveRecord(decoded)===canonicalArchiveRecord(expectedRecords[r.id])) verified.set(r.id,r);
+    }
+  }
   const tx = db.transaction([key, LARGE_STORAGE_META_STORE], "readwrite");
   const store = tx.objectStore(key);
-  let removed = 0;
+  let removed = 0; const removedIds=[];
   for (const id of cleanIds) {
-    const existing = await idbRequest(store.get(id)).catch(() => null);
-    if (!existing) continue;
+    const existing = await idbRequest(store.get(id));
+    if (!existing || ((key==="botArchive"||expectedRecords) && !sameRawArchiveRecord(existing,verified.get(id)))) continue;
     store.delete(id);
-    removed += 1;
+    removedIds.push(id); removed += 1;
   }
   const count = Number(await idbRequest(store.count()).catch(() => 0)) || 0;
   tx.objectStore(LARGE_STORAGE_META_STORE).put({ key, migrated: true, updatedAt: Date.now(), count });
   await idbTransactionDone(tx);
   qolBackgroundTrace("storage", "indexeddb", { action: "remove-records", key, requested: cleanIds.length, removed, count, durationMs: Date.now() - startedAt }, { level: "deep" });
-  return { ok: true, key, removed, count };
+  return { ok: true, key, removed, removedIds, count };
 }
 
 async function readLargeStoragePage(key, { afterId = "", limit = 250 } = {}) {

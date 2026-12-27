@@ -5,12 +5,12 @@ let botExportHelperTabId = 0;
 let botExportHelperQueue = Promise.resolve();
 let botExportHelperIdleTimer = null;
 const BOT_EXPORT_PARAM = "dsQolBotBackupWorker";
-const BOT_EXPORT_TAB_IDLE_MS = 30000;
+const BOT_EXPORT_TAB_IDLE_MS = 15000;
 const BOT_EXPORT_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let botExportCloseGeneration = 0;
 let botExportVerifiedSinceRecycle = 0;
-const BOT_EXPORT_RECYCLE_COUNT = 12;
-const BOT_EXPORT_HEAP_LIMIT = 384 * 1024 * 1024;
+const BOT_EXPORT_RECYCLE_COUNT = 8;
+const BOT_EXPORT_HEAP_LIMIT = 320 * 1024 * 1024;
 const botExportPending = new Set();
 function botExportSourcePath(url) {
   try {
@@ -177,13 +177,16 @@ function queueFreshBotEditor(message, sourceTabId) {
   const task = async () => {
     let result;
     try {result=await requestFreshBotEditor(message,job);return result;}
-    catch(error){return {ok:false,error:error?.message||String(error)};}
+    catch(error){result={ok:false,error:error?.message||String(error)};return result;}
     finally{
       botExportPending.delete(job);
-      // Retire a cancelled active helper before the next queued job starts.
-      // closeBotExportTab never closes an active, pinned or user-navigated tab.
-      if(result?.cancelled && job.started)await closeBotExportTab().catch(()=>{});
-      else if(job.started)scheduleBotExportClose();
+      // Failed/aborted verification must not retain a potentially bloated
+      // renderer or overlapping capture poll for the next job. User-owned
+      // (active, pinned or navigated away) tabs still cannot be closed.
+      if(job.started && (job.cancelled || result?.ok!==true)){
+        qolBackgroundTrace?.("worker","bot-backup",{action:"helper-recycle",reason:job.cancelled||result?.cancelled?"cancelled":"verification-failed"});
+        await closeBotExportTab().catch(()=>{});
+      }else if(job.started && botExportHelperTabId)scheduleBotExportClose();
     }
   };
   const next=botExportHelperQueue.then(task,task);

@@ -12,6 +12,63 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const MAX_GALLERY_DATA_CHARS = 24 * 1024 * 1024;
   const DEFAULT_AVATAR_SIZE = 100;
   const avatarImageChecks = new Map();
+  let stillAvatar = null;
+  function clearStillAvatar() {
+    if (!stillAvatar) return;
+    stillAvatar.image.onload = stillAvatar.image.onerror = null;
+    stillAvatar.image.removeAttribute("src");
+    stillAvatar.canvas.remove();
+    stillAvatar.canvas.width = stillAvatar.canvas.height = 0;
+    stillAvatar = null;
+  }
+  function possiblyAnimatedAvatar(url) {
+    return /\.(?:gif|webp|apng|png)(?:$|[?#])/i.test(url) || /(?:format|fm)=gif|(?:animated|animation)=true/i.test(url);
+  }
+  function avatarStillWanted(item, settings) {
+    return !!item.avatar && (!settings.chatBackgroundAnimateAvatar ||
+      (settings.reduceAnimatedBotImages && settings.animatedImagesChats)) && possiblyAnimatedAvatar(item.url || "");
+  }
+  function getStillAvatar(url) {
+    if (stillAvatar?.url === url) return stillAvatar;
+    clearStillAvatar();
+    const image = new Image(), canvas = document.createElement("canvas");
+    canvas.className = "ds-background-still-avatar";
+    canvas.setAttribute("aria-hidden", "true");
+    const state = stillAvatar = {url,image,canvas,ready:false};
+    image.onload = () => {
+      if (stillAvatar !== state || !image.naturalWidth || !image.naturalHeight) return;
+      const cap = DS.isNativeAndroidStorage?.() ? 768 : 1200;
+      const scale = Math.min(1,cap/Math.max(image.naturalWidth,image.naturalHeight));
+      canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));
+      canvas.height = Math.max(1,Math.round(image.naturalHeight*scale));
+      try { canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height); state.ready = true; }
+      catch { state.ready = false; }
+      image.onload = image.onerror = null; image.removeAttribute("src");
+      if (DS.isSingleChatPage?.()) DS.queueChatBackgroundRefresh?.();
+    };
+    image.onerror = () => { if (stillAvatar===state) state.failed = true; };
+    image.src = url;
+    return state;
+  }
+  function paintStillAvatar(layer,state,position,size,dim,sideCopies) {
+    layer.style.backgroundImage = "none";
+    layer.style.backgroundColor = "#111318";
+    if (!state.ready) { layer.replaceChildren(); return; }
+    const canvas=state.canvas, x=position.includes("left")?"0%":position.includes("right")?"100%":"50%",
+      y=position.includes("top")?"0%":position.includes("bottom")?"100%":"50%";
+    canvas.style.cssText = `position:absolute;left:${x};top:${y};transform:translate(-${x},-${y});height:${size}%;width:auto;max-width:none;filter:brightness(${1-Math.min(.9,Math.max(0,Number(dim)||0)/100)});pointer-events:none;`;
+    // Reuse the same frozen pixels for side copies; never decode more images.
+    if (sideCopies) {
+      const copies = [-1,1].map(direction => {
+        const copy=document.createElement("canvas");copy.width=canvas.width;copy.height=canvas.height;
+        try {copy.getContext("2d").drawImage(canvas,0,0);} catch {}
+        copy.style.cssText=canvas.style.cssText;
+        copy.style.transform=`translate(calc(-${x} + ${direction*100}%),-${y})`;
+        copy.style.opacity=".55";return copy;
+      });
+      layer.replaceChildren(...copies,canvas);
+    } else if (canvas.parentElement!==layer || layer.childElementCount!==1) layer.replaceChildren(canvas);
+  }
   let mediaStore = kit.getStore();
   // Avoid rebuilding multi-megabyte CSS image strings on every chat pass.
   let lastLayerElement = null;
@@ -46,7 +103,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     try {
       const url = new URL(source, location.href);
       if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-      if (!DS.state?.settings?.chatBackgroundAnimateAvatar && /\.gif$/i.test(url.pathname)) return null;
+      // Animated avatars can now be rendered as local still frames instead of hiding them.
 
       let fallbackUrl = "";
       if (url.hostname === "cdn.nd-api.com" && url.pathname.startsWith("/avatars/")) {
@@ -131,6 +188,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     backgroundSurfaces = next;
   }
   function removeLayer() {
+    clearStillAvatar();
     syncBackgroundSurfaces(false);
     invalidateLayer();
     document.getElementById("ds-chat-background-layer")?.remove();
@@ -171,6 +229,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     syncBackgroundSurfaces(true);
     const settings = DS.state?.settings || {};
     const key = chatKey();
+    const avatarUrl = usableAvatarUrl(item);
+    const still = avatarStillWanted(item,settings) ? getStillAvatar(avatarUrl) : null;
+    if (!still) clearStillAvatar();
     // Normalizing an unrelated saved picture creates fresh item objects.
     // Compare the actual displayed source, not the storage object's identity.
     const isSameImage = item === lastLayerItem || (lastLayerItem &&
@@ -182,7 +243,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       settings.chatBackgroundFit, settings.chatBackgroundPosition,
       settings.chatBackgroundBubbleOpacity, DS.shouldDeferToSaiToolkit?.("botMessageColors"), DS.shouldDeferToSaiToolkit?.("userMessageColors"), settings.chatBackgroundAnimateAvatar,
       mediaStore.viewModes?.[key], mediaStore.avatarSizes?.[key],
-      mediaStore.avatarSideCopies?.[key], avatarImageChecks.get(item?.url) || ''
+      mediaStore.avatarSideCopies?.[key], avatarImageChecks.get(item?.url) || '', !!still, !!still?.ready, settings.reduceAnimatedBotImages, settings.animatedImagesChats
     ]);
     if (lastLayerElement === layer && isSameImage && lastLayerKey === key &&
         lastLayerSignature === signature && layer.isConnected &&
@@ -196,13 +257,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     const blur = Math.min(30, Math.max(0, Number(settings.chatBackgroundBlur) || 0));
     const dim = rgbaDim(settings.chatBackgroundDim ?? 45);
-    const safeUrl = String(usableAvatarUrl(item)).replace(/"/g, "%22");
+    const safeUrl = String(avatarUrl).replace(/"/g, "%22");
     const view = mediaStore.viewModes?.[chatKey()] || {};
     const fit = ["cover", "contain", "tile"].includes(view.fit) ? view.fit
       : (["cover", "contain", "tile"].includes(settings.chatBackgroundFit) ? settings.chatBackgroundFit : "cover");
     const position = ["center", "top", "bottom", "left", "right", "top left", "top right", "bottom left", "bottom right"].includes(view.position) ? view.position
       : (["center", "top", "bottom", "left", "right"].includes(settings.chatBackgroundPosition) ? settings.chatBackgroundPosition : "center");
-    if (item.avatar) {
+    if (still) {
+      paintStillAvatar(layer,still,position,mediaStore.avatarSizes?.[key] ?? DEFAULT_AVATAR_SIZE,settings.chatBackgroundDim ?? 45,mediaStore.avatarSideCopies?.[key]);
+    } else if (item.avatar) {
+      layer.replaceChildren();
       // Portrait avatar + viewport-wide `cover` scales/crops the face heavily.
       // Keep the dimming gradient full-screen, but size the image separately.
       const key = chatKey();
@@ -224,6 +288,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       layer.style.backgroundColor = "#111318";
     } else {
+      layer.replaceChildren();
       layer.style.backgroundImage = `linear-gradient(${dim}, ${dim}), url("${safeUrl}")`;
       // Two backgrounds: a full-size dimming gradient, then the chosen image.
       // Retain the existing Fit setting for uploaded/global image backgrounds.
@@ -751,8 +816,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // for this same chat. Explicit suppression, disabled avatars and
           // known newly ineligible images still remove the layer.
           if (auto && key && lastLayerKey === key && lastLayerItem?.avatar &&
-              temporarilyUnavailable &&
-              (DS.state?.settings?.chatBackgroundAnimateAvatar || !/\.gif(?:[?#]|$)/i.test(lastLayerItem.url || ""))) {
+              temporarilyUnavailable) {
             applyLayer(lastLayerItem);
             status = "avatar-unavailable";
           } else {

@@ -398,6 +398,23 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // Each checkpoint still uses its own transaction and awaits write commits.
   // Close the connection at completion; no idle connection or observer is added.
   let exportDb = null;
+  // Exclusively owned normal export only. Keep a tiny read-through cache of
+  // character checkpoints, never whole conversations. Writes invalidate it,
+  // and a run/account boundary releases all references.
+  let characterCheckpointCacheEnabled=false;
+  const characterCheckpointCache=new Map();
+  async function readCharacterCheckpoint(key){
+    if(!characterCheckpointCacheEnabled)return withStore('get',key);
+    if(characterCheckpointCache.has(key)){
+      const row=characterCheckpointCache.get(key);
+      characterCheckpointCache.delete(key);characterCheckpointCache.set(key,row);
+      addPhase('characterCheckpointCacheHit',0);
+      return row;
+    }
+    const row=await withStore('get',key);
+    if(row){characterCheckpointCache.set(key,row);if(characterCheckpointCache.size>8)characterCheckpointCache.delete(characterCheckpointCache.keys().next().value);}
+    return row;
+  }
   function openDb() {
     if (exportDb) return Promise.resolve(exportDb);
     return new Promise((resolve, reject) => {
@@ -567,6 +584,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     });}finally{if(db!==exportDb)db.close();}
   }
   async function withStore(method, data) {
+    if(method==='put')characterCheckpointCache.delete(data?.conversationId);
     const start = performance.now();
     const db = await openDb();
     try {
@@ -706,6 +724,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     });}finally{if(db!==exportDb)db.close();}
   }
   async function clearResearchCheckpoints(preserveVerifiedCharacters=false) {
+    characterCheckpointCache.clear();
     // Only this research pilot's own IndexedDB records are cleared.
     // Existing downloaded ZIP files and all other QoL data are untouched.
     const db = await openDb();
@@ -861,7 +880,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   function speedFailureClass(error){
     if(cancelled || error?.message==='cancelled')return 'cancelled';
-    if(error?.name==='AbortError' || error?.message==='Research Export page changed. Saved checkpoints are retained.')return 'interrupted';
+    if(error?.name==='AbortError' || error?.code==='interrupted' || error?.status==='export-route-changed' || error?.message==='Research Export page changed. Saved checkpoints are retained.')return 'interrupted';
     const status=Number(error?.httpStatus)||0;
     if(status===401||status===403)return 'authentication';
     if(status===429)return 'rate-limit';
@@ -1482,7 +1501,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         String(previous.entry?.botName || '') !== String(entry.botName || '')) return false;
     // Character/Lorebook snapshots have their own expiry and retry policy.
     // Don't hide a refresh just because the chat text itself is unchanged.
-    const cached = await withStore('get', `__character_${entry.botId}`);
+    const cached = await readCharacterCheckpoint(`__character_${entry.botId}`);
     const character = cached?.record;
     if (!character || character.schema !== 'ds-research-character-v1' ||
         character.fetchStatus !== 'present' || character.lastRefreshError ||
@@ -1668,10 +1687,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for (let n = 0; n < 3; n++) {
         ensureNotCancelled();
         response = await DS.researchReadConversationMemories?.(entry.conversationId,runId,cursor);
+        ensureNotCancelled();
         if (response?.ok || n === 2 || !['timeout','network-error','rate-limited',
             'http-failed','request-error','rate-paced','already-reading'].includes(response?.status)) break;
         await sleep(Math.max(1000, Math.min(12000, Number(response?.retryAfterMs) || (n + 1) * 1500)));
       }
+      ensureNotCancelled();
       if (response?.status==='export-route-changed')
         throw Error('Research Export tab navigated away from /chats; stopped safely. Reopen the exporter and Resume.');
       if (!response?.ok) return failure(response?.status || 'memory-api-not-confirmed',response?.httpStatus || null);
@@ -1968,7 +1989,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   }
   async function readCharacter(seed, mode, fresh=false, scope=null) {
     const key=`__character_${seed.botId}`;
-    let cached=fresh?undefined:await withStore('get',key);
+    let cached=fresh?undefined:await readCharacterCheckpoint(key);
     if(!cached&&restoreDb&&restoreReadsAllowed&&scope===restoreScope){try{const row=await restoreApi.get(restoreDb,scope,'character',seed.botId);if(row)cached={record:row.record,at:row.at};}catch{addPhase('restoredCharacterReadFailed',0);}}
     // Historical fallback is never used to skip a live refresh. Older
     // unscoped cache entries cannot establish account ownership.
@@ -2604,6 +2625,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const startupAt = performance.now();
     runId = crypto.randomUUID().replaceAll('-', ''); // Fresh filenames on each export, even in the same helper tab.
     characterReadCircuit=null;lorebookReadCircuit=null;linkedLorebookRunCache.clear();
+    characterCheckpointCacheEnabled=false;characterCheckpointCache.clear();
     running=true;cancelled=false;progressBegin('export');archiveWorkerDisabled=false;archiveBackend='not-started';
     for (const key of Object.keys(phaseMs)) { delete phaseMs[key]; delete phaseCount[key]; delete phaseMaxMs[key]; }
     // Browser Web Locks may be delayed even before run-resumable-archive
@@ -2629,6 +2651,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (!await measure('downloadPermission',()=>DS.requestDownloadPermission?.())) throw Error('Downloads permission is needed to verify that ZIP parts actually saved.');
       let resumeScope=null,observationAccount=null;
       if(exclusive){try{const account=await measure('startupAccountRead',()=>speedNativeRequest('account'));if(queuedAccountId&&account.id!==queuedAccountId)throw Error('The native account changed. Queued export stopped before changing checkpoints.');resumeScope=await resumeScopeForId(account.id);observationAccount=account.id;}catch(e){ensureNotCancelled();if(queuedAccountId||(!fresh&&(await withStore('get',NORMAL_RUN_KEY))?.version===1))throw Error('Verify the native account before starting or resuming the export. '+String(e.message||e));}}
+      characterCheckpointCacheEnabled=exclusive&&!!resumeScope;
       const cloneRows=observationAccount?await DS.readVerifiedConversationClones?.()||{}:{};
       const creationRows=observationAccount?await DS.readVerifiedConversationCreations?.()||{}:{};
       const generationEvidence=await researchGenerationEvidence();
@@ -2645,6 +2668,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       exportDb.onversionchange = () => {
         exportDb?.close();
         exportDb = null;
+        characterCheckpointCacheEnabled=false;characterCheckpointCache.clear();
+        cancelled=true;
       };
       const priorSelection = fresh ? null : await measure('selectionCheckpointRead',()=>withStore('get','__pilot_selection__'));
       // Interrupted runs reuse their exact saved catalog; after completion a
@@ -2787,15 +2812,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // Finish verification bookkeeping even if cancellation arrived after
         // the file was saved; an interrupted transaction remains resumable.
         boundary('verified-checkpoints-start',{partNumber,conversations:ready.length});
-        for(let i=0;i<ready.length;i+=4){
-          const committed=await commitVerifiedCheckpointSlice(ready.slice(i,i+4),info.filename);
+        // Sequential IDB requests keep only one full record live at a time.
+        // Use 16-record atomic slices to amortize transaction setup/commit.
+        for(let i=0;i<ready.length;i+=16){
+          const committed=await commitVerifiedCheckpointSlice(ready.slice(i,i+16),info.filename);
           for(const {id,summary,fullAudit} of committed){
             const source=entryById.get(id);
             if(source)markVerifiedRow(source,summary,{fullAudit:fullAuditIds.has(id)||fullAudit});
           }
           // Each committed IDB transaction already yields to the event loop.
-          // Do not add a throttled timer or another task for every four chats.
-          if ((i+4)%128===0) boundary('verified-checkpoints-progress',{partNumber,completed:Math.min(i+4,ready.length),conversations:ready.length});
+          // Do not add a throttled timer or another task for every slice.
+          if ((i+16)%128===0) boundary('verified-checkpoints-progress',{partNumber,completed:Math.min(i+16,ready.length),conversations:ready.length});
         }
         await saveIndex();
         boundary('verified-checkpoints-complete',{partNumber,conversations:ready.length,finalizationReason,compressedBytes:info.bytes,messagesRead:totalMessages});
@@ -2864,7 +2891,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         }
         const remote=githubCoverage.records.get(entry.conversationId);
         if (!fresh && !verifyAll && !fullAuditIds.has(entry.conversationId) && await canSkipGithubVerifiedLocal(entry,checkpoint,remote,
-            characterRetryInput?.value||'reuse')) {
+            characterMode)) {
           // GitHub and the complete local verified ZIP agree on count and
           // latest ID. A recent history check means no new API page is needed.
           skippedUnchanged++;skippedGithubFast++;
@@ -2881,7 +2908,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
           if (index%25===0) await yieldLocal();
           continue;
         }
-        if (!fresh && !verifyAll && !fullAuditIds.has(entry.conversationId) && (characterRetryInput?.value||'reuse')==='reuse' && remote &&
+        if (!fresh && !verifyAll && !fullAuditIds.has(entry.conversationId) && characterMode==='reuse' && remote &&
             (!checkpoint?.history?.complete || checkpoint.state!=='verified') &&
             entry.expectedMessages===remote.messageCount) {
           // After cache loss, GitHub may be the only verified archive. Check
@@ -2919,7 +2946,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             update(`Re-read conversation ${index+1}/${selected.length}: previous latest message no longer exists; saved missing records retained locally`);
           }
           const refreshMemory = !stagedHistory && needsFreshMemorySnapshot(verifiedBefore, history, verifyAll || fullAuditIds.has(entry.conversationId));
-          if (!refreshMemory && await mayReuseVerifiedArchive(verifiedBefore,entry,history,characterRetryInput?.value||'reuse')) {
+          if (!refreshMemory && await mayReuseVerifiedArchive(verifiedBefore,entry,history,characterMode)) {
             // Nothing changed on the newest history page. Keep the verified
             // checkpoint as-is rather than writing its entire message array
             // and reserializing every reply into another ZIP.
@@ -2946,9 +2973,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
             // refresh must not be merged with an older complete snapshot.
             ...(refreshMemory ? {memory:{status:'unavailable',reason:'memory-refresh-pending',items:[],pages:0,paginationComplete:false,nextCursor:null}} : {}),
             state:'staged',at:Date.now()};
-          await withStore('put',checkpoint);
+          // A resumed staged history (including its pending Memory cursor)
+          // is already committed for this exact selection/run. Do not clone it
+          // back to IDB just to change its timestamp. Subsequent Memory pages
+          // and ZIP verification still commit normally.
+          if(!stagedHistory)await withStore('put',checkpoint);
+          else addPhase('checkpointStagedHistoryReuse',0);
         } catch (error) {
-          if (cancelled||savedHistory?.restoredBaseline) throw error;
+          ensureNotCancelled();
+          if (savedHistory?.restoredBaseline) throw error;
           historyError=error;
           if (savedHistory?.complete && Array.isArray(savedHistory.messages)) {
             // Never discard a successful earlier snapshot if a catch-up
@@ -2995,7 +3028,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         // Each conversation points to its file; a later part may reference an
         // earlier part, so also record which ZIP contains the character JSON.
         if (!characterByBot.has(entry.botId)) {
-          const character=await measure('characterReadTotal',()=>readCharacter(entry,characterRetryInput?.value||'reuse',fresh,resumeScope));
+          const character=await measure('characterReadTotal',()=>readCharacter(entry,characterMode,fresh,resumeScope));
           lastRetrievalStepAt=Date.now();
           characterByBot.set(entry.botId,character);
           if(restoreDb&&character.fetchStatus==='present'&&!character.lastRefreshError&&!character.historicalFallback){const captured=Date.parse(character.fetchedAt);if(Number.isFinite(captured)&&captured>0){try{await confirmSameCachedAccount(observationAccount);await restoreApi.put(restoreDb,restoreScope,'character',entry.botId,{at:captured,quality:2,record:character});}catch{addPhase('restoredCharacterWriteSkipped',0);}}}
@@ -3152,6 +3185,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       stopArchiveWorker();
       linkedLorebookRunCache.clear();
       linkedLorebookInFlight.clear();
+      characterCheckpointCacheEnabled=false;characterCheckpointCache.clear();
       if (progressTimer) {clearTimeout(progressTimer); progressTimer=null;}
       if (pendingProgress) {applyProgress(pendingProgress);pendingProgress='';}
       renderPhaseTimings();
@@ -3254,7 +3288,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       // Speed parts remain independently importable; new parts share one ID.
       if(!/^[a-f0-9]{32}$/.test(state.archiveRunId||'')){
         state={...state,archiveRunId:crypto.randomUUID().replaceAll('-','')};
-        await withStore('put',state);
+        // The running receipt below commits the ID and state together before discovery.
       }
       state={...state,runReceipt:speedRunReceipt(state,'running'),lastProgressAt:Date.now()};await withStore('put',state);retainedState=state;runId=state.archiveRunId;
       retained={...speedCoverage(state),stagedConversations:0};
@@ -3262,17 +3296,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       boundary(resumed?'speed-resume':'speed-discovery-start',{mode:'speed',fresh:!resumed,resumed,...retained});
       // A completed selection belongs only to this interrupted snapshot. All
       // new snapshots start with an empty speed database and an exhaustive scan.
-      let selection=await withStore('get','__pilot_selection__');
+      // A new exclusive Speed run has just cleared all mutable checkpoints.
+      let selection=resumed?await withStore('get','__pilot_selection__'):null;
       if(!selection||selection.limit!=='all'||!Array.isArray(selection.entries)){
         if(state.next>0)throw Error('Saved Speed catalog is missing; verified parts retained. Do not restart discovery over this cursor.');
-        selectionReused=false;selection=await measure('discovery',()=>discoverSelection('all'));
+        selectionReused=false;selection=await measure('discovery',()=>discoverSelection('all',false,false,null,!resumed));
       }else {selectionReused=true;speedTrace('speed-resume',{...retained});boundary('speed-discovery-reused',{conversations:selection.entries.length});}
       const catalog=selection.entries;
       if(!catalog.length)throw Error('No conversations found.');
       if(new Set(catalog.map(e=>e.conversationId)).size!==catalog.length)throw Error('Saved Speed catalog contains duplicate conversations; checkpoint retained.');
       if(!Number.isSafeInteger(state.next)||state.next<0||state.next>catalog.length||!Number.isSafeInteger(speedExported(state))||!Number.isSafeInteger(state.skipped??0)||speedExported(state)<0||(state.skipped??0)<0||speedExported(state)+(state.skipped??0)!==state.next)throw Error('Speed checkpoint cursor is invalid.');
       speedTrace('speed-discovery-complete',{conversations:catalog.length,cacheHits:selectionReused?(selection.discovery?.scannedBots||0):(selection.discovery?.reusedBotScans||0),cacheMisses:selectionReused?0:(selection.discovery?.liveBotChecks||0),selectionReused});boundary('discovery-complete',{conversations:catalog.length});
-      state=await recoverPendingSpeedPart(state,catalog);state={...state,totalConversations:catalog.length,stagedThrough:Math.max(state.next,state.stagedThrough||0)};await withStore('put',state);retainedState=state;
+      if(resumed)state=await recoverPendingSpeedPart(state,catalog);state={...state,totalConversations:catalog.length,stagedThrough:Math.max(state.next,state.stagedThrough||0)};await withStore('put',state);retainedState=state;
       retained={...speedCoverage(state),stagedConversations:0};
       processedThrough=state.next;
       progressStage('export',catalog.length,`${state.next}/${catalog.length} checked conversations · ${state.verifyAll?'Verify all histories':'Catch up'}`);
@@ -3320,7 +3355,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       for(let i=state.next;i<catalog.length;i++){
         ensureNotCancelled();const entry=catalog[i];
         const key='__speed_history_'+entry.conversationId;
-        const prior=await withStore('get',key);
+        // Fresh exclusive run + unique catalog IDs means no staged record can
+        // exist for this conversation. Resume must still inspect every key,
+        // including rows committed after the last progress journal.
+        const prior=resumed?await withStore('get',key):null;
         let history,readLive=false,historyReadyAt=performance.now();
         if(prior?.sessionId===state.sessionId&&prior.botId===entry.botId&&prior.history?.complete===true&&Array.isArray(prior.history.messages)&&!prior.history.messages[0]?.prev_id&&(!state.verifyAll||prior.history.sync?.mode==='speed-full')){history=prior.history;reusedHistories++;}
         else{

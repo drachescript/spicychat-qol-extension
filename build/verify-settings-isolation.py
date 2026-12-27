@@ -45,7 +45,7 @@ def check() -> list[str]:
             if ids[mount] != 1:
                 errors.append(f'{mount} has {ids[mount]} mounts; expected one')
         script = f'settings/feature-panels/{feature}.js'
-        if html.count(f'<script src="{script}"></script>') != 1:
+        if len(re.findall(r'<script\b[^>]*\bsrc="'+re.escape(script)+r'"[^>]*>\s*</script>', html)) != 1:
             errors.append(f'{script} must be loaded once in Full Settings')
         if not (ROOT/script).is_file():
             errors.append(f'Missing owned panel: {script}')
@@ -69,7 +69,17 @@ def check() -> list[str]:
         if 'document.createElement(' not in content or 'host.replaceWith(' not in content:
             errors.append(f'{feature}: panel should create owned DOM independently')
         for key in keys:
-            if f'readers["{key}"]' not in content or f'loaders["{key}"]' not in content:
+            # Some panels use explicit loops to register related controls. Require
+            # both handler assignments and the literal key declaration in that panel.
+            direct = all(re.search(r'\b'+kind+r'(?:\.'+re.escape(key)+r'\b|\[["\']'+re.escape(key)+r'["\']\])', content)
+                         for kind in ('readers', 'loaders'))
+            loop = ((feature == 'generation-metadata' and key in {'contextMeterDesktop', 'contextMeterMobile', 'contextMeterDisplay', 'contextMeterPlacement'}
+                     and f"'{key}'" in content and 'readers[id]=' in content and 'loaders[id]=' in content)
+                    or (feature == 'sidebar' and re.search(r'const navOptions=\{[^}]*"'+re.escape(key)+r'"\s*:', content)
+                        and 'Object.entries(navOptions)' in content and 'readers[key]=' in content and 'loaders[key]=' in content)
+                    or (feature == 'pagination-tools' and re.search(r'for\(const key of \[[^\]]*"'+re.escape(key)+r'"', content)
+                        and 'readers[key]=' in content and 'loaders[key]=' in content))
+            if not direct and not loop:
                 errors.append(f'{feature}: no paired load/save handler for {key}')
             if re.search(r'^\s*'+re.escape(key)+r'\s*:', autosave, re.M) or f'case "{key}":' in autosave:
                 errors.append(f'{feature}: {key} still serialized in common Settings controller')
@@ -83,8 +93,9 @@ def check() -> list[str]:
         if not (ROOT/script).is_file():
             errors.append(f'Missing Settings {tag}: {script}')
     manifest = json.loads((ROOT/'manifest.json').read_text(encoding='utf-8'))
-    if manifest['version'] != '0.2.74':
-        errors.append('Expected 0.2.74 manifest version')
+    latest = re.search(r'^## (\d+\.\d+\.\d+)\b', (ROOT/'CHANGELOG.md').read_text(encoding='utf-8'), re.M)
+    if not latest or manifest['version'] != latest.group(1):
+        errors.append('Manifest version does not match latest changelog release')
     if any(not (ROOT/file).is_file() for entry in manifest.get('content_scripts', []) for kind in ('js','css') for file in entry.get(kind, [])):
         errors.append('Some manifest assets are missing')
     return errors

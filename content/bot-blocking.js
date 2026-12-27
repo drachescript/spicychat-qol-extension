@@ -602,7 +602,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     const pendingBlock = id ? DS.notePendingBotBlock?.(id, blockedBots.meta?.[id]) : null;
     try {
-      await DS.saveBlockedBots();
+      await DS.saveBlockedBots({explicitNames:name?[name]:[]});
       if (id && !(await DS.confirmBotBlockStored(id))) throw new Error("Blocked bot was not found in saved storage");
       if (id) DS.finishPendingBotBlock?.(id, pendingBlock, true);
     } catch (error) {

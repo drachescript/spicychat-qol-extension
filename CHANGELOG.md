@@ -2,6 +2,47 @@
 
 Current release series (v0.3 and newer). Older releases: [Legacy changelog](CHANGELOG-LEGACY.md).
 
+## 0.3.37
+- Include the legacy changelog in release packages so Android can validate and install shared QoL updates.
+- Support callback and Promise storage bridges for Cloud Sync; verify persisted receipts and list mirrors, distinguish skipped/failed checks, return ordinary sync receipts independently of private scanner work, and quarantine suspicious remote bulk blocked-list removals instead of silently deleting local entries.
+- Keep native Favorites visible during folder organization, sorting and native multi-select; restore stale discovery hiding and avoid filtering into a newly created empty folder. <!-- qol-setting:favoritePageFoldersEnabled -->
+- Filter confidently incompatible language families without claiming a precise language; keep unknown or potentially permitted languages visible and improve French text recognition. <!-- qol-setting:enableLanguageFilter -->
+- Explain temporary Archive upload pauses without implying unsent copies were accepted.
+- Include queued dated message activity in Quick scanning when Deep history recovery is explicitly selected. Do not start history reads when that task is off. Refresh visible Your Stats after a busy dashboard or hidden-tab delay.
+- Retry conversation-specific pagination and unavailable-history failures once, then isolate them as partial coverage and continue other conversations; retain existing verified statistics and checkpoints.
+- Retain locally acknowledged private For You record deletions and stop on an unverified resurrection; safely rebase Manual Only edits only after verifying the remote change history contains no conflicting field. Existing formats and device modes remain compatible.
+- Use the authoritative blocked-list writer for explicit unblock, Settings card/bulk removal and manual addition; remove the associated legacy mirror entries without replacing unrelated blocks.
+- Share recent verified rendered owner-editor backup fields with Creation Audit when enabled; distinguish their provenance from API data and unverified cached observations. Fresh audit checks bypass the cache. <!-- qol-setting:enableCreationAudit -->
+- Label reused older chat-export message content as not fully revalidated in readable and JSON exports; retain fresh API capture for complete older-edit checks.
+- Tighten local RP correction and explicit repair recognition without treating uncertain or fictional dialogue as enduring preferences.
+- Separate Creation Audit verification gaps from actionable recommendations, with neutral badges, filters, per-field evidence labels and consistent reports; recheck incomplete audit evidence. <!-- qol-setting:enableCreationAudit -->
+- Tighten public catalog transfers, private backups, imported settings, authentication and destructive maintenance boundaries; require current verification and exact archive revisions before deletion.
+- Reconcile disjoint encrypted For You edits and deletions against the last acknowledged record fingerprints; retain the existing encrypted shard format and stop on conflicting changes.
+- Journal Manual Only settings changes; stop on an unresolved conflict instead of automatically uploading a stale full snapshot.
+- Serialize explicit content-side blocking additions; verify tab recovery writes, tab identity and cached chat-export head content.
+- Resume Load All Chats alarms after worker suspension and refresh visible Your Stats after background history progress; distinguish usage summaries from dated activity.
+- Treat uncertain and conditional explicit RP observations conservatively; retain local-only analysis and independent permissions.
+- Reuse merged scanner evidence within the current For You session, avoid discovery work after the generated-profile limit, and carry explicit tag, trait and signal exclusions into suggested interest profiles. <!-- qol-setting:personalForYouPlacement -->
+- Recover bounded native message identities when a clone receipt is detected after a history was cached. Preserve conservative lower bounds for larger histories; route successful generation invalidations through the existing manual Stats and RP-history permission checks.
+- Add an explicit experimental encrypted record-shard migration and legacy recovery for private scanner and For You snapshots. Atomic authenticated manifests bind each shard to its snapshot; unchanged encrypted shards are reused, and changed/removed records replace only affected shards. Existing snapshots stay in their original format until migrated. Update linked devices before migrating.
+- Improve optional local RP analysis of explicit contrast, negation, reported speech, questions, scene-specific instructions and corrections; add bounded relationship, pacing, transition and character-consistency cues. Do not interpret fictional dialogue or alternative generations as preferences.
+- Reconcile the Full Settings audit with lazy panel mounting and dynamic paired readers/loaders; retain legacy compatibility values and add missing historical changelog setting links.
+- Eliminate known-empty Speed Export working-checkpoint reads in newly cleared exclusive runs; preserve exhaustive fresh discovery, resume reads and verified ZIP commits. Consolidate startup journaling and verified checkpoint slices; reuse already committed staged histories and bound normal export character checkpoint reads to a run-scoped eight-record cache. Keep the queued/resumed character refresh mode consistent throughout retrieval.
+- Reuse the freshly resolved chatbot editor form across field, tag, avatar and read-only checks. Skip unused moderation presentation inspection, sidebar storage callbacks, unrelated native statistics listeners and update notifications in dedicated backup helpers. Recycle inactive owned helpers after failed or cancelled captures.
+- Consolidate live scanner configuration/job/device-role reads into a single storage snapshot per request guard. Keep idle eligibility, account locks, cancellation and research contention checks; distinguish account-lock, idle-policy and configuration waits from Research Export contention.
+- Consolidate premium visibility restoration traversals without changing feature ownership or popup detection.
+- Keep first-run setup non-modal, allow immediate manual dismissal and verify completion writes. Report setup-save errors without blocking Settings navigation.
+- Restore custom chat appearance when the native Appearance drawer is mounted but closed; preserve explicit native/Toolkit color ownership. Apply custom message range colors and keep all color pickers editable, activating custom mode when edited. <!-- qol-setting:enableChatBubbleCustomization -->
+- Freeze potentially animated avatar-derived backgrounds locally and recognize WebP/PNG message, listing and profile media within opt-in animation scopes. Bound canvas size and keep image viewers intact. <!-- qol-setting:reduceAnimatedBotImages -->
+- Add an explicit manual discard action for eligible inactive tabs; retain active, pinned, audible, draft, protected and job exclusions, and protect native editor routes from automatic cleanup. Show skip reasons and browser-confirmed discard results, including unsupported API results. <!-- qol-setting:autoAfkEnabled -->
+- Retry explicitly failed extension-update reloads with bounded delay. Keep previous runtime checks and reload safety guards.
+- Recycle verified chatbot backup helpers sooner to limit retained heap; preserve editor field verification.
+- Reduce repeated sidebar lookups and global notification cleanup, retain targeted mutation checks. Serialize Bot Status helper lifecycles and cache only explicitly public affirmative results.
+- Preserve custom saved idle thresholds in Settings and gate manual browser discard actions on desktop capabilities.
+- Improve Research Export cancellation checks during native Memory retrieval and interruption classification; preserve durable checkpoints.
+- Distinguish scanner sync skips, failures, partial results and measured completed transfers with privacy-safe failure phases; add unchanged-render evidence to For You ranking diagnostics.
+- Release expired or mismatched Lorebook import protection records without changing durable import ownership or write reconciliation.
+
 ## 0.3.36
 - Fix Lorebook import continuation and backup count verification when the native counter uses singular “entry”; guard import reader initialization and allow cancellation during preparation.
 

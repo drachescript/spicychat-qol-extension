@@ -2,6 +2,7 @@
 
 const LOAD_ALL_ALARM_PREFIX = "ds-load-all-chats-";
 const activeLoaders = new Set();
+const loadStepInFlight = new Set();
 
 const AUTO_AFK_ALARM = "ds-auto-afk-scan-v1";
 const CHAT_NUDGE_ALARM = "ds-chat-nudge-scan-v1";

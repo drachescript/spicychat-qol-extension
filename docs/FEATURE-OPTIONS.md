@@ -28,3 +28,9 @@ Manual tools such as backup/import, support reports, data cleanup and the Settin
 ## Validation
 
 Package and source regression checks do not establish authenticated-site behavior. Mobile styling, cross-device settings sync, and simultaneous operation with other extensions still need live checks. On Android, previously automatic layout corrections now require their respective options to be enabled.
+
+## v0.3.37 source audit
+
+The current static defaults contain 655 literal boolean/null entries. 645 appear in the Options markup or owned feature panel source; the remaining ten are compatibility/preset state keys: `cardTokenShowDescription`, `cardTokenShowCombined`, `chatIndexStandaloneLauncher`, `showBlockCurrentBotButton`, `quickDislikeIdleEnabled` (mapped to Quick Dislike), `autoLoadAllOpenedChats`, `chatExportLoadPreviousMessages`, `showAsteriskButton`, `chatBubblePreserveActionColors`, and `maximumPerformancePresetInitialized`. Preserve these values and existing initialization semantics. Source presence does not establish that every feature stops all runtime work or that every control works in an authenticated browser.
+
+The Full Settings verifier recognizes existing lazy-panel declarations, dot-notation handlers and the explicit related-control registration loops. It checks manifest/changelog version agreement instead of a hard-coded historical release. Existing historical changelog setting marker targets were checked against the current Settings source; targeted older animation, reading layout and chat background links have been backfilled. Runtime toggling, restoration, search and sync still require authenticated browser coverage. The experimental encrypted snapshot conversion is an explicit manual action, not a new always-on setting.

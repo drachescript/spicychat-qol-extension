@@ -107,7 +107,7 @@ def verify(path: Path, source_manifest: dict, modules: dict, *, preview_lite: bo
         if manifest.get('version') != source_manifest.get('version'):
             problems.append(f"wrong version {manifest.get('version')!r}")
 
-        for rel in ['background-entry.js', 'background.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'CHANGELOG.md']:
+        for rel in ['background-entry.js', 'background.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'CHANGELOG.md', 'CHANGELOG-LEGACY.md']:
             require(rel)
         for section in ('background', 'options'):
             for rel in modules.get('runtimeAssets', {}).get(section, {}).get('required', []):

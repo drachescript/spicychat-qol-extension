@@ -10,68 +10,25 @@ function botStatusArchiveExportTags(value) {
   return uniqueClean(raw.map(tag => cleanBotArchiveText(tag, 120)).filter(Boolean)).slice(0, 100);
 }
 
-function botStatusArchiveExportFields(entryValue) {
-  const entry = entryValue && typeof entryValue === "object" ? entryValue : {};
-  const fields = entry.fields && typeof entry.fields === "object" ? entry.fields : {};
-  return {
-    name: cleanBotArchiveText(fields.name || entry.name || "", 500),
-    title: cleanBotArchiveText(fields.title || "", 12000),
-    description: cleanBotArchiveText(fields.description || "", 12000),
-    greeting: cleanBotArchiveText(fields.greeting || "", 12000),
-    personality: cleanBotArchiveText(fields.personality || "", 18000),
-    scenario: cleanBotArchiveText(fields.scenario || "", 12000),
-    exampleDialogues: cleanBotArchiveText(fields.exampleDialogues || "", 18000),
-    tags: botStatusArchiveExportTags(fields.tags),
-    visibility: cleanBotArchiveText(fields.visibility || "", 120),
-    creator: cleanBotArchiveText(fields.creator || entry.creator || "", 500),
-    avatarUrl: canonicalBotImage(fields.image || entry.image || ""),
-    messageCount: cleanBotArchiveText(fields.messageCount || "", 120),
-    rating: cleanBotArchiveText(fields.rating || "", 120),
-    tokenCount: cleanBotArchiveText(fields.tokenCount || "", 120)
-  };
-}
-
-function botStatusArchiveExportRevision(revisionValue) {
-  const revision = normalizeBotArchiveRevision(revisionValue);
-  if (!revision || !botStatusArchiveExportSourceAllowed(revision)) return null;
-  return {
-    capturedAt: Number(revision.capturedAt) || 0,
-    source: cleanBotArchiveText(revision.source || "", 120),
-    kind: cleanBotArchiveText(revision.kind || "auto", 40) || "auto",
-    fields: botStatusArchiveExportFields({ fields: revision.fields || {} }),
-    coverage: [...(revision.coverage || [])]
-  };
-}
-
-function botStatusArchiveExportRecord(entryValue, availabilityValue) {
-  const entry = entryValue && typeof entryValue === "object" ? entryValue : {};
-  const availability = availabilityValue && typeof availabilityValue === "object" ? availabilityValue : null;
-  const revisions = Array.isArray(entry.revisions)
-    ? entry.revisions.map(botStatusArchiveExportRevision).filter(Boolean)
-    : [];
-  const snapshotAt = Number(entry.lastSavedAt) || Number(entry.lastAvailableAt) || Number(entry.firstSavedAt) || 0;
-  const status = availability && BOT_AVAILABILITY_STATUSES.has(String(availability.status || "").toLowerCase())
-    ? String(availability.status).toLowerCase()
-    : "unknown";
-
-  return {
-    id: String(entry.id || "").trim(),
-    snapshotAt,
-    firstSavedAt: Number(entry.firstSavedAt) || 0,
-    lastSavedAt: Number(entry.lastSavedAt) || 0,
-    lastAvailableAt: Number(entry.lastAvailableAt) || 0,
-    source: cleanBotArchiveText(entry.source || "", 120),
-    profileUrl: String(entry.profileUrl || (entry.id ? `https://spicychat.ai/chatbot/${entry.id}` : "")).trim(),
-    fields: botStatusArchiveExportFields(entry),
-    coverage: [...(entry.coverage || [])],
-    publicHistory: revisions,
-    statusObservation: {
-      status,
-      checkedAt: Number(availability?.checkedAt) || 0,
-      httpStatus: Number(availability?.httpStatus) || 0,
-      reason: cleanBotArchiveText(availability?.reason || "", 500)
-    }
-  };
+// A merged local archive cannot establish public provenance.
+const publicCatalogVerifiedInSession = new Map();
+function botStatusArchiveExportRevision() { return null; }
+function botStatusArchiveExportRecord(entry, availability, now = Date.now()) {
+  const snapshot = availability?.snapshot, fields = snapshot?.fields;
+  const id = String(entry?.id || "").trim().toLowerCase();
+  const checkedAt = Number(availability?.checkedAt || 0), capturedAt = Number(snapshot?.capturedAt || 0);
+  if (!BOT_ID_RE.test(id) || !botStatusArchiveExportSourceAllowed(entry) ||
+      String(availability?.id || "").toLowerCase() !== id ||
+      availability?.status !== "available" || Number(availability.httpStatus) !== 200 ||
+      snapshot?.source !== "character API" || String(fields?.visibility || "").trim().toLowerCase() !== "public" ||
+      !checkedAt || !capturedAt || publicCatalogVerifiedInSession.get(id) !== JSON.stringify(snapshot) ||
+      Math.abs(checkedAt - capturedAt) > 120000 || checkedAt > now + 120000 || checkedAt < now - 30 * 86400000) return null;
+  const projected = {name:cleanBotArchiveText(fields.name || "",500), tags:botStatusArchiveExportTags(fields.tags),
+    visibility:"public",creator:cleanBotArchiveText(fields.creator || "",500)};
+  return {id,snapshotAt:capturedAt,source:"character API public catalog metadata",profileUrl:`https://spicychat.ai/chatbot/${id}`,
+    fields:projected,coverage:Object.keys(projected).filter(k=>projected[k]?.length),
+    fieldProvenance:Object.fromEntries(Object.keys(projected).map(k=>[k,"character API: public catalog"])),
+    publicHistory:[],statusObservation:{status:"available",checkedAt,httpStatus:200}};
 }
 
 function botStatusArchiveExportFilename(extension = "json.gz") {
@@ -103,7 +60,7 @@ async function downloadBotStatusArchiveJsonGz() {
     const archive = normalizeBotArchive(stored[BOT_ARCHIVE_KEY]);
     const availability = normalizeBotAvailability(stored[BOT_AVAILABILITY_KEY]);
     const allEntries = Object.values(archive.meta || {}).sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
-    const entries = allEntries.filter(botStatusArchiveExportSourceAllowed);
+    const entries = allEntries.filter(entry => botStatusArchiveExportRecord(entry, availability.meta?.[entry.id]));
     const skippedUnsafeCopies = Math.max(0, allEntries.length - entries.length);
 
     if (!entries.length) {

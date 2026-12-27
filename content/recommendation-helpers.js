@@ -399,9 +399,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function discoverInterestProfiles(model,store,limit=5){
     const existing=new Set(Object.values(store.profiles).flatMap(p=>terms(p.interests))),global=store.profiles.global||{},used=new Set(Array.isArray(global.generatedInterests)?global.generatedInterests:[]);
     const corrections=preferenceCorrections(global),denom=Math.max(1,model.positiveRows),topics=[];
+    const excludedTopics=new Set([...tagTerms(global.excludedTags),...terms(global.dislikes),...Object.entries(explicitTraits(global)).filter(([,level])=>level==="exclude").flatMap(([trait])=>personalityTraits[trait]||[])].map(norm));
+    const excludedTopic=term=>[...excludedTopics].some(t=>t&&(term===t||(" "+term+" ").includes(" "+t+" ")));
     for(const [key,score] of model.taste){if(!/^(tag|text):/.test(key)||score<=0||corrections.get(key)?.verdict==='disagree')continue;
       const term=key.slice(key.indexOf(':')+1),n=model.positiveEvidence.get(key)||0;
-      if(broadTags.has(term)||genericWords.has(term)||existing.has(term)||used.has(term)||term.length<3||term.length>80||n<Math.max(4,Math.min(20,Math.ceil(denom*.015)))||n/denom>.85)continue;
+      if(excludedTopic(norm(term))||broadTags.has(term)||genericWords.has(term)||existing.has(term)||used.has(term)||term.length<3||term.length>80||n<Math.max(4,Math.min(20,Math.ceil(denom*.015)))||n/denom>.85)continue;
       const weight=(key.startsWith('tag:')?1.3:1)*score*Math.log1p(n)*Math.max(.25,1-n/denom);
       topics.push({term,key,n,weight});
     }
@@ -755,14 +757,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const derive=async(pass,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
       const aad=new TextEncoder().encode('qol-private-for-you-v1:'+a.key);
       const privateChunkAAD=(id,i,n)=>new TextEncoder().encode('qol-private-for-you-chunks-v2:'+a.key+':'+id+':'+i+':'+n);
-      async function privateSync(direction,pass){
+      async function privateSync(direction,pass,format="keep"){
         if(!current()||(await personalAccount()).key!==a.key||!current())throw Error('Account changed.');
         if((await DS.storageGet([syncConsentKey],{strict:true}))[syncConsentKey]!==true)throw Error('Enable private sync on this device first.');
         if(pass.length<12)throw Error('Use a shared passphrase of at least 12 characters.');
         if(!navigator.locks?.request)throw Error('Safe storage locking unavailable.');
         const remote=await privateTransport('read');
         let decoded=null;
-        if(remote.value){const v=remote.value;if(v.version===2){const k=await derive(pass,un64(v.salt)),parts=[];if(remote.chunks?.length!==v.count)throw Error('Incomplete encrypted snapshot.');for(let i=0;i<v.count;i++){const ch=remote.chunks[i];parts.push(new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(ch.iv),additionalData:privateChunkAAD(v.id,i,v.count)},k,un64(ch.cipher))));}const packed=new Uint8Array(parts.reduce((n,b)=>n+b.length,0));let offset=0;for(const part of parts){packed.set(part,offset);offset+=part.length;}decoded=JSON.parse(new TextDecoder().decode(await transformBytes(packed,'decompress',8*1024*1024)));}else decoded=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(v.iv),additionalData:aad},await derive(pass,un64(v.salt)),un64(v.cipher))));if(JSON.stringify(decoded).length>2000000)throw Error('Private snapshot exceeds the local safety limit.');if(decoded.version!==1||decoded.account!==a.key)throw Error('Private snapshot account mismatch.');preferenceStore(decoded.profiles);reviewRows(decoded.reviews);if(Object.entries(decoded.reviews.records).some(([id,r])=>r.kind!=='chatbot'||!validBot(r.id)||id!=='chatbot:'+r.id))throw Error('Invalid chatbot review snapshot.');}
+        if(remote.value){const v=remote.value;if(v.version===3){decoded=(await privateTransport("read-decoded",{passphrase:pass,expected:v})).decoded;}else if(v.version===2){const k=await derive(pass,un64(v.salt)),parts=[];if(remote.chunks?.length!==v.count)throw Error('Incomplete encrypted snapshot.');for(let i=0;i<v.count;i++){const ch=remote.chunks[i];parts.push(new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(ch.iv),additionalData:privateChunkAAD(v.id,i,v.count)},k,un64(ch.cipher))));}const packed=new Uint8Array(parts.reduce((n,b)=>n+b.length,0));let offset=0;for(const part of parts){packed.set(part,offset);offset+=part.length;}decoded=JSON.parse(new TextDecoder().decode(await transformBytes(packed,'decompress',8*1024*1024)));}else decoded=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(v.iv),additionalData:aad},await derive(pass,un64(v.salt)),un64(v.cipher))));if(JSON.stringify(decoded).length>2000000)throw Error('Private snapshot exceeds the local safety limit.');if(decoded.version!==1||decoded.account!==a.key)throw Error('Private snapshot account mismatch.');preferenceStore(decoded.profiles);reviewRows(decoded.reviews);if(Object.entries(decoded.reviews.records).some(([id,r])=>r.kind!=='chatbot'||!validBot(r.id)||id!=='chatbot:'+r.id))throw Error('Invalid chatbot review snapshot.');}
         await navigator.locks.request('dsq-recommendation:'+a.key,()=>navigator.locks.request('dsq-private-reviews:'+a.key,async()=>{
           if(!current()||(await personalAccount()).key!==a.key||!current()||(await DS.storageGet([syncConsentKey],{strict:true}))[syncConsentKey]!==true)throw Error('Account or consent changed.');
           const local=await DS.storageGet([key,reviewKey],{strict:true});
@@ -770,12 +772,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const records=Object.fromEntries(Object.entries(local[reviewKey]?.records||{}).filter(([id,r])=>r.kind==='chatbot'&&validBot(r.id)&&id==='chatbot:'+r.id));
           if(direction==='upload'){
             if(decoded&&!confirm('Replace the encrypted cloud profiles and chatbot reviews with this device’s saved data? Other devices can download this snapshot.'))return;
-            const raw=JSON.stringify({version:1,account:a.key,profiles,reviews:{version:1,records}});if(raw.length>2000000)throw Error('Private snapshot exceeds the local safety limit.');
+            const snapshot={version:1,account:a.key,profiles,reviews:{version:1,records}};
+            if(format==="incremental"||format==="keep"&&remote.value?.version===3){
+              if(remote.value?.version!==3&&!confirm("Migrate to encrypted record shards? Update all linked desktop and Android devices first. Older clients cannot read or write this snapshot. You can explicitly restore the legacy format later."))return;
+              if(!current()||(await personalAccount()).key!==a.key)throw Error("Account changed.");
+              await privateTransport("write-shards",{expected:remote.value,snapshot,passphrase:pass});status.textContent="Encrypted private record snapshot uploaded.";return;
+            }
+            if(remote.value?.version===3&&!confirm("Restore the legacy whole-snapshot format for older devices? Future changes will require full encrypted uploads."))return;
+            const raw=JSON.stringify(snapshot);if(raw.length>2000000)throw Error('Private snapshot exceeds the local safety limit.');
             const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
             const cipher=b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},await derive(pass,salt),new TextEncoder().encode(raw))));
             let payload={value:{version:1,salt:b64(salt),iv:b64(iv),cipher}};if(cipher.length>48000){const packed=await transformBytes(new TextEncoder().encode(raw),'compress',19*34000),id=crypto.randomUUID(),count=Math.ceil(packed.length/34000),k=await derive(pass,salt),chunks=[];for(let i=0;i<count;i++){const v=crypto.getRandomValues(new Uint8Array(12));chunks.push({iv:b64(v),cipher:b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:v,additionalData:privateChunkAAD(id,i,count)},k,packed.slice(i*34000,(i+1)*34000))))});}payload={value:{version:2,id,count,salt:b64(salt)},chunks};}
             if(!current()||(await personalAccount()).key!==a.key||!current())throw Error('Account changed.');
-            await privateTransport('write',{expected:remote.value,...payload});status.textContent='Encrypted private snapshot uploaded.';
+            await privateTransport('write',{expected:remote.value,allowLegacyRecovery:format==="legacy",...payload});status.textContent='Encrypted private snapshot uploaded.';
           }else{
             if(!decoded)throw Error('No encrypted cloud snapshot exists.');
             if(!confirm('Replace local recommendation profiles and chatbot reviews with the cloud snapshot? Export a private backup first if needed. Other resource reviews are retained.'))return;
@@ -825,13 +834,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const scannerAAD=(id,i,n)=>new TextEncoder().encode('qol-private-scanner-v1:'+a.key+':'+id+':'+i+':'+n);
       async function decodeScanner(remote,pass){
         const m=remote.manifest;if(!m)return null;
+        if(m.version===2)return validateProjection((await scannerTransport("read-decoded",{passphrase:pass,expected:m})).decoded);
         const k=await derive(pass,un64(m.salt)),parts=[];
         if(!Array.isArray(remote.chunks)||remote.chunks.length!==m.count)throw Error('Incomplete scanner snapshot');
         for(let i=0;i<m.count;i++){const c=remote.chunks[i];parts.push(new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(c.iv),additionalData:scannerAAD(m.id,i,m.count)},k,un64(c.cipher))));}
         const packed=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){packed.set(p,offset);offset+=p.length;}
         return validateProjection(JSON.parse(new TextDecoder().decode(await transformBytes(packed,'decompress',32*1024*1024))));
       }
-      async function scannerSync(direction,pass){
+      async function scannerSync(direction,pass,format="keep"){
         const verify=async()=>{if(!current()||(await personalAccount()).key!==a.key||!current()||(await DS.storageGet([syncConsentKey],{strict:true}))[syncConsentKey]!==true)throw Error('Account or private sync consent changed.');};
         if(pass.length<12)throw Error('Use your shared passphrase (at least 12 characters).');
         await verify();status.textContent='Preparing encrypted scanner snapshot…';
@@ -840,10 +850,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           const projection=scannerProjection(await DS.storageGet(scannerKeys,{strict:true}));
           if(!projection.usage&&!projection.favorites&&!projection.collections&&!projection.metadata&&!projection.inventory)throw Error('No local scanner results yet.');
           if(prior&&!confirm('Replace the encrypted scanner snapshot with the results from this device? Local results on other devices are not deleted.'))return;
+          if(format==="incremental"||format==="keep"&&remote.manifest?.version===2){
+            if(remote.manifest?.version!==2&&!confirm("Migrate to encrypted record shards? Update all linked desktop and Android devices first. Older clients cannot read or write this snapshot. You can explicitly restore the legacy format later."))return;
+            await verify();await scannerTransport("write-shards",{expected:remote.manifest,snapshot:projection,passphrase:pass});status.textContent="Encrypted scanner record snapshot uploaded.";return;
+          }
+          if(remote.manifest?.version===2&&!confirm("Restore the legacy whole-snapshot format for older devices? Future changes will require full encrypted uploads."))return;
           const packed=await transformBytes(new TextEncoder().encode(JSON.stringify(projection)),'compress',19*34000);
           const salt=crypto.getRandomValues(new Uint8Array(16)),id=crypto.randomUUID(),k=await derive(pass,salt),n=Math.ceil(packed.length/34000),chunks=[];
           for(let i=0;i<n;i++){const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:scannerAAD(id,i,n)},k,packed.slice(i*34000,(i+1)*34000))));chunks.push({iv:b64(iv),cipher});}
-          await verify();await scannerTransport('write',{expected:remote.manifest,manifest:{version:1,id,count:n,salt:b64(salt)},chunks});status.textContent='Encrypted scanner results uploaded. Download on your other device.';
+          await verify();await scannerTransport('write',{expected:remote.manifest,allowLegacyRecovery:format==="legacy",manifest:{version:1,id,count:n,salt:b64(salt)},chunks});status.textContent='Encrypted scanner results uploaded. Download on your other device.';
         }else{
           if(!prior)throw Error('No encrypted scanner results uploaded yet.');await verify();
           const existing=(await DS.storageGet([importedKey],{strict:true}))[importedKey];if(existing?.exportedAt>prior.exportedAt)throw Error('Cloud snapshot is older than this device’s imported scanner results.');
@@ -851,9 +866,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           data[importedKey]=prior;render();status.textContent='Scanner results downloaded. Local scan checkpoints and histories retained.';
         }
       }
+      let mergedScannerCache=null;
       function mergedScannerEvidence(){
-        const imported=data[importedKey];
-        if(imported?.account!==a.key)return {usage:data[usageKey],favorites:data[idleKey],collections:data[collectionsKey],metadata:data[metadataKey]};
+        const inputs=[data[importedKey],data[usageKey],data[idleKey],data[collectionsKey],data[metadataKey]];
+        if(mergedScannerCache&&inputs.every((v,i)=>v===mergedScannerCache.inputs[i]))return {...mergedScannerCache.evidence};
+        const imported=inputs[0];
+        if(imported?.account!==a.key){mergedScannerCache=null;return {usage:data[usageKey],favorites:data[idleKey],collections:data[collectionsKey],metadata:data[metadataKey]};}
         const newer=(local,remote)=>!local||remote&&remote.checkedAt>local.checkedAt?remote:local;
         const rows=new Map((imported.usage?.bots||[]).map(r=>[r.id,r]));
         for(const r of data[usageKey]?.bots||[]){const prior=rows.get(r.id)||{};rows.set(r.id,{...prior,...r,userMessageCount:Math.max(prior.userMessageCount||0,r.userMessageCount||0),personaUse:mergePersonaUse(prior.personaUse,r.personaUse)});}
@@ -861,7 +879,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         for(const [id,row] of Object.entries(localMeta?.rows||{}))if(!meta[id]||row.nativeVerifiedAt>=meta[id].nativeVerifiedAt)meta[id]=row;
         const localColl=data[collectionsKey],remoteColl=imported.collections;
         const collections=localColl?.complete&&!remoteColl?.complete?localColl:remoteColl?.complete&&!localColl?.complete?remoteColl:newer(localColl,remoteColl);
-        return {usage:{version:1,bots:[...rows.values()]},favorites:newer(data[idleKey],imported.favorites),collections,metadata:{version:2,rows:meta}};
+        const evidence={usage:{version:1,bots:[...rows.values()]},favorites:newer(data[idleKey],imported.favorites),collections,metadata:{version:2,rows:meta}};
+        mergedScannerCache={inputs,evidence};return {...evidence};
       }
       function controlsRender(){
         controls.replaceChildren();
@@ -922,7 +941,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const pass=el('input');pass.type='password';pass.placeholder='Shared sync passphrase';pass.autocomplete='off';sync.append(pass);
         DS.storageGet([syncConsentKey],{strict:true}).then(r=>{consent.checked=r[syncConsentKey]===true;consent.disabled=false;}).catch(()=>{});
         consent.onchange=handle(async()=>{if(await DS.storageSet({[syncConsentKey]:consent.checked},{immediate:true})!==true)throw Error('Consent could not be saved.');if(!consent.checked)await autoTransport('disable');await refreshAuto();});
-        for(const [label,direction] of [['Upload encrypted snapshot','upload'],['Download encrypted snapshot','download']])sync.append(button(label,handle(async()=>{const secret=pass.value;pass.value='';await privateSync(direction,secret);})));
+        const format=el('select');format.setAttribute('aria-label','Encrypted upload format');for(const [v,l] of [['keep','Keep current format (default)'],['incremental','Migrate to incremental encrypted records'],['legacy','Restore legacy format for older devices']])format.append(new Option(l,v));sync.append(el('label','Manual upload format '),format,el('small','Migration is separate for each snapshot. Older clients cannot access incremental snapshots; restore the legacy format here if needed. Existing private sync is unchanged until you explicitly migrate.'));
+        async function convertCloudFormat(transport,scanner){
+          const selected=format.value;if(selected==="keep")throw Error("Choose incremental or legacy format first.");
+          const secret=pass.value;pass.value="";if(secret.length<12)throw Error("Enter your shared passphrase.");
+          const warning=selected==="incremental"?"Update all linked desktop and Android devices before migrating. Older clients cannot access the incremental snapshot.":"Restore the legacy format for older devices? Subsequent uploads will use whole snapshots.";
+          if(!confirm(warning+" This converts the existing cloud snapshot without replacing it with local data."))return;
+          if(!current()||(await personalAccount()).key!==a.key||!current()||(await DS.storageGet([syncConsentKey],{strict:true}))[syncConsentKey]!==true)throw Error("Account or consent changed.");
+          const r=await transport("read"),expected=scanner?r.manifest:r.value;if(!expected)throw Error("No cloud snapshot to convert.");
+          if(!current()||(await personalAccount()).key!==a.key||!current())throw Error("Account changed.");
+          const result=await transport("convert-format",{expected,format:selected,passphrase:secret});
+          status.textContent=result.unchanged?"Cloud snapshot already uses this format.":"Cloud snapshot converted without replacing its records.";
+        }
+        sync.append(button("Convert existing For You cloud format",handle(()=>convertCloudFormat(privateTransport,false))));
+        for(const [label,direction] of [['Upload encrypted snapshot','upload'],['Download encrypted snapshot','download']])sync.append(button(label,handle(async()=>{const secret=pass.value;pass.value='';await privateSync(direction,secret,format.value);})));
         const auto=el('details');auto.append(el('summary','Automatic private For You sync (experimental)'),el('p','Separate opt-in. Runs in an active verified SpicyChat tab at the selected interval, including outside For You. Closed or inactive tabs do not reconcile. Concurrent edits stop automatic reconciliation rather than guessing. Use manual transfer to resolve a conflict. The passphrase is not stored as text.'));
         const autoMode=el('select');for(const [v,l] of [['both','Upload and receive'],['upload','Upload only'],['receive','Receive only']])autoMode.append(new Option(l,v));autoMode.value=autoState?.mode||'both';
         const interval=el('select');for(const n of [5,15,30,60,180,720])interval.append(new Option(n+' minutes',String(n)));interval.value=String(autoState?.interval||30);
@@ -930,7 +962,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         auto.append(button('Enable / update automatic private sync',handle(async()=>{if(!consent.checked)throw Error('Enable private sync on this device first.');const secret=pass.value;pass.value='';autoState=await autoTransport('configure',{mode:autoMode.value,interval:Number(interval.value),passphrase:secret});await refreshAuto();paintAuto();})),button('Disable automatic private sync',handle(async()=>{await autoTransport('disable');await refreshAuto();paintAuto();})),button('Sync private data now',handle(async()=>{await autoReconcile(true);if(current()){controlsRender();render();}})));
         sync.append(auto);
         sync.append(el('p','For automatic sharing, open QoL Settings → Account & Sync → Private scanner sync. Choose PC: scan + share or Phone: receive only. Manual encrypted transfer is still available below. Includes compact chatbot usage evidence, Favorites, verified Collections and public metadata; no message contents, raw conversation IDs, browser-wide blocks or scan checkpoints. Keep scanning disabled/manual on devices that should only consume results.'));
-        for(const [label,direction] of [['Upload scanner results','upload'],['Download scanner results','download']])sync.append(button(label,handle(async()=>{const secret=pass.value;pass.value='';await scannerSync(direction,secret);})));
+        sync.append(button("Convert existing scanner cloud format",handle(()=>convertCloudFormat(scannerTransport,true))));
+        for(const [label,direction] of [['Upload scanner results','upload'],['Download scanner results','download']])sync.append(button(label,handle(async()=>{const secret=pass.value;pass.value='';await scannerSync(direction,secret,format.value);})));
         controls.append(sync);
         if(DS.state.settings.personalForYouArchiveEnabled===true){
           const archive=el('details');archive.append(el('summary','Archive-assisted public discovery'));
@@ -967,12 +1000,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
       async function createDiscoveredProfiles({manual=false}={}){
         const global=store.profiles.global;if(!global||global.learn===false||!manual&&global.autoInterestProfiles!==true||!current())return;
+        const used=Array.isArray(global.generatedInterests)?global.generatedInterests:[],capacity=Math.min(5,30-Object.keys(store.profiles).length,(manual?100:5)-used.length);
+        if(capacity<=0)return;
         const e=mergedScannerEvidence(),cov=data.dsFavoritesCoverageV1?.accountKey===a.favoritesKey&&!data.dsFavoritesCoverageV1.partial?data.dsFavoritesCoverageV1:null;
         const model=deriveTaste(historicalRows(reviewRows(data[reviewKey]),cov,e.favorites,global,e.usage,e.collections,e.metadata),global);
-        const used=Array.isArray(global.generatedInterests)?global.generatedInterests:[],capacity=Math.min(5,30-Object.keys(store.profiles).length,(manual?100:5)-used.length);
-        if(capacity<=0)return;const topics=discoverInterestProfiles(model,store,capacity);if(!topics.length)return;
+        const topics=discoverInterestProfiles(model,store,capacity);if(!topics.length)return;
         const before=JSON.stringify(store);for(const t of topics){
-          const id=crypto.randomUUID();store.profiles[id]={...defaultProfile(),name:t.term.slice(0,80),interests:t.term,strictInterests:true,dislikes:global.dislikes||'',softAvoidTags:global.softAvoidTags||'',feedback:{...(global.feedback||{})},excluded:{...(global.excluded||{})},signalExclusions:{...(global.signalExclusions||{})},generatedFrom:t.key};
+          const id=crypto.randomUUID();store.profiles[id]={...defaultProfile(),name:t.term.slice(0,80),interests:t.term,strictInterests:true,dislikes:global.dislikes||'',softAvoidTags:global.softAvoidTags||'',excludedTags:tagTerms(global.excludedTags),avoidedTags:tagTerms(global.avoidedTags),personalityPreferences:Object.fromEntries(Object.entries(explicitTraits(global)).filter(([,level])=>level==='avoid'||level==='exclude')),facetFeedback:JSON.parse(JSON.stringify(global.facetFeedback||{})),excludeSeen:global.excludeSeen!==false,feedback:{...(global.feedback||{})},excluded:{...(global.excluded||{})},signalExclusions:{...(global.signalExclusions||{})},generatedFrom:t.key};
         }global.generatedInterests=[...new Set([...used,...topics.map(t=>t.term)])].slice(0,100);
         try{await save();}catch(e){store=JSON.parse(before);throw e;}if(current()){if(activePersonal===dialog)controlsRender();setStatus('Created '+topics.length+' suggested interest profiles; your selected profile is unchanged.');}
       }
@@ -990,7 +1024,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             for(const [k] of suggestions){const term=k.slice(k.indexOf(':')+1),n=model.positiveEvidence.get(k)||0;
               block.append(button(`Create ${term} profile (${n} contributing bots)`,handle(async()=>{
                 if(Object.keys(store.profiles).length>=30)return;
-                const id=crypto.randomUUID();store.profiles[id]={...defaultProfile(),name:term.slice(0,80),interests:term,strictInterests:true,dislikes:p.dislikes||'',softAvoidTags:p.softAvoidTags||'',personalityPreferences:explicitTraits(p),excludedTags:tagTerms(p.excludedTags),avoidedTags:tagTerms(p.avoidedTags),feedback:{...(p.feedback||{})},excluded:{...(p.excluded||{})},signalExclusions:{...(p.signalExclusions||{})}};store.selected=id;
+                const id=crypto.randomUUID();store.profiles[id]={...defaultProfile(),name:term.slice(0,80),interests:term,strictInterests:true,dislikes:p.dislikes||'',softAvoidTags:p.softAvoidTags||'',personalityPreferences:explicitTraits(p),excludedTags:tagTerms(p.excludedTags),avoidedTags:tagTerms(p.avoidedTags),facetFeedback:JSON.parse(JSON.stringify(p.facetFeedback||{})),excludeSeen:p.excludeSeen!==false,feedback:{...(p.feedback||{})},excluded:{...(p.excluded||{})},signalExclusions:{...(p.signalExclusions||{})}};store.selected=id;
                 await save();controlsRender();render();
               })));
             }
@@ -1098,7 +1132,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const timingMetrics=()=>({firstRecommendationMs:session.firstRecommendationAt?session.firstRecommendationAt-session.startedAt:null,firstCardsMs:session.firstCardsAt?session.firstCardsAt-session.startedAt:null,firstRenderedCardMs:session.firstRenderedCardAt?session.firstRenderedCardAt-session.startedAt:null});
         const saveSupport=()=>{session.lastSupportAt=Date.now();void Promise.resolve(DS.storageSet?.({dsqForYouSupportV1:{at:Date.now(),...rankingMetrics,...timingMetrics()}})).catch(()=>{});};
         if(firstPersonal||!session.lastSupportAt||Date.now()-session.lastSupportAt>30000)saveSupport();
-        DS.trace?.('shared-scanner').event('scanner-ranking-end',{...rankingMetrics,...timingMetrics()});
+        DS.trace?.('shared-scanner').event('scanner-ranking-end',{...rankingMetrics,...timingMetrics(),renderUnchanged:session.rankSignature===rankSignature});
         if(firstPersonal)DS.trace?.('shared-scanner').event('scanner-first-recommendations',{scannerSchema:1,runOrdinal:session.ordinal,...timingMetrics(),recommendations:ranked.length});
         if(activePersonal===dialog||!session.reviewsReady){refreshReviewManagement(reviews);session.reviewsReady=true;}
         if(session.rankSignature===rankSignature&&results.querySelector(".ds-personal-card-grid")&&!results.querySelector("[inert]"))return;

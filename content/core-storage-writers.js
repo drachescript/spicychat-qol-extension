@@ -62,7 +62,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, 2000);
   };
 
-  DS.saveBlockedBots = function saveBlockedBots() {
+  DS.saveBlockedBots = function saveBlockedBots({explicitNames=[]} = {}) {
     // Serialize full-list writes. chrome.storage.local.set is last-write-wins,
     // so two overlapping writes of a 5k+ ID list can otherwise lose a click.
     const write = async () => {
@@ -90,16 +90,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       for (const [id, pending] of pendingBlockAdds) {
         snapshot.meta[id] = { ...(snapshot.meta[id] || {}), ...pending.meta };
       }
-      const payload = { [DS.BLOCKED_BOTS_KEY]: snapshot };
+      const ids=[...pendingBlockAdds].filter(([,pending])=>pending.state==="pending").map(([id])=>id);
+      const names=DS.uniqueClean(explicitNames);
+      const meta=Object.fromEntries([...ids,...names.map(n=>"name:"+n)].filter(k=>Object.hasOwn(snapshot.meta,k)).map(k=>[k,snapshot.meta[k]]));
+      let response=await new Promise(resolve=>{
+        try{chrome.runtime.sendMessage({type:"DS_BLOCKED_BOT_ADD_RECORDS",ids,names,meta},r=>resolve(chrome.runtime.lastError?null:r));}catch{resolve(null);}
+      });
+      if(!response?.ok && DS.isNativeAndroidStorage?.() && navigator.locks?.request) {
+        response=await navigator.locks.request("dsq-android-block-additions",async()=>{
+          const loaded=await DS.storageGet([DS.BLOCKED_BOTS_KEY],{strict:true}),current=loaded[DS.BLOCKED_BOTS_KEY];
+          if(current!==undefined&&(!Array.isArray(current?.ids)||!Array.isArray(current?.names)))throw Error("Blocked list unavailable");
+          const next={ids:DS.uniqueClean([...(current?.ids||[]),...ids]),names:DS.uniqueClean([...(current?.names||[]),...names]),meta:{...(current?.meta||{}),...meta}};
+          if(!await DS.storageSet({[DS.BLOCKED_BOTS_KEY]:next},{immediate:true}))throw Error("Block addition failed");
+          return {ok:true,store:next};
+        });
+      }
+      if(!response?.ok||!response.store)throw Error("Authoritative blocked-list writer unavailable; no stale list saved.");
+      const payload = {};
       if (removedOpened) {
         payload[DS.OPENED_KEY] = [...DS.state.openedChats];
         payload[DS.OPENED_META_KEY] = { ...(DS.state.openedChatMeta || {}) };
       }
-      const saved = await DS.storageSet(payload, { immediate: true });
+      const saved = !Object.keys(payload).length || await DS.storageSet(payload, { immediate: true });
       // storageSet resolves false on failure; it does not necessarily throw.
-      if (saved !== true) throw new Error("Blocked bot storage save failed");
+      if (Object.keys(payload).length && saved !== true) DS.setQuickStatus?.("Blocked bot saved; opened-chat cleanup could not be saved.");
       DS.state.rawBlockedBots = {
-        ids: [...snapshot.ids], names: [...snapshot.names], meta: { ...snapshot.meta }
+        ids: [...response.store.ids], names: [...response.store.names], meta: { ...response.store.meta }
       };
       if (DS.state?.settings?.showQuickPanel) DS.updateQuickPanel?.();
       return true;
@@ -107,6 +123,32 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const result = blockedWriteTail.catch(() => {}).then(write);
     blockedWriteTail = result.catch(() => {});
     return result;
+  };
+
+  DS.removeBlockedBotRecords = function removeBlockedBotRecords(ids=[],names=[]) {
+    const write=async()=>{
+      for(const id of ids)DS.forgetPendingBotBlock(id);
+      let response=await new Promise(resolve=>{
+        try{const p=chrome.runtime.sendMessage({type:"DS_BLOCKED_BOT_REMOVE_RECORDS",ids,names},r=>resolve(chrome.runtime.lastError?null:r));p?.then?.(resolve,()=>resolve(null));}catch{resolve(null);}
+      });
+      if(!response?.ok&&DS.isNativeAndroidStorage?.()&&navigator.locks?.request){
+        response=await navigator.locks.request("dsq-android-block-additions",async()=>{
+          const data=await DS.storageGet([DS.BLOCKED_BOTS_KEY,"settings"],{strict:true}),current=data[DS.BLOCKED_BOTS_KEY],settings=data.settings||{};
+          if(current!==undefined&&(!Array.isArray(current?.ids)||!Array.isArray(current?.names)))throw Error("Blocked list unavailable");
+          const i=new Set(ids),n=new Set(names),next={ids:(current?.ids||[]).filter(v=>!i.has(v)),names:(current?.names||[]).filter(v=>!n.has(v)),meta:{...(current?.meta||{})}};
+          for(const k of [...ids,...names,...names.map(v=>"name:"+v)])delete next.meta[k];
+          if(!await DS.storageSet({[DS.BLOCKED_BOTS_KEY]:next,settingsPatch:{blockedBotIds:(settings.blockedBotIds||[]).filter(v=>!i.has(v)),blockedBotNames:(settings.blockedBotNames||[]).filter(v=>!n.has(v))}},{immediate:true}))throw Error("Block removal failed");
+          return {ok:true,store:next};
+        });
+      }
+      if(!response?.ok||!response.store)throw Error("Block removal could not be saved.");
+      DS.state.rawBlockedBots=response.store;
+      DS.state.settings.blockedBotIds=(DS.state.settings.blockedBotIds||[]).filter(id=>!ids.includes(id));
+      DS.state.settings.blockedBotNames=(DS.state.settings.blockedBotNames||[]).filter(name=>!names.includes(name));
+      DS.state.blockedBots={ids:DS.uniqueClean([...response.store.ids,...(DS.state.settings.blockedBotIds||[]),...pendingBlockAdds.keys()]),names:DS.uniqueClean([...response.store.names,...(DS.state.settings.blockedBotNames||[])]),meta:{...response.store.meta}};
+      DS.refreshFastLookupCaches?.();return true;
+    };
+    const pending=blockedWriteTail.catch(()=>{}).then(write);blockedWriteTail=pending.catch(()=>{});return pending;
   };
 
   // Block controls must not report success or hide their card merely because

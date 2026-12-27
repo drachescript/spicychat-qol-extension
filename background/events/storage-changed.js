@@ -29,7 +29,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   // Most setting writes are unrelated to these background alarms. Avoid
   // reading the entire saved settings object for those granular updates.
   const alarmSettingKeys = new Set([
-    "enabled", "autoAfkEnabled", "autoAfkMinutes", "autoAfkAction",
+    "enabled", "autoAfkEnabled", "autoAfkMinutes", "autoAfkHours", "autoAfkAction", "autoAfkChats", "autoAfkHome", "autoAfkProfiles", "autoAfkProtectActive",
     "lowMemoryProtectionEnabled", "maxAwakeSpicyTabs",
     "duplicateTabGuardEnabled", "enableChatNudges", "chatNudgeCheckMinutes",
     "enableCreatorBotNotifications", "creatorBotCheckMinutes"
@@ -66,7 +66,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     const after = { ...AUTO_AFK_DEFAULTS, ...afterSettings };
     const justEnabled = (!before.autoAfkEnabled && !!after.autoAfkEnabled) ||
       (!before.lowMemoryProtectionEnabled && !!after.lowMemoryProtectionEnabled);
-    if (changedAny("enabled", "autoAfkEnabled", "autoAfkMinutes", "autoAfkAction", "lowMemoryProtectionEnabled", "maxAwakeSpicyTabs"))
+    if (changedAny("enabled", "autoAfkEnabled", "autoAfkMinutes", "autoAfkHours", "autoAfkAction", "autoAfkChats", "autoAfkHome", "autoAfkProfiles", "autoAfkProtectActive", "lowMemoryProtectionEnabled", "maxAwakeSpicyTabs"))
       dsqObserveBackgroundTask("settings-change-auto-afk", configureAutoAfkAlarm(justEnabled));
 
     const duplicateBefore = { ...DUPLICATE_TAB_DEFAULTS, ...beforeSettings };

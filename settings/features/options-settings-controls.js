@@ -1106,17 +1106,13 @@ function updateAppearanceColorControlStates() {
     const dialogue = $(`chatBubble${kind}DialogueText`);
     const decoration = $(`chatBubble${kind}DecorationColor`);
     const ears = $(`chatBubble${kind}CatEarLayout`);
-    if (normal) normal.disabled = value(`chatBubble${kind}TextMode`, "custom") !== "custom";
-    if (action) action.disabled = value(`chatBubble${kind}ActionMode`, "native") !== "custom";
-    if (dialogue) dialogue.disabled = value(`chatBubble${kind}DialogueMode`, "base") !== "custom";
-    if (decoration) decoration.disabled = value(`chatBubble${kind}DecorationMode`, "bubble") !== "custom";
+    for (const picker of [normal, action, dialogue, decoration]) if (picker) picker.disabled = false;
     if (ears) ears.disabled = value(`chatBubble${kind}Shape`, "native") !== "cat";
   });
 
-  const altCustom = checked("alternateDialogueCustomColors");
   ["alternateDialogueTextColor", "alternateDialogueBackgroundColor", "alternateDialogueBorderColor"].forEach(id => {
     const el = $(id);
-    if (el) el.disabled = !altCustom;
+    if (el) el.disabled = false;
   });
   updateBubbleContrastWarnings();
 }
@@ -1136,7 +1132,17 @@ async function saveLibreInstance({ testing = false } = {}) {
   let granted = false;
   try { granted = !!(await chrome.permissions.request({ origins: [origin + "/*"] })); } catch {}
   if (!granted) { if (status) status.textContent = "Instance host permission not granted. No messages sent."; return; }
-  await storageSet({ [LIBRE_TRANSLATE_KEY]: value("libreTranslateApiKey", "").trim() });
+  const endpoint = new URL("translate", new URL(raw).href.replace(/\/?$/, "/")).href;
+  const previous = await storageGetChecked(["dsLibreTranslateApprovedEndpointV1", LIBRE_TRANSLATE_KEY]);
+  if (!previous.ok) { if (status) status.textContent = "Could not verify previous endpoint approval."; return; }
+  if (previous.data.dsLibreTranslateApprovedEndpointV1 !== endpoint) {
+    if (!confirm(`Approve this exact translation destination for chat text and the entered key?\n\n${endpoint}`)) return;
+    if (previous.data[LIBRE_TRANSLATE_KEY] && previous.data[LIBRE_TRANSLATE_KEY] === value("libreTranslateApiKey", "").trim() &&
+        !confirm("The entered key matches the previously saved key. Explicitly authorize using it at this destination?")) return;
+  }
+  if (!await storageSetVerified({ [LIBRE_TRANSLATE_KEY]: value("libreTranslateApiKey", "").trim(), dsLibreTranslateApprovedEndpointV1: endpoint })) {
+    if (status) status.textContent = "Endpoint approval could not be saved."; return;
+  }
   // The site URL is a normal non-secret setting; use the settings Save pathway.
   await save();
   if (status) status.textContent = "Instance and key saved locally. Chat text is sent only when LibreTranslate is selected (or Test is clicked).";

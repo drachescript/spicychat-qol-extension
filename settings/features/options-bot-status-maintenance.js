@@ -74,7 +74,7 @@ async function cleanupArchivedBlockedBots({ automatic = false, maxItems = 25, ca
   if (status) status.textContent = automatic ? `Cleaning ${ids.length} safely archived blocked cop${ids.length === 1 ? "y" : "ies"} in the background…` : `Cleaning ${ids.length} remotely preserved blocked cop${ids.length === 1 ? "y" : "ies"}…`;
   await nextOptionsIdleSlice(180);
 
-  const removed = await removeLargeStorageRecords(BOT_ARCHIVE_KEY, ids);
+  const removed = await removeLargeStorageRecords(BOT_ARCHIVE_KEY, ids, Object.fromEntries(result.safe.map(item=>[item.id,item.archive])));
   if (!removed?.ok) {
     if (status) status.textContent = "Local archive cleanup failed; no block records were changed.";
     return { cleaned: 0, waitingRemote: result.waitingRemote };
@@ -82,6 +82,7 @@ async function cleanupArchivedBlockedBots({ automatic = false, maxItems = 25, ca
 
   const availabilityUpdates = {};
   for (const item of result.safe) {
+    if (!removed.removedIds?.includes(item.id)) continue;
     delete botArchiveState?.meta?.[item.id];
     const recovery = compactBlockedRecoveryEntry(item.id, item.availability, item.preservation);
     blockedState = compactBlockedBotTombstone(item.id, item.availability, recovery);
@@ -175,15 +176,16 @@ async function compactOlderBlockedBotData() {
 
     // Remove large copies first; if interrupted, all ID blocks are still durable.
     let copiesRemoved = 0;
-    for (let i = 0; i < copyCandidates.length; i += 100) {
-      const batch = copyCandidates.slice(i, i + 100).map(item => item.id);
-      const removed = await removeLargeStorageRecords(BOT_ARCHIVE_KEY, batch);
+    for (let i = 0; i < copyCandidates.length; i += 10) {
+      const records=copyCandidates.slice(i,i+10);
+      const batch = records.map(item => item.id);
+      const removed = await removeLargeStorageRecords(BOT_ARCHIVE_KEY, batch, Object.fromEntries(records.map(item=>[item.id,item.archive])));
       if (!removed?.ok) {
         if (status) status.textContent = `Stopped after ${copiesRemoved} saved copies. Storage reported: ${String(removed?.error || "write failed").slice(0, 160)}. All blocked IDs remain intact.`;
         return;
       }
-      for (const id of batch) delete botArchiveState?.meta?.[id];
-      copiesRemoved += batch.length;
+      for (const id of removed.removedIds || []) delete botArchiveState?.meta?.[id];
+      copiesRemoved += Number(removed.removed || 0);
       if (status) status.textContent = `${copiesRemoved} saved copies removed; saving the compact Blocked list…`;
     }
 

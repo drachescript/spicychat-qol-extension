@@ -1206,7 +1206,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     if (!normalSaveWorked) {
       // Compatibility fallback for builds where saveBlockedBots is not exposed.
-      await storageLocalSet({ [key]: existing });
+      // No stale full-list fallback: verified per-card additions below.
     }
 
     let verify = normalizeBlockedStore((await storageLocalGet([key]))?.[key]);

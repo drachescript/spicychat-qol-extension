@@ -10,7 +10,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let lastOpenSentAt = 0;
 
   function enabled() {
-    return DS?.state?.settings?.autoAfkEnabled === true;
+    return DS?.state?.settings?.enabled !== false && (DS?.state?.settings?.autoAfkEnabled === true || DS?.state?.settings?.lowMemoryProtectionEnabled === true);
   }
 
   function pageIsActuallyVisible() {
@@ -23,7 +23,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // Background pages can receive lifecycle events without ever being shown.
     // Only visible/open events count as focus; hidden/blurred events are sent
     // deliberately to record when the user's focused period ended.
-    if (reason === "opened" && !pageIsActuallyVisible()) return;
+    if ((reason === "opened" || reason === "activity") && !pageIsActuallyVisible()) return;
 
     const now = Date.now();
     const isOpenEvent = reason === "opened";

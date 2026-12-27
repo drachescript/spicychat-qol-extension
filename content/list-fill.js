@@ -254,7 +254,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (DS.isBotProfilePage?.()) return false;
     if (DS.isFullFavoritesActive?.() || DS.isLaterFavoritesTabActive?.() ||
         document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]')) return false;
-    if (DS.isFavoriteBotsPage?.() && DS.state.settings.neverHideFavorites !== false) return false;
+    if (DS.favoriteManagementProtectsCards?.() || (DS.isFavoriteBotsPage?.() && DS.state.settings.neverHideFavorites !== false)) return false;
     // Do not show Fill now on unrelated pages such as Persona/editor screens.
     // A real refill target needs an actual bot-card grid or listing pagination.
     return !!cardGridInDocument(document) || !!paginationNextButton() || !!DS.findListingLoadMoreButton?.();

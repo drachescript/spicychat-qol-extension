@@ -463,7 +463,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             DS.saveBotOrganization?.(DS.state.botOrganization) || DS.storageSet?.({ [DS.BOT_ORGANIZER_KEY || "botOrganization"]: DS.state.botOrganization }),
             DS.saveSettingsPatch?.({ botCollections: combined.join("\n") })
           ]);
-          favoritePageFolderFilter = name;rememberFavoriteBrowse();
+          favoritePageFolderFilter = "all";rememberFavoriteBrowse();
           controls.dataset.signature = "";
           applyFavoritePageExtras();
         });
@@ -480,7 +480,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         controls.appendChild(sortSelect);
       }
       const help = document.createElement("small");
-      help.textContent = "Only loaded cards. Refresh the complete native Favorites and collections scan to record additions between snapshots. Unknown dates stay last.";
+      help.textContent = "Discovery filters are paused while organizing Favorites. Only loaded cards. Refresh the complete native Favorites and collections scan to record additions between snapshots. Unknown dates stay last.";
       controls.appendChild(help);
     }
     const orgMeta = DS.state?.botOrganization?.meta || {};
@@ -492,6 +492,14 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }).filter(entry => !!entry.id && !!entry.target?.isConnected);
     // CSS order only: never reparent React-owned cards or change SpicyChat favorites.
     const groups = new Map();
+    const currentTargets = new Set(entries.map(item => item.target));
+    for (const node of document.querySelectorAll("[data-ds-fav-page-managed='1']")) {
+      if (currentTargets.has(node)) continue;
+      node.classList.remove("ds-favorite-qol-filter-hidden");
+      if (node.dataset.dsFavOldOrder !== undefined) node.style.order = node.dataset.dsFavOldOrder;
+      delete node.dataset.dsFavOldOrder;
+      delete node.dataset.dsFavPageManaged;
+    }
     for (const item of entries) {
       if (!groups.has(item.target.parentElement)) groups.set(item.target.parentElement, []);
       groups.get(item.target.parentElement).push(item);
@@ -501,10 +509,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const visible = !folders || favoritePageFolderFilter === "all" ||
         (favoritePageFolderFilter === "__unfoldered__" ? !memberships.length : memberships.includes(favoritePageFolderFilter));
       if (item.target.classList.contains("ds-favorite-qol-filter-hidden") === visible) item.target.classList.toggle("ds-favorite-qol-filter-hidden", !visible);
-      const oldButton = item.card.querySelector(".ds-favorite-qol-folder-action");
+      let oldButton = item.card.querySelector(".ds-favorite-qol-folder-action");
+      if (oldButton && oldButton.dataset.botId !== item.id) { oldButton.remove(); oldButton = null; }
       if (folders && names.length && !oldButton) {
         const btn = document.createElement("button");
         btn.className = "ds-favorite-qol-folder-action";
+        btn.dataset.botId = item.id;
         btn.type = "button";
         btn.textContent = "+ Folder";
         btn.title = "Add to private QoL folder";

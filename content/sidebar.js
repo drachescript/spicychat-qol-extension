@@ -289,7 +289,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     ensureSidebarShortcutIcon(row.querySelector("a"), "Your Stats", ["M3 3v18h18", "M8 16v-3", "M13 16V8", "M18 16V5"]);
     if(row.parentElement!==anchor.parentElement||anchor.nextElementSibling!==row)anchor.after(row);
   }
-  try{chrome.storage.local.get('dsqYourStatsSidebar',r=>{statsSidebarEnabled=r?.dsqYourStatsSidebar===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.dsqYourStatsSidebar){statsSidebarEnabled=changes.dsqYourStatsSidebar.newValue===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();}});}catch{}
+  if(DS.state?.qolBackgroundWorker!=='bot-backup')try{chrome.storage.local.get('dsqYourStatsSidebar',r=>{statsSidebarEnabled=r?.dsqYourStatsSidebar===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.dsqYourStatsSidebar){statsSidebarEnabled=changes.dsqYourStatsSidebar.newValue===true;sidebarDirty=true;if(DS.state?.settings)DS.applySidebarCleanup?.();}});}catch{}
 
   function ensureLaterSidebarLink(settings) {
     const nav = getNav();
@@ -371,8 +371,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
   }
 
+  let navCache = null, navCacheRoute = "", navCacheRevision = -1;
   function getNav() {
-    return document.querySelector(nativeNavSelector) || document.querySelector("nav") || document.querySelector('[role="navigation"]');
+    const route = location.pathname, revision = Number(DS.state?.domRevision || 0);
+    if (navCache?.isConnected && navCacheRoute === route && (navCache.matches(nativeNavSelector) || navCacheRevision === revision)) return navCache;
+    navCacheRoute = route; navCacheRevision = revision;
+    return navCache = document.querySelector(nativeNavSelector) || document.querySelector("nav") || document.querySelector('[role="navigation"]');
   }
 
   function textOf(el) {
@@ -969,6 +973,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   DS.applySidebarCleanup = function applySidebarCleanup() {
+    // The read-only owner-editor helper has no sidebar functionality. It may
+    // receive a storage callback even though the normal scheduler is disabled.
+    if(DS.state?.qolBackgroundWorker==='bot-backup')return;
     const { settings } = DS.state;
 
     ensureSidebarObserver();

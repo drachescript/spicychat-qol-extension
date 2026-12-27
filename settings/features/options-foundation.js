@@ -299,7 +299,8 @@ async function readLargeStorageKeyPaged(key) {
     for (let index = 0; index < response.rows.length; index++) {
       const row = response.rows[index];
       const id = String(row?.id || "").trim();
-      if (id && row?.value && typeof row.value === "object") meta[id] = row.value;
+      if (!id || !row?.value || typeof row.value !== "object" || Array.isArray(row.value) || Object.hasOwn(meta,id)) return null;
+      meta[id] = row.value;
       if (index % 64 === 63 && performance.now() - sliceStarted >= 8) {
         timing.settingsAssemblyMs += performance.now() - sliceStarted;
         const wait = performance.now();
@@ -309,7 +310,8 @@ async function readLargeStorageKeyPaged(key) {
       }
     }
     timing.settingsAssemblyMs += performance.now() - sliceStarted;
-    if (response.done || !response.rows.length) {
+    if (!response.rows.length && response.done !== true) return null;
+    if (response.done === true) {
       optionsPhaseSample(`storage:paging:${key}`, performance.now() - pageStarted);
       optionsPhaseSample(`storage:page-response-wall:${key}`, timing.responseWallMs);
       optionsPhaseSample(`storage:page-assembly:${key}`, timing.settingsAssemblyMs);
@@ -346,7 +348,7 @@ async function readLargeStorageForRequest(keys) {
         const response = await runtimeMessageWithTimeout({ type: "DS_LARGE_STORAGE_GET", keys: [key] }, 16000);
         if (!response?.ok) return null;
         return response.data?.[key] && typeof response.data[key] === "object"
-          ? response.data[key] : nativeAndroidOptionsStorage() ? null : { meta: {} };
+          ? response.data[key] : null;
       })();
       inFlightLargeStorageReads.set(key, read);
       read.finally(() => {
@@ -381,10 +383,10 @@ async function readLargeStorageStats() {
   return read;
 }
 
-async function removeLargeStorageRecords(key, ids = []) {
+async function removeLargeStorageRecords(key, ids = [], expectedRecords = null) {
   const cleanIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(id => String(id || "").trim()).filter(Boolean))];
   if (!LARGE_STORAGE_KEYS.has(String(key || "")) || !cleanIds.length) return { ok: true, key: String(key || ""), removed: 0 };
-  const response = await runtimeMessageWithTimeout({ type: "DS_LARGE_STORAGE_REMOVE_RECORDS", key: String(key), ids: cleanIds }, 15000);
+  const response = await runtimeMessageWithTimeout({ type: "DS_LARGE_STORAGE_REMOVE_RECORDS", key: String(key), ids: cleanIds, expectedRecords }, 15000);
   return response?.ok ? response : { ok: false, key: String(key), removed: 0, error: response?.error || "Large-storage record removal failed." };
 }
 
@@ -416,7 +418,7 @@ async function storageGetChecked(keys) {
     const largeData = wantsLarge ? await readLargeStorageForRequest(keys) : {};
     if (wantsLarge) stages.largeMs += Math.max(0, clock() - largeStarted);
     const largeSupported = largeData !== null;
-    if (!largeSupported && nativeAndroidOptionsStorage()) throw new Error("Android large storage unavailable; full-store fallback suppressed.");
+    if (!largeSupported) throw new Error("Large storage unavailable; legacy fallback suppressed to avoid data loss.");
     const wantsSettings = storageRequestIncludes(keys, "settings");
     const localRequest = largeSupported ? localStorageKeysForRequest(keys) : keys;
     const requested = localRequest == null
@@ -590,6 +592,24 @@ async function storageSet(obj) {
   return !!(largeOk && localOk);
 }
 
+async function mutateManagedBlockedRecords({ids=[],names=[],meta={},remove=false}={}) {
+  let result=await runtimeMessage({type:remove?"DS_BLOCKED_BOT_REMOVE_RECORDS":"DS_BLOCKED_BOT_ADD_RECORDS",ids,names,meta});
+  if(!result?.ok&&nativeAndroidOptionsStorage()&&navigator.locks?.request){
+    result=await navigator.locks.request("dsq-android-block-additions",async()=>{
+      const read=await storageGetChecked([BLOCKED_BOTS_KEY,"settings"]);
+      if(!read.ok)throw Error("Blocked list unavailable");
+      const raw=read.data[BLOCKED_BOTS_KEY];
+      if(raw!==undefined&&(!Array.isArray(raw?.ids)||!Array.isArray(raw?.names)))throw Error("Blocked list unavailable");
+      const current=normalizeBotStore(raw),i=new Set(ids),n=new Set(names),settings=read.data.settings||{};
+      const next=remove?{ids:current.ids.filter(v=>!i.has(v)),names:current.names.filter(v=>!n.has(v)),meta:{...current.meta}}:{ids:uniqueClean([...current.ids,...ids]),names:uniqueClean([...current.names,...names]),meta:{...current.meta,...meta}};
+      if(remove)for(const k of [...ids,...names,...names.map(v=>"name:"+v)])delete next.meta[k];
+      if(!await storageSet({[BLOCKED_BOTS_KEY]:next,...(remove?{settings:{blockedBotIds:(settings.blockedBotIds||[]).filter(v=>!i.has(v)),blockedBotNames:(settings.blockedBotNames||[]).filter(v=>!n.has(v))}}:{})}))throw Error("Block change failed");
+      return {ok:true,store:next};
+    });
+  }
+  if(!result?.ok||!result.store)throw Error("Block change could not be saved; existing list retained.");
+  blockedState=normalizeBotStore(result.store);return blockedState;
+}
 async function storageRemove(keys) {
   const list = storageRequestedKeyList(keys) ?? [];
   const largeKeys = list.filter(key => LARGE_STORAGE_KEYS.has(String(key || "")));
@@ -913,7 +933,7 @@ function formatAutoAfkStatus(summary) {
     const minutes = Number(summary.minutes || (Number(summary.hours || 12) * 60));
     const duration = minutes < 60 ? `${minutes} min` : (minutes % 60 ? `${(minutes / 60).toFixed(1)}h` : `${minutes / 60}h`);
     parts.push(
-      `Auto-AFK ${duration}`,
+      summary.manual ? "Manual discard (idle threshold bypassed)" : `Auto-AFK ${duration}`,
       `${Number(summary.monitored || 0)} monitored`,
       `${Number(summary.protected || 0)} protected`,
       `${Number(summary.recent || 0)} still active`,
@@ -922,6 +942,11 @@ function formatAutoAfkStatus(summary) {
     );
     if (Number(summary.alreadyDiscarded || 0) > 0) parts.push(`${Number(summary.alreadyDiscarded)} already unloaded`);
     if (Number(summary.nextDueAt) > Date.now()) parts.push(`next eligible around ${new Date(Number(summary.nextDueAt)).toLocaleString()}`);
+  }
+  if (summary.skipReasons && typeof summary.skipReasons === "object") {
+    const labels = {activeSkipped:"active",pinnedSkipped:"pinned",audibleSkipped:"audible",browserNonDiscardableSkipped:"browser-protected",conversationProtectedSkipped:"protected conversation",workProtectedSkipped:"background work",preferencesUnavailableSkipped:"preferences unavailable",tabChangedSkipped:"tab changed",activityUnconfirmedSkipped:"activity unconfirmed",unsentDraftSkipped:"draft",observedChatWorkSkipped:"chat work",creationEditorSkipped:"creator editor",other:"other"};
+    const reasons = Object.entries(summary.skipReasons).filter(([key,count]) => labels[key] && count > 0).map(([key,count]) => `${count} ${labels[key]}`);
+    if (reasons.length) parts.push("skipped: "+reasons.join(", "));
   }
   if (Number(summary.failed || 0) > 0) parts.push(`${Number(summary.failed)} failed`);
   if (Array.isArray(summary.errors) && summary.errors[0]) parts.push(`browser error: ${summary.errors[0]}`);
@@ -3233,10 +3258,10 @@ async function disableOptionalFeatures() {
 }
 
 async function finishFirstRunSetup() {
-  await storageSet({
+  if (!await storageSetVerified({
     [FIRST_RUN_SETUP_PENDING_KEY]: false,
     [FIRST_RUN_SETUP_COMPLETED_KEY]: true
-  });
+  })) throw Error("Setup completion could not be saved. Settings navigation remains available.");
 }
 
 function closeFirstRunSetupDialog() {
@@ -3267,16 +3292,28 @@ async function showFirstRunSetupDialog({ manual = false } = {}) {
     // just because their parent feature has sensible historical defaults. Save
     // a clean opt-in baseline once; the user's wizard choice is applied after.
     if (state[FIRST_RUN_OPT_IN_DEFAULTS_KEY] !== true) {
-      await applyOptInBaseline({ onlyMissing: true });
-      await storageSet({ [FIRST_RUN_OPT_IN_DEFAULTS_KEY]: true });
+      try {
+        await applyOptInBaseline({ onlyMissing: true });
+        if (!await storageSetVerified({ [FIRST_RUN_OPT_IN_DEFAULTS_KEY]: true })) throw Error("Setup defaults could not be verified.");
+      } catch {
+        showFirstRunSetupStatus("Could not verify initial defaults. You can still configure Settings manually or retry setup.");
+      }
     }
   }
   try {
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) dialog.show();
   } catch {
     dialog.setAttribute("open", "");
   }
   return true;
+}
+
+function showFirstRunSetupStatus(message) {
+  const status = $("firstRunSetupStatus");
+  if (status) status.textContent = message;
+  const preset = $("presetStatus");
+  if (preset) preset.textContent = message;
+  if (message) showSettingsToast(message);
 }
 
 function setupFirstRunWizard() {
@@ -3285,14 +3322,16 @@ function setupFirstRunWizard() {
       if (button.disabled) return;
       const buttons = [...document.querySelectorAll("[data-first-run-choice]")];
       buttons.forEach(item => { item.disabled = true; });
-      chooseFirstRunSetup(button.dataset.firstRunChoice).catch(error => {
-        console.error("[SpicyChat QoL] first-run setup failed", error);
+      chooseFirstRunSetup(button.dataset.firstRunChoice).then(ok => {
+        if (!ok) showFirstRunSetupStatus("Setup was not saved. Try again or choose manually.");
+      }).catch(() => {
+        showFirstRunSetupStatus("Setup was not saved. Try again or choose manually.");
       }).finally(() => buttons.forEach(item => { item.disabled = false; }));
     });
   });
   $("firstRunCustomize")?.addEventListener("click", async () => {
-    await finishFirstRunSetup();
     closeFirstRunSetupDialog();
+    void finishFirstRunSetup().catch(() => showFirstRunSetupStatus("Could not save setup dismissal. You can continue using Settings and retry setup later."));
     const card = $("quickSetupCard");
     card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   });

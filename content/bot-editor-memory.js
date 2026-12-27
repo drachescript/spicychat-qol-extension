@@ -119,16 +119,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return { fields, present: [...present] };
   }
 
-  async function saveAuditCache(id, fields, presentKeys = [], trustedEmptyKeys = []) {
+  async function saveAuditCache(id, fields, presentKeys = [], trustedEmptyKeys = [], backupAt = null) {
+    const write=()=>saveAuditCacheLocked(id,fields,presentKeys,trustedEmptyKeys,backupAt);
+    if(navigator.locks?.request)return navigator.locks.request("dsq-creation-audit-owner-cache",write);
+    // Do not introduce a new cross-tab backup cache writer without a lock.
+    if(backupAt)return;
+    return write();
+  }
+  async function saveAuditCacheLocked(id, fields, presentKeys, trustedEmptyKeys, backupAt) {
     const present = new Set(Array.isArray(presentKeys) ? presentKeys : []);
     const trustedEmpty = new Set(Array.isArray(trustedEmptyKeys) ? trustedEmptyKeys : []);
     if (!id || (!Object.keys(fields || {}).length && !present.size && !trustedEmpty.size)) return;
 
-    const result = await DS.storageGet?.([AUDIT_KEY]) || {};
+    const result = await DS.storageGet?.([AUDIT_KEY],{strict:true}) || {};
     const cache = result[AUDIT_KEY] && typeof result[AUDIT_KEY] === "object" ? result[AUDIT_KEY] : { meta: {} };
     cache.meta ||= {};
 
     const previous = cache.meta[id] && typeof cache.meta[id] === "object" ? cache.meta[id] : {};
+    if(backupAt&&Number(previous.updatedAt||0)>backupAt+1000)return;
     const merged = { ...(previous.fields || {}) };
 
     // Older builds stored temporarily blank mounted controls in emptyKeys.
@@ -162,7 +170,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const hadLegacyEmpty = Array.isArray(previous.emptyKeys) && previous.emptyKeys.length > 0;
-    if (!changed && previous.updatedAt && !hadLegacyEmpty) return;
+    if (!changed && previous.updatedAt && !hadLegacyEmpty && !backupAt) return;
 
     const nextEntry = {
       ...previous,
@@ -172,11 +180,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       updatedAt: Date.now()
     };
     delete nextEntry.emptyKeys;
+    if(backupAt){nextEntry.backupVerifiedAt=backupAt;nextEntry.backupVerifiedKeys=[...present];}
+    else if(changed){delete nextEntry.backupVerifiedAt;delete nextEntry.backupVerifiedKeys;}
 
     cache.meta[id] = nextEntry;
     const ids = Object.keys(cache.meta).sort((a, b) => Number(cache.meta[b]?.updatedAt || 0) - Number(cache.meta[a]?.updatedAt || 0));
     for (const oldId of ids.slice(MAX_AUDIT)) delete cache.meta[oldId];
-    await DS.storageSet?.({ [AUDIT_KEY]: cache });
+    if(!await DS.storageSet?.({ [AUDIT_KEY]: cache },{immediate:true}))throw Error("Owner audit cache could not be saved.");
   }
 
   function imagePromptScore(control) {
@@ -428,37 +438,35 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     formReadyRetryCount = 0;
   }
 
+  DS.recordVerifiedOwnerAuditFields = async function recordVerifiedOwnerAuditFields(snapshot) {
+    if(DS.state?.settings?.enableCreationAudit!==true||!snapshot?.ownerEditorVerified||!snapshot.ownedListingChecked)return;
+    const id=String(snapshot.id||"").toLowerCase(),at=Date.parse(snapshot.ownerEditorCapturedAt);
+    if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)||!Number.isFinite(at)||Date.now()-at>600000||at>Date.now()+60000)return;
+    const fields={},present=[];
+    for(const key of ["greeting","description","personality","scenario","examples"]){
+      const source=key==="examples"?"exampleDialogues":key;
+      if(snapshot.ownerEditorPresent?.[source]!==true||typeof snapshot[source]!=="string")continue;
+      fields[key]=snapshot[source];present.push(key);
+    }
+    await saveAuditCache(id,fields,present,present,at);
+  };
   DS.getCachedOwnerAuditFields = async function getCachedOwnerAuditFields(idValue) {
     const id = String(idValue || "").trim();
     if (!id) return null;
-    const archiveKey = DS.BOT_ARCHIVE_KEY || "botArchive";
-    const result = await DS.storageGet?.([AUDIT_KEY]) || {};
+    const result = await DS.storageGet?.([AUDIT_KEY],{strict:true}) || {};
     const cacheEntry = result[AUDIT_KEY]?.meta?.[id] || {};
     const cacheFields = cacheEntry.fields || {};
-    // Ignore legacy emptyKeys: passive scans could write them before React
-    // hydrated the real field values. Only trustedEmptyKeys can suppress a
-    // stale archive value and count as verified-empty.
-    const knownEmpty = new Set(
-      Array.isArray(cacheEntry.trustedEmptyKeys) ? cacheEntry.trustedEmptyKeys : []
-    );
-    const archive = typeof DS.largeStorageGetRecord === "function"
-      ? await DS.largeStorageGetRecord(archiveKey, id)
-      : ((await DS.storageGet?.([archiveKey]) || {})[archiveKey]?.meta?.[id] || null);
-    const archiveFields = archive?.fields || {};
+    const backupKeys=new Set(Date.now()-Number(cacheEntry.backupVerifiedAt||0)<=15*60000&&Array.isArray(cacheEntry.backupVerifiedKeys)?cacheEntry.backupVerifiedKeys:[]);
     const out = {};
     const verified = {};
     for (const key of ["greeting", "description", "personality", "scenario", "examples"]) {
-      const archiveKey = key === "examples" ? "exampleDialogues" : key;
       const limit = key === "personality" || key === "examples" ? 18000 : 12000;
       const cached = clean(cacheFields[key] || "", limit);
-      const archived = clean(archiveFields[archiveKey] || "", limit);
-      const value = cached || (!knownEmpty.has(key) ? archived : "");
-      if (value) out[key] = value;
-      if (cached || knownEmpty.has(key)) verified[key] = true;
+      if (cached) out[key] = cached;
+      if (backupKeys.has(key)) verified[key] = true;
     }
     if (Object.keys(verified).length) out.verified = verified;
-    const tags = clean(archiveFields.tags || "", 4000);
-    if (tags) out.tags = tags.split(/\s*,\s*/g).map(item => clean(item, 100)).filter(Boolean);
+
     return Object.keys(out).length ? out : null;
   };
 

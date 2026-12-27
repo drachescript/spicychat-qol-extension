@@ -16,7 +16,9 @@ function dsqLorebookImportOpen() {
 }
 function dsqLorebookImportTabProtected(tab) {
   const v=dsqLorebookImportProtectedTabs.get(Number(tab?.id));
-  return !!v && v.until>Date.now() && String(tab?.url||'').includes(v.bookId);
+  if (!v) return false;
+  if (v.until <= Date.now() || !String(tab?.url || "").includes(v.bookId)) { dsqLorebookImportProtectedTabs.delete(Number(tab?.id)); return false; }
+  return true;
 }
 async function dsqRestoreLorebookImportProtection() {
   if (!dsqBackgroundHasFeature('lorebook-backup')) return;

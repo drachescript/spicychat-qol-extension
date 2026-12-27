@@ -72,15 +72,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return DS.state?.settings || {};
   }
 
-  function editorForm({allowAmbiguous=false}={}) {
+  function editorForm({allowAmbiguous=false,withResolution=false}={}) {
     if (!editorInfo()) return null;
-    const candidates = [...document.querySelectorAll("form")].filter(form => {
-      if (form.closest(`#${PANEL_ID},#${IMPORT_DIALOG_ID},#ds-qol-panel,[data-ds-owned='1']`)) return false;
+    const candidates = [];
+    for(const form of document.querySelectorAll("form")){
+      if (form.closest(`#${PANEL_ID},#${IMPORT_DIALOG_ID},#ds-qol-panel,[data-ds-owned='1']`)) continue;
       const resolved = resolveTextFields(form);
       const observed=key=>resolved.fields.has(key)||(allowAmbiguous&&resolved.ambiguous.has(key));
-      return observed("name") && (observed("greeting") || observed("personality"));
-    });
-    return candidates.length === 1 ? candidates[0] : null;
+      if(observed("name") && (observed("greeting") || observed("personality")))candidates.push({form,resolved});
+      if(candidates.length>1)return null; // ambiguity still fails closed
+    }
+    return candidates.length===1?(withResolution?candidates[0]:candidates[0].form):null;
   }
 
   const TEXT_FIELD_KEYS = ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues"];
@@ -166,10 +168,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return "";
   }
 
-  function readSelectedTags() {
+  function readSelectedTags(form = editorForm()) {
     // Scope the lookup to SpicyChat's *actual* Tags field. Broad page scans can
     // pick up QoL bulk tools, picker suggestions, or unrelated selected buttons.
-    const form = editorForm();
     const field = form?.querySelector?.('[data-field-name="tags"]');
     if (!field) return { tags: "", expected: null, reliable: false };
 
@@ -258,9 +259,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return readSelectedTags().tags;
   }
 
-  function currentAvatarUrl() {
+  function currentAvatarUrl(form = null) {
     const upload = document.querySelector("input[type='file'][accept*='image'],input[data-testid='AvatarCreateUploadInput']");
-    let root = upload?.parentElement || editorForm();
+    let root = upload?.parentElement || form || editorForm();
     for (let depth = 0; root && depth < 5; depth += 1, root = root.parentElement) {
       const image = [...root.querySelectorAll?.("img") || []].find(img => {
         const src = String(img.getAttribute("src") || "");
@@ -293,25 +294,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return fields;
   }
 
-  function editorReadOnlyState() {
-    const controls = [...resolveTextFields(editorForm()).fields.values()];
+  function editorReadOnlyState(resolved = resolveTextFields(editorForm())) {
+    const controls = [...resolved.fields.values()];
     if (!controls.length) return false;
     const locked = controls.filter(control => control.disabled || control.readOnly || control.getAttribute?.("aria-disabled") === "true").length;
     return locked >= Math.max(1, Math.ceil(controls.length * 0.6));
   }
 
-  function captureProfile() {
+  function captureProfile(selection = editorForm({withResolution:true}), worker = false) {
     const info = editorInfo();
-    if (!info) return null;
-    const resolved = resolveTextFields(editorForm());
+    if (!info || !selection) return null;
+    const {form,resolved}=selection;
     if (resolved.ambiguous.size || !["name", "title", "greeting", "personality"].every(key => resolved.fields.has(key))) return null;
     const captured = captureTextFields(resolved);
     if (!captured.name) return null;
     const present = [...resolved.fields.keys()];
-    const tagSelection = readSelectedTags();
+    const tagSelection = readSelectedTags(form);
     captured.tags = tagSelection.tags;
     captured.visibility = selectedVisibility();
-    captured.image = currentAvatarUrl();
+    captured.image = currentAvatarUrl(form);
     // Only actual creator fields enter the backup payload/signature. SpicyChat's
     // moderation banner (for example Under Review) is transient site state and
     // must never create a revision, appear in an export, or survive review.
@@ -323,7 +324,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       tagCaptureIncomplete: !tagSelection.reliable,
       expectedTagCount: tagSelection.expected,
       capturedTagCount: fields.tags ? fields.tags.split(',').filter(Boolean).length : 0,
-      readOnlyReview: transientModerationState(), readOnlyEditor: editorReadOnlyState()
+      // The read-only export response never uses moderation/UI flags. Skip
+      // the broad text walk in that worker, not any actual backup fields.
+      readOnlyReview: worker?false:transientModerationState(), readOnlyEditor: editorReadOnlyState(resolved)
     };
   }
 
@@ -1317,9 +1320,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (now?.id?.toLowerCase() !== wanted) {
         return { ok: false, retryable: true, error: "Editor navigated during capture." };
       }
-      const form = editorForm({allowAmbiguous:true});
-      if (form) {
-        const resolved = resolveTextFields(form);
+      const selection = editorForm({allowAmbiguous:true,withResolution:true});
+      if (selection) {
+        const {form,resolved}=selection;
         if (resolved.ambiguous.size) {
           // React may temporarily retain duplicate controls while mounting.
           // Wait for the existing hydration deadline; never choose a value
@@ -1335,8 +1338,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Only capture after actual creator-controlled fields hydrate, not the
         // blank app shell or pre-hydration placeholder inputs.
         if (nameControl && resolved.fields.has("title") && greetingControl && personaControl && clean(nameControl.value, 300)) {
-          activeForm = form;
-          const profile = captureProfile();
+          // All fields and tag coverage are checked against the same freshly
+          // resolved form in a single synchronous snapshot (no stale cache).
+          const profile = captureProfile(selection,true);
           const stable = editorInfo();
           if (!profile || stable?.id?.toLowerCase() !== wanted) {
             return { ok: false, retryable: true, error: "Editor changed while reading values." };

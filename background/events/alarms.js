@@ -19,12 +19,15 @@ chrome.alarms.onAlarm.addListener(alarm => {
 
   const tabId = tabIdFromAlarm(alarm.name);
 
-  if (!tabId || !activeLoaders.has(tabId)) return;
+  if (!Number.isInteger(tabId) || tabId<=0) return;
+  if (loadStepInFlight.has(tabId)) return;
+  loadStepInFlight.add(tabId);
 
   chrome.tabs.sendMessage(
     tabId,
     { type: "DS_LOAD_ALL_CHATS_STEP" },
     response => {
+      loadStepInFlight.delete(tabId);
       if (chrome.runtime.lastError) {
         stopLoader(tabId);
         return;

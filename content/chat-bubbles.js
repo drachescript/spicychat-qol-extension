@@ -183,12 +183,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     applyNativeOpacity(settings, nativeScope, toolkitColors);
     DS.setAttributeIfChanged?.(root, AI_SHAPE_ATTR, toolkitEdges ? "native" : normalizedShape(settings.chatBubbleAiShape));
     DS.setAttributeIfChanged?.(root, USER_SHAPE_ATTR, toolkitEdges ? "native" : normalizedShape(settings.chatBubbleUserShape));
-    DS.setAttributeIfChanged?.(root, AI_TEXT_MODE_ATTR, nativeColors ? "native" : normalizedTextMode(settings.chatBubbleAiTextMode));
-    DS.setAttributeIfChanged?.(root, USER_TEXT_MODE_ATTR, nativeColors ? "native" : normalizedTextMode(settings.chatBubbleUserTextMode));
-    DS.setAttributeIfChanged?.(root, AI_ACTION_MODE_ATTR, nativeColors ? "native" : actionMode(settings, "chatBubbleAi"));
-    DS.setAttributeIfChanged?.(root, USER_ACTION_MODE_ATTR, nativeColors ? "native" : actionMode(settings, "chatBubbleUser"));
-    DS.setAttributeIfChanged?.(root, AI_DIALOGUE_MODE_ATTR, nativeColors ? "native" : normalizedSegmentMode(settings.chatBubbleAiDialogueMode, "base"));
-    DS.setAttributeIfChanged?.(root, USER_DIALOGUE_MODE_ATTR, nativeColors ? "native" : normalizedSegmentMode(settings.chatBubbleUserDialogueMode, "base"));
+    DS.setAttributeIfChanged?.(root, AI_TEXT_MODE_ATTR, nativeColors || toolkitColors.ai ? "native" : normalizedTextMode(settings.chatBubbleAiTextMode));
+    DS.setAttributeIfChanged?.(root, USER_TEXT_MODE_ATTR, nativeColors || toolkitColors.user ? "native" : normalizedTextMode(settings.chatBubbleUserTextMode));
+    DS.setAttributeIfChanged?.(root, AI_ACTION_MODE_ATTR, nativeColors || toolkitColors.ai ? "native" : actionMode(settings, "chatBubbleAi"));
+    DS.setAttributeIfChanged?.(root, USER_ACTION_MODE_ATTR, nativeColors || toolkitColors.user ? "native" : actionMode(settings, "chatBubbleUser"));
+    DS.setAttributeIfChanged?.(root, AI_DIALOGUE_MODE_ATTR, nativeColors || toolkitColors.ai ? "native" : normalizedSegmentMode(settings.chatBubbleAiDialogueMode, "base"));
+    DS.setAttributeIfChanged?.(root, USER_DIALOGUE_MODE_ATTR, nativeColors || toolkitColors.user ? "native" : normalizedSegmentMode(settings.chatBubbleUserDialogueMode, "base"));
     DS.setAttributeIfChanged?.(root, AI_CAT_LAYOUT_ATTR, normalizedCatLayout(settings.chatBubbleAiCatEarLayout));
     DS.setAttributeIfChanged?.(root, USER_CAT_LAYOUT_ATTR, normalizedCatLayout(settings.chatBubbleUserCatEarLayout));
   }
@@ -224,9 +224,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.state.chatBubbleCustomizationWasActive = false;
   }
 
+  function nativeAppearanceEditorOpen() {
+    const panel = document.querySelector('[data-testid="ChatAppearanceEditor-Panel"]');
+    if (!panel) return false;
+    return !panel.closest('[inert],[hidden],[aria-hidden="true"]') &&
+      !panel.classList.contains("translate-x-full") && panel.getClientRects().length > 0;
+  }
+
   DS.applyChatBubbleCustomization = function applyChatBubbleCustomization() {
     const settings = DS.state?.settings || {};
-    if (!settings.enabled || !settings.enableChatBubbleCustomization || !DS.isSingleChatPage?.() || document.querySelector('[data-testid="ChatAppearanceEditor"]')) {
+    if (!settings.enabled || !settings.enableChatBubbleCustomization || !DS.isSingleChatPage?.() || nativeAppearanceEditorOpen()) {
       if (DS.state.chatBubbleCustomizationWasActive || document.documentElement.hasAttribute(ROOT_ATTR)) cleanup();
       return;
     }

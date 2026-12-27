@@ -84,7 +84,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // the user explicitly enables animation control we conservatively treat
     // avatar WebPs as candidates. Freezing a static WebP is visually identical,
     // while this makes animated WebP cards obey the same setting as GIF cards.
-    return /cdn\.nd-api\.com\/avatars\/.*\.webp(?:$|[?#])/i.test(src) || (!!el.closest?.('.ds-full-picture, .ds-later-picture') && /\.webp(?:$|[?#])/i.test(src));
+    return (/\.webp(?:$|[?#])/i.test(src) || (/\.png(?:$|[?#])/i.test(src) && (isMessageMedia(el) || /cdn\.nd-api\.com\/avatars\//i.test(src)))) && (
+      /cdn\.nd-api\.com\/avatars\//i.test(src) ||
+      !!el.closest?.('.ds-full-picture, .ds-later-picture') ||
+      isMessageMedia(el) || isListingImage(el) || DS.isBotProfilePage?.());
   }
 
   function isMessageMedia(el) {
@@ -149,7 +152,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const laterThumb = !!img.closest?.('#ds-favorites-later-panel, #ds-favorites-full-panel');
     const mobile = DS.isNativeAndroidStorage?.() || window.innerWidth <= 760;
     const listing = mobile && isListingImage(img);
-    const cap = laterThumb || listing ? 384 : mobile ? 768 : Infinity;
+    const cap = laterThumb || listing ? 384 : mobile ? 768 : 1600;
     const scale = Math.min(1, cap / Math.max(img.naturalWidth, img.naturalHeight));
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));

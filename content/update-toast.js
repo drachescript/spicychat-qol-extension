@@ -2,7 +2,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 (() => {
   "use strict";
   const DS = window.DragonScriptQoL;
-  if (!DS) return;
+  if (!DS || DS.state?.qolBackgroundWorker==="bot-backup") return;
   const KEY = "lastSeenQolVersion";
   const LEGACY_VERSION_KEY = "dsLastSeenReleaseVersion";
   const ID = "ds-update-toast";

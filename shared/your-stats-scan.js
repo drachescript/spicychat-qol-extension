@@ -15,10 +15,42 @@ function rpAllowed(c,mode){return c?.version===1&&c.enabled===true&&c.history===
 const rpThemeIds=Object.freeze(Object.keys(rpThemes));
 const rpDirectiveIds=Object.freeze(Object.keys(rpDirectives));
 // Bounded narrative cues, not inferred preferences, sentiment or consent determinations.
-const rpPatterns=Object.freeze({agency:/\b(?:own choice|your choice|my choice|decide for (?:myself|yourself)|free to leave)\b/i,boundaries:/\b(?:boundar(?:y|ies)|respect (?:my|your) (?:space|decision)|asked permission)\b/i,repair:/\b(?:apolog(?:y|ize|ise|ized|ised)|make amends|forgive|work things out)\b/i,conflict:/\b(?:argument|disagree(?:ment)?|confront(?:ation)?|misunderstanding)\b/i,comfort:/\b(?:reassur(?:e|ed|ance)|comfort(?:ed|ing)?|quiet companionship|safe space)\b/i,continuity:/\b(?:as (?:we|you|I) (?:agreed|discussed)|remember(?:ed)? when|earlier that (?:day|night)|last time)\b/i});
+const rpPatterns=Object.freeze({agency:/\b(?:own choice|your choice|my choice|decide for (?:myself|yourself)|free to leave)\b/i,boundaries:/\b(?:boundar(?:y|ies)|respect (?:my|your) (?:space|decision)|asked permission)\b/i,repair:/\b(?:apolog(?:y|ize|ise|ized|ised)|make amends|forgive|work things out)\b/i,conflict:/\b(?:argument|disagree(?:ment)?|confront(?:ation)?|misunderstanding)\b/i,comfort:/\b(?:reassur(?:e|ed|ance)|comfort(?:ed|ing)?|quiet companionship|safe space)\b/i,continuity:/\b(?:as (?:we|you|I) (?:agreed|discussed)|remember(?:ed)? when|earlier that (?:day|night)|last time)\b/i,relationshipDevelopment:/\b(?:getting to know|earned (?:my|your|their) trust|growing closer|opened up|become friends|started dating)\b/i,sceneTransition:/\b(?:the next (?:morning|day|evening)|hours later|after a while|days passed|time skip)\b/i,pacing:/\b(?:take (?:our|your|my) time|in no rush|slow down|rushing things|one step at a time)\b/i,characterConsistency:/\b(?:out of character|would never (?:say|do)|unlike (?:him|her|them)|consistent with|contradicts what)\b/i});
 const rpPatternIds=Object.freeze(Object.keys(rpPatterns));
 const rpStyleNums=['words','paragraphs','sentences','dialogue','actions','firstPerson','thirdPerson','lowercaseStart','questions','exclamations'];
 const rpStamp=v=>{if(v===null||v===undefined||v==='')return null;const n=typeof v==='number'?v:Date.parse(v);return Number.isFinite(n)&&n>=946684800000&&n<=Date.now()+86400000?n:null;};
+// Conservative clause-level interpretation. Only explicit user instructions enter
+// this path. Quoted examples, conditional requests and questions are not preferences.
+function rpContextClauses(explicit){
+ const out=[];
+ const positive=/\b(?:i (?:really |usually |generally )?(?:like|love|enjoy|prefer|want)|please (?:keep|continue|use|include)|more of)\b/i;
+ const negative=/\b(?:do not|don't|dont|never|stop|avoid|please no|no more|not want|hate|dislike|unwanted|less of)\b/i;
+ for(let line of explicit.split(/\r?\n/).slice(0,60)){
+  line=line.replace(/^\s*(?:[[(]?\s*ooc\s*[:\-]|\/cmd\b|\(\(\s*ooc\b)\s*/i,'').replace(/[“"][^”"\n]*[”"]/g,' ').replace(/[’‘]/g,"'");
+  for(const sentence of line.match(/[^.!?;]+[.!?;]?/g)||[]){
+   if(/\?\s*$/.test(sentence)||/\b(?:what if|suppose|hypothetically|for example|if (?:i|you|we|the))\b/i.test(sentence))continue;
+   const clauses=sentence.replace(/\b(?:instead of|rather than|without)\b/gi,", not ").split(/\b(?:but|however|whereas|although|except(?: that)?)\b|,\s*(?=(?:not|no|avoid|stop|i |please )\b)|\b(?:and|or)\s+(?=(?:i (?:do not|don't|want|prefer|like|hate|dislike|love)|not(?! only\b)|no|avoid|stop|please|hate|dislike|love|prefer|enjoy|want|like)\b)/i);
+   for(let text of clauses){
+    if(out.length>=60)return out;
+    text=text.trim().replace(/\bnot only\b/gi,'').replace(/\balso\b/gi,'');
+    if(!text)continue;
+    const doubleNegative=/\b(?:don't|do not|never)\s+(?:dislike|hate|avoid|stop)\b|\b(?:don't|do not)\s+(?:want|like|need)\s+no\b|\bnot\s+(?:unwanted|bad)\b/i.test(text);
+    const reported=/\b(?:you|the (?:bot|character)|they|he|she) (?:said|says?|likes?|loves?|wants?|hates?|dislikes?|prefers?)\b/i.test(text);
+    const preserve=/\b(?:don't|do not|never)\s+(?:change|remove|forget|stop)\b/i.test(text);
+    const neg=negative.test(text)||/^\s*(?:not(?! only\b)|no)\s+/i.test(text);
+    const pos=positive.test(text)||/\bi (?:like|love|enjoy|prefer|want|hate|dislike|don't|do not)\b/i.test(sentence)&&/^(?:like|love|enjoy|prefer|want)\b/i.test(text);
+    const limited=/\b(?:in this (?:scene|reply|chapter|chat)|for (?:this|now|the moment)|right now|this time|in the next reply)\b/i.test(sentence);
+    const ambiguous=doubleNegative||reported||limited||/\b(?:maybe|might|not sure|unsure|depends|generally speaking|sometimes|unless|only if|as long as|in character|the story requires)\b/i.test(text);
+    const request=!reported&&/\b(?:please|keep|use|make|should|prefer|want|stop|don't|do not|avoid|never)\b/i.test(text);
+    const correction=!preserve&&!reported&&/\b(?:stop|again|already told|instead|correct|wrong|not what|you (?:keep|still|just)|i (?:asked|told) you|you (?:ignored|forgot|misunderstood)|that (?:is|was) not what)\b/i.test(text);
+    // Strip positive words embedded in an explicit negation, e.g. "I don't
+    // want" (not a positive preference), without treating double negation as praise.
+    out.push({text,positive:pos&&!neg,negative:neg&&!preserve,ambiguous:ambiguous||preserve,request,correction});
+   }
+  }
+ }
+ return out;
+}
 function rpMeasure(row,c){
  if(!row||row.is_alternative===true||typeof row.content!=='string'||!['user','bot'].includes(row.role)||!c[row.role])return null;
  if(!c.style&&!c.format&&!c.themes&&!c.patterns&&!((c.ooc||c.context)&&row.role==='user'))return null;
@@ -41,14 +73,11 @@ function rpMeasure(row,c){
    r.context=explicit?1:0;r.requests=[];r.corrections=[];r.praise=[];r.accept=[];r.reject=[];r.conflict=[];
    // Restrict direction to explicit marked clauses; never interpret fictional
    // dialogue, continuation, deletion or regeneration as satisfaction.
-   for(const clause of explicit.split(/[.!?;\n]+|\b(?:but|however|whereas|although|except that)\b/i).slice(0,60)){
-    const negative=/\b(?:do not|don't|dont|never|stop|avoid|please no|no more|not want|hate|dislike|unwanted)\b/i.test(clause)||/^\s*(?:not(?! only\b)|no)\s+/i.test(clause);
-    const positive=/\b(?:i (?:like|love|enjoy|prefer|want)|please (?:keep|continue|use|include)|more of)\b/i.test(clause);
-    const correction=/\b(?:stop|don't|do not|never|avoid|again|already told|instead|correct|wrong|not what)\b/i.test(clause);
-    const request=/\b(?:please|keep|use|make|should|prefer|want|stop|don't|do not|avoid|never)\b/i.test(clause);
-    for(const k of rpDirectiveIds)if(rpDirectives[k].test(clause)){if(request)r.requests.push(k);if(correction)r.corrections.push(k);}
-    for(const k of rpThemeIds)if(rpThemes[k].test(clause)){if(positive&&negative)r.conflict.push(k);else if(negative)r.reject.push(k);else if(positive)r.accept.push(k);}
-    if(!negative&&/\b(?:great response|good response|love this response|perfect response|well written|good job)\b/i.test(clause))r.praise.push('response');
+   for(const clause of rpContextClauses(explicit)){
+    const {text,positive,negative,ambiguous,request,correction}=clause;
+    for(const k of rpDirectiveIds)if(rpDirectives[k].test(text)){if(request&&!ambiguous)r.requests.push(k);if(correction&&!ambiguous)r.corrections.push(k);}
+    for(const k of rpThemeIds)if(rpThemes[k].test(text)){if(ambiguous||positive&&negative)r.conflict.push(k);else if(negative)r.reject.push(k);else if(positive)r.accept.push(k);}
+    if(!negative&&!ambiguous&&/\b(?:great response|good response|love this response|perfect response|well written|good job|that (?:fixed|solved) (?:it|the problem)|that is what i meant)\b/i.test(text))r.praise.push('response');
    }
    for(const k of ['requests','corrections','praise','accept','reject','conflict'])r[k]=[...new Set(r[k])];
    for(const k of r.accept.filter(k=>r.reject.includes(k))){r.conflict.push(k);r.accept=r.accept.filter(v=>v!==k);r.reject=r.reject.filter(v=>v!==k);}r.conflict=[...new Set(r.conflict)];
@@ -140,7 +169,7 @@ async function rpReader(account,mode,cloneIdentities,lane,diagnostic){
     const c=await active();if(!c||!allowed(c,row)){stage=null;cancelledPages++;return;}
     if(!stage||stage.identity!==identity||stage.head!==head){
      stage=await read(k.stage);
-     if(stage?.schema!==2||stage?.identity!==identity||stage.head!==head||stage.revision!==c.revision){stage=ordinal===1?{schema:2,revision:c.revision,identity,head,ordinal:0,ids:[],roles:{},sample:0}:null;}
+     if(stage?.schema!==2||stage?.analysisVersion!==2||stage?.identity!==identity||stage.head!==head||stage.revision!==c.revision){stage=ordinal===1?{schema:2,analysisVersion:2,revision:c.revision,identity,head,ordinal:0,ids:[],roles:{},sample:0}:null;}
     }
     if(!stage||stage.ordinal>=ordinal||stage.ordinal!==ordinal-1){reusedPages++;return;}
     // The first 600 distinct eligible records per verified history are a
@@ -163,9 +192,9 @@ async function rpReader(account,mode,cloneIdentities,lane,diagnostic){
     await navigator.locks.request('dsq-rp:'+account,async()=>{
      if(!await active())return;
      const s=stage?.identity===identity?stage:await read(k.stage);
-     if(!s||s.schema!==2||s.identity!==identity||s.revision!==c.revision||s.ordinal!==pages&&(s.sample<600||c.variants&&c.bot&&(s.alternativeIds?.length||0)<600)){emit({ok:false,processed:0,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs),checkpointMs,processedPages,reusedPages,cancelledPages});return;}
+     if(!s||s.schema!==2||s.analysisVersion!==2||s.identity!==identity||s.revision!==c.revision||s.ordinal!==pages&&(s.sample<600||c.variants&&c.bot&&(s.alternativeIds?.length||0)<600)){emit({ok:false,processed:0,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs),checkpointMs,processedPages,reusedPages,cancelledPages});return;}
      const old=await read(k.data),records=old?.version===1&&old.records&&typeof old.records==='object'?old.records:{};
-     if(s.sample||c.variants&&c.bot)records[row.id]={schema:2,...(c.variants&&c.bot?{variants:{coverage:true,alternativeRows:s.alternativeIds?.length||0}}:{}),botId:row.character_id,observedAt:Date.now(),activityAt:rpStamp(snapshot.newest),...(c.personas===true&&uuid(snapshot.personaId)?{personaId:uuid(snapshot.personaId),personaAttribution:"conversation-association"}:{}),sample:s.sample,roles:s.roles,revision:c.revision};else delete records[row.id];
+     if(s.sample||c.variants&&c.bot)records[row.id]={schema:2,analysisVersion:2,...(c.variants&&c.bot?{variants:{coverage:true,alternativeRows:s.alternativeIds?.length||0}}:{}),botId:row.character_id,observedAt:Date.now(),activityAt:rpStamp(snapshot.newest),...(c.personas===true&&uuid(snapshot.personaId)?{personaId:uuid(snapshot.personaId),personaAttribution:"conversation-association"}:{}),sample:s.sample,roles:s.roles,revision:c.revision};else delete records[row.id];
      // Retain bounded, newest completed observations only; no additional reads.
      const bounded=rpRetain(records,c);
      await chrome.storage.local.set({[k.data]:{version:1,records:bounded}});await chrome.storage.local.remove(k.stage);stage=null;emit({ok:true,processed:s.sample,stored:Object.keys(bounded).length,durationMs:analysisMs,analysisMs:Math.max(0,analysisMs-checkpointMs),checkpointMs,processedPages,reusedPages,cancelledPages});
@@ -175,7 +204,7 @@ async function rpReader(account,mode,cloneIdentities,lane,diagnostic){
  };
 }
 
-async function scan({state=initial(),read,store,storage,checkpoint,check=()=>{},progress=()=>{},maxBots=Infinity,force=false,resume=null,checkpointLane=null,pageProgress=()=>{},invalidations={},inventoryRows=null,completeProgress=()=>{},inventoryProgress=()=>{},cloneIdentities=new Set(),rpAccount=null,rpMode="manual",rpDiagnostic=()=>{}}){
+async function scan({state=initial(),read,store,storage,checkpoint,check=()=>{},progress=()=>{},maxBots=Infinity,force=false,resume=null,checkpointLane=null,pageProgress=()=>{},invalidations={},inventoryRows=null,completeProgress=()=>{},inventoryProgress=()=>{},cloneIdentities=new Set(),rpAccount=null,rpMode="manual",rpDiagnostic=()=>{},deferBrokenHistory=false,historyFailure=()=>{}}){
 need(state.version===1,'Invalid scan checkpoint');
 const rp=await rpReader(rpAccount,rpMode,cloneIdentities,checkpointLane,rpDiagnostic);
 const durable=checkpointLane!==null;if(durable){need(!!store.checkpointAppend&&!!store.checkpointLoad&&!!store.checkpointClear&&!!globalThis.crypto?.subtle,'Durable history checkpoint unavailable');resume||={};}
@@ -202,7 +231,12 @@ try{while(!state.finished&&state.bots-startBots<maxBots){
  if(!state.rows){const cached=inventoryRows?.get(bot);state.rowsFromInventory=!!cached&&!state.inner&&!state.targeted;const r=state.targeted?{rows:[seed]}:state.rowsFromInventory?{rows:cached}:await call('list',{botId:bot,cursor:state.inner});state.rows=r.rows.map(x=>normalize(x,bot));if(state.rowsFromInventory)inventoryProgress(state.rows.length);state.rowIndex=0;state.seedFound ||= state.rows.some(x=>x.id===seed.id);await save();}
  if(state.rowIndex>=state.rows.length){if(state.rowsFromInventory||state.rows.length<100){need(state.seedFound,'Per-bot list did not contain its known conversation; restart the scan to reconcile changes');state.seedIndex++;state.bots++;state.inner='';state.innerSeen=[];state.seedFound=false;state.rows=null;state.rowsFromInventory=false;await save();continue;}state.inner=nextCursor(state.rows,'id',state.inner,state.innerSeen);state.rows=null;await save();continue;}
  const row=state.rows[state.rowIndex],old=await store.get(row.id),nativeMarker=marker(row),dirty=invalidations[row.id]?.bot===bot?invalidations[row.id].at:0,m=dirty?(nativeMarker||'')+'|mutation:'+dirty:nativeMarker,candidates=candidatesFor(row.id),metadataMarker=await evidenceMarker(candidates),identity=JSON.stringify([bot,row.id,m,metadataMarker]);check();let completedJournal=false;
- if(!force&&m&&old?.complete?.details?.version>=(storage.historyDetailsVersion||2)&&(!metadataMarker||old.complete.metadataMarker===metadataMarker)&&old.complete.scanMarker===m&&Date.now()-old.complete.capturedAt<7*86400000){const additions={};for(const field of ['botName','botTitle','botAvatar'])if(!old.complete[field]&&row[field])additions[field]=row[field];if(Object.keys(additions).length){const result=await store.putBatch([{...old.complete,...additions}]);need(result[0].status!=='conflict','History identity or capture conflict');if(result[0].status==='enriched')state.enriched=(state.enriched||0)+1;else state.skipped++;}else state.skipped++;}
+ try{
+ // A clone receipt can arrive after a complete snapshot was cached. Recover
+ // native identities only for bounded histories; large histories retain lower
+ // bounds instead of repeatedly fetching records that cannot be retained.
+ const cloneCoverageMissing=cloneIdentities.has(row.id)&&old?.complete?.totals?.records<=5000&&!Array.isArray(old.complete.nativeIdentityRows);
+ if(!force&&!cloneCoverageMissing&&m&&old?.complete?.details?.version>=(storage.historyDetailsVersion||2)&&(!metadataMarker||old.complete.metadataMarker===metadataMarker)&&old.complete.scanMarker===m&&Date.now()-old.complete.capturedAt<7*86400000){const additions={};for(const field of ['botName','botTitle','botAvatar'])if(!old.complete[field]&&row[field])additions[field]=row[field];if(Object.keys(additions).length){const result=await store.putBatch([{...old.complete,...additions}]);need(result[0].status!=='conflict','History identity or capture conflict');if(result[0].status==='enriched')state.enriched=(state.enriched||0)+1;else state.skipped++;}else state.skipped++;}
  else{
   if(resume&&resume.identity!==identity)resetResume();
   let header=durable?await store.checkpointHeader(checkpointLane):null;
@@ -257,8 +291,24 @@ try{while(!state.finished&&state.bots-startBots<maxBots){
   // statistics transaction AND outer conversation cursor have both committed.
   resetResume();
   const snapshot=acc.finish({reportedRetrieved:n,sourceComplete:true});snapshot.scanMarker=m;if(metadataMarker)snapshot.metadataMarker=metadataMarker;
-  const result=await store.putBatch([snapshot]);need(result[0].status!=='conflict','History identity or capture conflict');completedJournal=durable;completeProgress(snapshot);if(rp)await rp.complete(row,identity,snapshot,durable?header.pages:seen.size+1);if(!snapshot.complete)state.partial=(state.partial||0)+1;if(result[0].status==='stored')state.stored++;else if(result[0].status==='enriched')state.enriched=(state.enriched||0)+1;
+  const result=await store.putBatch([snapshot]);need(result[0].status!=='conflict','History identity or capture conflict');if(state.historyFailures)delete state.historyFailures[row.id];completedJournal=durable;completeProgress(snapshot);if(rp)await rp.complete(row,identity,snapshot,durable?header.pages:seen.size+1);if(!snapshot.complete)state.partial=(state.partial||0)+1;if(result[0].status==='stored')state.stored++;else if(result[0].status==='enriched')state.enriched=(state.enriched||0)+1;
  }
+ }catch(error){
+  const message=String(error?.message||'');
+  const reason=/^History (?:pagination repeated or page limit reached|page limit reached); previous snapshot retained$/.test(message)?'pagination':/^HTTP (?:404|410)(?:\b|$)/i.test(message)?'unavailable':null;
+  if(!deferBrokenHistory||!durable||!reason||error.scanPause)throw error;
+  check();
+  // Keep the existing complete snapshot, and retry once on the next slice.
+  // Never classify storage, auth, cancellation, rate limits or transport errors as broken history.
+  const failures=state.historyFailures||(state.historyFailures={});
+  if(!Object.hasOwn(failures,row.id)&&Object.keys(failures).length>=512)throw error;
+  const prior=failures[row.id],attempts=prior?.identity===identity?Math.min(2,prior.attempts+1):1;
+  failures[row.id]={identity,reason,attempts,at:Date.now()};
+  if(attempts<2){await save();throw Object.assign(Error('Conversation history could not be verified; retry scheduled.'),{scanPause:true,code:'history-retry'});}
+  resetResume();state.partial=(state.partial||0)+1;state.deferredHistory=(state.deferredHistory||0)+1;
+  historyFailure({reason,attempts});completedJournal=true;
+ }
+ if(!state.historyFailures?.[row.id]||!completedJournal||state.historyFailures[row.id].attempts<2)delete (state.historyFailures||{})[row.id];
  state.rowIndex++;state.visited++;await save();if(completedJournal)await store.checkpointClear(checkpointLane,identity);
 }
 if(durable&&state.finished)await store.checkpointClear(checkpointLane);

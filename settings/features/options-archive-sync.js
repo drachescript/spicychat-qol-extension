@@ -128,26 +128,7 @@ function archiveUploadStatusVerified(status) {
 const ARCHIVE_VERIFIED_STATUS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const ARCHIVE_STATUS_SAVE_CLOCK_SLOP_MS = 2 * 60 * 1000;
 function archiveUploadRevisionVerified(entry, status, now = Date.now()) {
-  if (!archiveUploadStatusVerified(status)) return false;
-  const checkedAt = Number(status?.checkedAt || 0);
-  if (checkedAt < now - ARCHIVE_VERIFIED_STATUS_MAX_AGE_MS || checkedAt > now + ARCHIVE_STATUS_SAVE_CLOCK_SLOP_MS) return false;
-  const lastSavedAt = Number(entry?.lastSavedAt || 0);
-  if (lastSavedAt > checkedAt + ARCHIVE_STATUS_SAVE_CLOCK_SLOP_MS) return false;
-
-  // A public API snapshot sometimes contains only a subset of fields. Compare
-  // those actually observed, never treat missing optional fields as a change.
-  // Do not compare preserved historical revisions against today's live data.
-  if (status?.status === "available" && status.snapshot?.fields && entry?.fields) {
-    const verifiedFields = status.snapshot.fields;
-    const savedFields = entry.fields;
-    for (const field of ["name", "title", "description", "greeting", "personality", "scenario", "exampleDialogues", "creator"]) {
-      const observed = verifiedFields[field];
-      const saved = savedFields[field];
-      if (typeof observed !== "string" || !observed.trim() || typeof saved !== "string" || !saved.trim()) continue;
-      if (observed.replace(/\s+/g, " ").trim() !== saved.replace(/\s+/g, " ").trim()) return false;
-    }
-  }
-  return true;
+  return !!botStatusArchiveExportRecord(entry, status, now);
 }
 
 // A running scan or a storage-change event can invalidate records between
@@ -166,7 +147,8 @@ function requireArchiveChunkRevisionSafe(chunk, fingerprints, heldIds = new Set(
 
 function archiveUploadSavedCopyRecord(entry, availability) {
   const snapshot = botStatusArchiveExportRecord(entry, availability);
-  const savedMs = Number(entry?.lastSavedAt) || Number(snapshot?.snapshotAt) || Number(entry?.firstSavedAt) || 0;
+  if (!snapshot) throw new Error("No independently verified public catalog snapshot; local copy retained.");
+  const savedMs = Number(snapshot.snapshotAt) || 0;
   return {
     botId: String(entry?.id || "").trim(),
     savedAt: savedMs ? new Date(savedMs).toISOString() : null,
@@ -258,6 +240,9 @@ async function postArchiveUpload(endpoint, token, blob, { exportedAt, filename }
   try { data = text ? JSON.parse(text) : null; } catch {}
   if (!response.ok || data?.ok === false) {
     const detail = String(data?.error || data?.message || text || `HTTP ${response.status}`).slice(0, 500);
+    if (response.status === 503 && detail === "archive_writes_temporarily_paused") {
+      throw new Error("Archive uploads are temporarily paused by the server. Unsent copies remain local; retry after Archive resumes accepting writes.");
+    }
     throw new Error(`Archive Worker rejected the upload (${response.status}): ${detail}`);
   }
   return data && typeof data === "object" ? data : { ok: true, queued: true, bytes: blob.size, compressed: true };

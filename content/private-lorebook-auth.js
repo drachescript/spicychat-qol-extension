@@ -1,7 +1,7 @@
 // Private Lorebook Bridge authenticated requests: browser-local, opt-in, and fail-closed.
 // Reuses the same Firebase/browser token sources as QoL's card-token helper.
 // Never persists or logs bearer tokens; only approved Archive setup transfers
-// the short-lived session through the existing MAIN-world bridge.
+// the short-lived session through extension-internal messaging.
 if (!window.__DSQ_TAB_GATE__?.paused) {
 (() => {
   'use strict';
@@ -110,44 +110,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       catch(error){clearTimeout(timer);window.removeEventListener(READ_RESPONSE,onResponse);reject(error);}
     });
   }
-  // SpicyChat holds its currently used bearer in its native request flow.
-  // The document-start bridge captures it, even when it is not stored in
-  // localStorage/IndexedDB. A one-shot, user-initiated handoff supplies the
-  // background-only Archive writer without storing the token persistently.
-  async function capturedSetupToken(path){
-    const params=new URLSearchParams(location.search);
-    let setupToken=params.get('dsQolArchiveSetup')||params.get('dsQolLorebookClone')||'';
-          if (!setupToken && /\/entries$/i.test(path)) {
-            try {
-              const cloned=JSON.parse(sessionStorage.getItem('dsQolPendingPrivateLorebookCloneV1')||'null');
-              const imported=JSON.parse(sessionStorage.getItem('dsQolPendingLorebookImportV1')||'null');
-              const id=path.match(/^\/lorebooks\/([0-9a-f-]{36})\/entries$/i)?.[1];
-              const rec=imported?.approved===true && imported.targetId?.toLowerCase()===id?.toLowerCase()?imported:cloned;
-              if (rec?.targetId?.toLowerCase()===id?.toLowerCase() &&
-                  location.pathname.toLowerCase()===`/lorebook/edit/${id.toLowerCase()}/entries`) setupToken=rec.token||'';
-            } catch {}
-          }
-    if(!UUID.test(setupToken) || !(['/save-image','/lorebooks'].includes(path)||/^\/lorebooks\/[0-9a-f-]{36}\/entries$/i.test(path)))return '';
-    if(!mainAuthReady())return '';
-    return new Promise(resolve=>{
-      const requestId='dspl-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
-      let settled=false;
-      const finish=value=>{
-        if(settled)return;settled=true;clearTimeout(timer);
-        window.removeEventListener(ARCHIVE_AUTH_RESPONSE,onResponse);
-        resolve(value);
-      };
-      const onResponse=event=>{
-        if(event?.detail?.requestId!==requestId)return;
-        const token=event.detail.token;
-        finish(validToken(token)?token:'');
-      };
-      const timer=setTimeout(()=>finish(''),1100);
-      window.addEventListener(ARCHIVE_AUTH_RESPONSE,onResponse);
-      try{window.dispatchEvent(new CustomEvent(ARCHIVE_AUTH_REQUEST,{detail:{requestId,setupToken,path}}));}
-      catch{finish('');}
-    });
-  }
   function mainWrite(path,payload){
     return new Promise(resolve=>{
       const requestId='dspl-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
@@ -183,7 +145,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(method==='POST' && (path==='/save-image'||path==='/lorebooks'||/^\/lorebooks\/[0-9a-f-]{36}\/entries$/i.test(path))){
         // The session SpicyChat used is the source of truth. Browser storage
         // may be empty or contain a still-valid token for a different login.
-        token=cache&&validToken(cache.token)&&Date.now()-cache.at<20000?cache.token:(mainAuthReady()?await capturedSetupToken(path):'');
+        token=await availableToken();
         if(token&&validToken(token))cache={token,at:Date.now()};
         if(!token)token=await availableToken();
         if(token){
@@ -232,7 +194,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       await wait(700);
     }
     if(!token)throw new Error(mainAuthReady()
-      ? 'SpicyChat is signed in, but QoL could not transfer the captured session to Archive setup. No write was sent.'
+      ? 'SpicyChat is signed in, but QoL could not locate a safe local login for Archive setup. No write was sent.'
       : 'SpicyChat login authentication was not captured on this page. No write was sent.');
     if(method==='POST')throw new Error('Private Lorebook write was not sent. No authenticated extension session was available.');
     const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12500);
@@ -249,28 +211,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       return await response.json();
     }finally{clearTimeout(timer);}
   }
-  function capturedEntryToken(s) {
-    if(!mainAuthReady()||!s?.botId||!s?.conversationId)return Promise.resolve('');
-    const route=location.pathname.match(/^\/chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i);
-    if(!route||route[1].toLowerCase()!==s.botId||route[2].toLowerCase()!==s.conversationId)return Promise.resolve('');
-    return new Promise(resolve=>{
-      const requestId='dspl-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
-      let settled=false;
-      const finish=value=>{if(settled)return;settled=true;clearTimeout(timer);window.removeEventListener(ENTRY_AUTH_RESPONSE,onResponse);resolve(value);};
-      const onResponse=event=>{
-        const d=event?.detail||{};
-        if(d.requestId===requestId)finish(d.botId===s.botId&&d.conversationId===s.conversationId&&validToken(d.token)?d.token:'');
-      };
-      const timer=setTimeout(()=>finish(''),1200);
-      window.addEventListener(ENTRY_AUTH_RESPONSE,onResponse);
-      try{window.dispatchEvent(new CustomEvent(ENTRY_AUTH_REQUEST,{detail:{requestId,botId:s.botId,conversationId:s.conversationId}}));}
-      catch{finish('');}
-    });
-  }
   async function prepareEntryCreate(s) {
     // Capture only for this persisted conversation; the backend validates
     // account and private attachment again. Nothing is saved or logged.
-    let token=mainAuthReady()?await capturedEntryToken(s):'';
+    let token=await availableToken();
     if(!token){try{window.DSCardTokenBridgeLoader?.ensure?.();}catch{}
       token=await availableToken();}
     if(!validToken(token)) throw new Error('A safe entry-write session is unavailable. Use the reviewed native editor handoff; no write was attempted.');

@@ -819,6 +819,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (["DS_BLOCKED_BOT_ADD_RECORDS","DS_BLOCKED_BOT_REMOVE_RECORDS"].includes(message?.type)) {
+    addBlockedBotRecords(message,message.type==="DS_BLOCKED_BOT_REMOVE_RECORDS").then(sendResponse).catch(error=>sendResponse({ok:false,error:String(error?.message||error)}));
+    return true;
+  }
+
   if (message?.type === "DS_LARGE_STORAGE_GET") {
     getLargeStorageValues(message?.keys ?? null)
       .then(data => sendResponse({ ok: true, data }))
@@ -836,7 +841,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "DS_LARGE_STORAGE_REMOVE_RECORDS") {
     const key = String(message?.key || "");
-    removeLargeStorageRecords(key, message?.ids || [])
+    removeLargeStorageRecords(key, message?.ids || [], message.expectedRecords)
       .then(result => sendResponse(result))
       .catch(error => sendResponse({ ok: false, key, removed: 0, error: String(error?.message || error || "") }));
     return true;
@@ -1148,6 +1153,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "DS_AUTO_AFK_DISCARD_NOW") {
+    // Only the extension Options page may explicitly bypass the idle threshold.
+    if (sender.id !== chrome.runtime.id || String(sender.url || "").split(/[?#]/)[0] !== chrome.runtime.getURL("options.html")) {
+      sendResponse({ok:false,error:"Manual discard is available from QoL Settings only."}); return false;
+    }
+    runAutoAfkScan({manual:true}).then(summary => sendResponse({ok:!summary.busy,summary,error:summary.busy?"Cleanup is already running; try again shortly.":""}))
+      .catch(() => sendResponse({ok:false,error:"Manual discard failed."}));
+    return true;
+  }
   if (message?.type === "DS_AUTO_AFK_RUN_NOW") {
     runAutoAfkScan()
       .then(summary => sendResponse({ ok: true, summary }))
@@ -1206,7 +1220,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "DS_TAB_SESSION_CLOSE_MATCHES") {
-    closeMatchedTabSessionItems(message.tabIds, message.protectPinned !== false)
+    closeMatchedTabSessionItems(message.matches, message.protectPinned !== false)
       .then(summary => sendResponse({ ok: true, summary }))
       .catch(error => sendResponse({ ok: false, error: error?.message || String(error) }));
     return true;

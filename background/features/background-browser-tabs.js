@@ -231,9 +231,16 @@ async function dsqCheckAutomaticTabOperation(tabId,{discard=false,allowActive=fa
     (typeof isDedicatedWorkerTab==="function"&&isDedicatedWorkerTab(current))||dsqReadWorkProtected(current)||
     (typeof dsqChatExportTabProtected==="function"&&dsqChatExportTabProtected(current))||
     (typeof dsqLorebookImportTabProtected==="function"&&dsqLorebookImportTabProtected(current)))return {ok:false,protected:true,protectionReason:"work-or-tab-state",error:"Current tab state prevents automatic cleanup"};
-  // Probe loaded saved chats only, immediately before existing automatic cleanup.
+  // Native creator forms can contain unsaved edits even without a QoL job.
+  // Do not automatically unload, close or reload these routes.
+  let path = "";
+  try { path = new URL(current.url).pathname.replace(/^\/[a-z]{2}(?:-[a-z0-9]{2,8})?\//i,"/"); } catch {}
+  if (!current.discarded && /^(?:\/(?:chatbot|lorebook|rulebook|persona|group)\/(?:create|edit)(?:\/|$)|\/(?:chatbot|lorebook|rulebook|persona|group)\/[^/]+\/edit(?:\/|$))/i.test(path)) {
+    return {ok:false,protected:true,protectionReason:"creation-editor",error:"Native creation or editor page may contain unsaved changes"};
+  }
+  // Probe all loaded chat routes (including a new, unsaved conversation), immediately before cleanup.
   // A missing runtime response is not permission to discard or close a live chat.
-  if(!activityChecked&&!current.discarded&&typeof dsqProtectedConversationFromUrl==='function'&&dsqProtectedConversationFromUrl(current.url)){
+  if(!activityChecked&&!current.discarded&&/^\/chat\/[^/]+/i.test(path)){
     const evidence=await tabsSendMessageWithTimeout(tabId,{type:"DSQ_CLEANUP_ACTIVITY_CHECK"},1200);
     if(!evidence?.ok||evidence.url!==current.url||!evidence.ready||evidence.protectedWork!==false||evidence.draft!==false){
       const reason=evidence?.ok&&evidence.url===current.url&&evidence.protectedWork===true?"observed-chat-work":evidence?.ok&&evidence.url===current.url&&evidence.draft===true?"unsent-draft":"activity-unconfirmed";
@@ -250,16 +257,22 @@ async function tabsDiscard(tabId,{allowActive=false,expectedTab=null}={}) {
   if (!permission.ok) return permission;
   return new Promise(resolve => {
     if (typeof chrome.tabs.discard !== "function") {
+      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed:false, reason:"api-unavailable"}, {critical:true});
       resolve({ ok: false, error: "tabs.discard is not available in this browser" });
       return;
     }
 
-    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-attempt"});
-    chrome.tabs.discard(tabId, tab => {
+    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-attempt"}, {critical:true});
+    try { chrome.tabs.discard(tabId, async tab => {
       const error = chrome.runtime.lastError?.message || "";
-      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed:!!tab?.discarded && !error, apiError:!!error});
-      resolve({ ok: !!tab?.discarded && !error, tab: tab || null, error: error || (!tab?.discarded ? "Browser did not confirm discard" : "") });
-    });
+      const confirmedTab = !error && !tab?.discarded ? await tabsGet(tabId).catch(() => null) : tab;
+      const confirmed = !!confirmedTab?.discarded && !error;
+      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed, apiError:!!error}, {critical:true});
+      resolve({ ok: confirmed, tab: confirmedTab || null, error: error || (!confirmed ? "Browser did not confirm discard" : "") });
+    }); } catch {
+      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed:false, reason:"api-exception"}, {critical:true});
+      resolve({ok:false,error:"Browser discard call failed"});
+    }
   });
 }
 
@@ -282,9 +295,15 @@ async function tabsReload(tabId, reloadProperties = {}) {
   });
 }
 
-async function tabsRemove(tabId,{automatic=false,allowActive=false,expectedTab=null,keeperTab=null}={}) {
+async function tabsRemove(tabId,{automatic=false,allowActive=false,expectedTab=null,keeperTab=null,protectPinned=false}={}) {
   const permission = automatic ? await dsqCheckAutomaticTabOperation(tabId,{allowActive,expectedTab,keeperTab}) : await dsqCheckDestructiveTabOperation(tabId);
   if (!permission.ok) return permission;
+  if (!automatic && expectedTab) {
+    const current = await tabsGet(tabId);
+    if (!current || current.url !== expectedTab.url || current.windowId !== expectedTab.windowId ||
+        (current.pendingUrl && current.pendingUrl !== current.url) || (protectPinned && current.pinned))
+      return {ok:false,error:"Tab changed since cleanup confirmation."};
+  }
   return new Promise(resolve => {
     chrome.tabs.remove(tabId, () => {
       const error = chrome.runtime.lastError?.message || "";
@@ -593,6 +612,7 @@ function dsqCleanupDiagnostics(feature) {
     if (forcedReason) reason = forcedReason;
     else if (result?.protectionReason === 'preferences-unavailable' || ids === null) { reason = 'preferencesUnavailableSkipped'; preferencesAvailable = false; }
     else if (result?.protectionReason === 'tab-changed') reason = 'tabChangedSkipped';
+    else if (result?.protectionReason === 'creation-editor') reason = 'creationEditorSkipped';
     else if (result?.protectionReason === 'activity-unconfirmed') reason = 'activityUnconfirmedSkipped';
     else if (result?.protectionReason === 'unsent-draft') reason = 'unsentDraftSkipped';
     else if (result?.protectionReason === 'observed-chat-work') reason = 'observedChatWorkSkipped';
@@ -612,7 +632,7 @@ function dsqCleanupDiagnostics(feature) {
     try { qolBackgroundTrace('feature-event',feature,{
       event:'scan-summary', checked:size(checked), eligible:size(eligible), cleaned:size(cleaned),
       discarded:size(discarded), closed:size(closed), protected:size(skips), failed:size(failed),
-      activeSkipped:count('activeSkipped'), audibleSkipped:count('audibleSkipped'), browserNonDiscardableSkipped:count('browserNonDiscardableSkipped'), otherSkipped:count('other'), pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
+      creationEditorSkipped:count('creationEditorSkipped'), activeSkipped:count('activeSkipped'), audibleSkipped:count('audibleSkipped'), browserNonDiscardableSkipped:count('browserNonDiscardableSkipped'), otherSkipped:count('other'), pinnedSkipped:count('pinnedSkipped'), conversationProtectedSkipped:count('conversationProtectedSkipped'),
       workProtectedSkipped:count('workProtectedSkipped'), preferencesUnavailableSkipped:count('preferencesUnavailableSkipped'), tabChangedSkipped:count('tabChangedSkipped'),
       activityUnconfirmedSkipped:count('activityUnconfirmedSkipped'), unsentDraftSkipped:count('unsentDraftSkipped'), observedChatWorkSkipped:count('observedChatWorkSkipped'),
       preferencesAvailable, durationMs:Math.max(0,Date.now()-started), outcome:inventoryAvailable===false?"inventory-unavailable":outcome

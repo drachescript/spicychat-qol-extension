@@ -232,11 +232,12 @@ async function writeAutoAfkStatus(status) {
 }
 
 let dsqAutoAfkScanInFlight = null;
-function runAutoAfkScan() {
-  if (!dsqAutoAfkScanInFlight) dsqAutoAfkScanInFlight = runAutoAfkScanOnce().finally(() => { dsqAutoAfkScanInFlight = null; });
+function runAutoAfkScan({manual = false} = {}) {
+  if (manual && dsqAutoAfkScanInFlight) return Promise.resolve({manual:true,busy:true});
+  if (!dsqAutoAfkScanInFlight) dsqAutoAfkScanInFlight = runAutoAfkScanOnce({manual}).finally(() => { dsqAutoAfkScanInFlight = null; });
   return dsqAutoAfkScanInFlight;
 }
-async function runAutoAfkScanOnce() {
+async function runAutoAfkScanOnce({manual = false} = {}) {
   const diag = dsqCleanupDiagnostics("tab-cleanup");
   let outcome = "failed";
   try {
@@ -244,12 +245,14 @@ async function runAutoAfkScanOnce() {
   const now = Date.now();
   const minutes = normalizedAutoAfkMinutes(settings);
   const hours = minutes / 60;
-  const action = settings.autoAfkAction || "discard";
-  const timerEnabled = settings.enabled !== false && !!settings.autoAfkEnabled;
-  const lowMemoryEnabled = settings.enabled !== false && !!settings.lowMemoryProtectionEnabled;
+  const action = manual ? "discard" : settings.autoAfkAction || "discard";
+  const timerEnabled = settings.enabled !== false && (manual || !!settings.autoAfkEnabled);
+  const lowMemoryEnabled = !manual && settings.enabled !== false && !!settings.lowMemoryProtectionEnabled;
+  const eligibilitySettings = manual ? {...settings,autoAfkProtectActive:true} : settings;
   const awakeLimit = Math.min(20, Math.max(1, Number(settings.maxAwakeSpicyTabs) || 3));
   const summary = {
     at: now,
+    manual,
     enabled: timerEnabled || lowMemoryEnabled,
     timerEnabled,
     lowMemoryEnabled,
@@ -409,9 +412,9 @@ async function runAutoAfkScanOnce() {
   }
 
   if (timerEnabled) {
-    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"idle-eligibility-scan", thresholdMinutes:minutes, candidateCount:normalTabs.length});
+    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"idle-eligibility-scan", thresholdMinutes:manual?null:minutes, manual, candidateCount:normalTabs.length});
     for (const tab of normalTabs) {
-      if (!tab?.id || !autoAfkApplies(tab.url, settings)) continue;
+      if (!tab?.id || (!manual && !autoAfkApplies(tab.url, settings))) continue;
       summary.monitored += 1; diag.checked.add(tab.id);
       const key = String(tab.id);
       const lastActive = autoAfkLastActivity(tab, activity);
@@ -420,12 +423,12 @@ async function runAutoAfkScanOnce() {
         summary.alreadyDiscarded += 1;
         continue;
       }
-      if (autoAfkProtectedTab(tab, action, settings, protectedIds)) {
+      if (autoAfkProtectedTab(tab, action, eligibilitySettings, protectedIds)) {
         summary.protected += 1; diag.skip(tab,protectedIds);
         continue;
       }
 
-      if (lastActive > cutoff) {
+      if (!manual && lastActive > cutoff) {
         summary.recent += 1;
         const dueAt = lastActive + minutes * 60 * 1000;
         if (!summary.nextDueAt || dueAt < summary.nextDueAt) summary.nextDueAt = dueAt;
@@ -433,10 +436,10 @@ async function runAutoAfkScanOnce() {
       }
 
       const current=await tabsGet(tab.id);
-      if (!current || autoAfkProtectedTab(current,action,settings,protectedIds) || isDedicatedWorkerTab(current)) {summary.protected += 1;diag.skip(current||tab,protectedIds);continue;}
+      if (!current || autoAfkProtectedTab(current,action,eligibilitySettings,protectedIds) || isDedicatedWorkerTab(current)) {summary.protected += 1;diag.skip(current||tab,protectedIds);continue;}
       summary.eligible += 1; diag.eligible.add(tab.id);
       if (action === "close") {
-        const result = await tabsRemove(tab.id,{automatic:true,allowActive:settings.autoAfkProtectActive===false,expectedTab:tab});
+        const result = await tabsRemove(tab.id,{automatic:true,allowActive:!manual && settings.autoAfkProtectActive===false,expectedTab:tab});
         if (result.ok) {
           summary.cleaned += 1; diag.cleaned.add(tab.id); diag.closed.add(tab.id);
           delete activity[key];
@@ -450,9 +453,11 @@ async function runAutoAfkScanOnce() {
         continue;
       }
 
-      const result = await tabsDiscard(tab.id,{allowActive:settings.autoAfkProtectActive===false,expectedTab:tab});
+      const result = await tabsDiscard(tab.id,{allowActive:!manual && settings.autoAfkProtectActive===false,expectedTab:tab});
       if (result.ok) {
         summary.cleaned += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
+        summary.loadedNormal = Math.max(0, summary.loadedNormal - 1);
+        summary.discardedNormal += 1;
       } else if (result.protected) {
         summary.protected += 1; diag.skip(current,protectedIds,result);
       } else {

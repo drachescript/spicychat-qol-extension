@@ -47,42 +47,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
   const MEMORY_AUTH_REQUEST='ds-qol-native-memory-auth-request-v1';
   const MEMORY_AUTH_RESPONSE='ds-qol-native-memory-auth-response-v1';
   let lastSuccessfulCheck=0;
-  // Exactly one scoped request for the active conversation; no bearer token
-  // goes into extension storage, page attributes, support reports or logs.
-  async function getCapturedAuth(conversationId){
-    const match=/^\/chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i.exec(location.pathname);
-    if(!match||match[2].toLowerCase()!==conversationId)return '';
-    try{window.DSCardTokenBridgeLoader?.ensure?.();}catch{}
-    const requestId='mem-'+crypto.randomUUID().replace(/-/g,'');
-    return new Promise(resolve=>{
-      let finished=false;
-      const finish=value=>{
-        if(finished)return;finished=true;clearTimeout(timer);
-        window.removeEventListener(MEMORY_AUTH_RESPONSE,onResponse);
-        window.removeEventListener('ds-qol-card-token-auth-captured-v1',onCaptured);
-        resolve(value);
-      };
-      const onResponse=event=>{
-        const data=event?.detail||{};
-        if(data.requestId!==requestId||data.conversationId!==conversationId)return;
-        finish(validToken(data.token)?data.token:'');
-      };
-      // SpicyChat may capture its token shortly after the bridge initializes.
-      // One re-dispatch on the genuine auth-capture signal is enough.
-      let resent=false;
-      const onCaptured=event=>{
-        if(resent||!event?.detail?.hasAuth)return;
-        resent=true;dispatch();
-      };
-      const dispatch=()=>{try{window.dispatchEvent(new CustomEvent(MEMORY_AUTH_REQUEST,{
-        detail:{requestId,conversationId}
-      }));}catch{}};
-      const timer=setTimeout(()=>finish(''),2200);
-      window.addEventListener(MEMORY_AUTH_RESPONSE,onResponse);
-      window.addEventListener('ds-qol-card-token-auth-captured-v1',onCaptured);
-      dispatch();
-    });
-  }
   async function getAuth(){
     let token=tokenFromStorage(localStorage)||tokenFromStorage(sessionStorage);
     if(token)return token;
@@ -202,8 +166,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
     try{
       // Prefer SpicyChat's live captured login (also used by the Archive
       // bridge); browser storage is only a fallback for older site sessions.
-      const captured=await getCapturedAuth(id);
-      const token=captured||await getAuth();
+      const token=await getAuth();
       if(!current()||(!enabled&&!showCount)||signal!==sequence||route!==id||activeConversation()!==id)return;
       if(!token){blockedUntil=Date.now()+60000;return publish({ok:false,status:'auth-not-ready',
         authSource:'unavailable',nextCheckAt:blockedUntil,lastSuccessfulCheck});}
@@ -221,7 +184,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (()=>{
       const compared=complete&&enabled&&capability('savedMemoryQuality')&&response?.comparisonAvailable===true;
       return publish({
         checkedAt:Date.now(),ok:complete,status:response?.status||'',
-        authSource:captured?'captured-session':'browser-storage',lastSuccessfulCheck,
+        authSource:'browser-storage',lastSuccessfulCheck,
         httpStatus:Number(response?.httpStatus)||0,nextCheckAt:blockedUntil||0,
         baseline:response?.baseline===true,changed:compared?response?.changed===true:null,comparisonAvailable:compared,comparisonStatus:response?.comparisonStatus||'unavailable',
         count:complete?response.count:null,added:compared&&Number.isSafeInteger(response.added)?response.added:null,

@@ -121,6 +121,7 @@ PACKAGE_ROOT_FILES = {
     "your-stats.css",
     "modules.json",
     "CHANGELOG.md",
+    "CHANGELOG-LEGACY.md",
     "LICENSE",
     "THIRD-PARTY-NOTICES.md",
 }
@@ -415,6 +416,7 @@ def verify_required_files() -> None:
         "options.html",
         "options.js",
         "CHANGELOG.md",
+        "CHANGELOG-LEGACY.md",
         "icons/icon16.png",
         "icons/icon32.png",
         "icons/icon48.png",

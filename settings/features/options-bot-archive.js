@@ -1505,6 +1505,8 @@ async function checkBotAvailability(entry, options = {}) {
       source: "character API",
       fields: Object.fromEntries(BOT_SNAPSHOT_FIELDS.map(field => [field, helperFields[field] || ""]))
     });
+    if (snapshot && helperHttp === 200 && helper.archiveSnapshot.source === "Bot Status Center character API" && String(snapshot.fields?.visibility || "").toLowerCase() === "public")
+      publicCatalogVerifiedInSession.set(String(id).toLowerCase(), JSON.stringify(snapshot));
     const liveName = cleanAuthoritativeBotName(helperFields.name || archiveSnapshot?.name || "", id);
     return {
       ...base,

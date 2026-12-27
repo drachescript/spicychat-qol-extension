@@ -359,6 +359,7 @@ async function waitForBotStatusApiCheck(tabId, botId, timeoutMs = 12000) {
 // bypass this cache; private, missing and ambiguous results are never reused.
 const botStatusRecentAnswers = new Map();
 const botStatusPendingAnswers = new Map();
+let botStatusCheckQueue = Promise.resolve();
 const BOT_STATUS_RECENT_TTL_MS = 3 * 60_000;
 const botStatusCheckStats = { requested: 0, cached: 0, coalesced: 0, checked: 0,
   available: 0, restricted: 0, unavailable: 0, failed: 0, rateLimited: 0,
@@ -396,8 +397,14 @@ async function runBotStatusHelperCheck(message) {
   const key = `${id}:${explicit ? "fresh" : "ordinary"}:${message?.forceOwnHelper ? "owned" : "auto"}:${message?.keepHelper ? "keep" : "normal"}`;
   const pending = botStatusPendingAnswers.get(key);
   if (pending) { botStatusCheckStats.coalesced++; return pending; }
-  const task = (async () => {
+  const queuedAt = Date.now();
+  const task = botStatusCheckQueue.catch(() => {}).then(async () => {
+    if (Date.now() < botStatusApiCooldownUntil) return {ok:false,ready:true,status:"rate-limited",httpStatus:429,retryAfterMs:botStatusApiCooldownUntil-Date.now()};
+    // The helper has shared ownership and release state; serialize the entire
+    // preparation/read/release lifecycle, not just its API request.
     const startedAt = Date.now();
+    const waitMs = startedAt-queuedAt;
+    if (waitMs >= 250) qolBackgroundTrace("worker","bot-status",{action:"queue-wait",durationMs:waitMs});
     let result;
     try { result = await runUncachedBotStatusHelperCheck(message); }
     catch (error) { botStatusCheckStats.failed++; throw error; }
@@ -415,7 +422,7 @@ async function runBotStatusHelperCheck(message) {
       botStatusCheckStats.rateLimited++;
       botStatusApiCooldownUntil = Date.now() + Math.max(30_000, Math.min(5 * 60_000, Number(result?.retryAfterMs || 60_000)));
     }
-    if (!explicit && status === "available" && result?.ok && result?.archiveSnapshot) {
+    if (!explicit && status === "available" && result?.ok && String(result?.archiveSnapshot?.fields?.visibility || "").toLowerCase() === "public") {
       botStatusRecentAnswers.set(id, { savedAt: Date.now(), response: result });
       if (botStatusRecentAnswers.size > 800) {
         for (const key of botStatusRecentAnswers.keys()) {
@@ -425,7 +432,8 @@ async function runBotStatusHelperCheck(message) {
       }
     }
     return result;
-  })();
+  });
+  botStatusCheckQueue = task;
   botStatusPendingAnswers.set(key, task);
   try { return await task; }
   finally { if (botStatusPendingAnswers.get(key) === task) botStatusPendingAnswers.delete(key); }

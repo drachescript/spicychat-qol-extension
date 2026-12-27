@@ -1355,11 +1355,12 @@ async function saveClosedTabCleanupSession(tabs, sourceLabel = "Selected tabs") 
     windows: tabCleanupWindowsSummary(tabs),
     tabs
   };
-  const result = await storageGet([TAB_CLEANUP_SESSIONS_KEY]);
-  const store = normalizeTabCleanupSessions(result[TAB_CLEANUP_SESSIONS_KEY]);
+  const result = await storageGetChecked([TAB_CLEANUP_SESSIONS_KEY]);
+  if (!result.ok) throw new Error("Recovery store could not be read.");
+  const store = normalizeTabCleanupSessions(result.data[TAB_CLEANUP_SESSIONS_KEY]);
   store.sessions.unshift(session);
   store.sessions = store.sessions.slice(0, 40);
-  await storageSet({ [TAB_CLEANUP_SESSIONS_KEY]: store });
+  if (!await storageSetVerified({ [TAB_CLEANUP_SESSIONS_KEY]: store })) throw new Error("Recovery store could not be verified.");
   return session;
 }
 
@@ -1418,7 +1419,7 @@ async function closeSelectedTabCleanup() {
     if (status) status.textContent = `Cleanup stopped: recovery session could not be saved (${error?.message || String(error)}). No tabs were closed.`;
     return;
   }
-  const closeResponse = await runtimeMessage({ type: "DS_TAB_SESSION_CLOSE_MATCHES", tabIds: matches.map(item => item.tabId), protectPinned });
+  const closeResponse = await runtimeMessage({ type: "DS_TAB_SESSION_CLOSE_MATCHES", matches: matches.map(({tabId,url,windowId}) => ({tabId,url,windowId})), protectPinned });
   if (!closeResponse?.ok) {
     if (status) status.textContent = `Recovery session saved, but tab closing failed: ${closeResponse?.error || "unknown error"}.`;
     await renderTabCleanupSessions();

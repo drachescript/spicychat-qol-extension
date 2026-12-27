@@ -1461,6 +1461,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const direct = fieldsFromApiCharacter(sc, true);
       const nested = deepFindCharacterFields(sc, id) || null;
       fields = mergeAuditFields(direct, nested);
+      apiFields = fields;
       sources.push("character-api");
     } catch {}
 
@@ -1610,6 +1611,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     let ownerFields = null;
     let ownerError = null;
     let localOwnerFields = null;
+    let apiFields = null;
 
     try {
       sc = await fetchAuditCharacter(id, !!options.force);
@@ -1619,6 +1621,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // network request. Non-empty direct fields always win.
       const nested = deepFindCharacterFields(sc, id) || null;
       fields = mergeAuditFields(direct, nested);
+      apiFields = fields;
     } catch (error) {
       apiError = error;
     }
@@ -1626,15 +1629,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // My Creations can have stronger local creator data than the public API.
     // Use only non-empty locally captured/editor-backed fields as positive evidence;
     // an empty/stale local field is never treated as proof that something is missing.
-    if (options.ownerEditor && typeof DS.getCachedOwnerAuditFields === "function") {
+    if (options.ownerEditor && !options.force && typeof DS.getCachedOwnerAuditFields === "function") {
       try {
         localOwnerFields = await DS.getCachedOwnerAuditFields(id);
         fields = mergeAuditFields(fields, localOwnerFields);
+        if(!options.force)for(const key of ["greeting","description","personality","scenario","examples"])if(localOwnerFields?.verified?.[key]===true)fields[key]=cleanText(localOwnerFields[key]||"");
       } catch {}
     }
 
     const apiTags = characterTags(sc);
-    const needsHtml = auditFieldsNeedFallback(fields, !!options.requireTags, apiTags);
+    const needsHtml = auditFieldsNeedFallback(fields, !!options.requireTags, apiTags, localOwnerFields?.verified);
     if (needsHtml) {
       try {
         htmlFields = await fetchProfileHtml(id);
@@ -1650,13 +1654,15 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     // use the normal signed-in editor page as the strongest source of truth.
     // Its SSR markup contains the actual form controls without publishing or
     // changing anything. If access is denied we simply fall back to "unknown".
+    if(localOwnerFields?.verified)for(const key of ["greeting","description","personality","scenario","examples"])if(localOwnerFields.verified[key]===true)fields[key]=cleanText(localOwnerFields[key]||"");
     const afterPublicTags = apiTags.length ? apiTags : (Array.isArray(htmlFields?.tags) && htmlFields.tags.length ? htmlFields.tags : []);
-    const needsOwner = !!options.ownerEditor && (auditFieldsNeedFallback(fields, !!options.requireTags, afterPublicTags) ||
+    const needsOwner = !!options.ownerEditor && (auditFieldsNeedFallback(fields, !!options.requireTags, afterPublicTags, options.force?null:localOwnerFields?.verified) ||
       (options.requireLorebookEvidence === true && auditApiLorebookState(sc, id) === "unknown"));
     if (needsOwner) {
       try {
         ownerFields = await fetchOwnerEditorHtml(id);
         fields = mergeAuditFields(fields, ownerFields);
+        for(const key of ["greeting","description","personality","scenario","examples"])if(ownerFields?.verified?.[key]===true)fields[key]=cleanText(ownerFields[key]||"");
       } catch (error) {
         ownerError = error;
       }
@@ -1682,7 +1688,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // missing when the owner editor actually rendered that field, because
       // public/API responses may redact creator-only data while retaining an
       // empty property. This prevents false "Missing core" results.
-      verifiedFields[key] = !!cleanText(fields?.[key] || "") || ownerFields?.verified?.[key] === true || localOwnerFields?.verified?.[key] === true;
+      verifiedFields[key] = !!cleanText(fields?.[key] || "") || ownerFields?.verified?.[key] === true || !options.force&&localOwnerFields?.verified?.[key]===true; // Cached empty fields are not current missing-field evidence.
     }
     const incomplete = Object.values(verifiedFields).some(value => !value) || (options.requireTags && !Array.isArray(tags));
     const sources = [];
@@ -1691,7 +1697,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (ownerFields) sources.push("owner-editor-html");
     if (localOwnerFields) sources.push("owner-local-cache");
     return {
-      fields: auditFieldInfo(fields, verifiedFields),
+      fields: Object.fromEntries(Object.entries(auditFieldInfo(fields, verifiedFields)).map(([key,item]) => [key,{...item,
+        source: ownerFields?.verified?.[key]===true ? "Owner editor" :
+          !options.force&&localOwnerFields?.verified?.[key]===true ? "Rendered owner backup (recent)" :
+          cleanText(apiFields?.[key] || "") ? "Character API" :
+          cleanText(localOwnerFields?.[key] || "") ? "Local editor observation (cached)" :
+          cleanText(htmlFields?.[key] || "") ? "Public profile" :
+          cleanText(ownerFields?.[key] || "") ? "Owner editor" : "Unverified"} ])),
       tags,
       incomplete,
       auditHints: fieldAuditHints(fields, sc),
@@ -2037,10 +2049,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return out;
   }
 
-  function auditFieldsNeedFallback(fields, requireTags = false, tags = []) {
+  function auditFieldsNeedFallback(fields, requireTags = false, tags = [], verified = null) {
     if (!fields || typeof fields !== "object") return true;
     const missingField = ["greeting", "description", "personality", "scenario", "examples"]
-      .some(key => !cleanText(fields[key] || ""));
+      .some(key => !cleanText(fields[key] || "") && verified?.[key]!==true);
     return missingField || (requireTags && !(Array.isArray(tags) && tags.length));
   }
 

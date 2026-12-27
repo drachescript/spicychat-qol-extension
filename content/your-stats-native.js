@@ -3,7 +3,7 @@
   'use strict';
   // A paused or capability-pruned tab may not initialize core.js.
   const DS=window.DragonScriptQoL;
-  if(window.__DSQ_TAB_GATE__?.paused || !DS?.state || window.__DSQ_STATS_NATIVE__)return;
+  if(window.__DSQ_TAB_GATE__?.paused || !DS?.state || window.__DSQ_STATS_NATIVE__ || DS.state.qolBackgroundWorker==='bot-backup')return;
   window.__DSQ_STATS_NATIVE__=true;
   chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(!['DSQ_YOUR_STATS_NATIVE','DSQ_YOUR_STATS_IDLE_NATIVE'].includes(m?.type))return;
@@ -165,7 +165,8 @@
     const d=JSON.parse(e.detail),route=location.pathname.toLowerCase().match(/^\/(?:[a-z]{2}\/)?chat\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i);
     if(!route||d.modelResponseObserved!==true||!cloneUuid(d.id)||d.conversationId?.toLowerCase()!==route[2]||!/^[a-f0-9]{64}$/.test(d.accountScope||''))return;
     const scope=await cloneScope(),bearer=await DS.readObservedAccountScope?.();if(!scope||bearer?.scope!==d.accountScope||await cloneScope()!==scope)return;
-    const cfg=(await DS.storageGet(['dsqIdleReadConfigV1'],{strict:true})).dsqIdleReadConfigV1;if(cfg?.history!==true)return;
+    // The shared writer checks scanner, manual Stats and RP-history permissions.
+    // A scanner-only gate here lost successful generation invalidations for manual users.
     await recordHistoryInvalidation({scope,bot:route[1],conversation:route[2],at:Date.now(),kind:'generation',eventId:d.id});
   })().catch(()=>{});});
   window.addEventListener('ds-qol-native-clone-evidence-v1',e=>{void (async()=>{

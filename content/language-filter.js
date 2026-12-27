@@ -564,16 +564,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   };
   DS.applyLanguageFilterToCards = function applyLanguageFilterToCards() {
-    if (DS.isMyCreationsPage?.()) {
+    if (DS.isMyCreationsPage?.() || DS.favoriteManagementProtectsCards?.()) {
       document.querySelectorAll(".ds-detected-language-badge").forEach(node => node.remove());
       document.querySelectorAll("[data-ds-reason^='language:']").forEach(node => DS.unhideElement?.(node));
       return;
     }
     if (!languageFilterEnabled()) {
       document.querySelectorAll(".ds-detected-language-badge").forEach(node => node.remove());
+      document.querySelectorAll("[data-ds-reason^='language:']").forEach(node => DS.unhideElement?.(node));
       return;
     }
-    if (!getAllowedLanguages().length) return;
+    if (!getAllowedLanguages().length) {
+      document.querySelectorAll("[data-ds-reason^='language:']").forEach(node => DS.unhideElement?.(node));
+      return;
+    }
 
     const links = DS.qsa("a[href*='/chat/'], a[href*='/chatbot/']")
       .filter(link => !link.closest("#ds-qol-panel"));

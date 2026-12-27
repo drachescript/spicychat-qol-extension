@@ -21,8 +21,10 @@ async function candidates(key){const receipt=await get(RECEIPT);return (await ch
 async function researchBusy(){if(Date.now()-researchAt<5000)return researchActive;researchAt=Date.now();researchActive=false;const tabs=await tabsQuery({url:['https://spicychat.ai/*','https://www.spicychat.ai/*']});for(const t of tabs.filter(t=>!t.discarded&&dsqResearchTabProtected(t))){const r=await tabsSendMessageWithTimeout(t.id,{type:'DSQ_RESEARCH_BUSY_QUERY'},1500);if(r?.ok!==true||r.busy!==false){researchActive=true;break;}}return researchActive;}
 const receiverOnly=async()=>['receiver','off'].includes((await get(DEVICE_ROLE))?.role);
 const waiting=(message,code='paused')=>Object.assign(Error(message),{scanPause:true,code});
-async function allowed(c,manual){
- if(interrupt||await receiverOnly())return false;if(manual)return true;
+async function allowed(c,manual,deviceRole){
+ if(interrupt)return false;
+ const receiveOnly=deviceRole===undefined?await receiverOnly():['receiver','off'].includes(deviceRole);
+ if(interrupt||receiveOnly)return false;if(manual)return true;
  if(!automatic(c)||!await chrome.permissions.contains({permissions:['idle']}))return false;
  if(mode(c)==='background')return (await chrome.idle.queryState(60))!=='locked';
  const seconds=mode(c)==='custom'?Math.max(60,Math.min(3600,Number(c.idleMinutes||30)*60)):1800;
@@ -30,7 +32,7 @@ async function allowed(c,manual){
 }
 async function configure(){
  if(await receiverOnly()){if(nextTimer!==null){clearTimeout(nextTimer);nextTimer=null;}await chrome.alarms.clear(ALARM);return;}
- const c=await get(CONFIG),j=await get(JOB),active=j&&['queued','running','waiting'].includes(j.phase);
+ const snapshot=await chrome.storage.local.get([CONFIG,JOB]),c=snapshot[CONFIG],j=snapshot[JOB],active=j&&['queued','running','waiting'].includes(j.phase);
  if(automatic(c)||active){const period=active?1:5;const alarm=await chrome.alarms.get?.(ALARM);if(!alarm||alarm.periodInMinutes!==period)await chrome.alarms.create(ALARM,{periodInMinutes:period,delayInMinutes:1});}
  else await chrome.alarms.clear(ALARM);
  if(nextTimer!==null){clearTimeout(nextTimer);nextTimer=null;}
@@ -194,16 +196,16 @@ async function history(j,read,guard){
  }
  const completedUsage=new Map();const cloneIdentities=new Set(),ancestry=await get(scoped('dsqCloneAncestryV1',j.key));if(ancestry?.version===1)for(const r of Object.values(ancestry.rows||{})){if(r.sourceEvidence==='explicit-native-clone-receipt'&&uuid(r.source)&&uuid(r.destination)&&uuid(r.bot)&&cloneIdentities.size<1000){cloneIdentities.add(r.source);cloneIdentities.add(r.destination);}}
  const invalidations=(await get(scoped('dsqHistoryInvalidationsV1',j.key)))?.rows||{};for(const r of Object.values(invalidations))if(r.at>(inv?.bots?.[r.bot]?.verifiedAt||0))inventoryRows.delete(r.bot);
- try{await DSQYourStatsScan.scan({state:s,read,store,rpAccount:j.key,rpMode:j.manual?"manual":"idle",rpDiagnostic:m=>{try{qolBackgroundTrace("your-stats-rp-analysis","your-stats",m);}catch{}},storage:DSQYourStatsStorage,check:()=>{if(interrupt)throw waiting('Scan paused');},maxBots:j.manual?24:6,resume:deepHistoryResume.value,checkpointLane:'shared',invalidations,inventoryRows,cloneIdentities,inventoryProgress:rows=>diag('scanner-cache-end',{task:'deep-history',rows,cacheHits:1,reused:rows,outcome:'ok'}),completeProgress:snap=>{if(snap.complete&&snap.attribution==='verified-native'){const prior=completedUsage.get(snap.botId)||{user:0,personaUse:{}};prior.user=Math.max(prior.user,snap.totals.user||0);for(const [id,n] of Object.entries(snap.nativeFeatures?.personas||{}))if(uuid(id)&&Number.isSafeInteger(n)&&n>0&&(Object.hasOwn(prior.personaUse,id)||Object.keys(prior.personaUse).length<100))prior.personaUse[id]=Math.max(prior.personaUse[id]||0,n);completedUsage.set(snap.botId,prior);}},pageProgress:info=>{setTask(j,'history',{done:s.visited,note:(estimate!==null?'Inventory reference: '+estimate+' conversations · ':'')+s.stored+' stored · '+(s.enriched||0)+' enriched · '+s.skipped+' reused · current history: '+info.records+' records / '+info.pages+' saved pages'});if(info.restored)diag('scanner-cache-end',{task:'deep-history',rows:info.records,cacheHits:info.pages,outcome:'ok'});else diag('scanner-checkpoint-end',{task:'deep-history',rows:info.records,checkpointMs:info.checkpointMs,outcome:'ok'});},checkpoint:async state=>{if(state.finished)state.finishedAt=Date.now();await put(k,state);await progress(j,'history',{done:state.visited,bots:state.bots,stored:state.stored,skipped:state.skipped,note:(estimate!==null?'Inventory reference: '+estimate+' conversations · ':'')+state.stored+' stored · '+(state.enriched||0)+' enriched · '+state.skipped+' reused'});}});}
+ try{await DSQYourStatsScan.scan({state:s,read,store,rpAccount:j.key,rpMode:j.manual?"manual":"idle",rpDiagnostic:m=>{try{qolBackgroundTrace("your-stats-rp-analysis","your-stats",m);}catch{}},storage:DSQYourStatsStorage,check:()=>{if(interrupt)throw waiting('Scan paused');},maxBots:j.manual?24:6,resume:deepHistoryResume.value,checkpointLane:'shared',deferBrokenHistory:true,historyFailure:info=>diag('scanner-history-deferred',{task:'deep-history',outcome:'partial',reason:info.reason,attempts:info.attempts}),invalidations,inventoryRows,cloneIdentities,inventoryProgress:rows=>diag('scanner-cache-end',{task:'deep-history',rows,cacheHits:1,reused:rows,outcome:'ok'}),completeProgress:snap=>{if(snap.complete&&snap.attribution==='verified-native'){const prior=completedUsage.get(snap.botId)||{user:0,personaUse:{}};prior.user=Math.max(prior.user,snap.totals.user||0);for(const [id,n] of Object.entries(snap.nativeFeatures?.personas||{}))if(uuid(id)&&Number.isSafeInteger(n)&&n>0&&(Object.hasOwn(prior.personaUse,id)||Object.keys(prior.personaUse).length<100))prior.personaUse[id]=Math.max(prior.personaUse[id]||0,n);completedUsage.set(snap.botId,prior);}},pageProgress:info=>{setTask(j,'history',{done:s.visited,note:(estimate!==null?'Inventory reference: '+estimate+' conversations · ':'')+s.stored+' stored · '+(s.enriched||0)+' enriched · '+s.skipped+' reused · current history: '+info.records+' records / '+info.pages+' saved pages'});if(info.restored)diag('scanner-cache-end',{task:'deep-history',rows:info.records,cacheHits:info.pages,outcome:'ok'});else diag('scanner-checkpoint-end',{task:'deep-history',rows:info.records,checkpointMs:info.checkpointMs,outcome:'ok'});},checkpoint:async state=>{if(state.finished)state.finishedAt=Date.now();await put(k,state);await progress(j,'history',{done:state.visited,bots:state.bots,stored:state.stored,skipped:state.skipped,note:(estimate!==null?'Inventory reference: '+estimate+' conversations · ':'')+state.stored+' stored · '+(state.enriched||0)+' enriched · '+state.skipped+' reused'});}});}
  finally{store.close();if(completedUsage.size){const k=scoped('dsqForYouUsageV1',j.key),prior=await get(k),map=new Map((prior?.bots||[]).map(r=>[r.id,r]));for(const [id,n] of completedUsage){const old=map.get(id)||{id},personaUse={...(old.personaUse||{})};for(const [p,count] of Object.entries(n.personaUse))if(Object.hasOwn(personaUse,p)||Object.keys(personaUse).length<100)personaUse[p]=Math.max(personaUse[p]||0,count);map.set(id,{...old,userMessageCount:Math.max(old.userMessageCount||0,n.user),personaUse,usageEvidence:'verified native history lower bound'});}await put(k,{...prior,version:1,checkedAt:Date.now(),bots:[...map.values()]});}}
- if(s.finished)setTask(j,'history',{state:s.partial?'partial':'complete',done:s.visited,total:s.visited,note:'History traversal finished · '+(s.partial?s.partial+' partial · ':'')+s.stored+' stored · '+(s.enriched||0)+' enriched · '+s.skipped+' reused'});
+ if(s.finished)setTask(j,'history',{state:s.partial?'partial':'complete',done:s.visited,total:s.visited,note:'History traversal finished · '+(s.partial?s.partial+' partial · ':'')+(s.deferredHistory?s.deferredHistory+' unavailable histories deferred · ':'')+s.stored+' stored · '+(s.enriched||0)+' enriched · '+s.skipped+' reused'});
  else throw waiting('History slice checkpointed; continuing next scheduled slice.','slice');
 }
 async function tick(){
  if(running)return;running=true;interrupt=false;let j=null,tab=null;
  try{
   if(await receiverOnly())return;
-  let c=await get(CONFIG);j=await get(JOB);
+  const initial=await chrome.storage.local.get([CONFIG,JOB]);let c=initial[CONFIG];j=initial[JOB];
   if(c&&automatic(c)&&!valid(c.key)&&await allowed(c,false)){
    const receipt=await get(RECEIPT),tabs=await candidates(receipt?.key),active=tabs.filter(t=>t.active);
    // A verified scope from Home need not contain a tab ID. Confirm it against live readers.
@@ -233,7 +235,14 @@ async function tick(){
   if(traceJob!==j.id){traceJob=j.id;runOrdinal++;traceSlice=0;traceRequest=0;traceStart=Date.now();diag('scanner-run-start',{mode:j.plan==='quick'?'quick':j.plan==='staged'?'complete':j.manual?'manual':mode(c)});}traceSlice++;
   if(j.waitStartedAt){diag('scanner-wait',{reason:j.waitReason||'scheduler',actualWaitMs:Math.max(0,Date.now()-j.waitStartedAt)});delete j.waitStartedAt;delete j.waitReason;}
   const started=Date.now(),maxRequests=mode(c)==='custom'?Math.max(4,Math.min(24,Number(c.requestBudget)||12)):mode(c)==='background'&&!j.manual?6:24;let requests=0;
-  const guard=async()=>{const latest=await get(CONFIG),current=await get(JOB);if(current?.id!==j.id||['paused','cancelled'].includes(current.phase)||latest?.key!==j.key||!await allowed(latest,j.manual))throw waiting('Scan paused or account/configuration changed.');if(Date.now()-started>85000||requests>=maxRequests)throw waiting('Slice budget reached; checkpoint saved.','slice');if(await researchBusy())throw waiting('Research Export is active; scanner deferred.','busy');};
+  const guard=async()=>{const snapshot=await chrome.storage.local.get([CONFIG,JOB,DEVICE_ROLE]),latest=snapshot[CONFIG],current=snapshot[JOB];
+    if(interrupt||current?.id!==j.id||['paused','cancelled'].includes(current.phase)||latest?.key!==j.key)throw waiting('Scan paused or account/configuration changed.','configuration');
+    if(!await allowed(latest,j.manual,snapshot[DEVICE_ROLE]?.role??null))throw waiting('Scan paused by device, idle or permissions policy.','idle-policy');
+    if(interrupt)throw waiting('Scan interrupted by user.','configuration');
+    if(Date.now()-started>85000||requests>=maxRequests)throw waiting('Slice budget reached; checkpoint saved.','slice');
+    if(await researchBusy())throw waiting('Research Export is active; scanner deferred.','research');
+    if(interrupt)throw waiting('Scan interrupted by user.','configuration');
+  };
   let lastLatency=0,lastStart=0,pacingPlanned=0,pacingActual=0;const request=async(fn,task,endpointClass)=>{const queuedAt=Date.now();await guard();const initialGuardMs=Date.now()-queuedAt;let pacingMs=0;
     const gap=j.manual?Math.max(250,Math.min(1500,Math.round(lastLatency*1.25))):1800;
     const delay=lastStart?Math.max(0,lastStart+gap-Date.now()):0;
@@ -245,7 +254,7 @@ async function tick(){
   };
   if(!navigator.locks?.request)throw waiting('Shared account lock unavailable.');
   await navigator.locks.request('dsq-your-stats:'+j.key,{ifAvailable:true},async lock=>{
-    if(!lock)throw waiting('Your Stats or another scan is using this account.','busy');
+    if(!lock)throw waiting('Your Stats or another scan is using this account.','account-lock');
     j.phase='running';await persist(j);j.nextSliceAt=0;await report(j,'running','Verifying scanner reader…');
     const a=await selectAccount({...c,key:j.key},j,guard);tab=a.tab;dsqIdleStatsProtectedTabs.add(tab);
     let activeTask='inventory';const read=async(action,extra={})=>{const r=await request(()=>native(tab,action,{...extra,accountId:a.id,manual:j.manual===true}),taskLabel(activeTask));if(!r?.ok){const error=r?.error||'Native read unavailable';if(/generation|foreground|paused|busy|already running|Research Export|session|account changed|bridge not ready/i.test(error))throw waiting(error,'reader');throw Error(error);}return r;};
@@ -272,7 +281,7 @@ async function tick(){
     if(Object.values(j.tasks).some(t=>['pending','running'].includes(t.state))){j.phase='waiting';j.nextSliceAt=Date.now()+(j.manual?1500:60000);j.waitStartedAt=Date.now();j.waitReason='slice-budget';await persist(j);diag('scanner-wait',{reason:j.waitReason,plannedWaitMs:j.nextSliceAt-j.waitStartedAt});await report(j,'waiting',j.manual?'Checkpoint saved; continuing automatically in a moment.':'Checkpoint saved; next background slice scheduled.',{nextSliceAt:j.nextSliceAt});return;}
     j.phase='finished';j.completedAt=Date.now();await persist(j);const incomplete=Object.values(j.tasks).some(t=>t.state!=='complete');diag('scanner-run-end',{outcome:incomplete?'partial':'completed',elapsedMs:Date.now()-traceStart,...counts(j)});await report(j,'finished',incomplete?'Scan finished with partial/unavailable tasks. See details.':'All selected scan tasks completed.');
   });
- }catch(e){if(j){const latest=await get(JOB);if(latest?.id===j.id&&!['paused','cancelled'].includes(latest.phase)){j.phase='waiting';const throttled=/HTTP (429|5\d\d)/.test(e.message);j.retryCount=throttled?Math.min(6,(j.retryCount||0)+1):0;j.retryAt=throttled?Date.now()+Math.min(3600000,60000*2**(j.retryCount-1)):/HTTP (401|403)/.test(e.message)?Date.now()+120000:0;j.nextSliceAt=Date.now()+(e.code==='slice'?1500:10000);j.waitStartedAt=Date.now();j.waitReason=throttled?'rate-limit':e.code==='slice'?'slice-budget':e.code==='busy'?'research-export':e.code==='reader'?'resource-pressure':'unknown';await persist(j);diag('scanner-wait',{reason:j.waitReason,plannedWaitMs:Math.max(j.nextSliceAt,j.retryAt)-j.waitStartedAt});await report(j,'waiting',String(e.message||e).slice(0,200),{reason:e.code||'read-error',observations:e.observations||null,retryAt:j.retryAt});}}}
+ }catch(e){if(j){const latest=await get(JOB);if(latest?.id===j.id&&!['paused','cancelled'].includes(latest.phase)){j.phase='waiting';const throttled=/HTTP (429|5\d\d)/.test(e.message);j.retryCount=throttled?Math.min(6,(j.retryCount||0)+1):0;j.retryAt=throttled?Date.now()+Math.min(3600000,60000*2**(j.retryCount-1)):/HTTP (401|403)/.test(e.message)?Date.now()+120000:0;j.nextSliceAt=Date.now()+(e.code==='slice'?1500:10000);j.waitStartedAt=Date.now();j.waitReason=throttled?'rate-limit':e.code==='slice'?'slice-budget':e.code==='history-retry'?'history-retry':e.code==='research'?'research-export':e.code==='account-lock'?'account-lock':e.code==='configuration'?'configuration':e.code==='idle-policy'?'idle-policy':e.code==='reader'?'resource-pressure':'unknown';await persist(j);diag('scanner-wait',{reason:j.waitReason,plannedWaitMs:Math.max(j.nextSliceAt,j.retryAt)-j.waitStartedAt});await report(j,'waiting',String(e.message||e).slice(0,200),{reason:e.code||'read-error',observations:e.observations||null,retryAt:j.retryAt});}}}
  finally{if(tab!==null)dsqIdleStatsProtectedTabs.delete(tab);if(j?.key&&valid(j.key)&&(j.tasks?.inventory||j.tasks?.metadata)&&!interrupt){const cfg=await get(CONFIG).catch(()=>null);if(cfg?.key===j.key)await publishInventoryUsage(j.key).catch(()=>{});}running=false;await configure().catch(()=>{});}
 }
 async function command(cmd){

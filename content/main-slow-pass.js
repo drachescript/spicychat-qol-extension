@@ -345,7 +345,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           await runFeatureStep("advert banners", true, () => DS.applyAdvertBannerCleanup?.());
         }
       }
-      await runFeatureStep("notifications", notificationsWanted(settings) || !!document.querySelector("[data-ds-reason='notifications'], [data-ds-reason='notifications:release-popup']"), () => DS.handleNotifications?.());
+      await runThrottledFeatureStep("notifications", notificationsWanted(settings) || !!document.querySelector("[data-ds-reason='notifications'], [data-ds-reason='notifications:release-popup']"), 1000, () => DS.handleNotifications?.(), !!options.force);
       if (page.isMyCreationsRulebooksPage) {
         await runFeatureStep("Rulebook tab links", !!settings.rulebookCardNewTabLinks || !!document.querySelector('[data-ds-rulebook-tab-link="1"]'), () => DS.syncMyRulebookCardLinks?.());
       }

@@ -45,6 +45,7 @@
     scan('dsScanMode').value=['disabled','manual','idle','background','custom'].includes(c?.mode)?c.mode:c?.enabled?'idle':'disabled';
     scan('dsScanIdleMinutes').value=c?.idleMinutes||30;scan('dsScanBudget').value=c?.requestBudget||12;
     for(const [k,id] of Object.entries(taskIds))scan(id).checked=k==='history'||c&&!c.mode?c?.[k]===true:c?.[k]!==false;
+    scan('dsScanQuick').textContent=scan('dsScanHistory').checked?'Quick + queued message activity':'Quick onboarding';
     controls();
   }
   function showProgress(s,j){
@@ -125,7 +126,10 @@
   for(const id of fields)scan(id).addEventListener('change',()=>void save());
   scan('dsScanSelected').onclick=()=>void command('run',Object.keys(taskIds).filter(k=>scan(taskIds[k]).checked));
   scan('dsScanComplete').onclick=()=>void command('run',scan('dsScanHistory').checked?[...LIGHT,'history']:LIGHT);
-  scan('dsScanQuick').onclick=()=>void command('run',['local','favorites','metadata'],'quick');
+  scan('dsScanQuick').onclick=()=>void command('run',['local','favorites','metadata',...(scan('dsScanHistory').checked?['history']:[])],'quick');
+  const updateQuickLabel=()=>{scan('dsScanQuick').textContent=scan('dsScanHistory').checked?'Quick + queued message activity':'Quick onboarding';};
+  scan('dsScanHistory').addEventListener('change',updateQuickLabel);
+  updateQuickLabel();
   scan('dsScanStaged').onclick=()=>void command('run',[...LIGHT,'history'],'staged');
   scan('dsScanPause').onclick=()=>void command('pause');
   scan('dsScanResume').onclick=()=>void command('resume');
