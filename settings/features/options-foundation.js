@@ -592,23 +592,48 @@ async function storageSet(obj) {
   return !!(largeOk && localOk);
 }
 
+function dsqFallbackBlockProofs(data,ids,names,remove,current) {
+  const ledger=data.qolSyncListLedgerV1,account=data.qolSyncStateV1?.accountId;
+  const out={...(data.qolSyncBlockedRemovalProofsV1||{})};
+  const members=[...ids.map(v=>String(v).toLowerCase()),...names.map(v=>"name:"+String(v).trim().toLowerCase())];
+  const existing=new Set([...(current?.ids||[]).map(v=>String(v).toLowerCase()),...(current?.names||[]).map(v=>"name:"+String(v).trim().toLowerCase())]);
+  const token=op=>op?.[2]?.kind==="block"&&/^[a-f0-9-]{36}$/i.test(op[2].rev||"")?op[2].rev:"legacy:"+op[0];
+  const parents=new Map(members.map(id=>[id,new Set(Array.isArray(ledger?.blockSeen?.[id])?ledger.blockSeen[id]:[])]));
+  for(const id of members){if(!remove&&existing.has(id))continue;delete out[id];if(!remove&&account)out[id]={account,kind:"block-intent",rev:crypto.randomUUID()};const op=ledger?.local?.blockedBots?.[id];if(op?.[1]===1)parents.get(id).add(token(op));}
+  if(remove&&account)for(const [key,snapshot] of Object.entries(ledger?.cloud||{})){
+    if(!key.startsWith("qolDataV1_blockedBots_")||!Array.isArray(snapshot?.entries))continue;
+    for(const [id,at,enabled] of snapshot.entries)if(enabled===1&&parents.has(id))parents.get(id).add(token([at,enabled,snapshot.causal?.[id]]));
+  }
+  if(remove&&account)for(const [id,set] of parents){
+    if(existing.has(id)&&set.size&&set.size<=512&&[...set].every(v=>typeof v==="string"&&/^(?:legacy:[0-9]+|[a-f0-9-]{36})$/i.test(v)))out[id]={account,kind:"user-unblock",parents:[...set].sort(),at:Date.now()};
+  }
+  return out;
+}
+
 async function mutateManagedBlockedRecords({ids=[],names=[],meta={},remove=false}={}) {
-  let result=await runtimeMessage({type:remove?"DS_BLOCKED_BOT_REMOVE_RECORDS":"DS_BLOCKED_BOT_ADD_RECORDS",ids,names,meta});
-  if(!result?.ok&&nativeAndroidOptionsStorage()&&navigator.locks?.request){
+  const message={type:remove?"DS_BLOCKED_BOT_REMOVE_RECORDS":"DS_BLOCKED_BOT_ADD_RECORDS",ids,names,meta};
+  let result=await runtimeMessageWithTimeout(message,20000);
+  if(!result?.ok&&nativeAndroidOptionsStorage()&&navigator.locks?.request&&/unknown|unsupported|not.implemented|no.handler|receiving end does not exist/i.test(String(result?.error||"")+" "+String(result?.message||""))){
     result=await navigator.locks.request("dsq-android-block-additions",async()=>{
-      const read=await storageGetChecked([BLOCKED_BOTS_KEY,"settings"]);
+      const read=await storageGetChecked([BLOCKED_BOTS_KEY,"settings","qolSyncListLedgerV1","qolSyncStateV1","qolSyncBlockedRemovalProofsV1"]);
       if(!read.ok)throw Error("Blocked list unavailable");
       const raw=read.data[BLOCKED_BOTS_KEY];
       if(raw!==undefined&&(!Array.isArray(raw?.ids)||!Array.isArray(raw?.names)))throw Error("Blocked list unavailable");
       const current=normalizeBotStore(raw),i=new Set(ids),n=new Set(names),settings=read.data.settings||{};
       const next=remove?{ids:current.ids.filter(v=>!i.has(v)),names:current.names.filter(v=>!n.has(v)),meta:{...current.meta}}:{ids:uniqueClean([...current.ids,...ids]),names:uniqueClean([...current.names,...names]),meta:{...current.meta,...meta}};
       if(remove)for(const k of [...ids,...names,...names.map(v=>"name:"+v)])delete next.meta[k];
-      if(!await storageSet({[BLOCKED_BOTS_KEY]:next,...(remove?{settings:{blockedBotIds:(settings.blockedBotIds||[]).filter(v=>!i.has(v)),blockedBotNames:(settings.blockedBotNames||[]).filter(v=>!n.has(v))}}:{})}))throw Error("Block change failed");
+      if(!await storageSet({[BLOCKED_BOTS_KEY]:next,qolSyncBlockedRemovalProofsV1:dsqFallbackBlockProofs(read.data,ids,names,remove,raw),...(remove?{settings:{blockedBotIds:(settings.blockedBotIds||[]).filter(v=>!i.has(v)),blockedBotNames:(settings.blockedBotNames||[]).filter(v=>!n.has(v))}}:{})}))throw Error("Block change failed");
       return {ok:true,store:next};
     });
   }
   if(!result?.ok||!result.store)throw Error("Block change could not be saved; existing list retained.");
-  blockedState=normalizeBotStore(result.store);return blockedState;
+  const verified=await storageGetChecked([BLOCKED_BOTS_KEY,"settings"]);
+  const raw=verified.data?.[BLOCKED_BOTS_KEY];
+  if(!verified.ok||!Array.isArray(raw?.ids)||!Array.isArray(raw?.names))throw Error("Blocked list could not be verified");
+  const actual=normalizeBotStore(raw), actualIds=new Set(actual.ids.map(v=>String(v).toLowerCase())),actualNames=new Set(actual.names);
+  if(ids.some(id=>actualIds.has(String(id).toLowerCase())===remove)||names.some(name=>actualNames.has(name)===remove))throw Error("Block change not confirmed");
+  if(remove&&(ids.some(id=>(verified.data.settings?.blockedBotIds||[]).includes(id))||names.some(name=>(verified.data.settings?.blockedBotNames||[]).includes(name))))throw Error("Legacy blocked list removal not confirmed");
+  blockedState=actual;return blockedState;
 }
 async function storageRemove(keys) {
   const list = storageRequestedKeyList(keys) ?? [];
@@ -722,7 +747,7 @@ function runtimeMessage(message) {
   return new Promise(resolve => {
     let settled = false;
     const done = value => { if (settled) return; settled = true; resolve(value ?? null); };
-    const errorReply = messageText => String(message?.type || "").startsWith("DS_QOL_SYNC_")
+    const errorReply = messageText => (/^(?:DS_QOL_SYNC_|DS_BLOCKED_BOT_(?:ADD|REMOVE)_RECORDS$)/.test(String(message?.type || "")))
       ? { ok: false, error: "background_unavailable", message: String(messageText || "") } : null;
     try {
       const pending = chrome.runtime.sendMessage(message, response => {

@@ -939,16 +939,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   DS.isBlockedForOpenedHistory = function isBlockedForOpenedHistory(idValue, meta = {}) {
     const id = String(idValue || "").trim();
-    const blocked = DS.state?.blockedBots || { ids: [], names: [] };
-
-    if (id && (DS.state.blockedBotIdSet?.has(id) || (blocked.ids || []).includes(id))) {
+    const blocked = DS.state?.rawBlockedBots || { ids: [], names: [] };
+    const legacy = DS.state?.settings || {};
+    // Pending additions are not authority to remove opened-history entries.
+    if (id && ((blocked.ids || []).includes(id) || (legacy.blockedBotIds || []).includes(id))) {
       return true;
     }
 
     const name = DS.normalize?.(meta?.name || meta?.title || "") || "";
     if (!name) return false;
 
-    return DS.state.blockedBotNormalizedNameSet?.has(name) || false;
+    return [...(blocked.names || []), ...(legacy.blockedBotNames || [])].some(value => DS.normalize?.(value) === name);
   };
 
   DS.enforceBlockedPriorityOverOpened = async function enforceBlockedPriorityOverOpened(options = {}) {
@@ -957,10 +958,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
     DS.state.openedChatMeta = DS.state.openedChatMeta || {};
     let removed = 0;
+    const raw = DS.state.rawBlockedBots || {}, legacy = DS.state.settings || {};
+    const ids = new Set([...(raw.ids || []), ...(legacy.blockedBotIds || [])]);
+    const names = new Set([...(raw.names || []), ...(legacy.blockedBotNames || [])].map(value => DS.normalize?.(value)).filter(Boolean));
 
     for (const id of [...opened]) {
       const meta = DS.state.openedChatMeta[id] || {};
-      if (!DS.isBlockedForOpenedHistory?.(id, meta)) continue;
+      if (!ids.has(id) && !names.has(DS.normalize?.(meta.name || meta.title || ""))) continue;
       opened.delete(id);
       delete DS.state.openedChatMeta[id];
       removed++;

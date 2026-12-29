@@ -702,6 +702,8 @@
         "chatExportIncludeAvatars",
         "chatExportIncludeImageLinks",
         "chatExportDefaultFormat",
+        "chatExportCopyAction",
+        "chatExportOptimizedPreferences",
         "chatExportHtmlLayout"
       ],
       "fullyIndependent": false

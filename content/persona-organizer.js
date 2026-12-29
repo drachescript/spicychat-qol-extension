@@ -28,7 +28,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const enabledOption=(key)=>DS.state?.settings?.[key]!==false;
   const fieldEnabled=key=>enabledOption(fieldSettings[key]);
   const hasFields=()=>metadataFields.some(fieldEnabled);
-  const organizerOptions=()=>JSON.stringify(['personaOrgDisplayNames','personaOrgTitles','personaOrgNotes','personaOrgSorting','personaOrgSearch','personaOrgFavorites','personaOrgFolders','personaOrgFolderNavigator','personaOrgLibrary','personaOrgDuplicate','personaOrgProfileLinks','personaOrgChatNameMode','personaShowLocalMetaInPicker'].map(k=>DS.state?.settings?.[k]));
+  const organizerOptions=()=>JSON.stringify(['personaOrgDisplayNames','personaOrgTitles','personaOrgNotes','personaOrgSorting','personaOrgSearch','personaOrgFavorites','personaOrgFolders','personaOrgFolderNavigator','personaOrgLibrary','personaOrgDuplicate','personaOrgProfileLinks','personaOrgChatNameMode','personaShowLocalMetaInPicker','personaFullBackupEnabled'].map(k=>DS.state?.settings?.[k]));
   DS.personaOrganizerOptionsSignature=organizerOptions;
   function visibleMetadata(id){const data=metadataFor(id);for(const key of metadataFields)if(!fieldEnabled(key))data[key]='';return data;}
   function visibleSortOptions(){return SORT_OPTIONS.filter(([mode])=>mode==='native'||(enabledOption('personaOrgSorting')&&(!mode.startsWith('alias')||fieldEnabled('alias'))&&(!mode.startsWith('title')||fieldEnabled('title'))&&(!mode.startsWith('created-')||enabledOption('personaOrgLibrary'))&&(mode!=='favorites'||enabledOption('personaOrgFavorites'))));}
@@ -1607,6 +1607,8 @@ ${description}`);
     if (!entry) return;
 
     const trigger=openPersonaMenuTrigger();
+    const triggerId=personaId(trigger?.closest(NATIVE_CARD)?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']"));
+    if (!triggerId || triggerId !== entry.id) return;
     const controlled=trigger?.getAttribute('aria-controls');
     const menus = nativeMenus().filter(menu => {
       const rect = menu.getBoundingClientRect();
@@ -1615,8 +1617,20 @@ ${description}`);
 
     const menu = menus.length===1?menus[0]:null;
     if (!menu) return;
+    // A React portal with lost positioning can be visibly stranded at the
+    // viewport origin. Only repair that proven anomaly for the matched open
+    // trigger; never move a correctly positioned native menu.
+    const rect=menu.getBoundingClientRect(),anchor=trigger.getBoundingClientRect();
+    if(rect.left<=2&&rect.top<=2&&(anchor.left>80||anchor.top>80)){
+      const x=Math.max(8,Math.min(anchor.right-rect.width,innerWidth-rect.width-8));
+      const y=Math.max(8,Math.min(anchor.bottom+4,innerHeight-rect.height-8));
+      if(getComputedStyle(menu).position==="fixed"){
+        menu.style.setProperty("left",x+"px");menu.style.setProperty("top",y+"px");
+        menu.style.setProperty("right","auto");menu.style.setProperty("bottom","auto");
+      }
+    }
     const existing = menu.querySelector(".ds-persona-menu-group");
-    if (existing?.dataset.personaId === entry.id && existing.dataset.options===organizerOptions()) return;
+    if (existing?.dataset.personaId === entry.id && existing.dataset.options===organizerOptions() && existing.dataset.backupReady===String(typeof DS.backupSinglePersona==="function")) return;
     existing?.remove();
 
     const pageIds = currentPageOrderedIds();
@@ -1628,45 +1642,55 @@ ${description}`);
     wrapper.className = "ds-persona-menu-group";
     wrapper.dataset.personaId = entry.id;
     wrapper.dataset.options=organizerOptions();
+    wrapper.dataset.backupReady=String(typeof DS.backupSinglePersona==="function");
     const group = document.createElement("ul");
     group.role = "group";
 
-    group.append(
-      makeMenuItem(data.favorite ? "Remove Favorite" : "Favorite", data.favorite ? "★" : "☆", async () => {
-        await patchPersona(entry.id,current=>({favorite:!current.favorite}));
-        closePersonaMenu(menu);
-        DS.applyPersonaOrganizer?.();
-      }),
-      makeMenuItem("QoL details (name, title, notes)…", "✎", () => { closePersonaMenu(menu); openMetadataDialog(entry.id,entry.name); }),
-      makeMenuItem("Move to Folder…", "▣", async () => {
-        closePersonaMenu(menu);
-        await moveToFolder(entry.id, folders);
-      }),
-      makeMenuItem("Save Local Copy", "⬇", async () => {
-        closePersonaMenu(menu);
-        await saveLocalCopy(entry);
-      }),
-      makeMenuItem("Duplicate Persona", "⧉", async () => {
-        closePersonaMenu(menu);
-        await startDuplicate(entry);
-      }),
-      makeMenuItem("Move Up", "↑", async () => {
-        closePersonaMenu(menu);
-        await movePersona(entry.id, -1);
-      }, index <= 0),
-      makeMenuItem("Move Down", "↓", async () => {
-        closePersonaMenu(menu);
-        await movePersona(entry.id, 1);
-      }, index < 0 || index >= pageIds.length - 1)
-    );
-
-    const menuFlags=['personaOrgFavorites',null,'personaOrgFolders','personaOrgFolderNavigator','personaOrgLibrary','personaOrgDuplicate','personaOrgSorting','personaOrgSorting'];
-    [...group.children].forEach((item,index)=>{if(index===1?!hasFields():!enabledOption(menuFlags[index]))item.remove();});
-    if(!group.children.length)return;
+    // Keep native actions (including Make Default and Delete) in their original
+    // menu and order. A tall injected menu can extend outside the native portal.
+    // A single entry opens a separate, accessible QoL action dialog instead.
+    const actions = [
+      [enabledOption("personaOrgFavorites"), data.favorite ? "Remove Favorite" : "Favorite", data.favorite ? "★" : "☆", async () => {
+        await patchPersona(entry.id,current=>({favorite:!current.favorite})); DS.applyPersonaOrganizer?.();
+      }],
+      [hasFields(), "QoL details (name, title, notes)…", "✎", () => openMetadataDialog(entry.id,entry.name)],
+      [enabledOption("personaOrgFolders"), "Move to Folder…", "▣", () => moveToFolder(entry.id, folders)],
+      [enabledOption("personaOrgLibrary"), "Save Local Copy", "⬇", () => saveLocalCopy(entry)],
+      [DS.state?.settings?.personaFullBackupEnabled === true && typeof DS.backupSinglePersona === "function", "Download Persona backup", "⬇", () => DS.backupSinglePersona(entry.id)],
+      [enabledOption("personaOrgDuplicate"), "Duplicate Persona", "⧉", () => startDuplicate(entry)],
+      [enabledOption("personaOrgSorting"), "Move Up", "↑", () => movePersona(entry.id,-1), index <= 0],
+      [enabledOption("personaOrgSorting"), "Move Down", "↓", () => movePersona(entry.id,1), index < 0 || index >= pageIds.length - 1]
+    ].filter(([visible]) => visible);
+    if(!actions.length)return;
+    group.append(makeMenuItem("QoL Persona actions…","›",()=>{
+      if (!organizerEnabled() || !isListRoute() || personaId(openPersonaMenuTrigger()?.closest(NATIVE_CARD)?.querySelector("a[aria-label='edit-persona'][href*='/personas/edit/']")) !== entry.id) return;
+      closePersonaMenu(menu);
+      document.getElementById("ds-persona-actions-dialog")?.remove();
+      const dialog=document.createElement("dialog");
+      dialog.id="ds-persona-actions-dialog";dialog.dataset.dsOwned="1";
+      dialog.setAttribute("aria-label","QoL Persona actions");
+      const title=document.createElement("h3");title.textContent=entry.name;
+      const close=document.createElement("button");close.type="button";close.textContent="Close";
+      const dismiss=()=>{try{dialog.close();}catch{}dialog.remove();};
+      close.addEventListener("click",dismiss);
+      const list=document.createElement("div");list.className="ds-persona-actions-list";
+      for(const [,label,icon,action,disabled] of actions){
+        const button=document.createElement("button");button.type="button";button.textContent=icon+" "+label;button.disabled=!!disabled;
+        button.addEventListener("click",()=>{
+          dismiss();
+          if(!organizerEnabled()||!isListRoute()||!entriesOnPage().some(v=>v.id===entry.id))return;
+          Promise.resolve().then(action).catch(error=>DS.setQuickStatus?.(String(error?.message||"Persona action failed"),true));
+        });
+        list.append(button);
+      }
+      dialog.append(title,list,close);
+      dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+      document.body.append(dialog);
+      try{dialog.showModal();}catch{dialog.setAttribute("open","");}
+    }));
     wrapper.appendChild(group);
-    const deleteGroup = [...menu.children].find(child => cleanText(child.textContent).toLowerCase() === "delete");
-    if (deleteGroup) menu.insertBefore(wrapper, deleteGroup);
-    else menu.appendChild(wrapper);
+    menu.appendChild(wrapper);
+
   }
 
   function onPersonaMenuClick(event) {
@@ -1697,7 +1721,7 @@ ${description}`);
       else {chrome.storage.onChanged.removeListener(onOrgChanged);orgRevision++;loaded=false;org={meta:{},order:[],customOrder:false,folders:[],folderOrder:[]};clearUsage();}
       orgListening=wanted;
     }
-    if(!menuWanted){document.getElementById("ds-persona-folder-manager")?.remove();clearTimeout(personaReconcileTimer);personaReconcileTimer=0;activePersonaMenuId='';activeFolderSelect=null;folderSelectGuardUntil=0;}
+    if(!menuWanted){document.getElementById("ds-persona-folder-manager")?.remove();document.getElementById("ds-persona-actions-dialog")?.remove();clearTimeout(personaReconcileTimer);personaReconcileTimer=0;activePersonaMenuId='';activeFolderSelect=null;folderSelectGuardUntil=0;}
   }
   DS.syncPersonaOrganizerResources=syncOrganizerResources;
   DS.getPersonaOrganizerRuntimeStatus=()=>({storageListener:orgListening,menuListener:menuListenerBound,loaded});

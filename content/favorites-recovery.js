@@ -2686,9 +2686,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     });
   }
   function nativeManagementTarget(id,name){
-    const tabs=[...document.querySelectorAll('[data-testid="FavoriteCollectionsChips-Collection"]')].filter(b=>b.querySelector('[data-testid="FavoriteCollectionsChips-Collection-Name"]')?.textContent.trim()===name);
+    const panelTabs=[...document.querySelectorAll('[data-testid="FavoriteCollectionsPanelSection-Collection-Button"]')].filter(b=>b.title===name);
+    const tabs=panelTabs.length?panelTabs:[...document.querySelectorAll('[data-testid="FavoriteCollectionsChips-Collection"]')].filter(b=>b.querySelector('[data-testid="FavoriteCollectionsChips-Collection-Name"]')?.textContent.trim()===name);
     if(tabs.length!==1)return null;
-    return {tab:tabs[0],selected:tabs[0].getAttribute('aria-selected')==='true'&&new URLSearchParams(location.search).get('favoriteCollection')===id};
+    const selectedByUi=tabs[0].getAttribute('aria-selected')==='true';
+    return {tab:tabs[0],panel:panelTabs.length>0,selectedByUi,selected:selectedByUi&&new URLSearchParams(location.search).get('favoriteCollection')===id};
   }
   async function openNativeCollectionAction(id,kind){
     await organizerWork(async()=>{
@@ -2706,7 +2708,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       let target=nativeManagementTarget(id,source.name);if(!target)throw Error('Native collection tab not found; open it manually.');
       const dlg=document.getElementById(MANAGER);dlg?.close();
       if(!target.selected)target.tab.click();
-      for(let i=0;i<24;i++){if(stop||document.hidden||!managerEnabled())throw Error('Native navigation interrupted.');target=nativeManagementTarget(id,source.name);if(target?.selected)break;await sleep(100);}
+      for(let i=0;i<24;i++){if(stop||document.hidden||!managerEnabled())throw Error('Native navigation interrupted.');target=nativeManagementTarget(id,source.name);if(target?.selected||target?.panel&&target.selectedByUi)break;await sleep(100);}
+      if(target?.panel&&target.selectedByUi){
+        const current=await currentOrganizerIdentity();if(current.accountKey!==state.accountKey||current.scopeKey!==state.scopeKey||document.hidden||!nativeManagementTarget(id,source.name)?.selectedByUi)throw Error('Native account or target changed.');
+        // The panel's menu is rendered dynamically and the saved markup does
+        // not establish its destructive action selectors. Open the correct
+        // visible collection only; leave native changes to the creator.
+        nativeManagementReturn={accountKey:state.accountKey,ids:uniq(live.ids),kind};
+        update('Collection opened in the new native panel. Use its own controls to finish or cancel, then reopen Manage collections to refresh and verify.');
+        return;
+      }
       if(!target?.selected)throw Error('Native selected collection could not be verified.');
       const buttons=[...document.querySelectorAll('[data-testid="FavoriteCollectionsChips-Menu-Button"]')];if(buttons.length!==1)throw Error('Native collection options unavailable.');
       if(buttons[0].getAttribute('aria-expanded')!=='true')buttons[0].click();

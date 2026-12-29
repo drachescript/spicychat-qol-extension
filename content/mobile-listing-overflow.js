@@ -184,7 +184,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       wanted: () => DS.state?.settings?.enabled === true && DS.state.settings.enableMobileListingLayoutFix === true && mobile.matches && !!mobileViewport(),
       initialDelay: 0, interval: 3000, minInterval: 250, run: inspect,
       onInactive: () => {
-        if (!mobile.matches || DS.state?.settings?.enabled !== true || settings.enableMobileListingLayoutFix !== true || activationRoute !== location.pathname) cleanup();
+        if (!mobile.matches || DS.state?.settings?.enabled !== true || DS.state?.settings?.enableMobileListingLayoutFix !== true || activationRoute !== location.pathname) cleanup();
       }
     });
     if (mobile.addEventListener) mobile.addEventListener('change', viewportChanged);

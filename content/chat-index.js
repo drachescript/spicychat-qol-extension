@@ -80,12 +80,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const personaEnabled=()=>DS.state?.settings?.enabled===true&&DS.state.settings.enablePersonaChatHistory===true&&!DS.isQolPausedForTab?.();
   function canonical(v){return goodId(v)?String(v).toLowerCase():null;}
   function dateValue(v){const n=typeof v==='number'||typeof v==='string'&&/^\d{12,13}$/.test(v)?Number(v):Date.parse(v);return Number.isFinite(n)&&n>0?n:0;}
+  const causalCorrection=r=>!!canonical(r?.rev)&&Array.isArray(r.parents)&&r.parents.length<=256&&r.parents.every(canonical)&&new Set(r.parents).size===r.parents.length&&!r.parents.includes(r.rev);
   function mergedCorrections(local,remote){
     const rows={...(local?.rows||{})};
     const order=v=>v.reset===true?"~":v.personaId||"";
     for(const [id,r] of Object.entries(remote?.rows||{})){
       if(!canonical(id)||!canonical(r?.botId)||!Number.isSafeInteger(r.at)||r.at<=0||!(r.reset===true||r.personaId===null||canonical(r.personaId)))continue;
       const old=rows[id];if(old&&old.botId!==r.botId)continue;
+      if(old&&causalCorrection(r)){
+        // No clock-based overwrite of a conflicting explicit local decision.
+        if(causalCorrection(old)&&r.parents.includes(old.rev)&&old.parents.every(p=>r.parents.includes(p)))rows[id]=r;
+        else if(old.rev===r.rev&&old.at===r.at&&old.reset===r.reset&&old.personaId===r.personaId)rows[id]=r;
+        else if(old.at===r.at&&old.reset===r.reset&&old.personaId===r.personaId)rows[id]=r;
+        continue;
+      }
       if(!old||r.at>old.at||r.at===old.at&&order(r)>order(old))rows[id]=r;
     }
     return rows;
@@ -182,7 +190,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         if(!still()||(await verifyPersonaAccount(true)).key!==a.key||!still())throw Error('Account or view changed.');
         const importedKey=PERSONA_IMPORTED_PREFIX+a.key,data=await DS.storageGet([key,importedKey],{strict:true}),old=data[key];if(old!==undefined&&(old?.version!==1||!old.rows||typeof old.rows!=='object'||Array.isArray(old.rows)))throw Error('Correction storage unavailable; no changes made.');
         const rows={...(old?.rows||{})},last=mergedCorrections(old,data[importedKey]?.account===a.key?data[importedKey]:null)[entry.conversationId];
-        rows[entry.conversationId]={botId:entry.botId,at:Math.max(Date.now(),(last?.at||0)+1),...(reset?{reset:true}:{personaId:id})};
+        const nativeRemote=data[importedKey]?.account===a.key?data[importedKey]?.rows?.[entry.conversationId]:null,previous=rows[entry.conversationId];
+        const parents=[...new Set([previous,nativeRemote].filter(r=>r?.botId===entry.botId&&causalCorrection(r)).flatMap(r=>[r.rev,...r.parents]))].sort();
+        if(parents.length>256)throw Error("Persona correction history limit reached; existing copies retained.");
+        rows[entry.conversationId]={botId:entry.botId,at:Math.max(Date.now(),(last?.at||0)+1,(nativeRemote?.at||0)+1),rev:crypto.randomUUID(),parents,...(reset?{reset:true}:{personaId:id})};
         if(Object.keys(rows).length>50000)throw Error('Correction limit reached.');
         if(!still()||(await DS.readObservedAccountScope?.())?.scope!==a.scope||!still())throw Error('Account or view changed.');
         if(await DS.storageSet({[key]:{version:1,rows}},{immediate:true})!==true)throw Error('Could not confirm correction storage.');

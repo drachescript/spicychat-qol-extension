@@ -17,7 +17,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   const MIN_IDLE_MINUTES = 1;
   const MAX_IDLE_MINUTES = 60;
   const QUICK_DISLIKE_GAP_MS = 15000;
-  const BULK_CLICK_GAP_MS = 120;
   const SESSION_QUEUE_KEY = "dsQuickDislikeIdleQueueV1";
 
   const state = {
@@ -639,7 +638,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function isBotBlocked(botId) {
     const id = String(botId || "").toLowerCase();
     if (!id) return false;
-    const runtimeIds = Array.isArray(DS.state?.blockedBots?.ids) ? DS.state.blockedBots.ids : [];
+    const runtimeIds = Array.isArray(DS.state?.rawBlockedBots?.ids) ? DS.state.rawBlockedBots.ids : [];
     const settingIds = Array.isArray(settings().blockedBotIds) ? settings().blockedBotIds : [];
     return runtimeIds.some(value => String(value || "").toLowerCase() === id) ||
       settingIds.some(value => String(value || "").toLowerCase() === id);
@@ -910,17 +909,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if (state.selectionMode) ensureSelectionToolbar();
   }
 
-  async function resolveBlockButton(card) {
-    if (!(card instanceof HTMLElement)) return null;
-    let button = card.querySelector(".ds-card-block-button");
-    if (button instanceof HTMLElement) return button;
-    try { await DS.applyCardBlockButtons?.(); } catch {}
-    button = card.querySelector(".ds-card-block-button");
-    if (button instanceof HTMLElement) return button;
-    await new Promise(resolve => setTimeout(resolve, 80));
-    return card.querySelector(".ds-card-block-button");
-  }
-
   function localFavoriteProtected(card, botId) {
     if (!settings().protectFavoritesFromBlocking) return false;
     const id = String(botId || "").toLowerCase();
@@ -933,146 +921,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   function hideConfirmedBlockedCard(card) {
     if (!(card instanceof HTMLElement)) return;
-    card.dataset.dsBulkBlocked = "1";
+    const id = cardBotId(card);
+    if (!id) return;
     card.classList.remove(SELECTED_CLASS);
-    card.style.setProperty("display", "none", "important");
+    DS.hideCard?.(card, `card:blocked bot id: ${id}`);
   }
 
-  async function readPersistedBlocked(botId) {
-    const id = String(botId || "").trim().toLowerCase();
-    if (!id || typeof DS.storageGet !== "function") return false;
-    try {
-      const result = await DS.storageGet([DS.BLOCKED_BOTS_KEY || "blockedBots"]);
-      const stored = result?.[DS.BLOCKED_BOTS_KEY || "blockedBots"];
-      return (Array.isArray(stored?.ids) ? stored.ids : []).some(value => String(value || "").trim().toLowerCase() === id);
-    } catch {
-      return false;
-    }
-  }
-
-  async function waitForBlockedConfirmation(botId, timeoutMs = 3200) {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      if (isBotBlocked(botId)) return true;
-      if (await readPersistedBlocked(botId)) return true;
-      await new Promise(resolve => setTimeout(resolve, 140));
-    }
-    return false;
-  }
-
-  async function forceBlockThroughSharedState(card, botId) {
-    const id = String(botId || "").trim().toLowerCase();
-    if (!id || typeof DS.saveBlockedBots !== "function") return false;
-    try {
-      const store = DS.state.blockedBots || (DS.state.blockedBots = { ids: [], names: [], meta: {} });
-      if (!Array.isArray(store.ids)) store.ids = [];
-      if (!Array.isArray(store.names)) store.names = [];
-      if (!store.meta || typeof store.meta !== "object") store.meta = {};
-      if (!store.ids.some(value => String(value || "").trim().toLowerCase() === id)) store.ids.push(id);
-      store.meta[id] = {
-        ...(store.meta[id] || {}),
-        id,
-        name: cardBotName(card) || id,
-        chatUrl: `https://spicychat.ai/chat/${id}`,
-        profileUrl: `https://spicychat.ai/chatbot/${id}`,
-        savedAt: Date.now(),
-        manualBlocked: true
-      };
-      const pending = DS.notePendingBotBlock?.(id, store.meta[id]);
-      DS.refreshFastLookupCaches?.();
-      try {
-        await DS.saveBlockedBots();
-        DS.finishPendingBotBlock?.(id, pending, true);
-      } catch (error) {
-        DS.finishPendingBotBlock?.(id, pending, false);
-        throw error;
-      }
-      return await waitForBlockedConfirmation(id, 2200);
-    } catch (error) {
-      console.warn("[SpicyChat QoL] Shared-state bulk block fallback failed", error);
-      return false;
-    }
-  }
-
-  async function fallbackBlockSelected(cards) {
-    const blockedIds = [];
-    const failedIds = [];
-    const protectedIds = [];
-    for (const card of cards) {
-      const id = cardBotId(card);
-      if (!id) continue;
-      if (localFavoriteProtected(card, id)) {
-        protectedIds.push(id);
-        continue;
-      }
-      const button = await resolveBlockButton(card);
-      if (!(button instanceof HTMLElement) || !button.isConnected) {
-        failedIds.push(id);
-        continue;
-      }
-      markBotAction();
-      let confirmed = false;
-      try {
-        // First use the exact normal QoL block button action.
-        button.click();
-        confirmed = await waitForBlockedConfirmation(id, 1500);
-      } catch {}
-
-      if (!confirmed && button.isConnected && typeof DS.realClick === "function") {
-        try {
-          DS.realClick(button, { scroll: false });
-          confirmed = await waitForBlockedConfirmation(id, 1500);
-        } catch {}
-      }
-
-      if (!confirmed) {
-        // If SpicyChat ignores the click, save through QoL's normal Blocked store instead.
-        // This keeps the fallback on the same data path as a regular block.
-        confirmed = await forceBlockThroughSharedState(card, id);
-      }
-
-      if (confirmed) {
-        blockedIds.push(id);
-        queueAfterConfirmedBlock(card);
-        hideConfirmedBlockedCard(card);
-      } else {
-        failedIds.push(id);
-      }
-      if (cards.length > 1) await new Promise(resolve => setTimeout(resolve, BULK_CLICK_GAP_MS));
-    }
-    return { ok: !failedIds.length, blockedIds, failedIds, protectedIds };
-  }
-
-  function storageLocalGet(keys) {
-    return new Promise((resolve, reject) => {
-      try {
-        chrome.storage.local.get(keys, result => {
-          try {
-            const err = chrome.runtime?.lastError;
-            if (err) return reject(new Error(err.message || String(err)));
-          } catch {}
-          resolve(result || {});
-        });
-      } catch (error) {
-        reject(error);
-      }
-    });
-  }
-
-  function storageLocalSet(payload) {
-    return new Promise((resolve, reject) => {
-      try {
-        chrome.storage.local.set(payload, () => {
-          try {
-            const err = chrome.runtime?.lastError;
-            if (err) return reject(new Error(err.message || String(err)));
-          } catch {}
-          resolve();
-        });
-      } catch (error) {
-        reject(error);
-      }
-    });
+  async function storageLocalGet(keys) {
+    const result = await DS.storageGet(keys, {strict:true});
+    if (!result || typeof result !== "object") throw Error("Blocked storage unavailable");
+    for (const key of keys) if (result[key] !== undefined && (!Array.isArray(result[key]?.ids) || !Array.isArray(result[key]?.names))) throw Error("Invalid blocked list");
+    return result;
   }
 
   function normalizeBlockedStore(value) {
@@ -1141,16 +1000,6 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const protectedIds = [];
     const now = Date.now();
     const idSet = new Set(existing.ids.map(id => String(id).toLowerCase()));
-    // Older 87 bulk-select builds incorrectly copied every selected bot name
-    // into the legacy name-only blocker list as well as the ID list. That is
-    // why the Blocked manager showed a duplicate "name-only block" beside an
-    // ID-backed entry. Remove only names we can prove came from bulk-select
-    // metadata, while leaving genuine manual name rules untouched.
-    const bulkGeneratedNames = new Set(Object.values(existing.meta || {})
-      .filter(item => item && item.source === "bulk-select" && item.id)
-      .map(item => String(item.name || "").trim().toLowerCase())
-      .filter(Boolean));
-    if (bulkGeneratedNames.size) existing.names = existing.names.filter(name => !bulkGeneratedNames.has(String(name || "").trim().toLowerCase()));
     const currentCards = new Map(selectableCards().map(card => [cardBotId(card), card]));
 
     for (const record of records) {
@@ -1195,34 +1044,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const pendingBlocks = blocked.map(item => [item.id, DS.notePendingBotBlock?.(item.id, existing.meta[item.id])]);
     DS.refreshFastLookupCaches?.();
 
-    let normalSaveWorked = false;
-    if (typeof DS.saveBlockedBots === "function") {
+    let verify = beforeStore;
+    let verified = new Set();
+    try {
+      if (typeof DS.saveBlockedBots !== "function") throw Error("Blocked writer unavailable");
+      await DS.saveBlockedBots();
+    } catch (error) {
+      console.warn("[SpicyChat QoL] Bulk Blocked save failed", error);
+    } finally {
+      // A write can succeed partially or lose its response. Only the durable
+      // read-back determines which IDs succeeded. Failed IDs remain selected.
       try {
-        await DS.saveBlockedBots();
-        normalSaveWorked = true;
-      } catch (error) {
-        console.warn("[SpicyChat QoL] Bulk Blocked save failed", error);
-      }
-    }
-    if (!normalSaveWorked) {
-      // Compatibility fallback for builds where saveBlockedBots is not exposed.
-      // No stale full-list fallback: verified per-card additions below.
-    }
-
-    let verify = normalizeBlockedStore((await storageLocalGet([key]))?.[key]);
-    let verified = new Set(verify.ids.map(id => String(id).toLowerCase()));
-    const failedItems = blocked.filter(item => !verified.has(item.id));
-
-    // If a particular ID still did not persist, use that card's exact normal ×
-    // action as a final fallback. This deliberately runs only for failures, not
-    // for the whole batch.
-    if (failedItems.length) {
-      const fallbackCards = failedItems.map(item => currentCards.get(item.id)).filter(Boolean);
-      if (fallbackCards.length) {
-        try { await fallbackBlockSelected(fallbackCards); } catch {}
         verify = normalizeBlockedStore((await storageLocalGet([key]))?.[key]);
-        verified = new Set(verify.ids.map(id => String(id).toLowerCase()));
-      }
+        verified = new Set(verify.ids);
+      } catch {}
+      for (const [id, pending] of pendingBlocks) DS.finishPendingBotBlock?.(id, pending, verified.has(id));
+      syncRuntimeBlockedStore(verify);
+      DS.bumpDomRevision?.();
+      // Native card processing will reconcile the managed hide classes.
     }
 
     const blockedIds = blocked.filter(item => verified.has(item.id)).map(item => item.id);
@@ -1238,15 +1077,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       } catch {}
     }
 
-    for (const [id, pending] of pendingBlocks) {
-      DS.finishPendingBotBlock?.(id, pending, verified.has(id));
-    }
-    syncRuntimeBlockedStore(verify);
 
     for (const item of blocked) {
       if (!verified.has(item.id)) continue;
       queueQuickDislikeInfo({ botId: item.id, botName: item.name });
-      if (item.card) hideConfirmedBlockedCard(item.card);
+      if (item.card?.isConnected && cardBotId(item.card) === item.id) hideConfirmedBlockedCard(item.card);
     }
 
     try { await DS.enforceBlockedPriorityOverOpened?.({ persist: true }); } catch {}
@@ -1320,7 +1155,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       updateToolbar();
       DS.setQuickStatus?.(`Blocked ${blockedIds.size}; ${failedIds.size || state.selectedIds.size} still selected because the Blocked store could not be verified.`, true);
     }
-    createToolbar();
+    if (state.selectionMode) createToolbar();
+    else document.getElementById(TOOLBAR_ID)?.remove();
   }
 
   async function blockSelectedBooks(){

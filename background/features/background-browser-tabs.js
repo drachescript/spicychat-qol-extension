@@ -227,7 +227,11 @@ async function dsqCheckAutomaticTabOperation(tabId,{discard=false,allowActive=fa
   if ((expectedTab && !sameSnapshot(current, expectedTab)) || (keeperTab && !sameSnapshot(keeper, keeperTab)) ||
       (current.pendingUrl && current.pendingUrl !== current.url) || (keeper?.pendingUrl && keeper.pendingUrl !== keeper.url)) return {ok:false,protected:true,protectionReason:"tab-changed",error:"Tab changed since cleanup scan"};
   if(dsqProtectedConversationMatches(current,ids))return {ok:false,protected:true,protectionReason:"conversation",error:"Protected conversation"};
-  if((current.active&&!allowActive)||current.pinned||current.audible||(discard&&current.autoDiscardable===false)||
+  if(current.active&&(discard||!allowActive))return {ok:false,protected:true,protectionReason:"active",error:"Active tabs cannot be discarded automatically"};
+  if(current.pinned)return {ok:false,protected:true,protectionReason:"pinned",error:"Pinned tab protected"};
+  if(current.audible)return {ok:false,protected:true,protectionReason:"audible",error:"Audible tab protected"};
+  if(discard&&current.autoDiscardable===false)return {ok:false,protected:true,protectionReason:"browser-nondiscardable",error:"Browser marked tab non-discardable"};
+  if(
     (typeof isDedicatedWorkerTab==="function"&&isDedicatedWorkerTab(current))||dsqReadWorkProtected(current)||
     (typeof dsqChatExportTabProtected==="function"&&dsqChatExportTabProtected(current))||
     (typeof dsqLorebookImportTabProtected==="function"&&dsqLorebookImportTabProtected(current)))return {ok:false,protected:true,protectionReason:"work-or-tab-state",error:"Current tab state prevents automatic cleanup"};
@@ -251,28 +255,35 @@ async function dsqCheckAutomaticTabOperation(tabId,{discard=false,allowActive=fa
   }
   return {ok:true};
 }
-async function tabsDiscard(tabId,{allowActive=false,expectedTab=null}={}) {
+let dsqDiscardOrdinal=0;
+async function tabsDiscard(tabId,{allowActive=false,expectedTab=null,source="unknown"}={}) {
+  const ordinal=++dsqDiscardOrdinal;
+  const meta={source:["manual","idle","low-memory"].includes(source)?source:"unknown",operationOrdinal:ordinal};
+  const trace=(action,extra={})=>qolBackgroundTrace("tab-lifecycle","pc-protection",{action,...meta,...extra},{critical:true});
   const permission = await dsqCheckAutomaticTabOperation(tabId,{discard:true,allowActive,expectedTab});
-  qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-eligibility", eligible:!!permission.ok, reason:permission.protectionReason || (permission.ok ? "eligible" : "unavailable")});
-  if (!permission.ok) return permission;
-  return new Promise(resolve => {
-    if (typeof chrome.tabs.discard !== "function") {
-      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed:false, reason:"api-unavailable"}, {critical:true});
-      resolve({ ok: false, error: "tabs.discard is not available in this browser" });
-      return;
-    }
-
-    qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-attempt"}, {critical:true});
-    try { chrome.tabs.discard(tabId, async tab => {
-      const error = chrome.runtime.lastError?.message || "";
-      const confirmedTab = !error && !tab?.discarded ? await tabsGet(tabId).catch(() => null) : tab;
-      const confirmed = !!confirmedTab?.discarded && !error;
-      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed, apiError:!!error}, {critical:true});
-      resolve({ ok: confirmed, tab: confirmedTab || null, error: error || (!confirmed ? "Browser did not confirm discard" : "") });
-    }); } catch {
-      qolBackgroundTrace("tab-lifecycle", "pc-protection", {action:"discard-result", confirmed:false, reason:"api-exception"}, {critical:true});
-      resolve({ok:false,error:"Browser discard call failed"});
-    }
+  trace("discard-eligibility",{eligible:!!permission.ok,reason:permission.protectionReason||(permission.ok?"eligible":"unavailable")});
+  if(!permission.ok)return permission;
+  return new Promise(resolve=>{
+    let settled=false,processing=false;
+    const finish=(result,reason)=>{
+      if(settled)return;settled=true;clearTimeout(timer);
+      trace("discard-result",{confirmed:result.ok,reason,apiError:!result.ok,durationMs:Math.max(0,Date.now()-started)});
+      resolve(result);
+    };
+    const started=Date.now();
+    const timer=setTimeout(()=>finish({ok:false,error:"Browser discard acknowledgement timed out"},"api-timeout"),15000);
+    if(typeof chrome.tabs.discard!=="function"){finish({ok:false,error:"tabs.discard unavailable"},"api-unavailable");return;}
+    trace("discard-attempt");
+    const returned=async(tab,error="")=>{
+      if(processing||settled)return;processing=true;
+      const confirmedTab=!error&&(tab?.discarded===true?tab:await tabsGet(tabId).catch(()=>null));
+      const confirmed=!!confirmedTab&&confirmedTab.id===tabId&&confirmedTab.discarded===true;
+      finish({ok:confirmed,tab:confirmedTab||null,error:error||(!confirmed?"Browser did not confirm discard":"")},confirmed?"browser-discarded":error?"api-rejected":"state-not-confirmed");
+    };
+    try{
+      const pending=chrome.tabs.discard(tabId,tab=>{const error=chrome.runtime.lastError?.message||"";void returned(tab,error);});
+      if(pending?.then)pending.then(tab=>returned(tab),()=>returned(null,"Browser discard rejected"));
+    }catch{finish({ok:false,error:"Browser discard call failed"},"api-exception");}
   });
 }
 

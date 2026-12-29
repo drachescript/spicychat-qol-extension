@@ -705,6 +705,8 @@ const DEFAULT_SETTINGS = {
   chatExportIncludeAvatars: true,
   chatExportIncludeImageLinks: false,
   chatExportDefaultFormat: "text",
+    chatExportCopyAction: "original",
+    chatExportOptimizedPreferences: {},
   chatExportHtmlLayout: "bubbles",
   showOocTools: false,
   oocTemplates: [

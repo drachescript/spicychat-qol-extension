@@ -910,8 +910,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       !!document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]'));
   };
   function restoreProtectedFavoriteCards() {
-    for (const node of document.querySelectorAll('[data-ds-reason^="card:"], [data-ds-reason^="language:"], [data-ds-reason="opened chat"]')) DS.unhideElement?.(node);
-    for (const node of document.querySelectorAll('[data-ds-language-allowed-passes]')) delete node.dataset.dsLanguageAllowedPasses;
+    for (const node of document.querySelectorAll('[data-ds-reason^="card:"], [data-ds-reason^="language:"], [data-ds-reason="opened chat"], [data-ds-language-allowed-passes]')) {
+      const reason=node.getAttribute("data-ds-reason")||"";
+      if(reason.startsWith("card:")||reason.startsWith("language:")||reason==="opened chat")DS.unhideElement?.(node);
+      if(node.hasAttribute("data-ds-language-allowed-passes"))delete node.dataset.dsLanguageAllowedPasses;
+    }
   }
 
   DS.shouldHideCard = function shouldHideCard(card, anchor, context = {}) {
@@ -1964,7 +1967,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (!link || !link.isConnected || seen.has(link)) return;
       seen.add(link);
       const id = DS.botIdFromHref?.(link.href || "") || DS.chatIdFromHref?.(link.href || "");
-      if (!id || !ids.has(id)) return;
+      if (!id || !ids.has(id) || DS.pendingBlockedBotAdds?.get(id)?.state === "pending") return;
       const card = DS.getCardFromChatLink?.(link);
       const target = DS.getBestHideTarget?.(card);
       if (!target || DS.isUnsafeCardHideTarget?.(target)) return;

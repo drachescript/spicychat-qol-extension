@@ -126,14 +126,16 @@
       const retained=events.filter(e=>!c.retainDays||e.at>=cutoff).slice(-Math.min(999,Math.max(24,(Number(c.retainCount)||500)-1)));
       const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
       const kind=['continuation','regeneration','normal'].includes(d.generationKind)?d.generationKind:'unknown';
-      const observation={id:d.id,bot:route[1],conversation:route[2],at:Date.now(),kind,alternative:d.isAlternative===true||!!d.alternativeMessageId};
+      const observation={id:d.id,bot:route[1],conversation:route[2],at:Date.now(),kind,streamFinal:d.streamFinal===true,alternative:d.isAlternative===true||!!d.alternativeMessageId};
       if(c.bot&&count(d.botWords))observation.botWords=d.botWords;
       if(c.bot&&Number.isFinite(d.estimatedTokens)&&d.estimatedTokens>=0&&d.estimatedTokens<=1000000)observation.estimatedTokens=Math.round(d.estimatedTokens);
       if(c.user&&kind==='normal'&&count(d.submittedWords))observation.submittedWords=d.submittedWords;
       if(!['botWords','submittedWords'].some(k=>Object.hasOwn(observation,k)))return;
       retained.push(observation);
-      await DS.storageSet({[lk]:{version:1,revision:c.revision,events:retained}},{immediate:true});
-      DS.trace?.('your-stats').event('rp-live-observation',{processed:1,stored:retained.length});
+      if(await DS.storageSet({[lk]:{version:1,revision:c.revision,events:retained}},{immediate:true})!==true){DS.trace?.('your-stats').event('rp-live-observation',{processed:0,ok:false});return;}
+      const verified=(await DS.storageGet([lk],{strict:true}))[lk];
+      const persisted=verified?.revision===c.revision&&verified.events?.some(e=>e.id===observation.id&&e.conversation===observation.conversation&&e.at===observation.at);
+      DS.trace?.('your-stats').event('rp-live-observation',{processed:persisted?1:0,stored:persisted?verified.events.length:0,ok:!!persisted});
     });
   }
   let liveRpEpoch=0;

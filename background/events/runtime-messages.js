@@ -72,17 +72,22 @@ function dsReportStorageCall(method, value) {
     } catch (error) { finish(null, error); }
   });
 }
-async function dsReportLinksRead() {
-  const result = await dsReportStorageCall("get", DS_REPORT_LINKS_KEY);
-  const stored = result?.[DS_REPORT_LINKS_KEY];
-  if (!Array.isArray(stored)) return [];
+function normalizeReportLinks(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw Error("Invalid collector storage; saved list unchanged");
   const links = new Set();
-  for (const value of stored) {
-    const match = /^https:\/\/spicychat\.ai\/chatbot\/([0-9a-f-]{36})$/i.exec(String(value || ""));
-    const link = match ? dsReportCanonicalLink(match[1]) : "";
-    if (link) links.add(link);
+  for (const item of value) {
+    let url;
+    try { url = new URL(String(item).trim()); } catch { throw Error("Unrecognized saved report link; list unchanged"); }
+    const match = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:chatbot|chat)\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(url.pathname);
+    if (url.protocol !== "https:" || !/^(?:www\.)?spicychat\.ai$/i.test(url.hostname) || url.port || url.username || url.password || !match) throw Error("Unrecognized saved report link; list unchanged");
+    links.add("https://spicychat.ai/chatbot/" + match[1].toLowerCase());
   }
   return [...links];
+}
+async function dsReportLinksRead() {
+  const result = await dsReportStorageCall("get", DS_REPORT_LINKS_KEY);
+  return normalizeReportLinks(result?.[DS_REPORT_LINKS_KEY]);
 }
 function dsReportLinkMessage(message, sender, sendResponse) {
   const type = String(message?.type || "");
@@ -95,11 +100,14 @@ function dsReportLinkMessage(message, sender, sendResponse) {
       const link = dsReportCanonicalLink(message.id);
       if (!link) return { ok: false, error: "Invalid bot ID" };
       const links = await dsReportLinksRead();
-      if (links.includes(link)) return { ok: true, added: false, count: links.length, link };
+      if (links.includes(link)) return { ok: true, added: false, count: links.length, link, links };
       if (links.length >= 20000) return { ok: false, error: "Collector full; copy and clear your saved links first" };
       links.push(link);
       await dsReportStorageCall("set", { [DS_REPORT_LINKS_KEY]: links });
-      return { ok: true, added: true, count: links.length, link };
+      const verified = await dsReportLinksRead();
+      const confirmed = new Set(verified);
+      if (!links.every(value => confirmed.has(value))) throw Error("Collector save could not be verified");
+      return { ok: true, added: true, count: verified.length, link, links: verified };
     }
     if (type === "DS_REPORT_LINK_CLEAR") {
       // Clearing is an explicit popup action, never a content-page action.
@@ -107,6 +115,7 @@ function dsReportLinkMessage(message, sender, sendResponse) {
       const popupUrl = String(chrome.runtime?.getURL?.("popup.html") || "");
       if (!popupUrl || ![popupUrl, chrome.runtime.getURL("options.html")].includes(senderUrl.split(/[?#]/)[0]) || sender.id !== chrome.runtime.id) return { ok: false, error: "Open QoL Settings or the popup to clear links" };
       await dsReportStorageCall("set", { [DS_REPORT_LINKS_KEY]: [] });
+      if ((await dsReportLinksRead()).length) throw Error("Collector clear could not be verified");
       return { ok: true, count: 0 };
     }
     const links = await dsReportLinksRead();

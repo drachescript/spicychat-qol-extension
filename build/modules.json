@@ -49,6 +49,7 @@
         "content/background-worker-coordinator.js",
         "content/diagnostic-protocol.js",
         "content/dom.js",
+        "content/creation-cover-main.js",
         "content/main-page-observer.js",
         "content/main-diagnostics.js",
         "content/feature-build-map.js",

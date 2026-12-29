@@ -412,7 +412,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function applyFavoritePageExtras() {
     const settings = DS.state?.settings || {};
     const enabled = !!settings.enabled && !!DS.isFavoriteBotsPage?.();
-    const nativeSelecting=!!document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]');
+    const nativeSelecting=!!document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"], [data-testid="FavoritesSelectBar-AddButton"], [data-testid="SaveToCollectionSheet-Dialog"]');
     const folders = enabled && !nativeSelecting && settings.favoritePageFoldersEnabled && !settings.botOrganizerExplorerFolders;
     const sorting = enabled && !nativeSelecting && settings.favoritePageSortEnabled;
     const existing = document.getElementById("ds-favorite-qol-controls");
@@ -721,8 +721,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   let collectionLayoutSeen=false;
   const collectionLayout=()=>{if(document.querySelector('[data-testid="FavoriteCollectionsListing"]'))collectionLayoutSeen=true;return collectionLayoutSeen;};
   DS.favoritesCollectionLayout=collectionLayout;
-  const nativeSelecting=()=>!!document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"]');
-  const collectionRoute=()=>new URL(location.href).searchParams.get('favoriteCollection')||'';
+  const nativeSelecting=()=>!!document.querySelector('[data-testid="FavoritesSelectBar-FloatingBar"], [data-testid="FavoritesSelectBar-AddButton"], [data-testid="SaveToCollectionSheet-Dialog"]');
+  const collectionRoute=()=>{
+    const url=new URL(location.href),query=url.searchParams.get("favoriteCollection");
+    const prefix=query?"query:"+query:"";
+    const tabs=[...document.querySelectorAll('[data-testid="FavoriteCollectionsPanelSection-List"] [role="tab"][aria-selected="true"]')];
+    if(tabs.length!==1)return prefix;
+    const tab=tabs[0];
+    if(tab.matches('[data-testid="FavoriteCollectionsPanelSection-AllFavorites-Button"]'))return prefix+"|native:all";
+    if(!tab.matches('[data-testid="FavoriteCollectionsPanelSection-Collection-Button"]'))return prefix;
+    // Native tab selection can change without a URL update. This identity is
+    // only for canceling stale UI work, never for assigning membership.
+    return prefix+"|native:"+[tab.getAttribute("aria-controls")||"",tab.title||"",[...tab.parentElement.parentElement.children].indexOf(tab.parentElement)].join(":");
+  };
   const isEnabled = () => isPage() && !nativeSelecting() && !DS.isFullFavoritesActive?.() && !DS.isLaterFavoritesTabActive?.() && setting('showFavoritesBulkSelect') !== false;
   const scanEnabled = () => isPage() && !nativeSelecting() && !DS.isFullFavoritesActive?.() && !DS.isLaterFavoritesTabActive?.() && setting('showFavoritesScanButton') !== false;
   const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
@@ -1930,7 +1941,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     DS.refreshFavoritesLaterTab?.();
     void loadCleanupJob();
     if (!DS.isLaterFavoritesTabActive?.()) void syncVisibleFavorites();
-    const root = document.querySelector('[data-testid="SearchClientCharacterListingBody"],[data-testid="SearchClientCharacterListing"]') || document.body;
+    const root = document.querySelector('[data-testid="ChatbotFavoritePage"],[data-testid="SearchClientCharacterListingBody"],[data-testid="SearchClientCharacterListing"]') || document.body;
     if (state.observer && state.observerRoot !== root) { state.observer.disconnect(); state.observer = null; }
     if (!state.observer) {
       if (!root) return;
@@ -1939,6 +1950,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // mutation batch while large Favorites listings are mounting.
         let nativeAddition = false;
         for (const mutation of mutations) {
+          if(mutation.type==="attributes"&&mutation.target.matches?.('[data-testid="FavoriteCollectionsPanelSection-Collection-Button"],[data-testid="FavoriteCollectionsPanelSection-AllFavorites-Button"]')){nativeAddition=true;break;}
           for (const node of mutation.addedNodes) {
             if (node instanceof Element && !node.closest?.('[data-ds-owned="1"],#ds-favorites-collection-manager,#ds-favorites-full-panel')) {
               nativeAddition = true;
@@ -1951,12 +1963,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         schedulePassiveRefresh();
       });
       state.observerRoot = root;
-      state.observer.observe(root, { childList: true, subtree: true });
+      state.observer.observe(root, { childList: true, subtree: true, attributes:true,attributeFilter:["aria-selected"] });
     }
   }
   document.addEventListener('click', handleCardClick, true);
   window.addEventListener('popstate', () => setTimeout(refresh, 150));
-  document.addEventListener('click', e => { if (isPage()&&e.target.closest?.('a[href]')) schedulePassiveRefresh(); }, true);
+  document.addEventListener('click', e => { if (isPage()&&e.target.closest?.('a[href], [data-testid="FavoriteCollectionsPanelSection-Collection-Button"], [data-testid="FavoriteCollectionsPanelSection-AllFavorites-Button"]')) schedulePassiveRefresh(); }, true);
   // Called by the existing Favorites lifecycle (no permanent polling on other pages).
   DS.refreshFavoritesBulkManager = refresh;
   DS.cancelObsoleteFavoriteSelection = () => { if (!isPage() && (state.active || state.observer)) cleanup(); };

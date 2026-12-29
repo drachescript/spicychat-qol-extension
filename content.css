@@ -2551,3 +2551,181 @@ html.ds-qol-system-fonts body [id^="message-"] :is(p,em,strong):not(.chatV2Markd
 @media (pointer:coarse){.ds-continue-queue input,.ds-continue-queue button{min-height:32px}}
 
 .ds-actual-nsfw-badge { display:inline-block; vertical-align:middle; margin-inline-start:.6em; padding:.25em .65em; border-radius:.4em; background:#451321; color:#ff9bb0; font-size:.42em; font-weight:700; line-height:1.4; white-space:nowrap; }
+
+/* QoL-owned in-page dialogs: SpicyChat's button reset removes native chrome.
+   Keep the fallback restricted to known QoL roots, never the site's dialogs. */
+:is(#ds-account-migration-modal, #ds-private-review, #dsq-response-compare, .ds-chat-rp-assistant-dialog, #ds-qol-lorebook-entries-only-pending, #ds-lorebook-import-job) button:not([style]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #737985;
+  border-radius: 8px;
+  background: #303641;
+  color: #f4f6fa;
+  font: 600 13px/1.3 system-ui, sans-serif;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+:is(#ds-account-migration-modal, #ds-private-review, #dsq-response-compare, .ds-chat-rp-assistant-dialog, #ds-qol-lorebook-entries-only-pending, #ds-lorebook-import-job) button:not([style]):hover:not(:disabled) {
+  background: #414a59;
+  border-color: #a0a9bb;
+}
+:is(#ds-account-migration-modal .ds-chat-bookmarks-modal, #ds-private-review, #dsq-response-compare, .ds-chat-rp-assistant-dialog) > button:not([style]) {
+  margin: 6px 6px 0 0;
+}
+/* Import banners have independent status and action controls. Respect hidden
+   job actions: a paused or terminal import must not expose unavailable actions. */
+:is(#ds-account-migration-modal, #ds-private-review, #dsq-response-compare, .ds-chat-rp-assistant-dialog, #ds-qol-lorebook-entries-only-pending, #ds-lorebook-import-job) button[hidden] { display: none !important; }
+#ds-qol-lorebook-entries-only-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#ds-qol-lorebook-entries-only-pending > span { flex: 1 1 100%; overflow-wrap: anywhere; }
+/* Legacy export and common tool dialogs already have feature-specific colors.
+   Add interaction affordances without overriding their layout or icon sizing. */
+:is(#ds-chat-export-modal, .ds-tool-modal-dialog, #ds-account-migration-modal, #ds-private-review, #dsq-response-compare, .ds-chat-rp-assistant-dialog, #ds-qol-lorebook-entries-only-pending, #ds-lorebook-import-job, #ds-saved-rulebooks-dialog, #ds-persona-details-dialog, .ds-rp-native-preview) button:focus-visible {
+  outline: 2px solid #96b9ff;
+  outline-offset: 2px;
+}
+:is(#ds-chat-export-modal .ds-export-actions, #ds-account-migration-modal, #ds-private-review, #dsq-response-compare, .ds-chat-rp-assistant-dialog, #ds-qol-lorebook-entries-only-pending, #ds-lorebook-import-job) button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+#ds-chat-export-modal .ds-export-actions button:hover:not(:disabled) { background: #363c49; border-color: #929bad; }
+
+/* Optimized copy shares the export palette but lives in its own top-layer dialog. */
+#ds-optimized-copy-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(760px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  height: fit-content;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 20px;
+  border: 1px solid #515865;
+  border-radius: 14px;
+  background: #17191e;
+  color: #f2f4f8;
+  color-scheme: dark;
+  box-shadow: 0 18px 70px #000a;
+  font: 14px/1.45 system-ui, sans-serif;
+  z-index: 2147483647;
+}
+#ds-optimized-copy-dialog:not([open]) { display: none; }
+#ds-optimized-copy-dialog[open] { display: grid; gap: 15px; align-content: start; }
+#ds-optimized-copy-dialog::backdrop { background: rgba(0, 0, 0, .62); }
+#ds-optimized-copy-dialog [hidden] { display: none !important; }
+#ds-optimized-copy-dialog h2 { margin: 0; font-size: 23px; font-weight: 650; line-height: 1.2; }
+#ds-optimized-copy-dialog .ds-opt-section {
+  min-width: 0;
+  margin: 0;
+  padding: 11px 12px 13px;
+  border: 1px solid #3d434e;
+  border-radius: 10px;
+  background: #20232a;
+}
+#ds-optimized-copy-dialog legend { padding: 0 5px; margin: 0; font-size: 13px; font-weight: 650; color: #e0e5ef; }
+#ds-optimized-copy-dialog .ds-opt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  align-items: start;
+}
+#ds-optimized-copy-dialog .ds-opt-field { display: grid; gap: 5px; min-width: 0; color: #c6ccd7; font-size: 12px; font-weight: 550; }
+#ds-optimized-copy-dialog :is(select,input:not([type="checkbox"]),textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid #646e7e;
+  border-radius: 7px;
+  background: #13151a;
+  color: #f2f4f8;
+  font: 14px/1.35 system-ui, sans-serif;
+}
+#ds-optimized-copy-dialog select { appearance: auto; cursor: pointer; }
+#ds-optimized-copy-dialog .ds-export-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 0;
+  line-height: 1.4;
+  cursor: pointer;
+}
+#ds-optimized-copy-dialog input[type="checkbox"] {
+  appearance: auto;
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: #8cb2ff;
+  cursor: pointer;
+}
+#ds-optimized-copy-dialog .ds-opt-status {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #3d526c;
+  border-radius: 8px;
+  background: #1b2838;
+  color: #d9e6f8;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#ds-optimized-copy-dialog .ds-opt-preview textarea {
+  display: block;
+  min-height: 160px;
+  max-height: 45vh;
+  height: 200px;
+  resize: vertical;
+  font: 13px/1.45 ui-monospace, monospace;
+  white-space: pre-wrap;
+}
+#ds-optimized-copy-dialog .ds-opt-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+#ds-optimized-copy-dialog .ds-opt-section > .ds-opt-actions { margin-top: 11px; }
+#ds-optimized-copy-dialog .ds-opt-footer { display: grid; gap: 9px; }
+#ds-optimized-copy-dialog .ds-opt-footer > .ds-opt-actions + .ds-opt-actions { padding-top: 9px; border-top: 1px solid #3c414a; }
+#ds-optimized-copy-dialog .ds-opt-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 39px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 9px 13px;
+  border: 1px solid #727d8e;
+  border-radius: 8px;
+  background: #303743;
+  color: #f5f7fc;
+  font: 600 13px/1.35 system-ui, sans-serif;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#ds-optimized-copy-dialog .ds-opt-button-primary { background: #3567ca; color: #fff; border-color: #80a6f8; }
+#ds-optimized-copy-dialog .ds-opt-button-danger { background: #38272a; border-color: #995d66; color: #ffd5da; }
+#ds-optimized-copy-dialog .ds-opt-button-secondary:hover:not(:disabled) { background: #414c5c; border-color: #a2adbe; }
+#ds-optimized-copy-dialog .ds-opt-button-primary:hover:not(:disabled) { background: #4679dc; }
+#ds-optimized-copy-dialog .ds-opt-button-danger:hover:not(:disabled) { background: #53343a; }
+#ds-optimized-copy-dialog :is(button,select,input,textarea):focus-visible { outline: 2px solid #91bbff; outline-offset: 2px; }
+#ds-optimized-copy-dialog :is(button,select,input):disabled { opacity: .5; cursor: not-allowed; }
+#ds-optimized-copy-dialog #ds-opt-Close { margin-inline-start: auto; }
+@media (max-width: 550px) {
+  #ds-optimized-copy-dialog { padding: 12px; gap: 12px; }
+  #ds-optimized-copy-dialog .ds-opt-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  #ds-optimized-copy-dialog .ds-opt-button { flex: 1 1 auto; min-height: 44px; }
+  #ds-optimized-copy-dialog :is(select,input:not([type="checkbox"])) { min-height: 44px; font-size: 16px; }
+  #ds-optimized-copy-dialog #ds-opt-Close { margin-inline-start: 0; }
+}

@@ -134,11 +134,20 @@ function setupSyncSettingsChecklist(prefs) {
   root.replaceChildren(fragment);
   root.onchange = () => { accountSyncUserEditing = true; };
 }
+function friendlyCloudSyncError(raw) {
+  const code=String(raw||"");
+  if(/quarantin|local removals are not journaled|conflicts with a recorded removal/i.test(code))return "Some blocked entries could not be safely reconciled. Your existing blocks are retained. Use Review retained blocked bots on a sharing device.";
+  if(/cloud.list.write.unconfirmed|verify merged|readback|ledger changed|authoritative storage|ownership/i.test(code))return "The local list changed or could not be verified. Nothing is confirmed synced. Let other work finish, then press Sync now.";
+  if(/conflict/i.test(code))return "Another device changed this data. Local changes are retained. Try Sync now again after that device finishes.";
+  if(/429|quota|rate.limit|temporar/i.test(code))return "The cloud service is temporarily limiting requests. Your changes are kept locally; try again later.";
+  if(/401|403|not.linked|unauthoriz/i.test(code))return "Cloud access could not be verified. Check that this device is still linked.";
+  if(/network|timeout|fetch|offline/i.test(code))return "Could not reach the cloud. Check your connection and retry Sync now.";
+  return "Sync did not complete. Local changes are not confirmed synced. Retry, then check the support details if it persists.";
+}
 function renderSyncDevicePrefs(prefs) {
   if (!prefs || accountSyncUserEditing) return;
   accountSyncSelectedPrefs = prefs;
-  const mode = $("accountSyncSettingsMode");
-  if (mode) mode.value = prefs.mode || "two-way";
+  for (const mode of [$("accountSyncSettingsMode"),$("accountSyncMode")]) if (mode) mode.value = [...mode.options].some(option => option.value === prefs.mode) ? prefs.mode : "off";
   const interval = $("accountSyncInterval");
   const timingSupported = prefs.settingsUploadDelayMinutes != null && !!prefs.listUploadDelayMinutes;
   if (interval) {
@@ -241,7 +250,7 @@ function setupAccountSyncCategorySelectionGuard() {
       return settingKeysForBackupScope(scope);
     }))].sort();
     return {
-      mode: document.getElementById("accountSyncMode")?.value || "two-way",
+      mode: document.getElementById("accountSyncMode")?.value || "off",
       scopes,
       allowedKeys: keys // Even [] is intentional; null means ALL settings.
     };
@@ -458,7 +467,10 @@ async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
           parts.push(`${label}: +${added} / -${removed} locally, ${Math.max(0, Number(receipt.localTotals?.[key] || 0))} total${uploaded ? `; ${uploaded} cloud parts acknowledged` : ""}`);
         }
       }
-      parts.push("Cloud upload acknowledgement does not confirm another device has downloaded changes.");
+      const protection=receipt.blockProtection;
+      if(protection?.retainedUnverified)parts.push(`${protection.retainedUnverified} blocked entries retained because removal was not verified`);
+      if(protection?.verifiedUnblocks)parts.push(`${protection.verifiedUnblocks} verified unblock decisions`);
+      parts.push("This receipt confirms only this device; other devices must complete their own sync.");
       syncReceipt.textContent = parts.join(" · ");
     }
   }
@@ -493,8 +505,36 @@ async function refreshAccountSyncUi({ refreshDevices = false } = {}) {
   const error = $("accountSyncError");
   if (error) {
     error.hidden = !state.lastError;
-    error.textContent = state.lastError ? `Last sync error: ${state.lastError}` : "";
+    error.textContent = state.lastError ? friendlyCloudSyncError(state.lastError) : "";
+    const technical=$("accountSyncTechnicalError");
+    if($("accountSyncTechnicalErrorDetails"))$("accountSyncTechnicalErrorDetails").hidden=!state.lastError;
+    if(technical){technical.hidden=!state.lastError;technical.textContent=state.lastError?String(state.lastError):"";}
   }
+  let reviewButton = $("accountSyncReviewQuarantine");
+  if (!reviewButton && error) {
+    reviewButton = document.createElement("button");
+    reviewButton.id = "accountSyncReviewQuarantine";
+    reviewButton.type = "button";
+    reviewButton.textContent = "Review retained blocked bots";
+    error.after(reviewButton);
+    reviewButton.addEventListener("click", async () => {
+      if (accountSyncBusy) return;
+      setAccountSyncBusy(true,"Reviewing retained blocked bots…");
+      const output = $("accountSyncActionStatus");
+      try {
+        const review = await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_REVIEW_BLOCKED_QUARANTINE"},120000);
+        if (!review?.ok) throw Error(review?.message || "Could not review quarantined blocks");
+        if (review.count < 1) { output.textContent = "No retained remote removals currently need review. Use Sync now."; return; }
+        if (!review.canKeep) { output.textContent = `${review.count} local blocks are retained. Review on a device allowed to upload blocked bots; receive-only devices cannot alter the cloud.`; return; }
+        if (!confirm(`Keep all ${review.count} affected local blocks? This explicitly reasserts these blocks over the reviewed cloud removals. Other saved lists are unchanged. No local blocks will be deleted.`)) return;
+        const result = await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_KEEP_QUARANTINED_BLOCKS",review:review.review},120000);
+        if (!result?.ok) throw Error(result?.message || "Could not journal retained blocks");
+        output.textContent = result.message;
+      } catch (failure) { if (output) output.textContent = String(failure?.message || failure); }
+      finally { setAccountSyncBusy(false); }
+    });
+  }
+  if (reviewButton) reviewButton.hidden = !linked || !["two-way", "download-only"].includes(response?.prefs?.listModes?.blockedBots);
   const pause = $("accountSyncPause");
   if (pause) pause.textContent = state.paused ? "Resume sync" : "Pause sync";
 
@@ -584,7 +624,7 @@ function renderAccountSyncCloudAudit(result) {
   for (const name of ["blockedBots", "laterBots", "favoriteBots", "notInterestedBots", "openedChats"]) {
     const row = result.lists?.[name];
     if (!row || (!row.cloudParts && row.direction === "off" && !["blockedBots", "laterBots"].includes(name))) continue;
-    lines.push(`${ACCOUNT_SYNC_LIST_LABELS[name]}: ${syncDirectionDescription(row.direction)} · This device ${Number(row.local || 0).toLocaleString()} · Cloud journal ${Number(row.active || 0).toLocaleString()} active, ${Number(row.removals || 0).toLocaleString()} removals · ${row.cloudParts || 0} parts from ${row.devices || 0} device(s)${row.pendingParts ? ` · ${row.pendingParts} local parts pending upload` : ""}.`);
+    lines.push(`${ACCOUNT_SYNC_LIST_LABELS[name]}: ${syncDirectionDescription(row.direction)} · This device ${Number(row.local || 0).toLocaleString()} · Cloud journal ${Number(row.active || 0).toLocaleString()} active, ${Number(row.removals || 0).toLocaleString()} removal operations${row.unverifiedRemovals ? " ("+row.unverifiedRemovals+" unverified)" : ""} · ${row.cloudParts || 0} parts from ${row.devices || 0} device(s)${row.pendingParts ? ` · ${row.pendingParts} local parts pending upload` : ""}.`);
   }
   lines.push("Cloud totals combine published device journals; they do not prove the phone downloaded changes. Sizes exclude database overhead, revision history and Cloudflare billing overhead. No data was deleted.");
   node.replaceChildren(...lines.map(line => { const p = document.createElement("p"); p.textContent = line; return p; }));
@@ -593,7 +633,7 @@ function renderAccountSyncCloudAudit(result) {
 function setupPrivateScannerSyncUi() {
   const host=$("accountSyncScannerCard"); if(!host||host.dataset.bound)return;host.dataset.bound="1";
   const labels={producer:"PC: scan + share",receiver:"Phone: receive only",both:"Scan + receive + share",local:"Scan locally only",off:"Disabled"};
-  let state=null,busy=false,epoch=0,intervalDirty=false,correctionsDirty=false,pendingRole=null,serviceReady=false;
+  let state=null,busy=false,epoch=0,intervalDirty=false,correctionsDirty=false,causalDirty=false,pendingRole=null,serviceReady=false;
   const line=message=>{$("accountSyncScannerStatus").textContent=message;};
   function buttons(){
     for(const b of host.querySelectorAll("button"))b.disabled=busy||(!serviceReady&&b.id!=="accountSyncScannerRefresh");
@@ -617,7 +657,7 @@ function setupPrivateScannerSyncUi() {
         notice.append(heading,message,dismiss);host.prepend(notice);
       }
     }
-    state=r;if(!correctionsDirty)$("accountSyncPersonaCorrections").checked=r.personaCorrections===true;if(!intervalDirty)$("accountSyncScannerInterval").value=String(r.interval||15);
+    state=r;if(!causalDirty)$("accountSyncCausalScanner").checked=r.causalScanner===true;if(!correctionsDirty)$("accountSyncPersonaCorrections").checked=r.personaCorrections===true;if(!intervalDirty)$("accountSyncScannerInterval").value=String(r.interval||15);
     $("accountSyncScannerAccount").textContent=(r.scope&&r.label?"Enrolled account: "+r.label+" · ":"")+(r.receipt?.label?"Verified SpicyChat account: "+r.receipt.label:"Open SpicyChat or Your Stats to verify the account before enabling sharing.")+(r.scope&&r.receipt?.key&&r.scope!==r.receipt.key?" · Different account detected; existing sharing remains pinned to the enrolled account.":"");
     const share=["producer","receiver","both"].includes(r.role);
     $("accountSyncScannerMode").textContent="This device: "+(labels[r.role]||"Local only")+" · Native scan: "+(r.scanMode||"disabled")+(share?" · "+(r.unlocked?"Encryption key saved":"Passphrase required"):"")+(r.paused?" · QoL Sync paused":"");
@@ -646,18 +686,20 @@ function setupPrivateScannerSyncUi() {
   async function apply(role){
     if(busy||!serviceReady||!labels[role])return;pendingRole=role;busy=true;epoch++;buttons();line("Saving "+labels[role]+"…");
     const input=$("accountSyncScannerPass"),passphrase=input.value;let failure=null;
+    const causal=$("accountSyncCausalScanner").checked;if(causal&&!state?.causalScanner&&["producer","both"].includes(role)&&!confirm("Migrate encrypted scanner membership and enabled Persona corrections when next uploaded? Update all linked devices first; older clients cannot read these formats. Continue?")){busy=false;pendingRole=null;buttons();return;}
     try{
       if(["producer","both","local"].includes(role))try{await chrome.permissions.request({permissions:["idle"]});}catch{}
       const scope=["producer","receiver","both"].includes(role)?await verifyNative():state?.scope||state?.receipt?.key;
       if(["producer","receiver","both"].includes(role)&&!scope)throw Error("Open a signed-in SpicyChat tab or connect Your Stats first.");
-      const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_CONFIGURE",role,scope,interval:Number($("accountSyncScannerInterval").value),personaCorrections:$("accountSyncPersonaCorrections").checked,passphrase},120000);
+      const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_CONFIGURE",role,scope,interval:Number($("accountSyncScannerInterval").value),personaCorrections:$("accountSyncPersonaCorrections").checked,causalScanner:causal,passphrase},120000);
       if(!r?.ok)throw Error(r?.message||"Scanner preset could not be saved.");
-      input.value="";pendingRole=null;intervalDirty=false;correctionsDirty=false;state=r;
+      input.value="";pendingRole=null;intervalDirty=false;correctionsDirty=false;causalDirty=false;state=r;
     }catch(e){failure=e.message;input.value="";}finally{busy=false;buttons();await refresh().catch(()=>{});if(failure)line(/sendAndroidMainTabMessage is not defined/i.test(failure)?"The installed Android bridge is missing its main-tab messaging function. Update the Android app and retry. Existing scanner data is retained.":failure);}
   }
   $("accountSyncScannerPresets").addEventListener("click",e=>{const role=e.target.closest("[data-scanner-role]")?.dataset.scannerRole;if(role)void apply(role);});
   $("accountSyncScannerInterval").addEventListener("change",()=>{intervalDirty=true;});
   $("accountSyncPersonaCorrections").addEventListener("change",()=>{correctionsDirty=true;});
+  $("accountSyncCausalScanner").addEventListener("change",()=>{causalDirty=true;});
   $("accountSyncScannerSave").addEventListener("click",()=>void apply(pendingRole||state?.role||"local"));
   $("accountSyncScannerRefresh").addEventListener("click",()=>void refresh());
   $("accountSyncScannerNow").addEventListener("click",async()=>{if(busy||!serviceReady)return;busy=true;buttons();line("Checking encrypted scanner data…");let failure=null;try{const r=await runtimeMessageWithTimeout({type:"DS_QOL_SYNC_SCANNER_NOW"},120000);if(!r?.ok)throw Error(r?.message||"Scanner sync failed.");}catch(e){failure=e.message;}finally{busy=false;await refresh().catch(()=>{});buttons();if(failure)line(/sendAndroidMainTabMessage is not defined/i.test(failure)?"The installed Android bridge is missing its main-tab messaging function. Update the Android app and retry. Existing scanner data is retained.":failure);}});
@@ -1003,12 +1045,12 @@ function setupAccountSyncFoundation() {
       const result = await runtimeMessageWithTimeout({ type: "DS_QOL_SYNC_NOW" }, 120000);
       $("accountSyncActionStatus").textContent = result?.ok
         ? (result.receipt?.at ? "Sync verified on this device; see the receipt below." :
-          result.skipped ? "No new verified sync: " + (result.reason || "no cloud operation") :
+          result.skipped ? "No new cloud operation was needed or allowed. Check the selected sync directions." :
           "Sync returned without a verified receipt; check the installed runtime and device directions.")
-        : (result?.message || "Sync failed.");
+        : friendlyCloudSyncError(result?.message || result?.error);
       if (result?.receipt?.at && result?.ok) showSettingsToast("QoL sync verified on this device.");
     } catch (error) {
-      $("accountSyncActionStatus").textContent = error?.message || "Sync failed.";
+      $("accountSyncActionStatus").textContent = friendlyCloudSyncError(error?.message);
     } finally {
       setAccountSyncBusy(false);
       await refreshAccountSyncUi({ refreshDevices: false });

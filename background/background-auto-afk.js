@@ -369,7 +369,7 @@ async function runAutoAfkScanOnce({manual = false} = {}) {
       const current=await tabsGet(tab.id);
       if (!current || lowMemoryProtectedTab(current, protectedIds) || isDedicatedWorkerTab(current)) {diag.skip(current||tab,protectedIds);continue;}
       diag.eligible.add(tab.id);
-      const result = await tabsDiscard(tab.id,{expectedTab:tab});
+      const result = await tabsDiscard(tab.id,{expectedTab:tab,source:"low-memory"});
       if (result.ok) {
         summary.lruDiscarded += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
         summary.loadedNormal = Math.max(0, summary.loadedNormal - 1);
@@ -453,7 +453,7 @@ async function runAutoAfkScanOnce({manual = false} = {}) {
         continue;
       }
 
-      const result = await tabsDiscard(tab.id,{allowActive:!manual && settings.autoAfkProtectActive===false,expectedTab:tab});
+      const result = await tabsDiscard(tab.id,{allowActive:false,expectedTab:tab,source:manual?"manual":"idle"});
       if (result.ok) {
         summary.cleaned += 1; diag.cleaned.add(tab.id); diag.discarded.add(tab.id);
         summary.loadedNormal = Math.max(0, summary.loadedNormal - 1);
@@ -477,6 +477,7 @@ async function runAutoAfkScanOnce({manual = false} = {}) {
 
   if (activityChanged) await dsqMergeAfkActivityChanges(activityBefore, activity);
   summary.skipReasons = diag.reasonCounts();
+  qolBackgroundTrace("tab-lifecycle","pc-protection",{action:"idle-eligibility-result",manual,thresholdMinutes:minutes,monitored:summary.monitored,eligible:summary.eligible,recent:summary.recent,alreadyDiscarded:summary.alreadyDiscarded,protected:summary.protected,failed:summary.failed,confirmedDiscarded:action==="discard"?summary.cleaned:0,lruDiscarded:summary.lruDiscarded,nextDueInMs:summary.nextDueAt?Math.max(0,summary.nextDueAt-Date.now()):null,...summary.skipReasons},{critical:true});
   await writeAutoAfkStatus(summary);
   outcome = summary.failed ? "partial" : "completed"; return summary;
   } finally { diag.finish(outcome); }

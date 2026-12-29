@@ -1277,18 +1277,19 @@ async function buildAllSupportInfo({ history = null, historyPromise: suppliedHis
   }
   sections.push('Idle scanning: '+(statsDiag?.dsqIdleReadConfigV1?.enabled?'enabled':'disabled'));
   sections.push('', '===== SHARED SCANNER / FOR YOU / SYNC =====');
-  const scanKeys=['dsqIdleReadStatusV1','dsqIdleReadConfigV1','dsqScannerSyncConfigV1','dsqScannerSyncStatusV1','qolSyncStateV1','dsqForYouSupportV1','dsqScannerVerifiedSessionV1'];
+  const scanKeys=['dsqIdleReadStatusV1','dsqIdleReadConfigV1','dsqScannerSyncConfigV1','dsqScannerSyncStatusV1','qolSyncStateV1','qolSyncBlockProtectionV1','dsqForYouSupportV1','dsqScannerVerifiedSessionV1'];
   const scan=await promiseWithValueTimeout(storageGet(scanKeys),1500,{});
   const fields=(row,keys)=>row?keys.filter(k=>typeof row[k]==='boolean'||Number.isFinite(row[k])||(typeof row[k]==='string'&&/^[a-z-]{1,32}$/i.test(row[k]))).map(k=>k+'='+row[k]).join(' · '):'unavailable';
   const sr=scan?.dsqIdleReadStatusV1, cfg=scan?.dsqIdleReadConfigV1, sc=scan?.dsqScannerSyncConfigV1, ss=scan?.dsqScannerSyncStatusV1;
   sections.push('Scanner: '+fields(sr,['state','at','requests','phase'])+' · '+fields(cfg,['enabled','mode','history','interval']));
   for(const [name,task] of Object.entries(sr?.tasks||{}).slice(0,20))if(/^[a-z-]{1,40}$/i.test(name))sections.push('Task '+name+': '+fields(task,['state','done','total','requests','retries','at']));
-  sections.push('Scanner sync: '+fields(sc,['role','interval'])+' · '+fields(ss,['at','state','status','lastSuccessAt','lastUploadAt','lastDownloadAt','uploaded','downloaded','bytes','fullRead','changedCloudKeys','uploadBytes','downloadBytes','serializationMs','encryptionMs']));
+  sections.push('Scanner sync: '+fields(sc,['role','interval'])+' · '+fields(ss,['at','state','status','lastSuccessAt','lastUploadAt','lastDownloadAt','uploaded','downloaded','bytes','fullRead','changedCloudKeys','uploadBytes','downloadBytes','serializationMs','encryptionMs','causalFormat','causalConflicts']));
   sections.push('For You: '+fields(scan?.dsqForYouSupportV1,['at','rankMs','recommendations','candidates','eligible','evidenceRows','positiveFacets','profileReady','coldSample','firstRecommendationMs','firstCardsMs','firstRenderedCardMs','prefilterEligible']));
   const rejection=scan?.dsqForYouSupportV1?.rejectionReasons;for(const [reason,count] of Object.entries(rejection||{})){if(/^[a-zA-Z]{1,40}$/.test(reason)&&Number.isSafeInteger(count)&&count>=0)sections.push('For You rejection: '+reason+'='+count);}
   const state=scan?.qolSyncStateV1, receipt=state?.lastReceipt;
   sections.push('Cloud sync: '+fields(state,['automatic','paused','lastSyncAt','lastSyncAttemptAt','lastErrorAt']));
   sections.push('Last verified receipt: '+fields(receipt,['at','verified','settingsDownloaded']));
+  sections.push('Blocked removal protection (latest decision): '+fields(scan?.qolSyncBlockProtectionV1||receipt?.blockProtection,['at','retainedUnverified','retainedConcurrent','verifiedUnblocks','unaccounted']));
   for(const scope of ['blockedBots','favoriteBots','laterBots','notInterestedBots','openedChats']){
     sections.push(scope+' received: '+fields(receipt?.downloaded?.[scope],['added','removed'])+'; sent: '+fields(receipt?.uploaded?.[scope],['parts','records'])+'; total: '+(Number.isSafeInteger(receipt?.localTotals?.[scope])?receipt.localTotals[scope]:'unknown'));
   }

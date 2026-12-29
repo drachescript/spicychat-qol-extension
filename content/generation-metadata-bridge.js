@@ -265,14 +265,14 @@
     const ids = [message?.conversation_id, message?.conversationId, data?.conversation_id, data?.conversationId, data?.chat_id, data?.data?.conversation_id];
     return ids.filter(Boolean).every(id => String(id).toLowerCase() === String(expected).toLowerCase());
   }
-  function emitGenerationResponse(data, request, scope) {
+  function emitGenerationResponse(data, request, scope, rpOnly=false) {
     const responseMessage = data?.message || data?.data?.message || data?.result?.message || data?.response?.message;
     // HTTP success is necessary but not sufficient: application errors can
     // carry an existing message object. Never turn that into new model evidence.
     if (!data || generationApplicationFailed(data)) return;
     const role = String(responseMessage?.role || "bot").toLowerCase();
     if (!["bot", "assistant", "character", "ai"].includes(role)) return;
-    const message = enabled?normalizeMessage(responseMessage, "bot"):responseMessage?.id?{id:String(responseMessage.id),conversationId:responseMessage.conversation_id||responseMessage.conversationId||null,isAlternative:!!responseMessage.is_alternative,estimatedTokens:rpLiveBot?estimateTokens(messageText(responseMessage)):null}:null;
+    const message = enabled&&!rpOnly?normalizeMessage(responseMessage, "bot"):responseMessage?.id?{id:String(responseMessage.id),conversationId:responseMessage.conversation_id||responseMessage.conversationId||null,isAlternative:!!responseMessage.is_alternative,estimatedTokens:rpLiveBot?estimateTokens(messageText(responseMessage)):null}:null;
     if (!message) return;
     if (!generationConversationMatches(data, responseMessage, request?.conversationId)) return;
     message.role = "bot";
@@ -311,11 +311,56 @@
     // ledger, diagnostics or cloud. A successful generation is not acceptance.
     if(rpLiveScope&&request?.rpLiveScope===rpLiveScope){
       const requestedScope=rpLiveScope,text=rpLiveBot?messageText(responseMessage):null,botWords=typeof text==="string"?(text.slice(0,12000).match(/[\p{L}\p{N}]+/gu)||[]).length:null;
-      void Promise.resolve(scope).then(key=>{if(key===requestedScope&&rpLiveScope===requestedScope)window.dispatchEvent(new CustomEvent("ds-qol-rp-live-v1",{detail:JSON.stringify({id:message.id,conversationId:payload.conversationId,accountScope:key,modelResponseObserved:true,isAlternative:message.isAlternative,alternativeMessageId:payload.alternativeMessageId,generationKind:payload.generationKind,estimatedTokens:rpLiveBot?message.estimatedTokens:null,botWords,submittedWords:rpLiveUser?request.rpSubmittedWords:null})}));}).catch(()=>{});
+      void Promise.resolve(scope).then(key=>{if(key===requestedScope&&rpLiveScope===requestedScope)window.dispatchEvent(new CustomEvent("ds-qol-rp-live-v1",{detail:JSON.stringify({id:message.id,conversationId:payload.conversationId,accountScope:key,modelResponseObserved:true,isAlternative:message.isAlternative,alternativeMessageId:payload.alternativeMessageId,generationKind:payload.generationKind,streamFinal:rpOnly===true,estimatedTokens:rpLiveBot?message.estimatedTokens:null,botWords,submittedWords:rpLiveUser?request.rpSubmittedWords:null})}));}).catch(()=>{});
     }
     // The account scope is a local bearer-derived hash, never a token or user ID.
+    if(rpOnly)return; // Never duplicate Toolkit/native generation metrics.
     emit("DSQ_NEW_GENERATION",payload);
     void Promise.resolve(scope).then(key=>{if(enabled)window.dispatchEvent(new CustomEvent("ds-qol-native-model-v1",{detail:JSON.stringify({...payload,accountScope:key||null})}));},()=>{if(enabled)window.dispatchEvent(new CustomEvent("ds-qol-native-model-v1",{detail:JSON.stringify(payload)}));});
+  }
+
+  // Optional RP-only stream observation. Do not reconstruct deltas or infer
+  // acceptance. Only explicitly terminal frames with a complete native
+  // message and matching conversation are eligible. Unrecognized streams
+  // are ignored, with no retry or extra request.
+  function rpFinalStreamMessage(raw,expected){
+    if(!expected||typeof raw!=="string"||raw.length>131072)return null;
+    let final=null;
+    const inspect=(value,event)=>{
+      if(!value||generationApplicationFailed(value))return false;
+      if(!/^(?:message[._-]completed|generation[._-]completed|message[._-]final|generation[._-]final|completed|final)$/i.test(String(event||value.type||value.event||""))&&value.final!==true&&value.completed!==true)return true;
+      const m=value.message||value.data?.message||value.result?.message||value.response?.message;
+      if(!m||typeof m.id!=="string"||!m.conversation_id&&!m.conversationId||String(m.conversation_id||m.conversationId).toLowerCase()!==String(expected).toLowerCase()||!["bot","assistant","character","ai"].includes(String(m.role||"").toLowerCase())||!messageText(m))return true;
+      if(final&&JSON.stringify(final)!==JSON.stringify(value))return false;
+      final=value;return true;
+    };
+    if(/^\s*(?:data:|event:|:)/m.test(raw)){
+      for(const block of raw.split(/\r?\n\r?\n/)){
+        const lines=block.split(/\r?\n/),event=lines.find(l=>l.startsWith("event:"))?.slice(6).trim(),body=lines.filter(l=>l.startsWith("data:")).map(l=>l.slice(5).trim()).join("\n");
+        if(!body||body==="[DONE]")continue;
+        try{if(!inspect(JSON.parse(body),event))return null;}catch{return null;}
+      }
+    }else{
+      for(const line of raw.split(/\r?\n/)){if(!line.trim())continue;try{if(!inspect(JSON.parse(line),null))return null;}catch{return null;}}
+    }
+    return final;
+  }
+  async function readRpFinalStream(response,request,scope){
+    if(!request?.rpLiveScope||request.rpLiveScope!==rpLiveScope||!request.conversationId||!response?.ok||!response.clone)return;
+    let reader,timer,expired=false,raw="",bytes=0;
+    try{
+      reader=response.clone().body?.getReader();if(!reader)return;
+      const decoder=new TextDecoder();
+      timer=setTimeout(()=>{expired=true;try{void reader.cancel().catch(()=>{});}catch{}},60000);
+      for(;;){
+        const {done,value}=await reader.read();
+        if(expired||request.rpLiveScope!==rpLiveScope)return;
+        if(done){raw+=decoder.decode();break;}
+        bytes+=value.byteLength;if(bytes>131072)return;
+        raw+=decoder.decode(value,{stream:true});
+      }
+      const final=rpFinalStreamMessage(raw,request.conversationId);if(final&&!expired&&request.rpLiveScope===rpLiveScope)emitGenerationResponse(final,request,scope,true);
+    }catch{}finally{clearTimeout(timer);try{void reader?.cancel().catch(()=>{});}catch{}}
   }
 
   // Quota research observes the existing network operation only. Never read
@@ -561,7 +606,7 @@
       Promise.resolve(result).then(response=>{
         const exposed=accessibleFetchHeaders(response), get=n=>exposed.get(n), type=String(get('content-type')||'');
         const stream=/text\/event-stream|application\/(?:x-)?ndjson|application\/json-seq/i.test(type);
-        if(!response?.clone||stream){if(!stream)finishActivity();quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
+        if(!response?.clone||stream){if(stream&&rpLiveScope&&generationRequest)void readRpFinalStream(response,generationRequest,scope);if(!stream)finishActivity();quotaResponse(quota,response?.status,null,get,stream?'stream-not-observed':'response-unavailable');return;}
         const readMetadata=response.ok&&(enabled&&history||(enabled||rpLiveScope)&&generationRequest);
         const readQuota=quotaEnabled&&(quota||accountRead||quotaHistory)&&quotaResponseBodyAllowed(type,get('content-length'));
         if(!readMetadata&&!readQuota){if((opened||persona)&&response.ok&&quotaResponseBodyAllowed(type,get('content-length')))void readOpenedResponse(response).then(data=>{if(opened)openedResponse(opened,response.status,data,scope);if(persona)personaObservation(persona,data,scope);}).catch(()=>{});finishActivity();quotaResponse(quota,response.status,null,get,'body-not-observed');return;}

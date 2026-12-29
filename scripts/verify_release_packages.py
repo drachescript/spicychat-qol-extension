@@ -100,6 +100,10 @@ def verify(path: Path, source_manifest: dict, modules: dict, *, preview_lite: bo
                     problems.append('wrong generated Lite preview profile')
         elif path.name not in (f'spicychat-qol-v{version}-{target}.zip', f'spicychat-qol-dev-{target}.zip'):
             problems.append(f'wrong package filename for {version}: {path.name}')
+        if not preview_lite:
+            profile_path = 'content/build-profile.js'
+            if profile_path not in available or archive.read(profile_path) != (ROOT / profile_path).read_bytes():
+                problems.append('Full source build profile changed during packaging')
         if archive.read('manifest.json').decode('utf-8') != json.dumps(manifest, indent=2, ensure_ascii=False) + '\n':
             problems.append('manifest JSON is not normalized to two-space indentation')
         if 'CHANGELOG.md' in available:
@@ -107,7 +111,7 @@ def verify(path: Path, source_manifest: dict, modules: dict, *, preview_lite: bo
         if manifest.get('version') != source_manifest.get('version'):
             problems.append(f"wrong version {manifest.get('version')!r}")
 
-        for rel in ['background-entry.js', 'background.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'CHANGELOG.md', 'CHANGELOG-LEGACY.md']:
+        for rel in ['background-entry.js', 'background.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'CHANGELOG.md', 'CHANGELOG-LEGACY.md', 'sct-lookup.html', 'sct-lookup.js', 'sct-lookup.css']:
             require(rel)
         for section in ('background', 'options'):
             for rel in modules.get('runtimeAssets', {}).get(section, {}).get('required', []):

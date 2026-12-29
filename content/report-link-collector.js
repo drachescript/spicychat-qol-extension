@@ -21,29 +21,38 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   // the serialized background handler and its sender validation.
   const nativeAndroid = () => chrome.runtime?.id === "spicychat-qol-android" || !!(DS.androidLifecycle?.managed || window.__spicyChatQolAndroidApp || window.__spicyChatQolAndroidWebView);
   let localQueue = Promise.resolve();
-  function canonicalLinks(value) {
+  function normalizeReportLinks(value) {
     if (value === undefined) return [];
-    if (!Array.isArray(value)) throw new Error("Invalid collector storage; list was not changed");
-    return [...new Set(value.map(link => /^https:\/\/spicychat\.ai\/chatbot\/([0-9a-f-]{36})$/i.exec(String(link))?.[1]?.toLowerCase()).filter(id => UUID.test(id || "")).map(id => `https://spicychat.ai/chatbot/${id}`))];
+    if (!Array.isArray(value)) throw Error("Invalid collector storage; saved list unchanged");
+    const links = new Set();
+    for (const item of value) {
+      let url;
+      try { url = new URL(String(item).trim()); } catch { throw Error("Unrecognized saved report link; list unchanged"); }
+      const match = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:chatbot|chat)\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(url.pathname);
+      if (url.protocol !== "https:" || !/^(?:www\.)?spicychat\.ai$/i.test(url.hostname) || url.port || url.username || url.password || !match) throw Error("Unrecognized saved report link; list unchanged");
+      links.add("https://spicychat.ai/chatbot/" + match[1].toLowerCase());
+    }
+    return [...links];
   }
   function androidMessage(message) {
     const operation = async () => {
       if (DS.canStartForegroundWork?.() === false || DS.isQolPausedForTab?.()) throw new Error("Open this tab in the foreground to collect links");
       const token = DS.foregroundWorkToken?.();
-      const read = async () => canonicalLinks((await DS.storageGet([LINK_KEY]))[LINK_KEY]);
+      const read = async () => normalizeReportLinks((await DS.storageGet([LINK_KEY], {strict:true}))[LINK_KEY]);
       const links = await read();
       if (DS.foregroundWorkCurrent?.(token) === false) throw new Error("Tab changed; reopen the collector");
       if (message.type === "DS_REPORT_LINK_GET") return {ok:true,links,count:links.length};
       if (message.type !== "DS_REPORT_LINK_ADD" || !UUID.test(message.id || "")) throw new Error("Invalid collector action");
       const link = `https://spicychat.ai/chatbot/${message.id.toLowerCase()}`;
-      if (links.includes(link)) return {ok:true,added:false,link,count:links.length};
+      if (links.includes(link)) return {ok:true,added:false,link,count:links.length,links};
       if (links.length >= 20000) throw new Error("Collector full; copy and clear your links first");
       if (DS.foregroundWorkCurrent?.(token) === false || !await DS.storageSet({[LINK_KEY]:[...links,link]}, {immediate:true})) throw new Error("Collector storage write not confirmed");
       const actual = await read();
-      if (!actual.includes(link)) throw new Error("Collector write could not be verified");
+      const confirmed = new Set(actual);
+      if (![...links, link].every(value => confirmed.has(value))) throw new Error("Collector write could not be verified");
       return {ok:true,added:true,link,count:actual.length,links:actual};
     };
-    const task = localQueue.then(() => navigator.locks?.request ? navigator.locks.request("dsq-android-report-links-v1", operation) : operation());
+    const task = localQueue.then(() => navigator.locks?.request ? navigator.locks.request("dsq-android-report-links-v1", operation) : (message.type === "DS_REPORT_LINK_GET" ? operation() : Promise.reject(Error("Collector write requires shared storage locking"))));
     localQueue = task.catch(() => {});
     return task;
   }
@@ -137,8 +146,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
     const card = button.closest("[data-ds-report-card='1']");
     const id = botIdFromLink(cardLink(card));
     if (!id || !card || !card.contains(button)) return;
-    if (!nativeAndroid() && saved?.has(`https://spicychat.ai/chatbot/${id}`)) {
-      updateButton(button, id);
+
+    if(saved?.has("https://spicychat.ai/chatbot/"+id)){
+      DS.setQuickStatus?.("Bot link already saved");
       return;
     }
     button.disabled = true;
@@ -159,8 +169,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
   function onStorageChange(changes, area) {
     if (area !== "local" || !changes?.dsReportBotLinksV1 || !collectorActive) return;
     const next = changes.dsReportBotLinksV1.newValue;
-    const links = Array.isArray(next) ? next.filter(value => /^https:\/\/spicychat\.ai\/chatbot\/[0-9a-f-]{36}$/i.test(String(value))) : [];
-    saved = new Set(links);
+    try { saved = new Set(normalizeReportLinks(next)); } catch { saved = null; }
     for (const button of document.querySelectorAll(BUTTON)) {
       const id = button.dataset.dsReportId || "";
       if (UUID.test(id)) updateButton(button, id);

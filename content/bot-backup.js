@@ -860,7 +860,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const initial = editorInfo();
     const form = editorForm();
     if (!initial || !form || editorReadOnlyState()) throw Error('Open an editable chatbot first.');
-    const picker = form.querySelector('input[type="file"][data-testid="AvatarCreate-UploadInput"]');
+    const picker = DS.creationCoverPicker(form);
     if (!picker) throw Error('The native picture picker is not ready.');
     const reply = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('Picture download timed out.')), 20500);
@@ -876,11 +876,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const bytes = Uint8Array.from(atob(match[2]), c => c.charCodeAt(0));
     if (!bytes.length || bytes.length > 2*1024*1024) throw Error('Picture exceeds the 2 MB limit.');
     if (JSON.stringify(editorInfo()) !== JSON.stringify(initial) || editorForm() !== form || !picker.isConnected || editorReadOnlyState()) throw Error('The editor changed. Picture was not applied.');
-    const files = new DataTransfer();
-    files.items.add(new File([bytes], 'imported-cover.' + (match[1] === 'image/jpeg' ? 'jpg' : match[1].split('/')[1]), {type: match[1]}));
-    picker.files = files.files;
-    picker.dispatchEvent(new Event('input', {bubbles:true}));
-    picker.dispatchEvent(new Event('change', {bubbles:true}));
+    const file = new File([bytes], placeholder ? 'Change-Me.png' : 'imported-cover.' + (match[1] === 'image/jpeg' ? 'jpg' : match[1].split('/')[1]), {type: match[1]});
+    try {
+      return await DS.applyCreationCover(file, {
+        scope: () => form.isConnected ? form : editorForm(),
+        current: () => JSON.stringify(editorInfo()) === JSON.stringify(initial) && settings().enabled && !window.__DSQ_TAB_GATE__?.paused,
+        feature: 'chatbot-cover'
+      });
+    } catch(error) {
+      // Keep only the explicitly selected local temporary file for a manual
+      // download, not arbitrary remote images or private backup data.
+      if (placeholder) error.placeholderFile = file;
+      throw error;
+    }
   }
 
   async function applySelectedBotFields(fields, selected) {
@@ -931,7 +939,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           : "Tag picker isn't ready; tags were not imported.";
     }
     if (selected.includes('image')) {
-      try { if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor)) throw Error('The editor changed.'); await prepareBotCover(fields.image); result.picture = 'Picture sent to native uploader; finish crop and review before saving'; }
+      try { if (JSON.stringify(editorInfo()) !== JSON.stringify(initialEditor)) throw Error('The editor changed.'); await prepareBotCover(fields.image); result.picture = 'Native picture preview or crop editor detected; finish upload and review before saving'; }
       catch (error) { result.picture = 'Picture not prepared: ' + error.message; }
     }
     assertEditor();
@@ -1160,23 +1168,44 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     actions.append(importButton, importInput);
     const coverButton = document.createElement('button');
     coverButton.type = 'button'; coverButton.textContent = 'Picture from URL';
-    coverButton.addEventListener('click', async () => {
-      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL');
-      if (!url) return;
-      coverButton.disabled = true;
-      try { await prepareBotCover(url); setStatus('Picture sent to native uploader. Finish crop and review before saving.'); }
-      catch(error) { setStatus(error.message); }
-      finally { coverButton.disabled = false; }
-    });
     const placeholderButton = document.createElement('button');
     placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
-    placeholderButton.addEventListener('click', async () => {
-      placeholderButton.disabled = true;
-      try { await prepareBotCover('', true); setStatus('Temporary picture sent to native uploader. Review before saving.'); }
-      catch(error) { setStatus(error.message); }
-      finally { placeholderButton.disabled = false; }
+    const downloadButton = document.createElement('button');
+    downloadButton.type = 'button'; downloadButton.textContent = 'Download Change Me PNG';
+    downloadButton.hidden = true;
+    downloadButton.style.display = 'none';
+    let pendingPlaceholder = null;
+    downloadButton.addEventListener('click', () => {
+      if (!pendingPlaceholder) return;
+      const url = URL.createObjectURL(pendingPlaceholder);
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = 'Change-Me.png'; anchor.rel = 'noopener';
+      document.body.append(anchor);
+      try { anchor.click(); setStatus('Download requested. Choose Change-Me.png in SpicyChat’s native Upload picker.'); }
+      finally { anchor.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
     });
-    actions.append(coverButton, placeholderButton);
+    const applyPicture = async choice => {
+      if (DS.creationCoverBusy?.()) return;
+      coverButton.disabled = placeholderButton.disabled = true;
+      downloadButton.hidden = true; downloadButton.style.display = 'none'; pendingPlaceholder = null;
+      setStatus('Waiting for SpicyChat’s image editor…');
+      try {
+        const stage = await prepareBotCover(choice.url, choice.placeholder);
+        setStatus(stage === 'new-preview' ? 'New native picture preview detected. Review before saving.' : 'Native crop editor detected. Finish the upload before saving.');
+      } catch(error) {
+        setStatus(error.message);
+        if (error.placeholderFile) {
+          pendingPlaceholder = error.placeholderFile;
+          downloadButton.hidden = false; downloadButton.style.display = '';
+        }
+      } finally { coverButton.disabled = placeholderButton.disabled = false; }
+    };
+    coverButton.addEventListener('click', () => {
+      const choice = DS.promptCreationPicture();
+      if (choice !== null) void applyPicture(choice);
+    });
+    placeholderButton.addEventListener('click', () => { void applyPicture({url:'',placeholder:true}); });
+    actions.append(coverButton, placeholderButton, downloadButton);
 
     if (editorInfo()?.mode === "edit") {
       const save = document.createElement("button");

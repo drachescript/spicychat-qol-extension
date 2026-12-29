@@ -356,3 +356,31 @@ html[data-ds-persona-chat-links] [data-testid="ChatBubbleHeader-AvatarName"] [da
 .ds-persona-folder-reorder-item{display:flex;align-items:center;gap:7px;padding:4px;border-bottom:1px solid #7773}
 .ds-persona-folder-reorder-item span:nth-child(2){flex:1;overflow-wrap:anywhere}
 .ds-persona-folder-reorder-item span[draggable]{cursor:grab;touch-action:none}
+
+
+/* Keep native Persona actions unobstructed by a long injected dropdown. */
+#ds-persona-actions-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  color: #f1f5f9;
+  background: #171b24;
+  border: 1px solid #64748b;
+  border-radius: 12px;
+  padding: 16px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: 80vh;
+  overflow: auto;
+}
+#ds-persona-actions-dialog h3 { margin: 0 0 12px; overflow-wrap: anywhere; }
+#ds-persona-actions-dialog::backdrop { background: rgba(0,0,0,.55); }
+.ds-persona-actions-list { display: grid; gap: 6px; margin-bottom: 12px; }
+#ds-persona-actions-dialog button {
+  text-align: left;
+  padding: 8px 12px;
+  min-height: 36px;
+  border: 1px solid #64748b;
+  border-radius: 6px;
+}
+#ds-persona-actions-dialog button:disabled { opacity: .45; }

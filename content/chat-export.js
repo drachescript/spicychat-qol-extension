@@ -1224,10 +1224,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(i%1024===1023){await new Promise(done=>setTimeout(done,0));guard();}
     }
     const botInfo=await collectAvailableBotInfo();guard();
+    const optimizedAccount=settings.chatExportOptimizedInternal===true&&captureStatus?.source==='api'&&captureStatus?.complete===true?await exportAccountScope():null;guard();
     const cloneAncestry=await DS.readVerifiedConversationClone?.(ids.conversationId,ids.characterId);guard();
     const creation=cloneAncestry?null:await DS.readVerifiedConversationCreation?.(ids.conversationId,ids.characterId);guard();
     return {
       exportedAt: new Date().toISOString(),
+      optimizedAccount,
       chatUrl: href,
       activePersonaAtExport: DS.readNativeActivePersona?.() || null,
       botInfo,cloneAncestry,conversationType:cloneAncestry?"cloned":creation?"new":"unknown",
@@ -1408,6 +1410,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   function exportMessageType(message){
     const role=String(message.role||'').toLowerCase();
     if(['user','human'].includes(role))return {messageType:'normal',messageTypeSource:'user-role'};
+    if(['system','directive','ooc'].includes(role))return {messageType:role,messageTypeSource:'explicit-native-role'};
     if(!['bot','assistant','character','ai'].includes(role))return {messageType:'unknown',messageTypeSource:'unavailable'};
     if(message.previousId===null)return {messageType:'greeting',messageTypeSource:'native-root'};
     const kind=message.metadata?.generationKind;
@@ -1419,18 +1422,24 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
   function exportMessageTypeLabel(message){
     const type=exportMessageType(message).messageType;
-    return type==='normal'?'': ' ['+({greeting:'Greeting',regenerated:'Regenerated',alternative:'Alternative reply',continuation:'Continued',unknown:'Type unknown'}[type])+']';
+    return type==='normal'?'': ' ['+({greeting:'Greeting',regenerated:'Regenerated',alternative:'Alternative reply',continuation:'Continued',system:'System',directive:'Directive',ooc:'OOC',unknown:'Type unknown'}[type])+']';
+  }
+  function verifiedExportPositions(data){
+    const s=data.captureStatus;
+    return s?.source==='api'&&s.complete===true&&!s.previousRecoveryBackup&&!s.incrementalSnapshot&&!s.headChanged&&!s.localGraphReview&&!s.savedGraphAudit?.offBranchCount&&!s.filteredCount&&Number.isSafeInteger(s.rawUniqueCount)&&s.rawUniqueCount>0&&s.rawUniqueCount===(s.diskOnly?s.messageCount:data.messages.length)&&data.includesOocDirectives===true;
   }
   function jsonMessageEntry(message, opts, index) {
     const urls = exportImageUrls(message,opts);
     return {
       number: opts.numberMessages ? index + 1 : undefined,
+      activeChainPosition: opts.verifiedPositions ? index+1 : undefined,
       id: message.id || undefined,
       // Raw predecessor, not inferred from adjacent exported messages or generation metadata.
       previousId: message.previousId===null||typeof message.previousId==='string'&&message.previousId?message.previousId:undefined,
       branchMembership: message.branchMembership || undefined,
       createdAt: message.createdAt || message.metadata?.createdAt || undefined,
       speaker: message.speaker, role: message.role || undefined, text: message.text,
+      contentAvailability: message.contentAvailability,
       ...exportMessageType(message),
       authorId: message.authorId || undefined, speakerSource: message.speakerSource || undefined,
       avatar: opts.includeAvatars ? message.avatar || undefined : undefined,
@@ -1441,6 +1450,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   }
 
   function jsonData(data, opts) {
+    const messageOpts={...opts,verifiedPositions:verifiedExportPositions(data)};
     const snapshot = data.rulebook ? {...data.rulebook} : undefined;
     const state = data.rulebookState ? {...data.rulebookState} : undefined;
     if (snapshot && opts.includeRulebookState && state) { delete snapshot.journals; delete snapshot.storyClock; }
@@ -1463,6 +1473,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         requestedSource: data.captureStatus.requestedSource || undefined,
         complete: data.captureStatus.complete === true,
         includesOocDirectives: data.includesOocDirectives === true,
+        nativeDirectiveCoverage: data.includesOocDirectives!==true?'excluded-by-setting':data.messages.some(m=>['system','directive','ooc'].includes(m.role))?'explicit-special-rows-observed-full-availability-unknown':'requested-availability-unknown',
+        numbering: verifiedExportPositions(data)?'verified-active-chain':'export-relative-not-verified-active-position',
         expectedCount: data.captureStatus.expectedCount || undefined,
         completeness: data.captureStatus.completeness,
         rawUniqueCount: data.captureStatus.rawUniqueCount,
@@ -1526,7 +1538,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         retries: data.captureStatus.retries,
         authRefreshes: data.captureStatus.authRefreshes
       } : undefined,
-      messages: data.messages.map((message, index) => jsonMessageEntry(message, opts, index))
+      messages: data.messages.map((message, index) => jsonMessageEntry(message, messageOpts, index))
     }, null, 2);
   }
 
@@ -2102,7 +2114,9 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return rows.map(row => {
       const role = String(row?.role || "").toLowerCase();
       const isUser = role === "user" || role === "human";
-      const rawContent = row?.content || row?.text || row?.message || "";
+      const values=[row?.content,row?.text,row?.message];
+      const observedContent=values.find(v=>typeof v==='string'&&v.length)||values.find(v=>typeof v==='string');
+      const rawContent = observedContent??'';
       const text = cleanMessageText(typeof rawContent === 'string' ? rawContent : '');
       const images = collectExportImageLinks(row, typeof rawContent === 'string' ? rawContent : '');
       const imageMetadata = nativeImageMetadata(row);
@@ -2113,16 +2127,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         nativeAlternative: typeof row?.is_alternative==="boolean"?row.is_alternative:undefined,
         id,
         ...(previousId!==undefined?(keepParentIds?{previousId}:{}):(Object.hasOwn(row||{},'prev_id')||Object.hasOwn(row||{},'prevId'))?{parentLinkUnavailable:true}:{}),
-        speaker: isUser ? personaName : groupEvidence ? observed?.name || 'Unknown group speaker' : botName,
+        speaker: isUser ? personaName : ['bot','assistant','character','ai'].includes(role)?groupEvidence ? observed?.name || 'Unknown group speaker' : botName : ['system','directive','ooc'].includes(role)?role.toUpperCase():'Unknown speaker',
         ...(groupEvidence && !isUser ? {authorId:observed?.authorId,speakerSource:observed?.source || 'unverified'} : {}),
         text,
+        ...(rawContent!==text?{optimizedText:rawContent}:{}),
+        contentAvailability:observedContent===undefined?'unavailable':observedContent.length?'provided':'empty-provided',
         avatar: isUser ? userAvatar : groupEvidence ? observed?.avatar || '' : botAvatar,
         images, imageMetadata,
         createdAt: exportMessageTimestamp(row?.createdAt ?? row?.created_at),
-        role: role || (isUser ? "user" : "bot")
+        role: role || "unknown"
       };
     }).filter(message => {
-      if (!message.text && !message.images?.length && !message.imageMetadata?.length) return false;
+      // Preserve identified empty/special native rows when full coverage was
+      // explicitly requested. Otherwise their omission makes positions drift.
+      if (!message.text && !message.images?.length && !message.imageMetadata?.length && !(settings.chatExportIncludeOocDirectives===true&&message.id)) return false;
       if (!settings.chatExportIncludeOocDirectives && !["user", "human", "bot", "assistant", "character"].includes(message.role)) return false;
       return true;
     });
@@ -2186,6 +2204,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     return {responseRows:rows.length,responseUniqueIds:map.size,missingIdentityRows,missingParentFields,duplicateIdentityRows,conflictingDuplicateRows,adjacentMismatches,explicitRoots,earlyRoots,dualFieldConflicts,firstMismatchRow,mismatchParentInResponse:!!mismatchParent&&map.has(mismatchParent),mismatchParentPosition:mismatchParent?rows.findIndex(r=>idOf(r)===mismatchParent)+1:0,boundaryMatches:!!expected&&idOf(rows[0])===expected,expectedParentInResponse:!!expected&&map.has(expected),cursorRepeated:!!cursor&&map.has(cursor)};
   }
+  function exportInterruption(kind){
+    const e=Error(kind==='foreground-interrupted'?'Foreground ownership changed; export paused. Return to the same chat and retry.':'Conversation identity changed; export stopped. No other chat history was mixed.');
+    e.recoveryKind=kind;return e;
+  }
   function exportHistoryFailureKind(error){
     const message=String(error?.message||'');
     if(typeof error?.recoveryKind==='string')return error.recoveryKind;
@@ -2213,11 +2235,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const route = exportRouteKey(), routeEpoch=exportRouteEpoch(), ownership = DS.foregroundWorkToken?.();
     for (let attempt = 0; attempt < 4; attempt++) {
       if (lock?.cancelled) throw new Error("cancelled");
-      if (exportRouteKey() !== route || exportRouteEpoch()!==routeEpoch || (lock?.url && lock.url !== route) || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; history request stopped.");
+      if(exportRouteKey()!==route||exportRouteEpoch()!==routeEpoch||lock?.routeInvalidated||(lock?.url&&lock.url!==route))throw exportInterruption('conversation-changed');
+      if(DS.foregroundWorkCurrent?.(ownership)===false)throw exportInterruption('foreground-interrupted');
       const started = performance.now();
       try {
         const response = await DS.fetchChatHistoryPage(characterId, conversationId, options);
-        if (lock?.routeInvalidated || exportRouteKey() !== route || exportRouteEpoch()!==routeEpoch || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; history request stopped.");
+        if(lock?.routeInvalidated||exportRouteKey()!==route||exportRouteEpoch()!==routeEpoch)throw exportInterruption('conversation-changed');
+        if(DS.foregroundWorkCurrent?.(ownership)===false)throw exportInterruption('foreground-interrupted');
         metrics.requestMs += performance.now() - started;
         metrics.networkMs += Number(response?.elapsedMs || 0);
         metrics.authRefreshes += Number(response?.authRefreshes || 0);
@@ -2365,7 +2389,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     report.offBranchMembershipVerified=report.graphVerified;
     return {report,offBranchIds:report.graphVerified?off:null,activeIds:[...active.keys()]};
   }
-  async function loadAllMessagesViaApiLegacy({ settings, lock = null, onProgress = null } = {}) {
+  async function loadAllMessagesViaApiLegacy({ settings, lock = null, onProgress = null, boundedLocal=false } = {}) {
     const ids = chatRouteIds();
     if (!hasExactExportConversation(ids)) throw Error(UNRESOLVED_EXPORT_CONVERSATION);
     if (typeof DS.fetchChatHistoryPage !== "function") {
@@ -2380,7 +2404,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const ownership = DS.foregroundWorkToken?.();
     const originalUrl = exportRouteKey(),originalEpoch=exportRouteEpoch();
     const guard = () => {
-      if (lock?.routeInvalidated || exportRouteKey() !== originalUrl || exportRouteEpoch()!==originalEpoch || DS.foregroundWorkCurrent?.(ownership) === false) throw Error("Conversation or foreground changed; in-memory capture stopped.");
+      if (lock?.routeInvalidated || exportRouteKey() !== originalUrl || exportRouteEpoch()!==originalEpoch) throw exportInterruption('conversation-changed');
+      if(DS.foregroundWorkCurrent?.(ownership)===false)throw exportInterruption('foreground-interrupted');
     };
     const metrics = { requestMs: 0, networkMs: 0, retries: 0, authRefreshes: 0 };
     let chosenLimit = 0;
@@ -2397,7 +2422,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const rawIds = new Set(), rawParents = new Map();
     let conflictingParents=0, headChanged=false, graphHeadUnconfirmed=false;
     let rawRowsSeen = 0, duplicateRawRows = 0, missingRawIds = 0, countChanged = false;
-    const boundedMobile = isAndroidExportHost();
+    const boundedMobile = isAndroidExportHost()||boundedLocal;
     let capturedTextChars = 0;
     let linksChecked=0, chainBreaks=0, lastExpectedPrev="", previousRaw=null;
     const absorb = data => {
@@ -2481,7 +2506,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         // Older Android hosts lack a durable checkpoint adapter. Do not let
         // an unbounded in-memory crawl end in an OS low-memory process kill.
         if (boundedMobile && (rawIds.size >= 20000 || capturedTextChars >= 16 * 1024 * 1024)) {
-          reason = "android-in-memory-limit"; break;
+          reason = boundedLocal?"local-permission-memory-limit":"android-in-memory-limit"; break;
         }
         if (lock?.cancelled) {
           reason = "cancelled";
@@ -3027,7 +3052,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     if(seen.size!==wanted.size)return false;
     const live=new Map(apiHistoryMessages({...data,messages:rows},{...settings,chatExportIncludeOocDirectives:true},undefined,null,false).map(m=>[m.id,m]));
-    const value=m=>m?JSON.stringify([m.id,m.text,m.role,m.createdAt,m.nativeAlternative??null,m.images||[],m.imageMetadata||[]]):null;
+    const value=m=>m?JSON.stringify([m.id,m.optimizedText??m.text,m.role,m.createdAt,m.nativeAlternative??null,m.images||[],m.imageMetadata||[]]):null;
     return [...wanted].every(id=>value(live.get(id))===value(cached.get(id)));
   }
   // Explicit append-only update. Stage a small bounded batch and publish it in
@@ -3135,12 +3160,56 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       ? audit.rootStatus==='explicit-root'&&audit.repairAssessment==='root-ready-for-existing-validation'&&audit.explicitRoots===1&&audit.missingLinkEvidence===0
       : stage.lastHasLink===false&&audit.rootStatus==='missing-root-evidence'&&audit.repairAssessment==='verify-end-at-saved-boundary'&&audit.explicitRoots===0&&audit.missingLinkEvidence===1;
   }
-  async function loadAllMessagesViaApi({settings,lock=null,onProgress=null,forceNew=false,continueRecovery=true,reviewRecovery=false,recoveryBoundaryOnly=false,reviewSavedGraph=false} = {}) {
+  function exportPermissionCall(action,value){
+    return new Promise((resolve,reject)=>{
+      let done=false;const timer=setTimeout(()=>finish(null,'Local export permission timed out.'),10000);
+      function finish(result,error){if(done)return;done=true;clearTimeout(timer);if(error||!result?.ok)reject(Error(error||result?.error||'Local export permission unavailable.'));else resolve(result.state);}
+      try{const ret=chrome.runtime.sendMessage({type:'DS_CHAT_EXPORT_CHECKPOINT',action,value},r=>finish(r,chrome.runtime.lastError?.message));ret?.then?.(r=>finish(r),e=>finish(null,e?.message));}catch(e){finish(null,e?.message);}
+    });
+  }
+  async function ensureResumableExportPermission(ids){
+    return navigator.locks.request('dsq-export-device-permission',async()=>{
+      if(!exportSameChat(ids))throw Error('Conversation changed.');
+      let state;
+      try{state=await exportPermissionCall('permission-status');}
+      catch(error){if(!exportSameChat(ids))throw Error('Conversation changed.');DS.setQuickStatus?.('Resumable storage unavailable; using a bounded in-memory export.');return false;}
+      if(state==='unset'){
+        const allow=confirm('Allow QoL to store resumable chat export captures on this device? Private conversation messages stay in this browser, are not synced or uploaded, and can be cleared in QoL Settings. This permission applies to all future chat exports on this device. Cancel uses bounded, non-resumable exports; you can change the choice in Settings at any time.');
+        if(!exportSameChat(ids))throw Error('Conversation changed.');
+        state=await exportPermissionCall('permission-set',allow?'granted':'denied');
+      }
+      return state==='granted';
+    });
+  }
+  async function loadLegacyExportWithRecovery(args){
+    const ids=chatRouteIds(),route=exportRouteKey(),epoch=exportRouteEpoch(),scope=await exportAccountScope().catch(()=>null);
+    const current=()=>exportSameChat(ids)&&route===exportRouteKey()&&epoch===exportRouteEpoch()&&!args.lock?.routeInvalidated&&!args.lock?.cancelled&&!args.lock?.stopReason;
+    try{const result=await loadAllMessagesViaApiLegacy(args);if(scope&&await exportAccountScope()!==scope)throw exportInterruption('conversation-changed');return result;}
+    catch(error){
+      if(exportHistoryFailureKind(error)!=='foreground-interrupted'||!scope||!current())throw error;
+      for(let i=0;i<6;i++){
+        await new Promise(r=>setTimeout(r,500));
+        if(!current())throw error;
+        if(DS.canStartForegroundWork?.()===false)continue;
+        if(await exportAccountScope()!==scope||!current())throw error;
+        try{DS.diagEvent?.('chat-export','foreground-retry',{outcome:'same-account-same-route',durable:false,attempt:1});}catch{}
+        // Legacy WebView captures cannot persist cursors. Restart once;
+        // never merge bodies from two native ownership epochs.
+        const result=await loadAllMessagesViaApiLegacy(args);if(await exportAccountScope()!==scope||!current())throw exportInterruption('conversation-changed');return result;
+      }
+      throw error;
+    }
+  }
+  async function loadAllMessagesViaApi({settings,lock=null,onProgress=null,forceNew=false,continueRecovery=true,reviewRecovery=false,recoveryBoundaryOnly=false,reviewSavedGraph=false,revalidateAll=false} = {}) {
     const ids=chatRouteIds();
     if (!hasExactExportConversation(ids)) throw Error(UNRESOLVED_EXPORT_CONVERSATION);
     if (lock?.routeInvalidated) throw Error("Conversation changed; export stopped.");
     if (usesLegacyExport(ids)) {
-      return loadAllMessagesViaApiLegacy({settings,lock,onProgress});
+      return loadLegacyExportWithRecovery({settings,lock,onProgress});
+    }
+    if(!await ensureResumableExportPermission(ids)){
+      if(reviewRecovery||recoveryBoundaryOnly||reviewSavedGraph)throw Error('Resumable storage is disabled. Enable it in QoL Settings to review saved captures.');
+      return loadLegacyExportWithRecovery({settings,lock,onProgress,boundedLocal:true});
     }
     const runLock=lock || {active:true};
     return navigator.locks.request(`dsq-export:${ids.characterId}:${ids.conversationId}`,{ifAvailable:true},async owned=>{
@@ -3353,8 +3422,19 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           if(!head.firstIds.length)stop('branch-recovery-head-unavailable','Fresh history has no head; previous saved capture retained.');
           stage=(await exportCheckpointCall(ids,'recovery-get',prior)).recovery;
           if(autoFinishStage&&(!stage||stage.jobId!==autoFinishStage.jobId||stage.revision!==autoFinishStage.revision||stage.cursor!==autoFinishStage.cursor||stage.pages!==autoFinishStage.pages))stop('branch-recovery-stage-changed','Saved recovery changed after the local audit. Reopen Export; both captures retained.');
-          if(stage&&stage.pages){if(stage.limit!==limit)stop('branch-recovery-head-changed','Recovery page size changed; both saved captures retained.');assertHead(first);}
-          const initial=await exportCheckpointCall(ids,'recovery-begin',{...prior,...head,limit,restart:!!stage&&!stage.pages,priorRecoveryId:stage?.jobId,priorRecoveryRevision:stage?.revision,persona:first.userPersona?{name:first.userPersona.name,avatar_url:first.userPersona.avatar_url||first.userPersona.avatarUrl}:null});
+          let obsolete=false;
+          if(stage&&stage.pages){
+            if(stage.limit!==limit)stop('branch-recovery-head-changed','Recovery page size changed; both saved captures retained.');
+            try{assertHead(first);}catch(error){
+              // Only replace an obsolete, unpublished stage, never the active backup.
+              // A second authenticated observation must agree with the new head.
+              if(error.recoveryKind!=='branch-recovery-head-changed'||!continueRecovery||autoFinishStage||stored.complete!==true||!checkpointExportVerification(stored).complete)throw error;
+              const corroborated=await fetchRecovery('');
+              if(JSON.stringify(readHead(corroborated))!==JSON.stringify(head))throw error;
+              obsolete=true;first=corroborated;
+            }
+          }
+          const initial=await exportCheckpointCall(ids,'recovery-begin',{...prior,...head,limit,restart:!!stage&&(!stage.pages||obsolete),obsoleteHead:obsolete,priorRecoveryId:stage?.jobId,priorRecoveryRevision:stage?.revision,persona:first.userPersona?{name:first.userPersona.name,avatar_url:first.userPersona.avatar_url||first.userPersona.avatarUrl}:null});
           stage=initial.recovery;initialRows=stage.rawUniqueCount||0;recoveryBatches++;guard();rememberState({restarted:!!initial.restarted});
           progress(initial.restarted?'History changed — new recovery stage':stage.pages?'Resuming saved branch recovery':'Preparing branch recovery');
           let explicitRoot=!!stage.pages&&stage.lastHasLink&&!stage.lastExpectedPrev;
@@ -3494,7 +3574,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }
         const localStage=stored&&!forceNew?(await exportCheckpointCall(ids,'recovery-get',{jobId:stored.jobId,revision:stored.revision})).recovery:null;
         if(recoveryBoundaryOnly&&!localStage){const e=Error('No saved recovery boundary is available. No history fetched.');e.recoveryKind='branch-recovery-stage-changed';throw e;}
-        if(localStage&&localStage.pages){
+        // An obsolete stage cannot be resumed against a different head. Check
+        // the live head before requesting manual audit review, but leave all
+        // explicit review/boundary modes untouched. Recovery itself requires a
+        // second matching observation and the background revision check.
+        let obsoleteStageHead=false;
+        if(localStage?.pages&&continueRecovery&&!reviewRecovery&&!recoveryBoundaryOnly&&!reviewSavedGraph&&stored?.complete===true&&checkpointExportVerification(stored).complete&&localStage.limit===stored.limit){
+          const probe=bootstrapPage?.limit===stored.limit?bootstrapPage:await fetchExportPageWithSizeFallback(fetchPage,'',stored.limit,()=>metrics.paginationRetries=(metrics.paginationRetries||0)+1);
+          routeGuard();
+          if(probe.limit===stored.limit&&Array.isArray(probe.data?.messages)&&probe.data.messages.length){
+            const ids=probe.data.messages.map(r=>String(r?.id||'').trim()),links=probe.data.messages.map(r=>Object.hasOwn(r,'prev_id')||Object.hasOwn(r,'prevId')?String(r.prev_id??r.prevId??'').trim():null),count=Number(probe.data.num_messages||0);
+            obsoleteStageHead=JSON.stringify(ids)!==JSON.stringify(localStage.firstIds)||JSON.stringify(links)!==JSON.stringify(localStage.headLinks)||!!(count&&localStage.lastReportedCount&&count!==localStage.lastReportedCount);
+          }
+          bootstrapPage=probe;
+        }
+        if(localStage&&localStage.pages&&!obsoleteStageHead){
           const state={priorPages:stored.pages,priorRows:stored.rawUniqueCount,savedPages:localStage.pages,savedRows:localStage.rawUniqueCount,scannedPages:0,pagesSavedThisRun:0,requests:0,batches:0,resumable:true};
           recoveryState=state;
           panel.update({phaseLabel:'Auditing staged history locally',count:0,rawUniqueCount:localStage.rawUniqueCount,pages:localStage.pages,elapsedMs:elapsed()});
@@ -3563,7 +3657,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           }
           }
         }
-        const requestedFresh=forceNew;
+        const requestedFresh=forceNew||revalidateAll;
+        if(stored&&revalidateAll&&!forceNew){await recoverWithOneRetry(stored,first,limit);stored=null;}
         if(stored&&(forceNew||!recoveryBoundaryOnly&&(!localStage||!localStage.pages)&&stored.rawUniqueCount<=10000&&recoveryRejectedPageEvidence(first.messages,'','').adjacentMismatches)){
           // A full short capture can safely supersede an empty or obsolete
           // stage without deleting the last saved snapshot first.
@@ -3780,7 +3875,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
   }
 
-  async function loadExportHistory({ session = null, lock = null, onProgress = null, mode = "", allowFallback = true, forceNew = false, continueRecovery = true, reviewRecovery=false, recoveryBoundaryOnly=false,reviewSavedGraph=false } = {}) {
+  async function loadExportHistory({ session = null, lock = null, onProgress = null, mode = "", allowFallback = true, forceNew = false, continueRecovery = true, reviewRecovery=false, recoveryBoundaryOnly=false,reviewSavedGraph=false,revalidateAll=false } = {}) {
     const settings = session?.settings || DS.state?.settings || {};
     const selected = mode === "native" || mode === "api"
       ? mode
@@ -3796,7 +3891,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     try {
-      const captured = await loadAllMessagesViaApi({ settings, lock, onProgress, forceNew, continueRecovery, reviewRecovery, recoveryBoundaryOnly,reviewSavedGraph });
+      const captured = await loadAllMessagesViaApi({ settings, lock, onProgress, forceNew, continueRecovery, reviewRecovery, recoveryBoundaryOnly,reviewSavedGraph,revalidateAll });
       const apiResult = await restoreOrdinaryExport(captured, settings, lock, onProgress);
       if (apiResult.messages.length || apiResult.checkpoint || apiResult.cancelled) return { ...apiResult, requestedSource: "api" };
       throw new Error("API export returned no messages");
@@ -4367,7 +4462,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     if(opts.censored&&typeof DS.censorChatExportText==='function')rows=rows.map(m=>({...m,text:DS.censorChatExportText(m.text,m.role||m.speaker)}));
     const body={...data,messages:rows};
     const options={...opts,offset,bodyOnly:true,streamAvatars:true};
-    if(opts.format==='json'||opts.format==='json.gz')return (offset?',':'')+rows.map((message,i)=>JSON.stringify(jsonMessageEntry(message,opts,offset+i))).join(',');
+    if(opts.format==='json'||opts.format==='json.gz'){const messageOpts={...opts,verifiedPositions:verifiedExportPositions(data)};return (offset?',':'')+rows.map((message,i)=>JSON.stringify(jsonMessageEntry(message,messageOpts,offset+i))).join(',');}
     if(opts.format==='markdown')return makeMarkdown(body,options)+'\n\n';
     if(opts.format==='html')return makeHtml(body,options)+'\n';
     return makePlainText(body,options)+'\n\n';
@@ -4553,7 +4648,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const appendNew=makeExportButton('ds-export-large-append','Fetch new messages');appendNew.title='Append up to 25 API pages atomically if the saved head is found. Does not revalidate older edits.';appendNew.hidden=!status.terminal;
     const native=makeExportButton('ds-export-large-native','Load full chat through page (very slow)');
     if(status.previousRecoveryBackup){resume.hidden=false;resume.textContent='Continue recovery until verified';appendNew.hidden=true;fresh.hidden=true;clear.hidden=true;native.hidden=true;}
-    actions.append(download,save,resume,appendNew,audit,roleCounts,fresh,native,clear);dialog.append(head,controls,progress,actions);modal.append(backdrop,dialog);document.documentElement.append(modal);
+    const optimized=makeExportButton('ds-export-large-optimized','Copy for ChatGPT…');optimized.hidden=!!status.previousRecoveryBackup;
+    actions.append(download,save,optimized,resume,appendNew,audit,roleCounts,fresh,native,clear);dialog.append(head,controls,progress,actions);modal.append(backdrop,dialog);document.documentElement.append(modal);
     let busy=false;
     const sync=()=>{download.textContent=status.previousRecoveryBackup?'Download previous backup':status.complete?'Download saved capture':'Save partial capture';const count=checks.ooc.checked?status.allActiveCount:status.standardCount;const difference=status.rawCountDifference;summary.textContent=`${count.toLocaleString()} exportable messages · ${status.rawUniqueCount.toLocaleString()} unique API rows · ${status.pages} saved pages · ${status.completeness}${difference===null?'':difference<0?` · ${-difference} more API rows than reported (advisory)`:difference>0?` · ${difference} fewer API rows than reported (advisory)`:' · native count agrees'}${status.headChanged?' · saved snapshot head changed since capture':''}${graphCountNote(status)?` · ${graphCountNote(status)}`:status.chainBreaks?` · ${status.chainBreaks} row-order mismatches (run local branch audit)`:''}${status.incrementalSnapshot?' · append-only snapshot, older history not revalidated':''}.`;layout.select.disabled=format.select.value!=='html';};
     const timingNote=document.createElement('p');timingNote.className='hint';timingNote.textContent=exportSessionSummary(status);dialog.insertBefore(timingNote,progress);
@@ -4594,6 +4690,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
     download.addEventListener('click',()=>runDownload(false));save.addEventListener('click',()=>runDownload(true));
     const localTask=async task=>{if(busy)return;busy=true;for(const b of actions.children)b.disabled=true;try{await task();}catch(error){progress.textContent=`${String(error?.message||error)} Saved capture retained; reopen to check its latest state.`;}finally{busy=false;for(const b of actions.children)b.disabled=false;}};
+    optimized.addEventListener('click',()=>localTask(async()=>{
+      const lock=beginExportLock();if(!lock)throw Error('Another export is running.');
+      try{
+        const prefs={...settings,chatExportIncludeOocDirectives:true,chatExportOptimizedInternal:true};
+        const updated=await loadExportHistory({session:{settings:prefs},lock,mode:'api',allowFallback:false,revalidateAll:true,onProgress:p=>progress.textContent=exportProgressText(p)});
+        if(!updated.complete||!exportLockRouteCurrent(lock)||!modal.isConnected)throw Error('Current history not verified.');
+        const data=await buildExportData(prefs,updated.diskOnly?[]:updated.messages,updated);
+        if(exportLockRouteCurrent(lock)&&modal.isConnected)showOptimizedDialog(data,prefs);
+      }finally{endExportLock(lock);}
+    }));
     roleCounts.addEventListener('click',()=>localTask(async()=>{
       const counts=await withSavedCheckpoint(status,async()=>{
         let result={user:0,bot:0,other:0,offBranch:0};
@@ -4714,12 +4820,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const archivePresetButton = makeExportButton("ds-chat-export-archive-preset", "Archive / Recovery Lab");
     archivePresetButton.title = "Prepare a private JSON recovery backup. Adds evidence options without unchecking existing choices or changing saved defaults.";
     const copyButton = makeExportButton("ds-chat-export-copy", "Copy");
+    const optimizedButton = makeExportButton("ds-chat-export-optimized", "Copy for ChatGPT…");
     const downloadButton = makeExportButton("ds-chat-export-download", "Download");
     const printButton = makeExportButton("ds-chat-export-print", "Print / Save PDF");
     const clearCheckpointButton = makeExportButton("ds-export-clear-checkpoint", "Clear saved capture…");
     const auditCheckpointButton=makeExportButton('ds-export-audit-checkpoint','Audit saved chain / copy report');
     const appendCheckpointButton=makeExportButton('ds-export-append-checkpoint','Fetch new messages');appendCheckpointButton.title='Append up to 25 API pages atomically if the saved head is found. Does not revalidate older edits.';
-    actions.append(archivePresetButton, apiHistoryButton, previousBackupButton, copyButton, downloadButton, printButton, appendCheckpointButton,auditCheckpointButton,clearCheckpointButton);
+    actions.append(archivePresetButton, apiHistoryButton, previousBackupButton, copyButton, optimizedButton, downloadButton, printButton, appendCheckpointButton,auditCheckpointButton,clearCheckpointButton);
 
     const compatibility = document.createElement("details");
     compatibility.className = "ds-export-compatibility";
@@ -4899,6 +5006,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if (status?.checkpoint) count.textContent += " " + exportSessionSummary(status);
       if(memories.checked){const m=memoryExportValue(workingData,opts());count.textContent+=m.status==='retrieved'||m.status==='empty-confirmed'?` · Memories: ${m.items.length} retrieved (separate snapshot).`:m.status==='not-fetched'?' · Memories will be read on export.':` · Memories: ${m.status}${m.reason?' ('+m.reason+')':''}.`;}
       if(status?.paginationRetries)count.textContent+=` · ${status.paginationRetries} smaller-page pagination ${status.paginationRetries===1?'retry':'retries'} (saved capture total).`;
+      if(status?.reason==="local-permission-memory-limit")count.textContent+=" In-memory safety limit reached. Enable local resumable storage in QoL Settings for the complete history.";
       if (status?.reason === "android-in-memory-limit") count.textContent += " Android in-memory safety limit reached. This is a partial capture; use desktop for the full history.";
       if (largePreviewSkipped) count.textContent += " Large-chat preview disabled; export is built once on action.";
     };
@@ -4938,7 +5046,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     };
     backdrop.addEventListener("click", close);
     closeButton.addEventListener("click", close);
-    const runHistoryMethod = async (method, button, { automatic = false, preserveRecoveryCapture = false, forceNew = false, continueRecovery = true, reviewRecovery=false, recoveryBoundaryOnly=false } = {}) => {
+    const runHistoryMethod = async (method, button, { automatic = false, preserveRecoveryCapture = false, forceNew = false, continueRecovery = true, reviewRecovery=false, recoveryBoundaryOnly=false,revalidateAll=false } = {}) => {
       if(memoryActionBusy||historyBusy&&(method!=="api"||forceNew||!continueRecovery))return false;
       if (activeLoadLock?.active) {
         activeLoadLock.cancelled = true;
@@ -4962,7 +5070,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       try {
-        const nextSettings = { ...settings, chatExportIncludeOocDirectives: ooc.checked, chatExportIncludeRulebook: rulebook.checked, chatExportIncludeRulebookState: rulebookState.checked, chatExportHistoryMode: method };
+        const nextSettings = { ...settings, chatExportIncludeOocDirectives: ooc.checked, chatExportIncludeRulebook: rulebook.checked, chatExportIncludeRulebookState: rulebookState.checked, chatExportHistoryMode: method, chatExportOptimizedInternal:revalidateAll };
 
         // Keep API and Native history fully separate, but keep ONE cumulative
         // Native capture session across retries/resumes. This prevents a 401 or
@@ -4986,7 +5094,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           forceNew,
           continueRecovery,
           reviewRecovery,
-          recoveryBoundaryOnly,
+          recoveryBoundaryOnly,revalidateAll,
           onProgress: progress => {
             if (progress.source === "api") {
               const total = progress.expectedCount ? ` / ${progress.expectedCount}` : "";
@@ -5212,8 +5320,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(ok)return true;
       workingData.captureStatus={...workingData.captureStatus,complete:false,previousRecoveryBackup:true,completeness:'previous-snapshot-not-currently-verified'};
       refresh();
-      return confirm('Could not verify current history. Use the retained partial backup instead?');
+      try{DS.diagEvent?.('chat-export','snapshot-fallback-offered',{source:'api-error',complete:false});}catch{}
+      return confirm('Current history could not be verified. Export the available snapshot (clearly marked unverified)? Cancel returns to Export, where you can use Refresh chat data (API) to retry.');
     }
+    optimizedButton.addEventListener("click", async () => {
+      if(activeLoadLock?.active||memoryActionBusy)return;
+      if(censored.checked){countNote.textContent='Optimized export preserves original text. Disable censorship explicitly before using Copy for ChatGPT.';return;}
+      if(!workingData.optimizedAccount||!workingData.includesOocDirectives||workingData.captureStatus?.complete!==true||workingData.captureStatus?.source!=='api'||workingData.captureStatus?.currentSessionTimings?.cachedMessagesReused||workingData.captureStatus?.incrementalSnapshot||workingData.captureStatus?.localGraphReview){
+        ooc.checked=true;
+        if(!await runHistoryMethod('api',optimizedButton,{revalidateAll:true,preserveRecoveryCapture:true,automatic:true}))return;
+      }
+      if(modal.isConnected&&exportDataCurrent(workingData))showOptimizedDialog(workingData,settings,()=>modal.isConnected&&!activeLoadLock?.active&&!censored.checked);
+    });
     copyButton.addEventListener("click", async () => {
       if (activeLoadLock?.active || memoryActionBusy) return;
       if(!await catchUpBeforeOutput())return;
@@ -5429,13 +5547,455 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     save.onclick=async()=>{if(!same()||!output.value)return;const ext=format.select.value==='markdown'?'md':'txt';const r=await downloadText(output.value,'text/plain;charset=utf-8','chat-summary.'+ext);status.textContent=r?.ok?'Summary download requested.':'Download unavailable. Copy the summary instead.';};
   };
 
+  // Local optimized sharing format. Never changes the native conversation.
+  const OPT_COPY_DEFAULTS = Object.freeze({mode:'full',format:'text',budget:0,recent:30,range:'1-50',context:0,bot:true,greeting:true,persona:false,definitions:false,generation:true,timestamps:false,durations:false,preview:false,partChars:25000,partMetadataFirst:true});
+  function optimizedPrefs(settings, override={}) {
+    const p={...OPT_COPY_DEFAULTS,...(settings.chatExportOptimizedPreferences||{}),...override};
+    for(const key of ['bot','greeting','persona','definitions','generation','timestamps','durations','preview','partMetadataFirst'])p[key]=p[key]===true;
+    p.mode=['full','recent','incremental','new','limited','range','bot'].includes(p.mode)?p.mode:'full';
+    p.format=['json','markdown'].includes(p.format)?p.format:'text';
+    for(const key of ['budget','recent','context'])p[key]=Math.min(key==='budget'?10000000:100000,Math.max(key==='recent'?1:0,Math.floor(Number(p[key])||0)));
+    p.partChars=Math.min(2000000,Math.max(1000,Math.floor(Number(p.partChars)||25000)));
+    if(p.mode==='bot')p.bot=true;
+    if(p.mode==='limited'&&!p.budget)p.budget=100000;
+    return p;
+  }
+  function optimizedRange(range,n){
+    const selected=new Set();
+    for(const part of String(range||'').split(',')){
+      const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d*))?$/);
+      const end=m?(m[2]===''?n:+(m[2]||m[1])):0;
+      if(!m||+m[1]<1||end<+m[1]||+m[1]>n||end>n)throw Error('Enter valid message numbers or ranges within 1–'+n+'.');
+      for(let i=+m[1];i<=end;i++)selected.add(i);
+    }
+    return selected;
+  }
+  function optimizedOmitted(rows,n){
+    const included=new Set(rows.map(r=>r.number)), ranges=[];
+    for(let i=1;i<=n;i++){if(included.has(i))continue;const lo=i;while(i<n&&!included.has(i+1))i++;ranges.push(lo===i?String(lo):lo+'–'+i);}
+    return ranges;
+  }
+  async function optimizedHash(value){
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)));
+    return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  function optimizedIdentityValue(m,type){
+    const identity=[m.optimizedText??m.text,m.speaker,m.role,m.previousId??null,type,m.images||[]];
+    // Keep existing fingerprints for nonempty messages; distinguish a newly
+    // observed unavailable/empty body without invalidating all old checkpoints.
+    if(['unavailable','empty-provided'].includes(m.contentAvailability))identity.push(m.contentAvailability);
+    return identity;
+  }
+  function optimizedGeneration(m,p){
+    const record=m.metadata||{};
+    const lines=metadataLines({...record,createdAt:p.timestamps?record.createdAt:null,elapsedMs:p.durations?record.elapsedMs:null});
+    return p.generation?lines:metadataLines({createdAt:p.timestamps?record.createdAt:null,elapsedMs:p.durations?record.elapsedMs:null});
+  }
+  async function optimizedBuild(data,p,prior=null){
+    if(data.captureStatus?.complete!==true||data.captureStatus?.source!=='api'||data.includesOocDirectives!==true||data.captureStatus?.currentSessionTimings?.cachedMessagesReused>0||data.captureStatus?.incrementalSnapshot||data.captureStatus?.localGraphReview||data.captureStatus?.savedGraphAudit?.activeChainOrderMatches===false||data.messages.some(m=>m.branchMembership==='off-branch')&&!data.captureStatus?.savedGraphAudit?.graphVerified)throw Error('Optimized copy requires a verified, ordered active API chain.');
+    const all=data.messages.filter(m=>m.branchMembership!=='off-branch'), n=all.length;
+    const rawActive=data.captureStatus.savedGraphAudit?.graphVerified?data.captureStatus.savedGraphAudit.verifiedActiveChainLength:data.captureStatus.rawUniqueCount;
+    if(Number.isSafeInteger(rawActive)&&rawActive!==n)throw Error('Some active-chain identities have no exportable row. Revalidate the capture before optimized copying.');
+    const priorRows=prior?.rows||[], old=new Map(priorRows.map(r=>[r.id,r]));
+    const rows=[], ids=new Set(), fingerprints=[];
+    for(let i=0;i<n;i++){
+      const m=all[i],id=String(m.id||''),type=exportMessageType(m).messageType;
+      if(!id||ids.has(id))throw Error('Stable, unique message IDs are required for optimized copy.');
+      ids.add(id);
+      const row={number:i+1,speaker:m.speaker,text:m.optimizedText??m.text,...(m.contentAvailability==='unavailable'?{contentAvailability:'unavailable'}:{}),...(type!=='normal'&&type!=='unknown'?{type}:{}),...(m.images?.length?{images:m.images}:{}),...(p.timestamps&&(m.createdAt||m.metadata?.createdAt)?{timestamp:m.createdAt||m.metadata.createdAt}:{}),...(p.durations&&Number.isFinite(m.metadata?.elapsedMs)?{durationMs:m.metadata.elapsedMs}:{})};
+      // Hash actual text, identity, predecessor and speaker; generation display
+      // settings do not invalidate the checkpoint when preferences change.
+      const hash=await optimizedHash(optimizedIdentityValue(m,type));
+      const previous=old.get(id), changed=previous&&(previous.hash!==hash||previous.number!==i+1);
+      fingerprints.push({id,hash,number:i+1});
+      if(['incremental','new'].includes(p.mode)){row.id=id;row.change=previous?(changed?'corrected':'context'):'new';if(previous&&previous.number!==row.number)row.previousNumber=previous.number;}
+      row.generation=optimizedGeneration(m,{...p,timestamps:false,durations:false});
+      if(!row.generation.length)delete row.generation;
+      rows.push(row);
+      if(i%512===511)await new Promise(r=>setTimeout(r,0));
+    }
+    const removed=p.mode==='incremental'?priorRows.filter(r=>!ids.has(r.id)).map(r=>({number:r.number,id:r.id})): [];
+    const optimizedRangeSet=p.mode==='range'?optimizedRange(p.range,n):null;
+    let targets=p.mode==='bot'?[]:p.mode==='recent'?rows.slice(-p.recent):p.mode==='range'?rows.filter(r=>optimizedRangeSet.has(r.number)):p.mode==='new'?rows.filter(r=>r.change==='new'):p.mode==='incremental'?rows.filter(r=>r.change!=='context'):rows;
+    // Range parsing is done once rather than per row.
+    function choose(selected){
+      const numbers=new Set(selected.map(r=>r.number)), context=new Set();
+      if(p.context&&p.mode!=='full')for(const r of selected){if(numbers.has(r.number-1))continue;for(let j=Math.max(1,r.number-p.context);j<r.number;j++)if(!numbers.has(j))context.add(j);}
+      return rows.filter(r=>numbers.has(r.number)||context.has(r.number)).map(r=>context.has(r.number)?{...r,change:'context'}:{...r});
+    }
+    const bot=data.botInfo||{}, header={format:'SpicyChat QoL optimized conversation',version:1,chat:data.chatUrl,exportedAt:data.exportedAt,activeMessages:n,history:'verified-active-chain',mode:p.mode};
+    if(['incremental','new'].includes(p.mode))header.previousCopy=prior?.at||null;
+    if(p.bot){const b={};for(const key of ['name','creator','description','profileUrl','tags',...(p.definitions?['personality','scenario','lorebook','examples','definition']:[])])if(bot[key]?.length)b[key]=bot[key];if(Object.keys(b).length)header.bot=b;}
+    if(p.greeting){const greeting=[bot.greeting,...(bot.alternateGreetings||[])].filter(x=>typeof x==='string'&&x.trim());
+      const unique=[...new Map(greeting.map(x=>[x.trim(),x])).values()].filter(x=>x.trim()!==String(bot.description||'').trim());
+      if(unique.length)header.greetings=unique;}
+    if(p.persona&&data.activePersonaAtExport){const person=data.activePersonaAtExport;const safe={};for(const k of ['name','description','highlights'])if(typeof person[k]==='string'&&person[k])safe[k]=person[k];if(Object.keys(safe).length)header.persona=safe;}
+    function render(selected){
+      const included=choose(selected), omitted=optimizedOmitted(included,n), h={...header,included:included.length,omitted:n-included.length,...(omitted.length?{omittedRanges:omitted}:{}),...(removed.length?{removed}: {})};
+      // Common observed generation details appear once; unknown rows are
+      // not given inferred model evidence.
+      if(h.greetings&&included.some(r=>r.number===1)){h.greetings=h.greetings.filter(x=>x.trim()!==String(rows[0]?.text||'').trim());if(!h.greetings.length)delete h.greetings;}
+      let last=null, common=null;
+      const known=included.filter(r=>r.generation).map(r=>JSON.stringify(r.generation));
+      if(known.length&&known.every(x=>x===known[0])){common=JSON.parse(known[0]);h.generation=common;h.generationScope='observed settings only';}
+      const compact=included.map(r=>{const copy={...r};const current=copy.generation?JSON.stringify(copy.generation):null;if(common||current===last)delete copy.generation;if(current)last=current;return copy;});
+      let text;
+      if(p.format==='json')text=JSON.stringify({...h,messages:compact});
+      else{
+        const lines=[h.format,'Chat: '+h.chat,'Exported: '+h.exportedAt,'Verified active messages: '+n+' | Included: '+included.length+' | Omitted: '+h.omitted,'Mode: '+p.mode];
+        if(h.previousCopy)lines.push('Previous copy: '+h.previousCopy);
+        if(['incremental','new'].includes(p.mode))lines.push('New = not previously copied; corrected = changed or moved; context = overlap.');
+        if(h.bot)for(const [k,v] of Object.entries(h.bot))lines.push(k+': '+(Array.isArray(v)?v.join(', '):v));
+        if(h.greetings)lines.push('Greeting context:\n'+h.greetings.join('\n\n'));
+        if(h.persona)lines.push('Active persona at export: '+JSON.stringify(h.persona));
+        if(h.generation)lines.push('Generation (observed settings): '+h.generation.join(' · '));
+        if(omitted.length)lines.push('Omitted message ranges: '+omitted.join(', '));
+        if(removed.length)lines.push('Removed from active chain (previous numbering): '+removed.map(r=>r.number).join(', '));
+        text=lines.join('\n')+'\n\n'+compact.map(r=>r.number+'. '+r.speaker+(r.type?' ['+r.type+']':'')+(r.contentAvailability==='unavailable'?' [message content unavailable]':'')+(r.change?' ['+r.change+(r.previousNumber?' from #'+r.previousNumber:'')+']':'')+(r.timestamp?' ['+r.timestamp+']':'')+(r.durationMs!=null?' ['+r.durationMs+' ms]':'')+(r.generation?' ['+r.generation.join(' · ')+']':r.generationUnavailable?' [generation details unavailable]':'')+'\n'+r.text+(r.images?.length?'\nImage links: '+r.images.join(' '):'')).join('\n\n');
+      }
+      return {text,included,omitted,removed,header:h,compact};
+    }
+    let result=render(targets);
+    if(p.budget&&result.text.length>p.budget){
+      // Fit complete messages (most recent first); never silently cut content.
+      let lo=0,hi=targets.length;while(lo<hi){const mid=Math.ceil((lo+hi)/2);const trial=render(targets.slice(targets.length-mid));if(trial.text.length<=p.budget)lo=mid;else hi=mid-1;}
+      result=render(targets.slice(targets.length-lo));
+      if(result.text.length>p.budget||(!lo&&targets.length))throw Error('The character budget cannot fit a complete selected message and its required context. Increase the budget or reduce context.');
+      result.limited=true;
+    }
+    const sent=new Map((p.mode==='full'&&result.included.length===n?[]:priorRows).map(r=>[r.id,r]));for(const r of removed)sent.delete(r.id);
+    for(const r of result.included){const fp=fingerprints[r.number-1];if(p.mode==='new'&&r.change==='context'&&old.has(fp.id))continue;sent.set(fp.id,fp);}
+    return {...result,checkpoint:{version:1,at:data.exportedAt,rows:[...sent.values()]},total:n,original:makePlainText(data,{includeBotInfo:true,includeGenerationDetails:true,numberMessages:true,includeImageLinks:true}).length};
+  }
+  async function optimizedCheckpoint(data,fn,{reset=false}={}){
+    const scope=await exportAccountScope(), ids=chatRouteIds();
+    if(!scope||scope!==data.optimizedAccount||!hasExactExportConversation(ids)||!exportDataCurrent(data))throw Error('Native account or conversation not verified. Optimized checkpoint unavailable.');
+    const key='dsqOptimizedCopyV1:'+await optimizedHash([scope,ids.conversationId,ids.characterId]);
+    const verify=async()=>exportDataCurrent(data)&&await exportAccountScope()===scope;
+    const run=async()=>{if(!await verify())throw Error('Account or chat changed.');
+      const stored=(await DS.storageGet([key],{strict:true}))[key];
+      if(!reset&&stored!=null&&(stored.version!==1||!Array.isArray(stored.rows)||stored.rows.some(r=>typeof r.id!=='string'||!/^[a-f0-9]{64}$/.test(r.hash||'')||!Number.isSafeInteger(r.number)||r.number<1)))throw Error('Invalid optimized checkpoint; reset it before incremental use.');
+      const prior=reset?null:stored||null;
+      const save=async checkpoint=>{if(!await verify())throw Error('Account or chat changed; checkpoint not advanced.');
+        if(await DS.storageSet({[key]:checkpoint},{immediate:true})!==true)throw Error('Clipboard copied, but checkpoint was not saved.');
+        const read=(await DS.storageGet([key],{strict:true}))[key];if(JSON.stringify(read)!==JSON.stringify(checkpoint))throw Error('Checkpoint write was not verified.');};
+      return fn(prior,save,verify);
+    };
+    if(navigator.locks?.request)return navigator.locks.request(key,run);
+    // Do not risk two WebViews committing inconsistent checkpoint histories.
+    return fn(null,async()=>{throw Error('Checkpoint not saved: local locking unavailable.');},verify);
+  }
+  function optimizedStats(r){return r.original.toLocaleString()+' original → '+r.text.length.toLocaleString()+' optimized characters · ~'+Math.ceil(r.text.length/4).toLocaleString()+' estimated tokens · '+((1-r.text.length/Math.max(1,r.original))*100).toFixed(1)+'% saved · '+r.included.length+' included / '+(r.total-r.included.length)+' omitted'+(r.limited?' · Budget limited':'');}
+  async function optimizedCopy(data,p,{clipboard=null,active=()=>true,download=false,preview=false}={}){
+    return optimizedCheckpoint(data,async(prior,save,verify)=>{
+      if(['incremental','new'].includes(p.mode)&&!navigator.locks?.request)throw Error('Incremental copy requires local checkpoint locking on this device.');
+      const r=await optimizedBuild(data,p,prior);
+      const report=optimizedStats(r);DS.setQuickStatus?.(report);
+      try{DS.diagEvent?.('chat-export','optimized-prepared',{mode:p.mode,format:p.format,activeMessages:r.total,included:r.included.length,omitted:r.total-r.included.length,originalChars:r.original,optimizedChars:r.text.length,budgetLimited:r.limited===true});}catch{}
+      if((preview||p.preview||r.limited)&&!confirm(report+'\n\n'+r.text.slice(0,1600)+(r.text.length>1600?'\n… (preview only)':'')+'\n\nContinue?'))return false;
+      if(!active()||!await verify())return false;
+      if(download){const saved=await downloadText(r.text,p.format==='json'?'application/json':p.format==='markdown'?'text/markdown':'text/plain',safeBaseName(data.botInfo?.name)+'-optimized.'+(p.format==='json'?'json':p.format==='markdown'?'md':'txt'));return !!saved?.ok;}
+      const ok=clipboard?await clipboard.write(r.text,active):await copyTextValue(r.text,{active});
+      if(ok&&active()&&p.mode!=='bot'){try{await save(r.checkpoint);}catch(e){DS.setQuickStatus?.(String(e.message||e));return true;}DS.setQuickStatus?.('Copied. '+report);}
+      return ok;
+    });
+  }
+  // Bounded disk-backed optimized export. Only fingerprints, row lengths and
+  // selection flags survive the first pass; message bodies are read in pages.
+  const OPT_DISK_MEMORY_CHARS=4000000, OPT_DISK_MAX_ROWS=150000;
+  function optimizedDiskRow(m,p,number,previous){
+    const type=exportMessageType(m).messageType,id=String(m.id||'');
+    const row={number,speaker:m.speaker,text:m.optimizedText??m.text,...(m.contentAvailability==='unavailable'?{contentAvailability:'unavailable'}:{}),...(type!=='normal'&&type!=='unknown'?{type}:{}),...(m.images?.length?{images:m.images}:{}),...(p.timestamps&&(m.createdAt||m.metadata?.createdAt)?{timestamp:m.createdAt||m.metadata.createdAt}:{}),...(p.durations&&Number.isFinite(m.metadata?.elapsedMs)?{durationMs:m.metadata.elapsedMs}:{})};
+    const generation=optimizedGeneration(m,{...p,timestamps:false,durations:false});
+    if(generation.length)row.generation=generation;
+    if(['incremental','new'].includes(p.mode)){row.id=id;row.change=previous?.change||'new';if(previous?.number&&previous.number!==number)row.previousNumber=previous.number;}
+    return row;
+  }
+  function optimizedDiskEncode(row,p,context=false,omitGeneration=false){
+    const r={...row};
+    if(context){r.change='context';delete r.previousNumber;}
+    if(omitGeneration)delete r.generation;
+    if(p.format==='json')return JSON.stringify(r);
+    return r.number+'. '+r.speaker+(r.type?' ['+r.type+']':'')+(r.contentAvailability==='unavailable'?' [message content unavailable]':'')+(r.change?' ['+r.change+(r.previousNumber?' from #'+r.previousNumber:'')+']':'')+(r.timestamp?' ['+r.timestamp+']':'')+(r.durationMs!=null?' ['+r.durationMs+' ms]':'')+(r.generation?' ['+r.generation.join(' · ')+']':'')+'\n'+r.text+(r.images?.length?'\nImage links: '+r.images.join(' '):'');
+  }
+  function optimizedDiskHeader(data,p,prior,rows,selected,removed,greetings,generation){
+    const n=rows.length, included=selected.size, omitted=optimizedOmitted([...selected.keys()].map(number=>({number})),n);
+    const h={format:'SpicyChat QoL optimized conversation',version:1,chat:data.chatUrl,exportedAt:data.exportedAt,activeMessages:n,history:'verified-active-chain',mode:p.mode,included,omitted:n-included};
+    if(['incremental','new'].includes(p.mode)&&prior?.at)h.previousCopy=prior.at;
+    if(omitted.length)h.omittedRanges=omitted;
+    if(removed.length)h.removed=removed;
+    if(p.bot){const b={};for(const k of ['name','creator','description','profileUrl','tags',...(p.definitions?['personality','scenario','lorebook','examples','definition']:[])])if(data.botInfo?.[k]?.length)b[k]=data.botInfo[k];if(Object.keys(b).length)h.bot=b;}
+    if(p.greeting&&greetings.length){h.greetings=greetings.filter(g=>!selected.has(1)||!g.first).map(g=>g.text);if(!h.greetings.length)delete h.greetings;}
+    if(p.persona&&data.activePersonaAtExport){const a={};for(const k of ['name','description','highlights'])if(typeof data.activePersonaAtExport[k]==='string'&&data.activePersonaAtExport[k])a[k]=data.activePersonaAtExport[k];if(Object.keys(a).length)h.persona=a;}
+    if(generation){h.generation=generation;h.generationScope='observed settings only';}
+    if(p.format==='json')return JSON.stringify(h).slice(0,-1)+',"messages":[';
+    const lines=[h.format,'Chat: '+h.chat,'Exported: '+h.exportedAt,'Verified active messages: '+n+' | Included: '+included+' | Omitted: '+h.omitted,'Mode: '+p.mode];
+    if(h.previousCopy)lines.push('Previous copy: '+h.previousCopy);
+    if(['incremental','new'].includes(p.mode))lines.push('New = not previously copied; corrected = changed or moved; context = overlap.');
+    if(h.bot)for(const [k,v] of Object.entries(h.bot))lines.push(k+': '+(Array.isArray(v)?v.join(', '):v));
+    if(h.greetings)lines.push('Greeting context:\n'+h.greetings.join('\n\n'));
+    if(h.persona)lines.push('Active persona at export: '+JSON.stringify(h.persona));
+    if(h.generation)lines.push('Generation (observed settings): '+h.generation.join(' · '));
+    if(omitted.length)lines.push('Omitted message ranges: '+omitted.join(', '));
+    if(removed.length)lines.push('Removed from active chain (previous numbering): '+removed.map(r=>r.number).join(', '));
+    return lines.join('\n')+'\n\n';
+  }
+  async function optimizedDiskPlan(data,p,prior,active,verify,onProgress){
+    const status=data.captureStatus;
+    if(!status?.diskOnly||status.complete!==true||status.source!=='api'||status.currentSessionTimings?.cachedMessagesReused>0||status.incrementalSnapshot||status.localGraphReview||status.previousRecoveryBackup||status.savedGraphAudit?.activeChainOrderMatches===false||data.includesOocDirectives!==true)throw Error('A fresh verified ordered active chain is required for optimized export.');
+    const guard=()=>{if(!active()||!exportSameChat(status.checkpointIds))throw Error('Conversation changed; optimized export stopped.');};
+    if(!await verify())throw Error('Native account changed.');
+    const metadata=p.generation||p.timestamps||p.durations?await loadGenerationMetadata():{};
+    const batches=()=>checkpointExportRows(status,true,metadata,undefined,false,p.generation);
+    const records=[],seen=new Set(),old=new Map((prior?.rows||[]).map(r=>[r.id,r])),greetings=[...new Set([data.botInfo?.greeting,...(data.botInfo?.alternateGreetings||[])].filter(x=>typeof x==='string'&&x.trim()&&x.trim()!==String(data.botInfo?.description||'').trim()).map(x=>x.trim()))].map(text=>({text,first:false}));
+    let original=0;
+    for await(const page of batches()){
+      guard();
+      for(const m of page){
+        if(m.branchMembership==='off-branch')continue;
+        const id=String(m.id||''),number=records.length+1;
+        if(!id||seen.has(id)||number>OPT_DISK_MAX_ROWS)throw Error('Invalid or oversized active-chain identity index.');
+        seen.add(id);
+        const hash=await optimizedHash(optimizedIdentityValue(m,exportMessageType(m).messageType)),previous=old.get(id);
+        const change=previous?(previous.hash!==hash||previous.number!==number?'corrected':'context'):'new';
+        const row=optimizedDiskRow(m,p,number,{number:previous?.number,change});
+        if(number===1)for(const g of greetings)g.first=g.text===String(row.text||'').trim();
+        const lengths=[optimizedDiskEncode(row,p).length,optimizedDiskEncode(row,p,true).length,optimizedDiskEncode(row,p,false,true).length,optimizedDiskEncode(row,p,true,true).length];
+        records.push({id,hash,number,previousNumber:previous?.number,change,lengths,generation:row.generation?JSON.stringify(row.generation):null});
+        original+=makePlainText({...data,messages:[m]},{bodyOnly:true,numberMessages:true,offset:number-1,includeGenerationDetails:true,includeImageLinks:true}).length+(number>1?2:0);
+      }
+      onProgress?.('Checking saved messages · '+records.length.toLocaleString());
+    }
+    if(!records.length||!await verify())throw Error('Active chain unavailable or account changed.');
+    const expected=status.savedGraphAudit?.graphVerified?status.savedGraphAudit.verifiedActiveChainLength:status.rawUniqueCount??status.allActiveCount;
+    if(Number.isSafeInteger(expected)&&expected!==records.length)throw Error('Active-chain message count differs from the verified capture.');
+    const n=records.length,range=p.mode==='range'?optimizedRange(p.range,n):null,targets=records.filter(r=>p.mode==='bot'?false:p.mode==='recent'?r.number>n-p.recent:p.mode==='range'?range.has(r.number):p.mode==='new'?r.change==='new':p.mode==='incremental'?r.change!=='context':true);
+    const removed=p.mode==='incremental'?(prior?.rows||[]).filter(r=>!seen.has(r.id)).map(r=>({number:r.number,id:r.id})):[];
+    const suffix=p.format==='json'?']}':'',sep=p.format==='json'?',':'\n\n';
+    function choose(count){
+      const selected=new Map();let last=0;
+      for(let i=targets.length-count;i<targets.length;i++){
+        const num=targets[i].number;
+        if(p.mode!=='full')for(let j=Math.max(last+1,1,num-p.context);j<num;j++)selected.set(j,true);
+        selected.set(num,false);last=num;
+      }
+      let common=null,mixed=false;
+      for(const num of selected.keys()){const gen=records[num-1].generation;if(gen){if(common===null)common=gen;else if(common!==gen)mixed=true;}}
+      const generation=common&&!mixed?JSON.parse(common):null;
+      const header=optimizedDiskHeader(data,p,prior,records,selected,removed,greetings,generation);
+      let length=header.length+suffix.length+Math.max(0,selected.size-1)*sep.length;
+      for(const [num,context] of selected)length+=records[num-1].lengths[(context?1:0)+(generation?2:0)];
+      return {selected,generation,header,length};
+    }
+    let plan=choose(targets.length),limited=false;
+    if(p.budget&&plan.length>p.budget){let lo=0,hi=targets.length;while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(choose(mid).length<=p.budget)lo=mid;else hi=mid-1;}plan=choose(lo);limited=true;if(plan.length>p.budget||!lo&&targets.length)throw Error('Budget cannot fit one complete selected message and required context.');}
+    const sent=new Map((p.mode==='full'&&plan.selected.size===n?[]:prior?.rows||[]).map(r=>[r.id,r]));
+    for(const r of removed)sent.delete(r.id);
+    for(const num of plan.selected.keys()){const {id,hash,number}=records[num-1];if(p.mode==='new'&&plan.selected.get(num)&&old.has(id))continue;sent.set(id,{id,hash,number});}
+    original+=streamExportHeader(data,{format:'text',includeBotInfo:true,numberMessages:true,includeGenerationDetails:true,includeImageLinks:true},n).length;
+    async function* fragments(){
+      yield plan.header;let number=0,emitted=0,length=plan.header.length;
+      for await(const page of batches()){
+        guard();
+        for(const m of page){
+          if(m.branchMembership==='off-branch')continue;
+          const rec=records[number++];
+          if(!rec||rec.id!==String(m.id||''))throw Error('Saved row identity changed during export.');
+          if(!plan.selected.has(number))continue;
+          const hash=await optimizedHash(optimizedIdentityValue(m,exportMessageType(m).messageType));
+          if(hash!==rec.hash)throw Error('Saved row changed during export.');
+          const row=optimizedDiskRow(m,p,number,{number:rec.previousNumber,change:rec.change});
+          const out=(emitted++?sep:'')+optimizedDiskEncode(row,p,plan.selected.get(number),!!plan.generation);length+=out.length;yield out;
+        }
+      }
+      if(number!==n||emitted!==plan.selected.size||length+suffix.length!==plan.length||!await verify())throw Error('Saved export changed before completion.');
+      if(suffix)yield suffix;
+    }
+    return {fragments,length:plan.length,original,total:n,included:plan.selected.size,limited,checkpoint:{version:1,at:data.exportedAt,rows:[...sent.values()]}};
+  }
+  function optimizedDiskStats(r){return '~'+r.original.toLocaleString()+' original → '+r.length.toLocaleString()+' optimized characters · ~'+Math.ceil(r.length/4).toLocaleString()+' estimated tokens · '+((1-r.length/Math.max(1,r.original))*100).toFixed(1)+'% estimated saved · '+r.included+' included / '+(r.total-r.included)+' omitted'+(r.limited?' · Budget limited':'');}
+  async function optimizedDiskAction(data,p,{active=()=>true,download=false,preview=false,handle=null,onProgress=()=>{}}={}){
+    return optimizedCheckpoint(data,async(prior,save,verify)=>withSavedCheckpoint(data.captureStatus,async()=>{
+      if(['incremental','new'].includes(p.mode)&&!navigator.locks?.request)throw Error('Incremental copy requires local checkpoint locking.');
+      const r=await optimizedDiskPlan(data,p,prior,active,verify,onProgress),report=optimizedDiskStats(r);
+      try{DS.diagEvent?.('chat-export','optimized-disk-prepared',{mode:p.mode,format:p.format,activeMessages:r.total,included:r.included,omitted:r.total-r.included,estimatedOriginalChars:r.original,optimizedChars:r.length,budgetLimited:r.limited===true,directFile:!!handle});}catch{}
+      onProgress(report);
+      if(!preview&&!handle&&r.length>OPT_DISK_MEMORY_CHARS)throw Error('This output is too large for the bounded clipboard/download path. Choose a shorter range or use Save directly to file.');
+      let writer=null,parts=[],prefix='';
+      try{
+        if(handle){if((p.preview||r.limited)&&!confirm(report+'\n\nSave the complete selected messages to the chosen file?'))return false;writer=await handle.createWritable();}
+        let written=0;
+        for await(const part of r.fragments()){
+          if(!active())throw Error('Export stopped.');
+          if(writer)await writer.write(part);
+          else if(preview){if(prefix.length<12000)prefix+=part.slice(0,12000-prefix.length);}
+          else parts.push(part);
+          written+=part.length;
+        }
+        if(written!==r.length||!await verify()||!active())throw Error('Export changed; not confirmed.');
+        if(preview)return {report,text:prefix};
+        if(writer){await writer.close();writer=null;onProgress('File saved. '+report);return true;}
+        const text=parts.join('');
+        if((p.preview||r.limited)&&!confirm(report+'\n\n'+text.slice(0,1600)+'\n\nContinue?'))return false;
+        if(!active()||!await verify())return false;
+        if(download){const saved=await downloadText(text,p.format==='json'?'application/json':p.format==='markdown'?'text/markdown':'text/plain',safeBaseName(data.botInfo?.name)+'-optimized.'+(p.format==='json'?'json':p.format==='markdown'?'md':'txt'));return !!saved?.ok;}
+        const ok=await copyTextValue(text,{active});
+        if(ok&&active()&&p.mode!=='bot'){try{await save(r.checkpoint);}catch(e){onProgress(String(e.message||e));return true;}onProgress('Copied. '+report);}
+        return ok;
+      }catch(e){if(writer)await writer.abort().catch(()=>{});throw e;}
+    }));
+  }
+  // A part is rendered only when copied. Existing checkpoint stays unchanged
+  // until every numbered part has been copied successfully in sequence.
+  function optimizedPartText(header,rows,p,index,total){
+    const h={...header,part:index,parts:total,partMessages:rows.length};
+    delete h.included;delete h.omitted;delete h.omittedRanges;
+    if(index>1){delete h.removed;if(p.partMetadataFirst){delete h.bot;delete h.greetings;delete h.persona;}}
+    if(rows.length)h.partMessageRange=[rows[0].number,rows.at(-1).number];
+    if(p.format==='json')return JSON.stringify({...h,messages:rows});
+    const lines=[h.format,'Chat: '+h.chat,'Exported: '+h.exportedAt,'Part '+index+' of '+total+' · '+h.activeMessages+' verified active messages'];
+    if(h.partMessageRange)lines.push('Original message positions: '+h.partMessageRange.join('–')+' (selected positions shown below)');
+    if(h.previousCopy)lines.push('Previous copy: '+h.previousCopy);
+    if(h.bot)for(const [k,v] of Object.entries(h.bot))lines.push(k+': '+(Array.isArray(v)?v.join(', '):v));
+    if(h.greetings)lines.push('Greeting context:\n'+h.greetings.join('\n\n'));
+    if(h.persona)lines.push('Active persona at export: '+JSON.stringify(h.persona));
+    if(h.generation)lines.push('Generation (observed settings): '+h.generation.join(' · '));
+    if(h.removed?.length)lines.push('Removed from active chain (previous numbering): '+h.removed.map(r=>r.number).join(', '));
+    return lines.join('\n')+'\n\n'+rows.map(r=>(r.messageSegment?'[Message #'+r.number+' continuation '+r.messageSegment.index+'/'+r.messageSegment.total+']\n':'')+optimizedDiskEncode(r,p)).join('\n\n');
+  }
+  function optimizedPartPlan(result,p){
+    const groups=[],budget=p.partChars,header=result.header;
+    let group=[],index=1,bodyLength=0;
+    const sep=p.format==='json'?1:2;
+    // Reserve maximum part-number width while planning; rendering with the
+    // actual total cannot make a part larger than its reserved size.
+    const headerLength=(part,first,last)=>{
+      const fake=part===1?1:999999;
+      const h={...header,part:fake,parts:999999,partMessages:999999,partMessageRange:[first,last]};
+      if(part>1){delete h.removed;if(p.partMetadataFirst){delete h.bot;delete h.greetings;delete h.persona;}}
+      delete h.included;delete h.omitted;delete h.omittedRanges;
+      if(p.format==='json')return JSON.stringify({...h,messages:[]}).length;
+      return optimizedPartText(header,[{number:first,speaker:'',text:''},{number:last,speaker:'',text:''}],p,fake,999999).length-optimizedDiskEncode({number:first,speaker:'',text:''},p).length-optimizedDiskEncode({number:last,speaker:'',text:''},p).length-2;
+    };
+    const rowSize=r=>p.format==='json'?JSON.stringify(r).length:optimizedDiskEncode(r,p).length+(r.messageSegment?('[Message #'+r.number+' continuation '+r.messageSegment.index+'/'+r.messageSegment.total+']\n').length:0);
+    const flush=()=>{if(group.length){groups.push(group);group=[];bodyLength=0;index++;}};
+    for(const row of result.compact){
+      const size=rowSize(row);
+      if(group.length&&headerLength(index,group[0].number,row.number)+bodyLength+sep+size>budget)flush();
+      if(headerLength(index,row.number,row.number)+size<=budget){bodyLength+=(group.length?sep:0)+size;group.push(row);continue;}
+      // An individual message larger than one part can be split, retaining
+      // the exact original string, its message number and segment indicators.
+      flush();const text=String(row.text??''),segments=[];let offset=0;
+      if(!text.length)throw Error('Part limit cannot fit message metadata. Increase the limit or omit optional metadata.');
+      while(offset<text.length){
+        const part=index+segments.length;
+        const make=end=>({...row,text:text.slice(offset,end),...(segments.length?{images:undefined,generation:undefined}:{}),messageSegment:{index:999999,total:999999}});
+        let lo=offset,hi=text.length;
+        while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(headerLength(part,row.number,row.number)+rowSize(make(mid))<=budget)lo=mid;else hi=mid-1;}
+        if(lo<text.length&&lo>offset&&/^[\uD800-\uDBFF]$/.test(text[lo-1]))lo--;
+        if(lo<=offset)throw Error('Part limit cannot fit the message header or one complete character. Increase the limit or omit optional metadata.');
+        segments.push(make(lo));offset=lo;
+        if(segments.length>10000)throw Error('Too many message segments. Increase the part limit.');
+      }
+      for(let i=0;i<segments.length;i++){segments[i].messageSegment={index:i+1,total:segments.length};groups.push([segments[i]]);index++;}
+    }
+    flush();
+    if(!groups.length)groups.push([]);
+    for(let i=0;i<groups.length;i++)if(optimizedPartText(header,groups[i],p,i+1,groups.length).length>budget)throw Error('Part metadata exceeds the character limit. Increase it or remove optional context.');
+    return {header,groups};
+  }
+  function showOptimizedDialog(data,settings,active=()=>true){
+    const p=optimizedPrefs(settings), dialog=document.createElement('dialog');
+    dialog.id='ds-optimized-copy-dialog';dialog.dataset.dsOwned='1';
+    dialog.setAttribute('aria-labelledby','ds-opt-title');
+    const title=document.createElement('h2');title.id='ds-opt-title';title.textContent='Copy for ChatGPT';dialog.append(title);
+    const disk=data.captureStatus?.diskOnly===true;
+    const section=(heading,className='')=>{
+      const fieldset=document.createElement('fieldset');fieldset.className='ds-opt-section '+className;
+      const legend=document.createElement('legend');legend.textContent=heading;fieldset.append(legend);
+      const body=document.createElement('div');body.className='ds-opt-grid';fieldset.append(body);dialog.append(fieldset);
+      return {fieldset,body};
+    };
+    const formatSection=section('Export format');
+    const metaSection=section('Include in export','ds-opt-metadata');
+    const partsSection=section('Numbered parts');
+    partsSection.fieldset.hidden=disk;
+    const controls={},fields={};
+    const addField=(key,field,control,host)=>{fields[key]=field;controls[key]=control;field.classList.add('ds-opt-field');host.append(field);};
+    const select=(key,label,values)=>{const c=makeExportSelect('ds-opt-'+key,label,values);c.select.value=String(p[key]);addField(key,c.label,c.select,formatSection.body);};
+    select('format','Format',[['text','Optimized TXT'],['markdown','Optimized Markdown'],['json','Optimized JSON']]);
+    select('copyAction','Default Copy action',[['original','Original export'],['text','Optimized TXT'],['json','Optimized JSON'],['ask','Ask / configuration']]);controls.copyAction.value=settings.chatExportCopyAction||'original';
+    select('mode','Mode',[['full','Full optimized'],['recent','Recent messages'],['incremental','New and modified messages'],['new','New messages only'],['limited','Character limited'],['range','Custom range'],['bot','Chatbot information only']]);
+    const number=(key,label,type='number',host=formatSection.body)=>{const l=document.createElement('label'),i=document.createElement('input');i.id='ds-opt-'+key;i.type=type;i.value=String(p[key]);l.textContent=label;l.append(i);addField(key,l,i,host);};
+    const budgetOptions=[0,10000,25000,50000,100000,200000];select('budgetPreset','Character budget',[...budgetOptions.map(n=>[String(n),n?n.toLocaleString():'Unlimited']),['custom','Custom']]);controls.budgetPreset.value=budgetOptions.includes(p.budget)?String(p.budget):'custom';
+    number('budget','Custom character budget');number('recent','Recent messages');number('range','Message range (e.g. 1-20, 25 or 101-)','text');number('context','Preceding context messages');number('partChars','Maximum characters per copied part','number',partsSection.body);
+    const check=(key,label,host)=>{const c=makeExportCheckbox('ds-opt-'+key,label);c.input.checked=p[key];controls[key]=c.input;host.append(c.label);};
+    for(const [key,label] of [['bot','Bot info'],['greeting','Greeting context'],['persona','Private persona info'],['definitions','Include available private/public definition fields'],['generation','Generation settings'],['timestamps','Real-world timestamps'],['durations','Generation durations'],['preview','Preview before copying']])check(key,label,metaSection.body);
+    check('partMetadataFirst','Bot and Persona metadata in first part only',partsSection.body);
+    const updateFields=()=>{fields.budget.hidden=controls.budgetPreset.value!=='custom';fields.recent.hidden=controls.mode.value!=='recent';fields.range.hidden=controls.mode.value!=='range';};
+    controls.mode.addEventListener('change',updateFields);controls.budgetPreset.addEventListener('change',updateFields);updateFields();
+    const status=document.createElement('p');status.className='ds-opt-status';status.setAttribute('role','status');
+    const h=data.captureStatus||{};
+    status.textContent='History: '+(h.source||'unknown')+' · '+(h.completeness||'unverified')+' · '+(h.expectedCount>0?'Native advisory '+h.expectedCount.toLocaleString():'Native count unavailable')+' · '+(h.messageCount??data.messages.length).toLocaleString()+' captured messages. '+(h.currentSessionTimings?.cachedMessagesReused?'Older cached bodies may not have been revalidated.':'')+' The preview calculates the selected range, characters and estimated tokens.';
+    dialog.append(status);
+    const previewHost=document.createElement('div');previewHost.className='ds-opt-preview';previewHost.hidden=true;dialog.append(previewHost);
+    const renderPreview=text=>{const pre=document.createElement('textarea');pre.readOnly=true;pre.value=text;pre.setAttribute('aria-label','Optimized export preview');previewHost.replaceChildren(pre);previewHost.hidden=false;};
+    const footer=document.createElement('div');footer.className='ds-opt-footer';dialog.append(footer);
+    const actions=(host=footer)=>{const row=document.createElement('div');row.className='ds-opt-actions';host.append(row);return row;};
+    const primaryActions=actions(),partActions=actions(partsSection.fieldset),preferencesActions=actions(),maintenanceActions=actions();
+    const get=()=>{const out={};for(const [k,c] of Object.entries(controls))out[k]=c.type==='checkbox'?c.checked:c.value;out.budget=out.budgetPreset==='custom'?out.budget:Number(out.budgetPreset);delete out.budgetPreset;delete out.copyAction;return optimizedPrefs(settings,out);};
+    let busy=false,buttonHost=primaryActions;
+    // Disable actions during an active operation instead of silently ignoring clicks.
+    function button(label,action,kind='secondary'){const b=makeExportButton('ds-opt-'+label.replace(/\W/g,'-'),label);b.className='ds-opt-button ds-opt-button-'+kind;b.addEventListener('click',async()=>{if(busy)return;busy=true;const disabled=[...dialog.querySelectorAll('button,input,select')].filter(el=>!el.disabled);disabled.forEach(el=>el.disabled=true);dialog.setAttribute('aria-busy','true');try{await action();}catch(e){status.textContent=String(e.message||e);}finally{busy=false;disabled.forEach(el=>el.disabled=false);dialog.removeAttribute('aria-busy');}});buttonHost.append(b);return b;}
+    const current=()=>active()&&dialog.isConnected&&exportDataCurrent(data);
+    button('Preview',async()=>{const prefs=get();if(disk){const r=await optimizedDiskAction(data,prefs,{active:current,preview:true,onProgress:t=>status.textContent=t});status.textContent=r.report;renderPreview(r.text);return;}await optimizedCheckpoint(data,async prior=>{const r=await optimizedBuild(data,prefs,prior);status.textContent=optimizedStats(r);renderPreview(r.text.slice(0,12000));});});
+    button('Copy',async()=>{if(await (disk?optimizedDiskAction(data,get(),{active:current,onProgress:t=>status.textContent=t}):optimizedCopy(data,get(),{active:current}))&&!disk){status.textContent='Copied to clipboard.';}},'primary');
+    button('Download optimized',async()=>{status.textContent=await (disk?optimizedDiskAction(data,get(),{download:true,active:current,onProgress:t=>status.textContent=t}):optimizedCopy(data,get(),{download:true,active:current}))?'Download requested. Check the saved file.':'Download not confirmed.';});
+    if(disk&&typeof window.showSaveFilePicker==='function')button('Save optimized directly to file…',async()=>{const prefs=get(),handle=await window.showSaveFilePicker({suggestedName:safeBaseName(data.botInfo?.name)+'-optimized.'+(prefs.format==='json'?'json':prefs.format==='markdown'?'md':'txt')});await optimizedDiskAction(data,prefs,{handle,active:current,onProgress:t=>status.textContent=t});});
+    if(!disk){
+      buttonHost=partActions;
+      let prepared=null;
+      button('Prepare numbered parts',async()=>{
+        const prefs=get();if(!navigator.locks?.request)throw Error('Numbered parts require local checkpoint locking.');
+        await optimizedCheckpoint(data,async prior=>{
+          const r=await optimizedBuild(data,{...prefs,budget:0},prior),plan=optimizedPartPlan(r,prefs);
+          prepared={...plan,prefs,prior:JSON.stringify(prior||null),checkpoint:r.checkpoint,index:0};
+          status.textContent=plan.groups.length+' parts prepared · maximum '+prefs.partChars.toLocaleString()+' characters per part. Use Copy next part in order; checkpoint advances only after all parts are copied.';
+        });
+      });
+      button('Copy next part',async()=>{
+        const q=prepared;if(!q||q.index>=q.groups.length)throw Error('Prepare numbered parts first.');
+        await optimizedCheckpoint(data,async(prior,save,verify)=>{
+          if(JSON.stringify(prior||null)!==q.prior)throw Error('Incremental copy checkpoint changed. Prepare parts again.');
+          if(!current()||!await verify())throw Error('Account or conversation changed.');
+          const text=optimizedPartText(q.header,q.groups[q.index],q.prefs,q.index+1,q.groups.length);
+          if(text.length>q.prefs.partChars)throw Error('Part exceeds configured limit.');
+          if(!await copyTextValue(text,{active:current})||!current())throw Error('Part copy not confirmed. Retry the same part.');
+          q.index++;
+          if(q.index===q.groups.length&&q.prefs.mode!=='bot'){try{await save(q.checkpoint);}catch(error){status.textContent='All parts copied; checkpoint not confirmed: '+String(error?.message||error);prepared=null;return;}}
+          status.textContent='Copied part '+q.index+' / '+q.groups.length+' · '+text.length.toLocaleString()+' characters · ~'+Math.ceil(text.length/4).toLocaleString()+' estimated tokens.'+(q.index===q.groups.length?' All parts copied.':'');
+          if(q.index===q.groups.length)prepared=null;
+        });
+      });
+    }
+    buttonHost=preferencesActions;
+    button('Messages only',async()=>{for(const key of ['bot','greeting','persona','definitions','generation','timestamps','durations'])controls[key].checked=false;if(controls.mode.value==='bot')controls.mode.value='full';updateFields();status.textContent='Message-only preferences selected. Copy or save preferences.';});
+    button('Save preferences',async()=>{const prefs=get();if(!await DS.saveSettingsPatch({chatExportOptimizedPreferences:prefs,chatExportCopyAction:controls.copyAction.value}))throw Error('Preferences not saved.');status.textContent='Preferences saved.';});
+    buttonHost=maintenanceActions;
+    button('Reset incremental checkpoint',async()=>{if(confirm('Reset the local incremental copy checkpoint for this conversation?'))await optimizedCheckpoint(data,async(prior,save)=>{await save({version:1,at:null,rows:[]});status.textContent='Checkpoint reset.';},{reset:true});},'danger');
+    button('Close',()=>dialog.close());dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.documentElement.append(dialog);dialog.showModal();
+    return dialog;
+  }
+
   DS.copyCurrentChat = async function copyCurrentChat() {
     if (!DS.isSingleChatPage()) {
       DS.setQuickStatus?.("Open a chat first.");
       return false;
     }
 
-    const settings = DS.state?.settings || {};
+    const baseSettings = DS.state?.settings || {};
+    const optimizedAction=baseSettings.chatExportCopyAction||"original";
+    const settings=optimizedAction==="original"?baseSettings:{...baseSettings,chatExportIncludeOocDirectives:true,chatExportOptimizedInternal:true};
     const lock = beginExportLock();
     if (!lock) {
       DS.setQuickStatus?.("A chat export is already running.");
@@ -5443,12 +6003,12 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }
 
     const originalRoute=chatRouteIds();
-    if(settings.chatExportHistoryMode!=='native'&&!hasExactExportConversation(originalRoute)){
+    if((settings.chatExportHistoryMode!=='native'||optimizedAction!=='original')&&!hasExactExportConversation(originalRoute)){
       DS.setQuickStatus?.(UNRESOLVED_EXPORT_CONVERSATION);
       endExportLock(lock);
       return false;
     }
-    if(settings.chatExportHistoryMode==='native'){
+    if(settings.chatExportHistoryMode==='native'&&optimizedAction==="original"){
       try{
         const mounted=await buildExportData(settings,collectMessages(settings),{source:'dom',complete:false,reason:'native-compatibility-ready'});
         if(exportLockRouteCurrent(lock)&&exportSameChat(originalRoute))showExportModal(mounted,{copyReady:true});
@@ -5469,6 +6029,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           lock,
           mode: "api",
           allowFallback: false,
+          revalidateAll:optimizedAction!=="original",
           onProgress: progress => {
             if(!active())return;
             DS.androidLifecycle?.activity("chat-export",lock.activityId,"touch");
@@ -5496,10 +6057,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }
 
       if (!active()) { outcome = 'stopped'; return false; }
-      if (result.diskOnly) { outcome = 'large-chat'; clipboard.cancel(); await showLargeCheckpointModal(result,settings); if(active())DS.setQuickStatus?.("Large capture ready. Use the file exporter instead of copying the entire chat to clipboard."); return false; }
+      if (result.diskOnly) { outcome = 'large-chat'; clipboard.cancel();
+        if(optimizedAction!=="original"&&result.complete){const p=optimizedPrefs(settings,optimizedAction==="json"?{format:"json"}:optimizedAction==="text"?{format:"text"}:{});const data=await buildExportData({...settings,chatExportOptimizedInternal:true},[],result);if(active())showOptimizedDialog(data,{...settings,chatExportOptimizedPreferences:p});}
+        else{await showLargeCheckpointModal(result,settings);if(active())DS.setQuickStatus?.("Large capture ready. Use the file exporter instead of copying the entire chat to clipboard.");}return false; }
       const data = await buildExportData(settings, result.messages, result);
       if(!active()) { outcome = 'stopped'; return false; }
       if (result.cancelled || !result.complete) { outcome = 'history-incomplete'; clipboard.cancel(); showExportModal(data); DS.setQuickStatus?.("History incomplete or unverified. Review the partial capture before copying."); return false; }
+      if(optimizedAction!=="original"){
+        const p=optimizedPrefs(settings,optimizedAction==="json"?{format:"json"}:optimizedAction==="text"?{format:"text"}:{});
+        if(optimizedAction==="ask"||p.preview){clipboard.cancel();showOptimizedDialog(data,{...settings,chatExportOptimizedPreferences:p});outcome="optimized-dialog";return false;}
+        const ok=await optimizedCopy(data,p,{clipboard,active});
+        outcome=ok?"copied":"clipboard-rejected";
+        if(!ok&&active()){clipboard.cancel();showOptimizedDialog(data,{...settings,chatExportOptimizedPreferences:p});}
+        return ok;
+      }
       const copyOptions = {
         includeMemories: settings.chatExportIncludeNativeMemories === true,
         includeBotInfo: !!settings.chatExportIncludeBotInfo,

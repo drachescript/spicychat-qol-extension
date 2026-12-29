@@ -617,6 +617,22 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
       if (wallMs >= 500) phaseAttribution(method === 'get' ? 'checkpointRead' : 'checkpointWrite', wallMs);
     }
   }
+  // Read only small slices of discovery-list records. No history bodies are
+  // loaded and a transaction failure is never interpreted as an empty cache.
+  async function readBotDiscoverySlice(keys) {
+    if(!keys.length)return new Map();
+    const start=performance.now(),db=await openDb();
+    try{return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('conversations','readonly'), store=tx.objectStore('conversations'), rows=new Map();
+      tx.oncomplete=()=>resolve(rows);
+      tx.onerror=()=>reject(tx.error||Error('Discovery checkpoint read failed'));
+      tx.onabort=()=>reject(tx.error||Error('Discovery checkpoint read interrupted'));
+      for(const key of keys){
+        const request=store.get(key);
+        request.onsuccess=()=>{if(request.result!==undefined)rows.set(key,request.result);};
+      }
+    });}finally{if(db!==exportDb)db.close();addPhase('checkpointRead',performance.now()-start);}
+  }
   // Legacy index migration: one read-only transaction per small slice, with
   // only compact summaries escaping the transaction. Never preload all chats.
   async function readVerifiedIndexSlice(entries) {
@@ -1197,7 +1213,11 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         previousByBot.get(entry.botId).push(entry);
       }
     }
-    const groups=[];
+    const groups=[];let botReadCache=new Map();
+    const needsRefresh=(seed,index)=>{
+      const prior=previousByBot.get(seed.botId),at=Number(prior?.[0]?.listVerifiedAt||0);
+      return refresh&&(!quick||(seed.recentHead&&(index<QUICK_SCAN_RECENT_BOTS||seed.recentChanged||!!(at&&Date.now()-at>7*86400000)||!prior?.length)));
+    };
     for(let i=0;i<bots.length;i++) {
       ensureNotCancelled();
       const seed=bots[i],key=`__bot_scan_${seed.botId}`;
@@ -1210,7 +1230,16 @@ if (!window.__DSQ_TAB_GATE__?.paused) (() => {
         update(`${quick ? 'Updating recent' : 'Checking'} bot ${i+1}/${bots.length} · ${seed.botName||seed.botId}`);
       let cached = null;
       if (!mustRefresh && priorEntries?.length) cached={entries:priorEntries,state:'complete'};
-      if (!mustRefresh && !cached && !emptyExclusive) cached=await withStore('get',key);
+      if (!mustRefresh && !cached && !emptyExclusive) {
+        // Read at most 24 bot-list checkpoints at a time; never use the cache
+        // for explicit fresh/refresh requests and never advance on read failure.
+        if(!botReadCache.has(key)){
+          const keys=bots.slice(i,i+24).filter((b,j)=>!needsRefresh(b,i+j)&&!previousByBot.get(b.botId)?.length).map(b=>'__bot_scan_'+b.botId);
+          botReadCache=await readBotDiscoverySlice(keys);
+          for(const k of keys)if(!botReadCache.has(k))botReadCache.set(k,null);
+        }
+        cached=botReadCache.get(key);botReadCache.delete(key);
+      }
       if (mustRefresh || !cached || cached.state!=='complete' || !Array.isArray(cached.entries)) {
         if (quick && !mustRefresh && i >= QUICK_SCAN_RECENT_BOTS) {
           // Initial recent scan must never silently turn into an exhaustive

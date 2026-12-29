@@ -119,6 +119,9 @@ PACKAGE_ROOT_FILES = {
     "your-stats.html",
     "your-stats.js",
     "your-stats.css",
+    "sct-lookup.html",
+    "sct-lookup.js",
+    "sct-lookup.css",
     "modules.json",
     "CHANGELOG.md",
     "CHANGELOG-LEGACY.md",
@@ -417,6 +420,9 @@ def verify_required_files() -> None:
         "options.js",
         "CHANGELOG.md",
         "CHANGELOG-LEGACY.md",
+        "sct-lookup.html",
+        "sct-lookup.js",
+        "sct-lookup.css",
         "icons/icon16.png",
         "icons/icon32.png",
         "icons/icon48.png",
@@ -500,6 +506,18 @@ def write_manifest(stage: Path, manifest: dict) -> None:
 
 def write_build_profile(stage: Path, profile: dict) -> None:
     bundles = profile.get("bundles", [])
+    if profile.get("id") == "full":
+        # Full is the reference runtime. Keep its source-side lifecycle guard
+        # and metadata instead of replacing them with the Lite generator.
+        source = ROOT / "content/build-profile.js"
+        content = source.read_text(encoding="utf-8")
+        match = re.search(r"bundles:\s*Object\.freeze\(\s*(\[[\s\S]*?\])\s*\)", content)
+        if not match or json.loads(match.group(1)) != bundles:
+            raise SystemExit("Full source profile does not match the configured bundle order.")
+        output = stage / "content/build-profile.js"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, output)
+        return
     generated = "true" if profile.get("generated") else "false"
     lines = [
         "(() => {",

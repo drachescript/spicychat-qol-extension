@@ -884,6 +884,7 @@
     host.innerHTML = `
       <label>Sync rules for this device
         <select id="accountSyncMode">
+          <option value="off">Settings sync off (saved-list rules are independent)</option>
           <option value="two-way">Two-way sync (changes go both directions)</option>
           <option value="upload-only">This device is the source (upload only)</option>
           <option value="download-only">The cloud is the source (download only)</option>
@@ -913,7 +914,7 @@
       const scopes = [...categoryHost.querySelectorAll("input[data-sync-scope]:checked")].map(input => input.dataset.syncScope);
       const groups = new Map(syncGroups().map(group => [group.id, group.keys]));
       return {
-        mode: document.getElementById("accountSyncMode")?.value || "two-way",
+        mode: document.getElementById("accountSyncMode")?.value || "off",
         scopes,
         allowedKeys: [...new Set(scopes.flatMap(id => groups.get(id) || []))]
       };
@@ -924,7 +925,7 @@
       if (!response?.ok) return;
       const prefs = response.prefs || {};
       const mode = document.getElementById("accountSyncMode");
-      if (mode) mode.value = prefs.mode || "two-way";
+      if (mode) mode.value = [...mode.options].some(option => option.value === prefs.mode) ? prefs.mode : "off";
       const allowed = Array.isArray(prefs.allowedKeys) ? new Set(prefs.allowedKeys) : null;
       for (const input of categoryHost.querySelectorAll("input[data-sync-scope]")) {
         const group = syncGroups().find(item => item.id === input.dataset.syncScope);

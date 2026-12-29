@@ -124,20 +124,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return {version:1, availability:"available", meta, order, folders, folderOrder, customOrder:org.customOrder===true};
   }
 
-  async function start(button) {
+  async function start(button, personaId = null) {
     if (active || !listPage() || !DS.state?.settings?.enabled || !DS.state?.settings?.personaFullBackupEnabled) return;
     const sourceRoute=location.href;
-    const source = entries();
+    const source = entries().filter(item => !personaId || item.id === personaId);
     if (!source.length) { DS.setQuickStatus?.("No Personas found on this page yet."); return; }
     if (typeof DS.readCurrentPersonaForBackup !== "function") {
       DS.setQuickStatus?.("Persona backup reader is unavailable."); return;
     }
     active = true;
-    button.disabled = true;
+    const originalLabel = button?.textContent;
+    if (button) button.disabled = true;
     const files = [];
     const manifest = {
       format: "spicychat-qol-full-personas", version: 1,
-      exportedAt: new Date().toISOString(), expected: source.length, scope: "rendered-list-at-start",
+      exportedAt: new Date().toISOString(), expected: source.length, scope: personaId ? "selected-persona" : "rendered-list-at-start",
       complete: 0, partial: 0, failed: 0, personas: [], integrityAlgorithm: "SHA-256", associationObservationVersion: 1
     };
     try {
@@ -145,7 +146,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       catch { manifest.qolOrganization = {version:1,availability:"unavailable"}; }
       for (let index = 0; index < source.length; index++) {
         const item = source[index];
-        button.textContent = `Backup ${index + 1}/${source.length}...`;
+        if (button) button.textContent = `Backup ${index + 1}/${source.length}...`;
         try {
           if(location.href!==sourceRoute || !DS.state?.settings?.enabled || !DS.state?.settings?.personaFullBackupEnabled) throw Error("Backup stopped because the source page or feature changed");
           const live = await DS.readCurrentPersonaForBackup(item);
@@ -181,32 +182,63 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // A manifest-only archive records failures without masquerading as a full backup.
       files.unshift({ name: "manifest.json", content: JSON.stringify(manifest, null, 2) + "\n" });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      download(zipBlob(files), `spicychat-personas-${stamp}.zip`);
+      download(zipBlob(files), personaId ? `spicychat-persona-${personaId}-${stamp}.zip` : `spicychat-personas-${stamp}.zip`);
       const msg = `Persona backup: ${manifest.complete} complete, ${manifest.partial} partial (avatar, book association or integrity), ${manifest.failed} failed. See manifest.json.` + (manifest.qolOrganization.availability === "unavailable" ? " QoL organization could not be read." : " Includes QoL display names, titles, notes and folders.");
       DS.setQuickStatus?.(msg);
-      button.title = msg;
+      if (button) button.title = msg;
     } finally {
       active = false;
-      button.disabled = false;
-      button.textContent = "Backup all Personas";
+      if (button) { button.disabled = false; button.textContent = originalLabel; }
     }
   }
+
+  DS.backupSinglePersona = function backupSinglePersona(id) {
+    if(active){DS.setQuickStatus?.("A Persona backup is already running.");return;}
+    if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id || ""))return;
+    return start(null,id);
+  };
 
   DS.applyPersonaFullBackup = function applyPersonaFullBackup() {
     const allowed = DS.state?.settings?.enabled && DS.state?.settings?.personaFullBackupEnabled && listPage();
     const existing = document.getElementById(BUTTON_ID);
-    if (!allowed) { existing?.remove(); return; }
-    if (existing) return;
+    let picker = document.getElementById("ds-single-persona-backup");
+    if (!allowed) { existing?.remove(); picker?.remove(); return; }
+    const refreshPicker = () => {
+      if(!picker)return;
+      const select=picker.querySelector("select"),button=picker.querySelector("button");
+      const items=entries(),signature=JSON.stringify(items.map(({id,name})=>[id,name]));
+      if(picker.dataset.options!==signature){
+        const selected=select.value;
+        const placeholder=new Option("Choose Persona…","");
+        select.replaceChildren(placeholder,...items.map(({id,name})=>new Option(name,id)));
+        select.value=items.some(item=>item.id===selected)?selected:"";
+        picker.dataset.options=signature;
+      }
+      button.disabled=active||!select.value;
+    };
+    if (existing && picker) {refreshPicker();return;}
     const create = document.querySelector("a[href$='/personas/create']");
     const host = create?.parentElement || document.querySelector("input[placeholder='Search...']")?.closest("div.flex");
     if (!host) return;
-    const button = document.createElement("button");
+    const button = existing || document.createElement("button");
+    if(!existing){
     button.id = BUTTON_ID; button.type = "button"; button.dataset.dsOwned = "1";
     button.textContent = "Backup all Personas";
     button.className = "ds-persona-backup-button";
     button.style.cssText = "padding:8px 12px;border:1px solid #64748b;border-radius:10px;font-weight:600;font-size:12px;cursor:pointer;";
     button.addEventListener("click", () => start(button));
     host.insertBefore(button, create || null);
+    }
+    if(!picker){
+      picker=document.createElement("div");picker.id="ds-single-persona-backup";picker.dataset.dsOwned="1";
+      picker.style.cssText="display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;";
+      const select=document.createElement("select");select.setAttribute("aria-label","Persona to back up");select.style.cssText="max-width:190px;min-width:0;color:inherit;background:transparent;border:1px solid #64748b;border-radius:8px;padding:6px;";
+      const one=document.createElement("button");one.type="button";one.textContent="Backup selected Persona";one.className="ds-persona-backup-button";
+      select.addEventListener("change",()=>one.disabled=active||!select.value);
+      one.addEventListener("click",()=>{if(select.value)void start(one,select.value);});
+      picker.append(select,one);host.insertBefore(picker,create||null);
+    }
+    refreshPicker();
   };
 })();
 

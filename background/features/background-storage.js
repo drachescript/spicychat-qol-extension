@@ -39,12 +39,19 @@ function addBlockedBotRecords(message, removing=false) {
     const validIds=ids.filter(id=>typeof id==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
     const validNames=names.filter(n=>typeof n==="string"&&n.length<=500&&n.trim());
     if(validIds.length!==ids.length||validNames.length!==names.length||ids.length>5000||names.length>5000)throw Error("Invalid block additions");
-    const saved=await dsqReadSettingsPart(["blockedBots","settings",settingStorageKey("blockedBotIds"),settingStorageKey("blockedBotNames")]);
+    const saved=await dsqReadSettingsPart(["blockedBots","settings",settingStorageKey("blockedBotIds"),settingStorageKey("blockedBotNames"),"qolSyncBlockedRemovalProofsV1","qolSyncStateV1"]);
     const current=saved.blockedBots;
     if(current!==undefined&&(!current||!Array.isArray(current.ids)||!Array.isArray(current.names)||!current.meta||typeof current.meta!=="object"))throw Error("Blocked store unavailable or invalid");
     const next={ids:[...new Set([...(current?.ids||[]),...validIds])],names:[...new Set([...(current?.names||[]),...validNames])],meta:{...(current?.meta||{})}};
     for(const id of [...validIds,...validNames.map(n=>"name:"+n)])if(Object.hasOwn(message.meta||{},id)&&message.meta[id]&&typeof message.meta[id]==="object")next.meta[id]={...(next.meta[id]||{}),...message.meta[id]};
+    const keys=[...validIds.map(v=>v.toLowerCase()),...validNames.map(v=>"name:"+v.trim().toLowerCase())];
+    const proofStore={...(saved.qolSyncBlockedRemovalProofsV1||{})};
+    if(removing)for(const key of keys)delete proofStore[key];
     if(removing){
+      if(typeof globalThis.DSQBuildBlockedRemovalProofs==="function"){
+        const proofs=await globalThis.DSQBuildBlockedRemovalProofs(validIds.filter(id=>(current?.ids||[]).some(v=>String(v).toLowerCase()===id.toLowerCase())),validNames.filter(n=>(current?.names||[]).includes(n))).catch(()=>({}));
+        Object.assign(proofStore,proofs);
+      }
       const idSet=new Set(validIds.map(id=>id.toLowerCase())),nameSet=new Set(validNames);
       const keepId=id=>!idSet.has(String(id).toLowerCase()),keepName=name=>!nameSet.has(name);
       next.ids=(current?.ids||[]).filter(keepId);next.names=(current?.names||[]).filter(keepName);
@@ -52,11 +59,23 @@ function addBlockedBotRecords(message, removing=false) {
       const legacyIds=saved[settingStorageKey("blockedBotIds")]??saved.settings?.blockedBotIds??[];
       const legacyNames=saved[settingStorageKey("blockedBotNames")]??saved.settings?.blockedBotNames??[];
       if(!Array.isArray(legacyIds)||!Array.isArray(legacyNames))throw Error("Legacy block list unavailable");
-      if(!await storageSet({blockedBots:next,settings:{blockedBotIds:legacyIds.filter(keepId),blockedBotNames:legacyNames.filter(keepName)}}))throw Error("Block removal not saved");
-    }else if(!await storageSet({blockedBots:next}))throw Error("Blocked additions not saved");
-    return {ok:true,store:next};
+      if(!await storageSet({blockedBots:next,qolSyncBlockedRemovalProofsV1:proofStore,settings:{blockedBotIds:legacyIds.filter(keepId),blockedBotNames:legacyNames.filter(keepName)}}))throw Error("Block removal not saved");
+    }else{
+      const existing=new Set([...(current?.ids||[]).map(v=>String(v).toLowerCase()),...(current?.names||[]).map(v=>"name:"+String(v).trim().toLowerCase())]);
+      const account=saved.qolSyncStateV1?.accountId;
+      if(account)for(const key of keys)if(!existing.has(key))proofStore[key]={account,kind:"block-intent",rev:crypto.randomUUID()};
+      if(!await storageSet({blockedBots:next,qolSyncBlockedRemovalProofsV1:proofStore}))throw Error("Blocked additions not saved");
+    }
+    const confirmed = await dsqReadSettingsPart(["blockedBots",settingStorageKey("blockedBotIds"),settingStorageKey("blockedBotNames")]);
+    const store = confirmed.blockedBots;
+    if (!Array.isArray(store?.ids) || !Array.isArray(store?.names)) throw Error("Blocked list readback failed");
+    const idSet = new Set(store.ids.map(id=>String(id).toLowerCase())), nameSet = new Set(store.names);
+    if (validIds.some(id=>idSet.has(id.toLowerCase())===removing) || validNames.some(name=>nameSet.has(name)===removing)) throw Error("Blocked list change not confirmed");
+    if (removing && (validIds.some(id=>(confirmed[settingStorageKey("blockedBotIds")]||[]).some(value=>String(value).toLowerCase()===id.toLowerCase())) || validNames.some(name=>(confirmed[settingStorageKey("blockedBotNames")]||[]).includes(name)))) throw Error("Legacy block removal not confirmed");
+    return {ok:true,store};
   };
-  const result=blockedAdditionTail.then(add,add);blockedAdditionTail=result.catch(()=>{});return result;
+  const locked = () => globalThis.navigator?.locks?.request ? navigator.locks.request("dsq-android-block-additions",add) : add();
+  const result=blockedAdditionTail.then(locked,locked);blockedAdditionTail=result.catch(()=>{});return result;
 }
 
 function settingStorageKey(name) {
@@ -1002,9 +1021,13 @@ function dsqExportRecoveryOperation(message,scope,old,jobs,pages,respond,abort) 
       const firstIds=message.firstIds,headLinks=message.headLinks,limit=Number(message.limit),count=Number(message.expectedCount||0);
       if(!Array.isArray(firstIds)||!firstIds.length||firstIds.length>10000||firstIds.some(id=>typeof id!=='string'||!id)||new Set(firstIds).size!==firstIds.length||!Array.isArray(headLinks)||headLinks.length!==firstIds.length||headLinks.some(link=>link!==null&&typeof link!=='string')||!Number.isInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(count)||count<0)throw Error('Invalid recovery head');
       if(!message.restart&&current&&stage.limit===limit&&JSON.stringify(stage.firstIds)===JSON.stringify(firstIds)&&JSON.stringify(stage.headLinks)===JSON.stringify(headLinks)&&(!count||!stage.lastReportedCount||count===stage.lastReportedCount)){respond({recovery:stage,resumed:true});return;}
-      // Never implicitly discard a staged capture when the native head changes.
+      // An obsolete unpublished stage may be replaced only against its exact
+      // revision, with an independently complete active backup left untouched.
       if(stage){
-        if(stage.pages||stage.rawUniqueCount||message.restart!==true||stage.jobId!==message.priorRecoveryId||stage.revision!==message.priorRecoveryRevision)throw Error('Recovery head or base changed; staged recovery and previous capture retained.');
+        const changed=JSON.stringify(stage.firstIds)!==JSON.stringify(firstIds)||JSON.stringify(stage.headLinks)!==JSON.stringify(headLinks)||!!(count&&stage.lastReportedCount&&count!==stage.lastReportedCount);
+        const activeComplete=old.complete===true&&!old.headChanged&&!old.countChanged&&!old.missingRawIds&&!old.duplicateRawRows&&!old.chainBreaks&&!old.incrementalSnapshot&&Number(old.rawUniqueCount)>0&&Number(old.linksChecked)===Number(old.rawUniqueCount)-1&&['api-chain-start','api-exhausted'].includes(old.reason)&&!old.lastExpectedPrev&&!old.checkpointWriteUnconfirmed&&!old.cancelled&&!Number(old.mountedEvidence?.missing||0)&&old.mountedEvidence?.orderMatches!==false;
+        const replaceObsolete=message.obsoleteHead===true&&current&&activeComplete&&changed&&stage.limit===limit&&stage.branchStorage===true&&stage.jobId!==old.jobId;
+        if(message.restart!==true||stage.jobId!==message.priorRecoveryId||stage.revision!==message.priorRecoveryRevision||((stage.pages||stage.rawUniqueCount)&&!replaceObsolete))throw Error('Recovery head or base changed; staged recovery and previous capture retained.');
         pages.delete(dsqExportPageRange(dsqExportPageKey(scope,stage)));
       }
       const next={jobId:crypto.randomUUID(),branchStorage:true,baseJobId:old.jobId,baseRevision:old.revision,revision:0,pages:0,rawUniqueCount:0,linksChecked:0,lastExpectedPrev:'',lastHasLink:false,cursor:'',firstIds,headLinks,cursorHistory:[],headIds:firstIds.slice(0,20),limit,expectedCount:count,lastReportedCount:count,allActiveCount:0,standardCount:0,bytes:0,reason:'branch-recovery',checkpointAt:Date.now(),persona:message.persona?{name:String(message.persona.name||'').slice(0,2000),avatar_url:String(message.persona.avatar_url||'').slice(0,4000)}:null};
@@ -1178,7 +1201,64 @@ function dsqCreateSavedGraphAudit(job, mountedIds) {
   return {add,finish,next:()=>nextPage};
 }
 
+// Device-local consent is deliberately outside the settings/backup storage
+// schema. A separate database also avoids changing the resumable capture schema.
+let dsqExportPermissionCache=null,dsqExportPermissionTail=Promise.resolve();
+const dsqExportPermissionTransactions=new Set();
+async function dsqExportPermissionDisk(value){
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open('dsq-chat-export-local-permission-v1',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('permission');
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error||Error('Local export permission unavailable'));
+    req.onblocked=()=>reject(Error('Local export permission database blocked'));
+  });
+  try{return await new Promise((resolve,reject)=>{
+    const tx=db.transaction('permission',value===undefined?'readonly':'readwrite'),store=tx.objectStore('permission');
+    const req=value===undefined?store.get('resumable'):store.put(value,'resumable');
+    tx.oncomplete=()=>resolve(value===undefined?req.result??'unset':value);
+    tx.onabort=tx.onerror=()=>reject(tx.error||Error('Local export permission not saved'));
+  });}finally{db.close();}
+}
+async function dsqExportPermissionState(){
+  if(dsqExportPermissionCache===null){
+    const value=await dsqExportPermissionDisk();
+    if(!['unset','granted','denied'].includes(value))throw Error('Invalid local export permission; change it in QoL Settings.');
+    if(dsqExportPermissionCache===null)dsqExportPermissionCache=value;
+  }
+  return dsqExportPermissionCache;
+}
+function dsqExportPermissionRequest(message,sender){
+  const run=async()=>{
+    const settings=sender?.id===chrome.runtime.id&&String(sender?.url||'').split(/[?#]/,1)[0]===chrome.runtime.getURL('options.html')&&(sender.frameId==null||sender.frameId===0);
+    const frame=dsqExportRoute(sender?.url);
+    if(!settings){
+      if(sender?.id!==chrome.runtime.id||sender.frameId!==0||!frame||!Number.isInteger(sender.tab?.id))throw Error('Local export permission requires a top-level QoL chat or Settings.');
+      const live=dsqExportRoute((await tabsGet(sender.tab.id))?.url);
+      if(live?.shape!=='saved-chat'||live.origin!==frame.origin)throw Error('Open the saved chat before changing export permission.');
+    }
+    const prior=await dsqExportPermissionState();
+    if(message.action==='permission-status')return {ok:true,state:prior};
+    const value=message.value;
+    if(!['granted','denied'].includes(value))throw Error('Invalid local export permission choice.');
+    // A delayed first-run prompt cannot undo an explicit settings revocation.
+    if(!settings&&prior!=='unset')return {ok:true,state:prior};
+    if(value==='denied'){
+      dsqExportPermissionCache='denied';
+      for(const tx of dsqExportPermissionTransactions)try{tx.abort();}catch{}
+    }
+    try{
+      await dsqExportPermissionDisk(value);
+      const confirmed=await dsqExportPermissionDisk();
+      if(confirmed!==value)throw Error('Local export permission write not confirmed.');
+      dsqExportPermissionCache=confirmed;
+      return {ok:true,state:confirmed};
+    }catch(error){dsqExportPermissionCache='unconfirmed';throw error;}
+  };
+  const next=dsqExportPermissionTail.then(run);dsqExportPermissionTail=next.catch(()=>{});return next;
+}
 async function dsqChatExportCheckpoint(message, sender) {
+  if (message.action==='permission-status'||message.action==='permission-set')return dsqExportPermissionRequest(message,sender);
   if (message.action === 'settings-overview' || message.action === 'settings-clear') return dsqChatExportMaintenance(message,sender);
   const action = message.action;
   if(action==='release'){
@@ -1188,6 +1268,8 @@ async function dsqChatExportCheckpoint(message, sender) {
     if(sender?.id===chrome.runtime.id&&sender.frameId===0&&lease&&frame?.origin===lease.origin&&b?.documentNonce===lease.documentNonce&&(b.operationNonce||b.documentNonce)===lease.operationNonce&&b.routeEpoch===lease.routeEpoch&&b.accountScope===lease.accountScope&&lease.path==='/chat/'+String(message.characterId).toLowerCase()+'/'+String(message.conversationId).toLowerCase())dsqChatExportProtectedTabs.delete(tabId);
     return {ok:true};
   }
+  await dsqExportPermissionTail;
+  if(await dsqExportPermissionState()!=='granted')throw Error('Resumable chat export storage is not allowed on this device. Enable it in QoL Settings.');
   let scope = await dsqChatExportScope(sender, message);
   if (Number.isInteger(scope.tabId)) dsqChatExportProtectedTabs.set(scope.tabId, {path:scope.path,origin:scope.origin,documentNonce:scope.documentNonce,operationNonce:scope.operationNonce,routeEpoch:scope.routeEpoch,accountScope:scope.accountScope,until:Date.now()+300000});
   if(action==='download-status'){
@@ -1214,12 +1296,14 @@ async function dsqChatExportCheckpoint(message, sender) {
   // can write under a different conversation key.
   const write = action === 'commit' || action === 'clear' || action==='append' || action==='replace-short' || action==='replace-short-graph' || action==='replace-branch' || ['recovery-begin','recovery-commit','recovery-finish'].includes(action);
   return new Promise((resolve, reject) => {
+    if(dsqExportPermissionCache!=='granted'){reject(Error('Resumable export permission was revoked; saved capture retained.'));return;}
     const tx = db.transaction(['jobs','pages'], write ? 'readwrite' : 'readonly');
+    dsqExportPermissionTransactions.add(tx);
     const jobs = tx.objectStore('jobs'), pages = tx.objectStore('pages');
     let result, failure;
     const abort = error => { failure = error; try { tx.abort(); } catch {} };
-    tx.oncomplete = () => resolve({ok:true,...dsqExportPublicResult(result)});
-    tx.onabort = tx.onerror = () => reject(failure || tx.error || Error('Export checkpoint transaction failed'));
+    tx.oncomplete = () => {dsqExportPermissionTransactions.delete(tx);resolve({ok:true,...dsqExportPublicResult(result)});};
+    tx.onabort = tx.onerror = () => {dsqExportPermissionTransactions.delete(tx);reject(failure || tx.error || Error('Export checkpoint transaction failed'));};
     const req = jobs.get(scope.key);
     req.onsuccess = () => {
       try {

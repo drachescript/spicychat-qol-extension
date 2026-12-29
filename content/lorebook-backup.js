@@ -3,6 +3,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   "use strict";
 
   const DS = window.DragonScriptQoL;
+  // A native blocking dialog's elapsed wall time is not script CPU time.
+  function qolCreatorDialog(kind,...args){
+    const started=performance.now();
+    try{return kind==="confirm"?window.confirm(...args):window.prompt(...args);}
+    finally{try{DS.diagEvent?.("lorebook-backup","native-dialog-wall-time",{kind,durationMs:Math.round(performance.now()-started),timingKind:"blocking-dialog-wall-not-cpu"});}catch{}}
+  }
+
   if (!DS) return;
 
   const KEY = DS.LOREBOOK_BACKUPS_KEY || "lorebookBackups";
@@ -1170,21 +1177,39 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return true;
   }
 
-  function putCloneCoverInNativeUploader(file) {
-    if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
-      throw new Error("Choose a PNG, JPEG or WebP picture smaller than 2 MB.");
+  function nativeCoverField() {
+    const fields = [...document.querySelectorAll('[data-testid="LorebookForm"] [data-field-name="avatar_url"]')];
+    return fields.length === 1 ? fields[0] : null;
+  }
+
+  function downloadChangeMeCover() {
+    const file = fileFromEmbeddedCover(automaticPlaceholderCoverData());
+    const href = URL.createObjectURL(file);
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    anchor.download = "Change-Me.png";
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    try { anchor.click(); } finally {
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
     }
-    const native = document.querySelector('input[type="file"][data-testid="AvatarCreate-UploadInput"]');
-    if (!native) throw new Error("SpicyChat's picture uploader isn't mounted yet; try after the creation form loads.");
-    const files = new DataTransfer();
-    files.items.add(file);
-    native.files = files.files;
-    if (native.files?.[0]?.size !== file.size) throw new Error("SpicyChat did not accept the picture file.");
-    native.dispatchEvent(new Event("input", { bubbles: true }));
-    native.dispatchEvent(new Event("change", { bubbles: true }));
-    // Only the real SpicyChat uploader can confirm the picture was uploaded;
-    // never treat this file input event as a completed network upload.
-    return true;
+  }
+
+  function changeMeDownloadButton(status) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Download Change Me PNG";
+    button.hidden = true;
+    button.addEventListener("click", () => {
+      try {
+        downloadChangeMeCover();
+        status.textContent = "Download requested. If the file saved, choose Change-Me.png using SpicyChat's native Upload button.";
+      } catch {
+        status.textContent = "Could not start the download. Use SpicyChat's native Upload button to choose a local picture.";
+      }
+    });
+    return button;
   }
 
   function fileFromEmbeddedCover(dataUrl) {
@@ -1305,34 +1330,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function nativeCoverStage(beforeSrc = "") {
-    const field = document.querySelector('[data-field-name="avatar_url"]');
-    const preview = field?.querySelector('img[src]');
-    const source = preview?.getAttribute('src') || "";
-    if (source && source !== beforeSrc) return "new-preview";
-    if (document.querySelector('[data-testid*="crop" i], [class*="ReactCrop"], [class*="reactEasyCrop"]')) return "crop-editor";
-    for (const dialog of document.querySelectorAll('[role="dialog"],[aria-modal="true"]')) {
-      if (/crop|adjust image|edit image|position image/i.test(clean(dialog.textContent, 400))) return "crop-editor";
-    }
-    return "";
+  async function uploadNativeCover(file, field, route) {
+    if (location.href !== route || nativeCoverField() !== field)
+      throw Error("The Lorebook editor changed. Picture was not applied.");
+    return DS.applyCreationCover(file,{
+      scope: nativeCoverField,
+      current: () => location.href === route && !!nativeCoverField() && settings().enabled && settings().lorebookBackupToolsEnabled,
+      feature: 'lorebook-cover'
+    });
   }
 
   async function uploadPictureFromJson(payload) {
     if (cloneCoverBusy) throw new Error("The picture is already being prepared.");
     cloneCoverBusy = true;
     try {
-      // Approved first-party hosts only, no cookies or imported remote URL fetches.
+      const field = nativeCoverField();
+      if (!field) throw Error("The Lorebook cover field is not ready.");
+      const route = location.href;
       const data = payload.imageData || await imageDataForBackup(payload.image);
       if (!data) throw new Error(`This backup has no usable embedded cover. ${lastCoverError || "The image CDN could not be read."} Choose the original picture file instead.`);
-      const file = fileFromEmbeddedCover(data);
-      const before = document.querySelector('[data-field-name="avatar_url"] img[src]')?.getAttribute('src') || "";
-      putCloneCoverInNativeUploader(file);
-      for (let attempt = 0; attempt < 28; attempt++) {
-        const stage = nativeCoverStage(before);
-        if (stage) return stage;
-        await new Promise(resolve => setTimeout(resolve, 200));
-      }
-      throw new Error("SpicyChat did not confirm its picture editor or a new preview. The image may not have uploaded. Use the native file picker or crop editor before saving.");
+      return await uploadNativeCover(fileFromEmbeddedCover(data), field, route);
     } finally { cloneCoverBusy = false; }
   }
 
@@ -1515,6 +1532,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       } else {
         throw Error('Original-cover transfer is off. Choose a picture, enable the temporary placeholder, or use the native creation form. Nothing created.');
       }
+      if (!validCloneImageKey(cover)) throw Error('SpicyChat did not confirm a usable image reference. Nothing created.');
       if(window.__DSQ_TAB_GATE__?.paused)throw Error('QoL is disabled. Nothing created.');
       const check=await api('/v2/users');
       if(String(check?.user?.id||'')!==owner)throw Error('The signed-in account changed; no Lorebook was created.');
@@ -1537,11 +1555,17 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const missingTags=tags.filter(tag=>!savedTags.some(value=>String(value).toLowerCase()===tag.toLowerCase()));
       const savedCover=String(saved?.image||saved?.avatar_url||'');
       const coverConfirmed=savedCover===cover;
+      sessionStorage.setItem(CLONE_KEY,JSON.stringify({...record,submittedAt:Date.now(),targetId:id,coverReviewRequired:!coverConfirmed}));
+      if (!coverConfirmed) {
+        await update({status:'verification-needed',lorebookId:id,error:'cover-not-confirmed'});
+        report('Private Lorebook created, but SpicyChat did not confirm its cover. Review the cover in this Lorebook before continuing its queued entry import. Do not recreate it.');
+        location.assign(`/lorebook/edit/${encodeURIComponent(id)}`);
+        return;
+      }
       await update({status:'complete',lorebookId:id});
-      sessionStorage.setItem(CLONE_KEY,JSON.stringify({...record,submittedAt:Date.now(),targetId:id}));
-      if(missingTags.length || !coverConfirmed) {
+      if(missingTags.length) {
         report('Private Lorebook created, but SpicyChat did not confirm '+
-          [missingTags.length?`${missingTags.length} tag(s)`:null,!coverConfirmed?'the cover':null].filter(Boolean).join(' and ')+
+          `${missingTags.length} tag(s)`+
           '. Opening its Entries page and keeping a note for review. Do not recreate it.');
         location.assign(`/lorebook/edit/${encodeURIComponent(id)}/entries`);
       } else {
@@ -1616,7 +1640,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const payload = parseLorebookImportPayload(await readJsonFile(file));
     await verifyPrivateImportTarget(info.id);
     if (routeInfo()?.id !== info.id || routeInfo()?.page !== info.page) throw new Error("Lorebook editor changed. Nothing imported.");
-    if (!confirm(`Merge “${payload.name}” into your current PRIVATE Lorebook?\n\nQoL will not overwrite existing entries automatically. Name/description, tags, and cover remain separate choices, with a review before saving.`)) return false;
+    if (!qolCreatorDialog("confirm",`Merge “${payload.name}” into your current PRIVATE Lorebook?\n\nQoL will not overwrite existing entries automatically. Name/description, tags, and cover remain separate choices, with a review before saving.`)) return false;
     try { sessionStorage.setItem(MERGE_KEY, JSON.stringify({version:1,targetId:info.id,startedAt:Date.now(),payload})); }
     catch { throw new Error("This JSON is too large for temporary session storage. No changes made."); }
     document.getElementById(MERGE_PANEL_ID)?.remove();
@@ -1655,7 +1679,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       }); controls.append(btn); return btn;
     };
     makeButton("Fill name & description", () => {
-      if (!confirm("Replace the fields in the editor with the JSON name and description? You must still click SpicyChat's Save button.")) return;
+      if (!qolCreatorDialog("confirm","Replace the fields in the editor with the JSON name and description? You must still click SpicyChat's Save button.")) return;
       setNativeField('input[name="name"]', rec.payload.name);
       setNativeField('textarea[name="description"]', rec.payload.description);
       status.textContent = "Details filled. Review the native form and press SpicyChat Save before importing entries.";
@@ -1670,12 +1694,20 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     });
     const picture = document.createElement("input");picture.type="file";picture.accept="image/png,image/jpeg,image/webp";
     picture.setAttribute("aria-label","Replacement Lorebook cover");
-    picture.addEventListener("change",()=>{
-      try { putCloneCoverInNativeUploader(picture.files?.[0]); status.textContent="Picture handed to the native uploader. Check the preview before saving."; }
-      catch(error){status.textContent=error.message;}
+    picture.addEventListener("change",async()=>{
+      const file = picture.files?.[0];
+      if (!file || cloneCoverBusy) return;
+      cloneCoverBusy = true; picture.disabled = true;
+      try {
+        const field = nativeCoverField(), route = location.href;
+        if (!field) throw Error("The Lorebook cover field is not ready.");
+        await uploadNativeCover(file, field, route);
+        status.textContent="Picture preview or crop editor detected. Finish the native upload before saving.";
+      } catch(error){status.textContent=error.message;}
+      finally { cloneCoverBusy = false; picture.disabled = false; }
     });controls.append(picture);
     makeButton("Continue to entry import", () => {
-      if (!confirm("Did you finish and save any intended name, tags or picture changes in SpicyChat? Entry import will not save those fields.")) return;
+      if (!qolCreatorDialog("confirm","Did you finish and save any intended name, tags or picture changes in SpicyChat? Entry import will not save those fields.")) return;
       location.href = `/lorebook/edit/${encodeURIComponent(info.id)}/entries`;
     });
     makeButton("Cancel merge", () => { clearMerge(); });
@@ -1708,7 +1740,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const proceed=document.createElement("button");proceed.type="button";proceed.textContent="Import JSON entries";
     proceed.addEventListener("click",async()=>{
       const policy=choice.value;
-      if (!confirm(`Import ${record.payload.entries.length} entries using “${choice.selectedOptions[0].textContent}”?\n\n${policy === 'skip' ? 'Existing entries are left unchanged.' : 'Matching entries may be changed. QoL must prepare a verified fresh JSON backup before continuing.'}`))return;
+      if (!qolCreatorDialog("confirm",`Import ${record.payload.entries.length} entries using “${choice.selectedOptions[0].textContent}”?\n\n${policy === 'skip' ? 'Existing entries are left unchanged.' : 'Matching entries may be changed. QoL must prepare a verified fresh JSON backup before continuing.'}`))return;
       proceed.disabled=true;
       try {
         assertMergeContext(record, "entries");
@@ -1727,7 +1759,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             entries:original.entries,completeness:original.completeness},
             `${safeFilename(original.lorebook?.name || "lorebook")}-before-json-merge.json`);
           if (!backup?.ok) throw new Error("Could not start downloading the safety backup. Nothing changed.");
-          if (!confirm("A fresh safety backup download was started. Verify the JSON file actually saved to your device before changing matching entries. Continue?")) {
+          if (!qolCreatorDialog("confirm","A fresh safety backup download was started. Verify the JSON file actually saved to your device before changing matching entries. Continue?")) {
             status.textContent = "Import paused. Your JSON merge is still queued.";
             proceed.disabled=false;
             return;
@@ -1786,18 +1818,26 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     linkButton.type = 'button'; linkButton.textContent = 'Picture from URL';
     const placeholderButton = document.createElement('button');
     placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
-    const prepare = async payload => {
+    const downloadPlaceholder = changeMeDownloadButton(description);
+    const prepare = async (payload, isPlaceholder = false) => {
       linkButton.disabled = placeholderButton.disabled = true;
-      try { await uploadPictureFromJson(payload); description.textContent = 'Picture prepared in native editor. Review before saving. '; }
-      catch(error) { description.textContent = `${error.message} `; }
+      downloadPlaceholder.hidden = true;
+      description.textContent = 'Waiting for SpicyChat’s image editor…';
+      try { await uploadPictureFromJson(payload); description.textContent = 'Picture preview or crop editor detected. Finish the native upload and review before saving. '; }
+      catch(error) { description.textContent = `${error.message} `; downloadPlaceholder.hidden = !isPlaceholder; }
       finally { linkButton.disabled = placeholderButton.disabled = false; }
     };
     linkButton.addEventListener('click', () => {
-      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL');
-      if (url) void prepare({image:url});
+      const choice = DS.promptCreationPicture();
+      if (choice === null) return;
+      void prepare(choice.placeholder ? {imageData:automaticPlaceholderCoverData()} : {image:choice.url}, choice.placeholder);
     });
-    placeholderButton.addEventListener('click', () => { void prepare({imageData:automaticPlaceholderCoverData()}); });
-    panel.append(description,choose,input,linkButton,placeholderButton);
+    placeholderButton.addEventListener('click', () => { void prepare({imageData:automaticPlaceholderCoverData()}, true); });
+    const actions = document.createElement('div');
+    actions.className = 'ds-lorebook-clone-actions';
+    description.setAttribute('role','status');
+    actions.append(choose,input,linkButton,placeholderButton,downloadPlaceholder);
+    panel.append(description,actions);
     form.parentElement.insertBefore(panel,form);
     return true;
   }
@@ -1837,45 +1877,71 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     status.textContent = data.imageData ? "An embedded cover is available to upload through SpicyChat." :
       (data.image ? "QoL can try downloading the cover from an approved SpicyChat or project image host. Otherwise choose a local file." : "No cover was supplied. Choose a picture below, or use the temporary placeholder if enabled.");
     const controls = document.createElement("div");
-    controls.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+    controls.className = 'ds-lorebook-clone-actions';
     const imageInput = document.createElement("input");
     imageInput.type = "file";
     imageInput.accept = "image/png,image/jpeg,image/webp";
     imageInput.setAttribute("aria-label", "Lorebook cover image");
-    imageInput.addEventListener("change", () => {
+    let explicitCover = null;
+    imageInput.addEventListener("change", async () => {
+      explicitCover = null;
       const file=imageInput.files?.[0];
-      if (!file) {
-        status.textContent = "No picture selected.";
-        return;
+      if (!file) { status.textContent = "No picture selected."; return; }
+      if (settings().lorebookJsonPrivateAutoCreate === false) {
+        if (cloneCoverBusy) { status.textContent = "Finish the current picture operation first."; return; }
+        cloneCoverBusy = true;
+        imageInput.disabled = true;
+        try {
+          const field = nativeCoverField();
+          if (!field) throw Error("The Lorebook cover field is not ready.");
+          await uploadNativeCover(file, field, location.href);
+          status.textContent = "Picture preview or crop editor detected. Finish the native upload before saving.";
+        } catch (e) { status.textContent = e.message; }
+        finally { cloneCoverBusy = false; imageInput.disabled = false; }
+      } else {
+        status.textContent = "Local picture selected. QoL can upload it using SpicyChat's signed-image API instead of the JSON cover.";
       }
-      const overrideNote = settings().lorebookJsonPreferSelectedCover === true
-        ? " This picture will replace the JSON cover when you create the Lorebook."
-        : " This picture will replace the JSON cover when you create the Lorebook.";
-      status.textContent = "Local picture selected. QoL can upload it using SpicyChat's signed-image API." + overrideNote;
     });
     controls.append(imageInput);
-    let explicitCover = null;
-    imageInput.addEventListener('change', () => { explicitCover = null; });
     const selectCover = async data => {
       const file = fileFromEmbeddedCover(data);
       explicitCover = file;
       imageInput.value = '';
-      status.textContent = 'Picture prepared. Create private copy to upload it, or use the native picture picker.';
+      if (settings().lorebookJsonPrivateAutoCreate === false) {
+        await uploadPictureFromJson({imageData:data});
+        status.textContent = 'Picture preview or crop editor detected. Finish the native upload and save the Lorebook yourself.';
+      } else {
+        status.textContent = 'Picture prepared. Create private copy to upload it, or use the native picture picker.';
+      }
     };
     const linkButton = document.createElement('button');
     linkButton.type = 'button'; linkButton.textContent = 'Picture from URL';
     linkButton.addEventListener('click', async () => {
-      const url = prompt('Public HTTPS SpicyChat avatar or spicychat.drache.uk/assets/icons image URL', data.image || '');
-      if (!url) return;
-      linkButton.disabled = true;
-      try { const picture = await imageDataForBackup(url); if (!picture) throw Error(lastCoverError || 'Image unavailable'); await selectCover(picture); }
-      catch (error) { status.textContent = error.message; }
-      finally { linkButton.disabled = false; }
+      const choice = DS.promptCreationPicture();
+      if (choice === null) return;
+      const route = location.href;
+      linkButton.disabled = placeholderButton.disabled = imageInput.disabled = true;
+      try {
+        const picture = choice.placeholder ? automaticPlaceholderCoverData() : await imageDataForBackup(choice.url);
+        if (location.href !== route || !panel.isConnected) throw Error("The Lorebook editor changed.");
+        if (!picture) throw Error(lastCoverError || 'Image unavailable');
+        await selectCover(picture);
+      }
+      catch (error) { status.textContent = error.message; downloadPlaceholder.hidden = !choice.placeholder; }
+      finally { linkButton.disabled = placeholderButton.disabled = imageInput.disabled = false; }
     });
     const placeholderButton = document.createElement('button');
     placeholderButton.type = 'button'; placeholderButton.textContent = 'Use Change Me picture';
-    placeholderButton.addEventListener('click', () => { void selectCover(automaticPlaceholderCoverData()).catch(e => {status.textContent=e.message;}); });
-    controls.append(linkButton, placeholderButton);
+    const downloadPlaceholder = changeMeDownloadButton(status);
+    placeholderButton.addEventListener('click', async () => {
+      if (cloneCoverBusy) return;
+      placeholderButton.disabled = linkButton.disabled = imageInput.disabled = true;
+      downloadPlaceholder.hidden = true;
+      try { await selectCover(automaticPlaceholderCoverData()); }
+      catch (e) { status.textContent = e.message; downloadPlaceholder.hidden = false; }
+      finally { placeholderButton.disabled = linkButton.disabled = imageInput.disabled = false; }
+    });
+    controls.append(linkButton, placeholderButton, downloadPlaceholder);
     const complete = document.createElement('button');
     complete.type='button'; complete.textContent='Create private copy';
     complete.addEventListener('click', async () => {
@@ -1958,7 +2024,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
 
   async function startPrivateCloneFromJson(file) {
     const payload = parseLorebookImportPayload(await readJsonFile(file));
-    if (!confirm(`Create a NEW private Lorebook from “${payload.name}” with ${payload.entries.length} entries?\n\n${settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create the private copy with the supplied tags and an approved cover using SpicyChat's authenticated API, then import its entries after verifying the destination." : "QoL will fill the native form for your review; you choose the final Save/Create action."} Your existing Lorebooks won't be changed.${payload.completeness?.entries !== true ? "\n\nThis JSON is not a verified complete backup. Only the supplied entries will be imported." : ""}`)) return false;
+    if (!qolCreatorDialog("confirm",`Create a NEW private Lorebook from “${payload.name}” with ${payload.entries.length} entries?\n\n${settings().lorebookJsonPrivateAutoCreate !== false ? "QoL will create the private copy with the supplied tags and an approved cover using SpicyChat's authenticated API, then import its entries after verifying the destination." : "QoL will fill the native form for your review; you choose the final Save/Create action."} Your existing Lorebooks won't be changed.${payload.completeness?.entries !== true ? "\n\nThis JSON is not a verified complete backup. Only the supplied entries will be imported." : ""}`)) return false;
     if (settings().lorebookJsonPrivateAutoCreate !== false && payload.entries.some(entry =>
       entry.name.length > 50 || entry.content.length > 2000 || entry.keywords.length > 12 ||
       entry.keywords.some(k => k.length > 80))) {
@@ -2019,6 +2085,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const book=await api(`/lorebooks/${info.id}?sortBy=priority&lastSortPriority=0`);
       if(!me?.user?.id||book?.id?.toLowerCase()!==info.id.toLowerCase()||book.creator_user_id!==me.user.id||
         book.visibility!=='private'||book.name!==record.payload.name)throw Error('Destination ownership or name could not be verified.');
+      if (record.coverReviewRequired === true && !validCloneImageKey(book.image || book.avatar_url)) throw Error('The private Lorebook still has no verified cover. Save a picture in Details before continuing.');
       let grant=await getCloneGrant(record.token);
       if(grant?.token!==record.token||grant?.status!=='complete'||grant?.lorebookId!==info.id){
         if(!allowRecovery || Date.now()-Number(record.submittedAt||0)>7*24*60*60*1000)
@@ -2077,13 +2144,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     banner.id = CLONE_PANEL_ID;
     banner.style.cssText = "padding:9px;border:1px solid #8192ac;border-radius:8px;margin:9px 0;font:13px/1.5 system-ui";
     const title = document.createElement("span");
-    title.textContent = `JSON import ready: ${payload.entries.length} entries for “${payload.name}”. Only continue if this is the NEW Lorebook you just created.`;
+    title.textContent = `${record.coverReviewRequired === true ? 'Review and save the Lorebook cover before importing. ' : ''}JSON import ready: ${payload.entries.length} entries for “${payload.name}”. Only continue if this is the NEW Lorebook you just created.`;
     const add = document.createElement("button");
     add.type = "button";
     add.textContent = "Import into this Lorebook";
     add.style.margin = "0 8px";
     add.addEventListener("click", async () => {
-      if (!confirm(`Import ${payload.entries.length} entries into this Lorebook? Existing entries with matching names will be skipped.`)) return;
+      if (!qolCreatorDialog("confirm",`Import ${payload.entries.length} entries into this Lorebook? Existing entries with matching names will be skipped.`)) return;
       add.disabled = true;
       try {
         // Verify the freshly created target through its owner-scoped editor.
@@ -2120,7 +2187,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     banner.append(title, add, cancel);
     const panel = document.getElementById(PANEL_ID);
     if (panel) panel.insertAdjacentElement("afterend", banner);
-    if (settings().lorebookJsonAutoImportEntries !== false && record.targetId===info.id && !cloneEntriesAutoRunning) {
+    if (record.coverReviewRequired !== true && settings().lorebookJsonAutoImportEntries !== false && record.targetId===info.id && !cloneEntriesAutoRunning) {
       add.disabled=true;
       queueMicrotask(async()=>{
         try {
@@ -2426,13 +2493,13 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     const button=(role,label,handler,show)=>{let b=box.querySelector(`[data-role="${role}"]`);if(!b){b=document.createElement('button');b.type='button';b.dataset.role=role;box.append(b);}b.onclick=handler;b.textContent=label;b.hidden=!show;b.disabled=false;};
     const active=importRunning&&currentImportJob?.jobId===j.jobId;
     button('pause','Pause after current entry',()=>importStopRequest?.('paused'),active);
-    button('stop','Cancel after current entry',()=>{if(confirm('Cancel remaining entries? Already saved entries and backups are kept.'))importStopRequest?.('cancelled');},active);
+    button('stop','Cancel after current entry',()=>{if(qolCreatorDialog("confirm",'Cancel remaining entries? Already saved entries and backups are kept.'))importStopRequest?.('cancelled');},active);
     button('resume',j.nextIndex===j.total?'Verify saved entries':j.pending?'Check uncertain save and resume':'Resume import',async()=>{
       if(importRunning)return;
       try{await runLorebookImport(null,info,{resumeJobId:j.jobId});}catch(e){importJobView(info,currentImportJob||j,String(e?.message||e));}
     },!active&&!locked&&!importTerminal(j));
     button('cancel','Cancel saved import',async()=>{
-      if(importRunning||!confirm('Cancel this saved import? Already created entries and backups will remain.'))return;
+      if(importRunning||!qolCreatorDialog("confirm",'Cancel this saved import? Already created entries and backups will remain.'))return;
       try{const {accountId}=await importAccount(info);const r=await importJobMessage(info,accountId,'cancel-saved',{jobId:j.jobId});currentImportJob=r.job;importJobView(info,r.job);}catch(e){importJobView(info,j,String(e?.message||e));}
     },!active&&!locked&&!importTerminal(j)&&!j.pending);
     button('check','Check import status',()=>{importViewRoute='';void offerPersistentLorebookImport(info,true);},!active&&locked);
@@ -2567,7 +2634,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         }else if(p.kind==='create'&&completeIds&&Array.isArray(job.baselineIds)){
           const known=new Set([...job.baselineIds,...job.results.filter(x=>x.action==='created').map(x=>x.id)]);
           const fresh=baseline.entries.filter(e=>!known.has(e.id));
-          if(fresh.length===1&&baseline.entries.length===known.size+1&&await importDigest(fresh[0])===p.digest&&confirm('One new server entry matches the interrupted write. Verify and resume without creating it again?')){
+          if(fresh.length===1&&baseline.entries.length===known.size+1&&await importDigest(fresh[0])===p.digest&&qolCreatorDialog("confirm",'One new server entry matches the interrupted write. Verify and resume without creating it again?')){
             await msg('commit',{index:p.index,result:'created',attemptId:p.attemptId,entryId:fresh[0].id.toLowerCase(),reconciled:true});
           }else throw Error('Could not uniquely reconcile the uncertain save. No retry sent; check the Lorebook before continuing.');
         }else throw Error('The previous save has no reliable server identity. No retry sent. Reopen and check the saved Lorebook; the source and checkpoint are retained.');
@@ -2589,7 +2656,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
             if(!routeMatches()||controller.signal.aborted)throw Error('Import interrupted during reconciliation.');
             await msg('commit',{index:job.nextIndex,result:'skipped',verifiedExisting:true,verifiedExistingId:matches[0].id});
             progress('checking-existing','Found the next exact entry already on the server; recorded a matching-name skip without resubmitting.');
-          }else if(!confirm('The live Lorebook count differs from saved import progress. Continue with your selected Skip existing policy, using the current live names? No existing entries will be overwritten.')){
+          }else if(!qolCreatorDialog("confirm",'The live Lorebook count differs from saved import progress. Continue with your selected Skip existing policy, using the current live names? No existing entries will be overwritten.')){
             throw Error('Live count differs from the checkpoint. Review existing entries before resuming.');
           }
         }
@@ -2630,7 +2697,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
           // An old job has no trustworthy before-state; explicit approval is
           // required for remaining existing nonmatching entries. The current
           // live snapshot is retained for subsequent comparisons.
-          if(resumeJobId&&proposed.some(v=>v.id&&(!v.exact||!Array.isArray(job.baselineIds)))&&!confirm('The interrupted import predates per-entry checkpoints. Review the remaining entries against your safety backup before continuing. Continue with the remaining entries using the original Merge/Replace policy? Already confirmed and exactly matching entries will not be resent. Cancel to keep all current edits.'))throw Error('Remaining entries require review. Saved progress retained.');
+          if(resumeJobId&&proposed.some(v=>v.id&&(!v.exact||!Array.isArray(job.baselineIds)))&&!qolCreatorDialog("confirm",'The interrupted import predates per-entry checkpoints. Review the remaining entries against your safety backup before continuing. Continue with the remaining entries using the original Merge/Replace policy? Already confirmed and exactly matching entries will not be resent. Cancel to keep all current edits.'))throw Error('Remaining entries require review. Saved progress retained.');
           check();await msg('update-baseline',{rows:proposed.map(({index,id,digest})=>({index,id,digest}))});
         }
         for(const v of proposed)approvedUpdates.set(v.index,v);
@@ -3006,19 +3073,25 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
          buttons on the site's dark background. Keep everything wrap-safe. */
       #${MERGE_PANEL_ID}{box-sizing:border-box;width:100%;max-width:100%;overflow-wrap:anywhere;
         background:var(--card,rgba(25,28,34,.97));color:inherit;line-height:1.5}
+      #${CLONE_PANEL_ID}{box-sizing:border-box;width:100%;max-width:100%;overflow-wrap:anywhere;color:inherit}
+      #${CLONE_PANEL_ID} .ds-lorebook-clone-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+      #${CLONE_PANEL_ID} [hidden]{display:none!important}
+      #${CLONE_PANEL_ID} button,#${CLONE_PANEL_ID} input[type=file]:not([hidden]),
       #${MERGE_PANEL_ID} select,#${MERGE_PANEL_ID} button,#${MERGE_PANEL_ID} input[type=file]{
         box-sizing:border-box;max-width:100%;min-height:34px;border:1px solid rgba(148,163,184,.55);
         border-radius:7px;background:#293341;color:#f5f7fb;padding:7px 9px;
         font:500 13px/1.4 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
       #${MERGE_PANEL_ID} select{width:100%;min-width:0}
-      #${MERGE_PANEL_ID} button{cursor:pointer;touch-action:manipulation}
+      #${CLONE_PANEL_ID} button,#${MERGE_PANEL_ID} button{cursor:pointer;touch-action:manipulation}
+      #${CLONE_PANEL_ID} button:disabled{opacity:.55;cursor:wait}
+      #${CLONE_PANEL_ID} button:focus-visible{outline:2px solid #8296cf;outline-offset:2px}
       #${MERGE_PANEL_ID} button:disabled{opacity:.55;cursor:wait}
       #${MERGE_PANEL_ID} input[type=file]{width:100%;font-size:12px}
       #${MERGE_PANEL_ID} .ds-lorebook-merge-status{display:block;margin:0 0 10px;white-space:normal}
       #${MERGE_PANEL_ID} .ds-lorebook-merge-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
       @media(max-width:600px){
         #${MERGE_PANEL_ID}{padding:12px!important;margin:10px 0!important}
-        #${MERGE_PANEL_ID} .ds-lorebook-merge-actions>*{flex:1 1 155px;min-width:0}
+        #${CLONE_PANEL_ID} .ds-lorebook-clone-actions>button:not([hidden]),#${MERGE_PANEL_ID} .ds-lorebook-merge-actions>*{flex:1 1 155px;min-width:0}
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -3190,7 +3263,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     cloneCurrent.title='Read a verified current copy of your own Lorebook and reuse the existing private-copy workflow';
     cloneCurrent.addEventListener('click',async()=>{
       const source=routeInfo(); if(!source?.id||source.id!==info.id||DS.state?.lorebookImportActive||DS.activeLorebookEntryImport||manualFullSaveRunning)return setStatus('Finish the current Lorebook operation first.');
-      if(!confirm('Read a complete current backup of this owned Lorebook to prepare a private duplicate? No copy will be created until you review and confirm. Only supported backup fields are copied; native entry priority and unsupported metadata are not restored.'))return;
+      if(!qolCreatorDialog("confirm",'Read a complete current backup of this owned Lorebook to prepare a private duplicate? No copy will be created until you review and confirm. Only supported backup fields are copied; native entry priority and unsupported metadata are not restored.'))return;
       cloneCurrent.disabled=true;
       try {
         if(!(await ensureLiveLorebookReader()))throw Error('Owned Lorebook reader unavailable.');
@@ -3199,7 +3272,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const expected=Number(full.lorebook.entryCount);
         const displayed=routeInfo()?.page==='entries'?nativeLorebookEntryCount():null;
         if((Number.isSafeInteger(expected)&&expected>=0&&expected!==full.entries.length)||(Number.isSafeInteger(displayed)&&displayed>=0&&displayed!==full.entries.length))throw Error('Entry count mismatch. No copy created.');
-        const name=prompt('Name for the new private copy (max 25 characters):',String(full.lorebook.name||'Lorebook').slice(0,20)+' copy');
+        const name=qolCreatorDialog("prompt",'Name for the new private copy (max 25 characters):',String(full.lorebook.name||'Lorebook').slice(0,20)+' copy');
         if(name===null)return; if(!name.trim()||name.trim().length>25)throw Error('Choose a nonempty name of up to 25 characters.');
         if(routeInfo()?.id!==source.id||DS.state?.lorebookImportActive||DS.activeLorebookEntryImport)throw Error('Source editor changed. No copy created.');
         const backup={format:'spicychat-qol-lorebook-backup',version:2,completeness:full.completeness,lorebook:{...full.lorebook,name:name.trim(),entries:full.entries}};
@@ -3219,7 +3292,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       if(DS.state?.lorebookImportActive){setStatus("Pause the import before using saved capture tools.");return;}
       downloadCapture.disabled=clearCapture.disabled=true;
       try{
-        if(clear&&!confirm("Clear the saved API capture and unfinished capture data for this Lorebook? Your regular backups and import checkpoint are unchanged."))return;
+        if(clear&&!qolCreatorDialog("confirm","Clear the saved API capture and unfinished capture data for this Lorebook? Your regular backups and import checkpoint are unchanged."))return;
         if(!clear){try{await DS.requestDownloadPermission?.();}catch{}}
         if(!await ensureLiveLorebookReader()||typeof DS.readSavedLorebookCapture!=="function")throw Error("Capture reader is unavailable.");
         if (!sameEditor(info) || !panel.isConnected) throw Error("Lorebook editor changed. Saved capture unchanged.");
@@ -3227,7 +3300,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
         const r=await DS.readSavedLorebookCapture(info.id),snapshot=r.snapshot;
         if(!snapshot)throw Error("No fully verified saved API capture yet. Run a live backup first.");
         const at=new Date(snapshot.savedAt).toLocaleString();
-        if(!confirm(`Download ${snapshot.entries.length} entries captured at ${at}? Changes since that time are not included.`))return;
+        if(!qolCreatorDialog("confirm",`Download ${snapshot.entries.length} entries captured at ${at}? Changes since that time are not included.`))return;
         const result=await downloadJson({format:"spicychat-qol-lorebook-backup",version:2,exportedAt:new Date().toISOString(),capturedAt:snapshot.fetchedAt,source:snapshot.source,entryOrderSource:snapshot.entryOrderSource??null,currentLiveFetch:false,completeness:snapshot.completeness,lorebook:{...snapshot.lorebook,entries:snapshot.entries}},`${safeFilename(snapshot.lorebook.name)}-saved-capture.json`);
         if(!result?.ok)throw Error(result?.error||"Download failed.");setStatus(`Saved capture download started: ${snapshot.entries.length} entries (verified ${at}).`);
       }catch(e){setStatus(`Saved capture: ${e?.message||e}`);}finally{downloadCapture.disabled=clearCapture.disabled=false;}
@@ -3323,7 +3396,10 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.applyLorebookBackup = function applyLorebookBackup() {
     if (normalizedPath() === "/lorebook/create") {
       if (settings().enabled && settings().lorebookBackupToolsEnabled) {
+        ensureStyle();
         if (!renderPrivateClonePreparation()) renderCloneImportButton();
+      } else {
+        document.getElementById(CLONE_PANEL_ID)?.remove();
       }
       return;
     }
@@ -3384,6 +3460,18 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       lastPanelAutoState = null;
     }
     if (!document.getElementById(PANEL_ID)) buildPanel(info, anchor);
+    const pendingCoverReview = cloneRecord();
+    if (info.page === 'details' && pendingCoverReview?.coverReviewRequired === true && pendingCoverReview.targetId === info.id && pendingCoverReview.submittedAt &&
+        !document.getElementById(CLONE_PANEL_ID)) {
+      const anchor = editorAnchor(info);
+      if (anchor?.parentElement) {
+        const review = document.createElement('section');
+        review.id = CLONE_PANEL_ID;
+        review.textContent = 'QoL: Review the new private Lorebook’s cover before continuing the queued JSON entry import. Do not create another copy.';
+        review.style.cssText = 'padding:10px;margin:8px 0;border:1px solid #8192ac;border-radius:8px';
+        anchor.parentElement.insertBefore(review, anchor);
+      }
+    }
     if (info.page === "details") renderExistingLorebookMerge(info);
     if (info.page === "details") offerPendingTagRestore(info);
     if (info.page === "entries") {
@@ -3396,7 +3484,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   };
 
   DS.saveLorebookBackupNow = (reason = "Manual Lorebook backup") => saveCompleteLorebookNow(reason);
-  DS.previewCreatorToolsLorebook = async (payload,guard) => {const info=routeInfo();if(!info?.id||info.page!=='entries')throw Error('Open the target Lorebook Entries page first.');if(!Array.isArray(payload?.entries)||payload.entries.some(e=>typeof e.name!=='string'||e.name.length>50||typeof e.content!=='string'||e.content.length>2000||!Array.isArray(e.keywords)||e.keywords.length>12||e.keywords.some(k=>typeof k!=='string'||k.length>80)))throw Error('An entry exceeds the existing importer limits. Review the package before importing.');const parsed=parseLorebookImportPayload(payload,{allowDuplicateNames:true});if(!confirm(`Add ${parsed.entries.length} entries through the existing persistent Lorebook importer? Existing names are skipped, and unsupported entry metadata is not applied. No automatic deletion or visibility change.`))return false;await guard();return runLorebookImport(parsed,info,{confirmed:true,duplicatePolicy:'skip'});};
+  DS.previewCreatorToolsLorebook = async (payload,guard) => {const info=routeInfo();if(!info?.id||info.page!=='entries')throw Error('Open the target Lorebook Entries page first.');if(!Array.isArray(payload?.entries)||payload.entries.some(e=>typeof e.name!=='string'||e.name.length>50||typeof e.content!=='string'||e.content.length>2000||!Array.isArray(e.keywords)||e.keywords.length>12||e.keywords.some(k=>typeof k!=='string'||k.length>80)))throw Error('An entry exceeds the existing importer limits. Review the package before importing.');const parsed=parseLorebookImportPayload(payload,{allowDuplicateNames:true});if(!qolCreatorDialog("confirm",`Add ${parsed.entries.length} entries through the existing persistent Lorebook importer? Existing names are skipped, and unsupported entry metadata is not applied. No automatic deletion or visibility change.`))return false;await guard();return runLorebookImport(parsed,info,{confirmed:true,duplicatePolicy:'skip'});};
   DS.removeLorebookBackup = cleanup;
 })();
 

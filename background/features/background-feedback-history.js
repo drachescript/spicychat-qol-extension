@@ -249,6 +249,8 @@ async function closeQuickDislikeTab(tabId, event = "quickDislikeOrphanClosed", d
   const id = Number(tabId);
   if (!Number.isFinite(id)) return false;
   const result = await tabsRemove(id);
+  qolBackgroundTrace("worker","quick-dislike",{action:"closure-result",confirmed:result?.ok===true,reason:result?.ok?"browser-remove-acknowledged":"browser-remove-unconfirmed"},{critical:true});
+  if(!result?.ok)return false;
   quickDislikeWorkerTabIds.delete(id);
   quickDislikePreparedOwners.delete(id);
   quickDislikeRequireReloadTabs.delete(id);

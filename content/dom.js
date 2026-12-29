@@ -59,6 +59,150 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return /(?:^|[^\p{L}\p{N}])(?:t[\s_\p{Pd}]*f|task[\s_\p{Pd}]*force)[\s_\p{Pd}]*141(?![\p{L}\p{N}])/iu.test(String(value || "").normalize("NFKC"));
   };
 
+  // Creator image selection is explicitly initiated; never hook native file
+  // changes or save requests globally. Keep page-world access on this one
+  // native input and record only stages, not file names, URLs or contents.
+  const COVER_PICKER = 'input[type="file"][data-testid="AvatarCreate-UploadInput"]';
+  const COVER_MARKER = 'data-dsq-cover-request', COVER_RESULT = 'data-dsq-cover-result';
+  function coverRuntimeUrl(path) {
+    try { return globalThis.DSQBrowserApiCompat?.extensionUrl?.(path) || globalThis.chrome?.runtime?.getURL?.(path) || globalThis.browser?.runtime?.getURL?.(path) || ''; }
+    catch { return ''; }
+  }
+  DS.creationPlaceholderUrl = () => coverRuntimeUrl('icons/creation-placeholder.png') || 'Change Me (bundled picture)';
+  DS.promptCreationPicture = (initial = '') => {
+    const fallback = DS.creationPlaceholderUrl();
+    const picked = prompt('Public HTTPS SpicyChat avatar or project image URL. Leave empty for Change Me.', initial || fallback);
+    if (picked === null) return null;
+    const url = picked.trim();
+    return {url: url && url !== fallback ? url : '', placeholder: !url || url === fallback};
+  };
+  DS.creationCoverPicker = scope => {
+    const list = [...(scope?.querySelectorAll(COVER_PICKER) || [])].filter(p => p.closest('[data-testid="AvatarCreate"]'));
+    return list.length === 1 && !list[0].disabled && list[0].isConnected ? list[0] : null;
+  };
+  function coverCropNodes() {
+    return new Set([...document.querySelectorAll('[data-testid*="crop" i], [class*="ReactCrop"], [class*="reactEasyCrop"], [role="dialog"], [aria-modal="true"]')]
+      .filter(n => n.isConnected && n.getClientRects?.().length &&
+        (n.matches('[data-testid*="crop" i], [class*="ReactCrop"], [class*="reactEasyCrop"]') ||
+          /crop|adjust image|edit image|position image|select area|zoom|rotate/i.test(String(n.textContent || '').slice(0,1200)))));
+  }
+  function coverSnapshot(scope) {
+    const widget = DS.creationCoverPicker(scope)?.closest('[data-testid="AvatarCreate"]');
+    return {
+      images: new Set([...(widget?.querySelectorAll('[data-testid="Image-Wrapper"] img[src]') || [])].map(n=>n.getAttribute('src')).filter(Boolean)),
+      crop: coverCropNodes()
+    };
+  }
+  let coverBusy = false;
+  DS.creationCoverBusy = () => coverBusy;
+  DS.applyCreationCover = async (file, {scope, current, feature = 'creator-cover'} = {}) => {
+    if (coverBusy) throw Error('Another picture operation is running.');
+    if (!file?.size || file.size > 2*1024*1024 || !['image/png','image/jpeg','image/webp'].includes(file.type))
+      throw Error('Choose a PNG, JPEG or WebP picture smaller than 2 MB.');
+    const route = location.href;
+    const valid = () => location.href === route && current?.() !== false;
+    const picker = DS.creationCoverPicker(scope?.());
+    if (!valid() || !picker) throw Error('The native picture uploader is not ready or is ambiguous.');
+    const before = coverSnapshot(scope());
+    const startedAt = Date.now();
+    let method = 'not-dispatched', outcome = 'unconfirmed';
+    const mark = (stage, extra={}) => DS.diagUserAction?.(feature,'cover-'+stage,{method, ...extra});
+    coverBusy = true;
+    try {
+      const files = new DataTransfer();
+      files.items.add(file);
+      picker.files = files.files;
+      const chosen = picker.files?.[0];
+      if (!chosen || chosen.size !== file.size || chosen.type !== file.type || chosen.name !== file.name)
+        throw Error('The native file input did not accept the picture.');
+      // Keep the existing quiet period for native character PNG handling
+      // while the native uploader initializes.
+      observeNativePngFile({target:picker});
+      const nonce = globalThis.crypto?.randomUUID?.() || Math.random().toString(16).slice(2)+Date.now().toString(16);
+      const scriptUrl = coverRuntimeUrl('content/creation-cover-main.js');
+      if (scriptUrl) {
+        const script = document.createElement('script');
+        script.src = scriptUrl;
+        script.setAttribute(COVER_MARKER,nonce);
+        script.setAttribute('data-dsq-cover-file', [chosen.size,chosen.type,chosen.lastModified].join(':'));
+        picker.setAttribute(COVER_MARKER,nonce);
+        const result = await new Promise(resolve => {
+          const cancelOnNativeSelection = e => {
+            if (e.isTrusted && e.target === picker) {
+              picker.removeAttribute(COVER_MARKER);
+              picker.setAttribute(COVER_RESULT,nonce+':native-selection');
+            }
+          };
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true; clearTimeout(timer);
+            picker.removeEventListener('change', cancelOnNativeSelection, true);
+            const state = picker.getAttribute(COVER_RESULT) || '';
+            const claimed = picker.getAttribute(COVER_MARKER) !== nonce;
+            picker.removeAttribute(COVER_MARKER);
+            script.remove();
+            resolve(state.startsWith(nonce+':') ? state.slice(nonce.length+1) : claimed ? 'unknown-dispatched' : '');
+          };
+          const timer = setTimeout(finish,3000);
+          picker.addEventListener('change',cancelOnNativeSelection,true);
+          script.onload = script.onerror = finish;
+          try { (document.head || document.documentElement).appendChild(script); } catch { finish(); }
+        });
+        method = result || 'not-dispatched';
+        if (method === 'native-selection') { outcome = 'selection-changed'; throw Error('Another picture was selected in the native uploader. Review that picture.'); }
+        if (method && method !== 'not-dispatched' && !['native-dispatched','native-initialized','unknown-dispatched'].includes(method)) {
+          outcome = method;
+          throw Error('SpicyChat’s image uploader could not initialize ('+method+'). Use its native Upload button.');
+        }
+      }
+      if (method === 'not-dispatched') {
+        if (!valid() || DS.creationCoverPicker(scope()) !== picker || picker.files?.[0] !== chosen)
+          throw Error('The editor or current file selection changed. Picture was not applied.');
+        // If the new page resource cannot load (e.g. older Android bundles),
+        // only an already initialized native DOM handler can safely receive
+        // the file. An uninitialized input event does nothing on this site.
+        if (typeof picker.onchange !== 'function') {
+          outcome = 'initializer-unavailable';
+          throw Error('The native uploader could not be initialized. Reload QoL or use SpicyChat’s Upload button.');
+        }
+        method = 'existing-native-handler';
+        picker.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
+      }
+      mark('handoff');
+      const deadline = Date.now()+15000;
+      while (Date.now() < deadline) {
+        if (!valid()) throw Error('The editor changed. Check the picture before saving.');
+        if (String(picker.getAttribute(COVER_RESULT)||'').endsWith(':handler-error'))
+          throw Error('SpicyChat’s native picture handler rejected the selection. Use its Upload button.');
+        const widget = DS.creationCoverPicker(scope())?.closest('[data-testid="AvatarCreate"]');
+        const image = [...(widget?.querySelectorAll('[data-testid="Image-Wrapper"] img[src]') || [])].find(n => {
+          const src = n.getAttribute('src');
+          return src && !before.images.has(src) && (n.getAttribute('data-loaded')==='true' || (n.complete && n.naturalWidth > 0));
+        });
+        if (image) { outcome = 'new-preview'; return outcome; }
+        if ([...coverCropNodes()].some(n => !before.crop.has(n))) { outcome = 'crop-editor'; return outcome; }
+        await new Promise(resolve => setTimeout(resolve,250));
+      }
+      throw Error('SpicyChat did not confirm a new image preview or crop editor. Use its native Upload button.');
+    } catch (error) {
+      if (outcome === 'unconfirmed') outcome = method === 'handler-error' || String(picker.getAttribute(COVER_RESULT)||'').endsWith(':handler-error') ? 'handler-error' : method === 'not-dispatched' ? 'preflight-failed' : 'not-confirmed';
+      throw error;
+    } finally {
+      picker.removeAttribute(COVER_MARKER);
+      picker.removeAttribute(COVER_RESULT);
+      if (['not-dispatched','uploader-not-ready','initializer-unavailable','initializer-error','initializer-unconfirmed','selection-rejected'].includes(method) && picker.files?.length === 1) {
+        const remaining = picker.files[0];
+        if (remaining.name === file.name && remaining.size === file.size &&
+            remaining.type === file.type && remaining.lastModified === file.lastModified) {
+          try { picker.value = ''; } catch {}
+        }
+      }
+      coverBusy = false;
+      mark('result',{outcome,durationMs:Date.now()-startedAt});
+    }
+  };
+
   // Native selection surfaces are not discovery cards or advertisements.
   // Only use this at existing decoration/hide boundaries; no new observer.
   const NATIVE_PICKER = "[data-testid^='GroupChatCharacterSelector-'], form, dialog, [role='dialog'], [role='listbox'], [role='option'], [role='combobox'], [aria-modal='true'], [data-testid*='LorebookPicker' i], [data-testid*='LorebookSelect' i], [data-testid*='LorebookAttach' i], [data-testid*='AttachLorebook' i], [data-testid='PersonaForm-LorebookSection-Picker'], [data-testid^='PersonaForm-LorebookSection-Picker-'], [data-testid='ChoosePersona'], [data-testid='ChoosePersona_index'], [data-testid='ChoosePersona-PersonaOptions']";

@@ -62,6 +62,40 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     }, 2000);
   };
 
+  // Both callback and Promise bridges are supported. An ambiguous timeout is
+  // not permission to replay a mutation through a different writer.
+  function blockedWriterRequest(message) {
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
+      const timer = setTimeout(() => finish({ok:false,error:"writer-timeout"}), 20000);
+      const fail = error => finish({ok:false,error:String(error?.message || error || "writer-unavailable")});
+      try {
+        let pending;
+        try { pending = chrome.runtime.sendMessage(message, response => {
+          const error = chrome.runtime?.lastError;
+          if (error) fail(error); else finish(response === undefined ? {ok:false,error:"no-handler"} : response);
+        }); } catch { pending = chrome.runtime.sendMessage(message); }
+        if (pending?.then) pending.then(value => finish(value === undefined ? {ok:false,error:"no-handler"} : value), fail);
+      } catch (error) { fail(error); }
+    });
+  }
+  function unsupportedBlockedWriter(response) {
+    return /unknown|unsupported|not.implemented|no.handler|receiving end does not exist/i.test(String(response?.error || "")+" "+String(response?.message || ""));
+  }
+  async function verifyBlockedMutation(ids, names, remove = false) {
+    const result = await DS.storageGet(remove ? [DS.BLOCKED_BOTS_KEY,"settings"] : [DS.BLOCKED_BOTS_KEY], {strict:true});
+    const store = result[DS.BLOCKED_BOTS_KEY];
+    if (!Array.isArray(store?.ids) || !Array.isArray(store?.names)) throw Error("Blocked list could not be read back");
+    const matches = (values, expected) => {
+      const actual = new Set(values.map(v => String(v).trim().toLowerCase()));
+      return expected.every(v => actual.has(String(v).trim().toLowerCase()) !== remove);
+    };
+    if (!matches(store.ids, ids) || !matches(store.names, names)) throw Error("Blocked list mutation could not be verified");
+    if (remove && (!matches(result.settings?.blockedBotIds||[],ids) || !matches(result.settings?.blockedBotNames||[],names))) throw Error("Blocked list legacy mirrors could not be verified");
+    return store;
+  }
+
   DS.saveBlockedBots = function saveBlockedBots({explicitNames=[]} = {}) {
     // Serialize full-list writes. chrome.storage.local.set is last-write-wins,
     // so two overlapping writes of a 5k+ ID list can otherwise lose a click.
@@ -78,9 +112,8 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       // failed block after the next settings refresh.
       DS.refreshFastLookupCaches?.();
 
-      const removedOpened = await DS.enforceBlockedPriorityOverOpened?.({ persist: false }) || 0;
-      // Snapshot after the await, never pass a mutable live object into the
-      // shared write queue. New clicks will be written by the next queued save.
+
+      // Capture only pending intents; never replay the full optimistic list.
       const current = DS.state.blockedBots || store;
       const snapshot = {
         ids: DS.uniqueClean([...(current.ids || []), ...pendingBlockAdds.keys()]),
@@ -93,19 +126,21 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const ids=[...pendingBlockAdds].filter(([,pending])=>pending.state==="pending").map(([id])=>id);
       const names=DS.uniqueClean(explicitNames);
       const meta=Object.fromEntries([...ids,...names.map(n=>"name:"+n)].filter(k=>Object.hasOwn(snapshot.meta,k)).map(k=>[k,snapshot.meta[k]]));
-      let response=await new Promise(resolve=>{
-        try{chrome.runtime.sendMessage({type:"DS_BLOCKED_BOT_ADD_RECORDS",ids,names,meta},r=>resolve(chrome.runtime.lastError?null:r));}catch{resolve(null);}
-      });
-      if(!response?.ok && DS.isNativeAndroidStorage?.() && navigator.locks?.request) {
+      if (!ids.length && !names.length) return true;
+      let response = await blockedWriterRequest({type:"DS_BLOCKED_BOT_ADD_RECORDS",ids,names,meta});
+      if(!response?.ok && unsupportedBlockedWriter(response) && DS.isNativeAndroidStorage?.() && navigator.locks?.request) {
         response=await navigator.locks.request("dsq-android-block-additions",async()=>{
-          const loaded=await DS.storageGet([DS.BLOCKED_BOTS_KEY],{strict:true}),current=loaded[DS.BLOCKED_BOTS_KEY];
+          const loaded=await DS.storageGet([DS.BLOCKED_BOTS_KEY,"qolSyncBlockedRemovalProofsV1","qolSyncStateV1"],{strict:true}),current=loaded[DS.BLOCKED_BOTS_KEY];
           if(current!==undefined&&(!Array.isArray(current?.ids)||!Array.isArray(current?.names)))throw Error("Blocked list unavailable");
           const next={ids:DS.uniqueClean([...(current?.ids||[]),...ids]),names:DS.uniqueClean([...(current?.names||[]),...names]),meta:{...(current?.meta||{}),...meta}};
-          if(!await DS.storageSet({[DS.BLOCKED_BOTS_KEY]:next},{immediate:true}))throw Error("Block addition failed");
-          return {ok:true,store:next};
+          if(!await DS.storageSet({[DS.BLOCKED_BOTS_KEY]:next,qolSyncBlockedRemovalProofsV1:dsqFallbackBlockProofs(loaded,ids,names,false,current)},{immediate:true}))throw Error("Block addition failed");
+          return {ok:true,store:await verifyBlockedMutation(ids,names)};
         });
       }
       if(!response?.ok||!response.store)throw Error("Authoritative blocked-list writer unavailable; no stale list saved.");
+      response.store = await verifyBlockedMutation(ids,names);
+      DS.state.rawBlockedBots = response.store;
+      const removedOpened = await DS.enforceBlockedPriorityOverOpened?.({ persist: false }) || 0;
       const payload = {};
       if (removedOpened) {
         payload[DS.OPENED_KEY] = [...DS.state.openedChats];
@@ -114,9 +149,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
       const saved = !Object.keys(payload).length || await DS.storageSet(payload, { immediate: true });
       // storageSet resolves false on failure; it does not necessarily throw.
       if (Object.keys(payload).length && saved !== true) DS.setQuickStatus?.("Blocked bot saved; opened-chat cleanup could not be saved.");
-      DS.state.rawBlockedBots = {
-        ids: [...response.store.ids], names: [...response.store.names], meta: { ...response.store.meta }
-      };
+
       if (DS.state?.settings?.showQuickPanel) DS.updateQuickPanel?.();
       return true;
     };
@@ -125,23 +158,40 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
     return result;
   };
 
+function dsqFallbackBlockProofs(data,ids,names,remove,current) {
+  const ledger=data.qolSyncListLedgerV1,account=data.qolSyncStateV1?.accountId;
+  const out={...(data.qolSyncBlockedRemovalProofsV1||{})};
+  const members=[...ids.map(v=>String(v).toLowerCase()),...names.map(v=>"name:"+String(v).trim().toLowerCase())];
+  const existing=new Set([...(current?.ids||[]).map(v=>String(v).toLowerCase()),...(current?.names||[]).map(v=>"name:"+String(v).trim().toLowerCase())]);
+  const token=op=>op?.[2]?.kind==="block"&&/^[a-f0-9-]{36}$/i.test(op[2].rev||"")?op[2].rev:"legacy:"+op[0];
+  const parents=new Map(members.map(id=>[id,new Set(Array.isArray(ledger?.blockSeen?.[id])?ledger.blockSeen[id]:[])]));
+  for(const id of members){if(!remove&&existing.has(id))continue;delete out[id];if(!remove&&account)out[id]={account,kind:"block-intent",rev:crypto.randomUUID()};const op=ledger?.local?.blockedBots?.[id];if(op?.[1]===1)parents.get(id).add(token(op));}
+  if(remove&&account)for(const [key,snapshot] of Object.entries(ledger?.cloud||{})){
+    if(!key.startsWith("qolDataV1_blockedBots_")||!Array.isArray(snapshot?.entries))continue;
+    for(const [id,at,enabled] of snapshot.entries)if(enabled===1&&parents.has(id))parents.get(id).add(token([at,enabled,snapshot.causal?.[id]]));
+  }
+  if(remove&&account)for(const [id,set] of parents){
+    if(existing.has(id)&&set.size&&set.size<=512&&[...set].every(v=>typeof v==="string"&&/^(?:legacy:[0-9]+|[a-f0-9-]{36})$/i.test(v)))out[id]={account,kind:"user-unblock",parents:[...set].sort(),at:Date.now()};
+  }
+  return out;
+}
+
   DS.removeBlockedBotRecords = function removeBlockedBotRecords(ids=[],names=[]) {
     const write=async()=>{
       for(const id of ids)DS.forgetPendingBotBlock(id);
-      let response=await new Promise(resolve=>{
-        try{const p=chrome.runtime.sendMessage({type:"DS_BLOCKED_BOT_REMOVE_RECORDS",ids,names},r=>resolve(chrome.runtime.lastError?null:r));p?.then?.(resolve,()=>resolve(null));}catch{resolve(null);}
-      });
-      if(!response?.ok&&DS.isNativeAndroidStorage?.()&&navigator.locks?.request){
+      let response = await blockedWriterRequest({type:"DS_BLOCKED_BOT_REMOVE_RECORDS",ids,names});
+      if(!response?.ok&&unsupportedBlockedWriter(response)&&DS.isNativeAndroidStorage?.()&&navigator.locks?.request){
         response=await navigator.locks.request("dsq-android-block-additions",async()=>{
-          const data=await DS.storageGet([DS.BLOCKED_BOTS_KEY,"settings"],{strict:true}),current=data[DS.BLOCKED_BOTS_KEY],settings=data.settings||{};
+          const data=await DS.storageGet([DS.BLOCKED_BOTS_KEY,"settings","qolSyncListLedgerV1","qolSyncStateV1","qolSyncBlockedRemovalProofsV1"],{strict:true}),current=data[DS.BLOCKED_BOTS_KEY],settings=data.settings||{};
           if(current!==undefined&&(!Array.isArray(current?.ids)||!Array.isArray(current?.names)))throw Error("Blocked list unavailable");
           const i=new Set(ids),n=new Set(names),next={ids:(current?.ids||[]).filter(v=>!i.has(v)),names:(current?.names||[]).filter(v=>!n.has(v)),meta:{...(current?.meta||{})}};
           for(const k of [...ids,...names,...names.map(v=>"name:"+v)])delete next.meta[k];
-          if(!await DS.storageSet({[DS.BLOCKED_BOTS_KEY]:next,settingsPatch:{blockedBotIds:(settings.blockedBotIds||[]).filter(v=>!i.has(v)),blockedBotNames:(settings.blockedBotNames||[]).filter(v=>!n.has(v))}},{immediate:true}))throw Error("Block removal failed");
-          return {ok:true,store:next};
+          if(!await DS.storageSet({[DS.BLOCKED_BOTS_KEY]:next,qolSyncBlockedRemovalProofsV1:dsqFallbackBlockProofs(data,ids,names,true,current),settingsPatch:{blockedBotIds:(settings.blockedBotIds||[]).filter(v=>!i.has(v)),blockedBotNames:(settings.blockedBotNames||[]).filter(v=>!n.has(v))}},{immediate:true}))throw Error("Block removal failed");
+          return {ok:true,store:await verifyBlockedMutation(ids,names,true)};
         });
       }
       if(!response?.ok||!response.store)throw Error("Block removal could not be saved.");
+      response.store = await verifyBlockedMutation(ids,names,true);
       DS.state.rawBlockedBots=response.store;
       DS.state.settings.blockedBotIds=(DS.state.settings.blockedBotIds||[]).filter(id=>!ids.includes(id));
       DS.state.settings.blockedBotNames=(DS.state.settings.blockedBotNames||[]).filter(name=>!names.includes(name));
@@ -156,9 +206,7 @@ if (!window.__DSQ_TAB_GATE__?.paused) {
   DS.confirmBotBlockStored = async function confirmBotBlockStored(id) {
     const botId = String(id || "").trim().toLowerCase();
     if (!botId) return false;
-    const saved = await DS.storageGet([DS.BLOCKED_BOTS_KEY]);
-    const ids = saved?.[DS.BLOCKED_BOTS_KEY]?.ids;
-    return Array.isArray(ids) && ids.some(value => String(value || "").toLowerCase() === botId);
+    try { await verifyBlockedMutation([botId], []); return true; } catch { return false; }
   };
 
   DS.saveNotInterestedBots = async function saveNotInterestedBots() {

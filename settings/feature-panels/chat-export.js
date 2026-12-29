@@ -16,6 +16,10 @@
   // Explicit local maintenance; no automatic enumeration at Settings startup.
   const section=document.getElementById('showChatExportButton')?.closest('section');
   if(section){
+    const copyLabel=make(["label",{},"Default Copy chat action",["select",{"id":"chatExportCopyAction"},["option",{"value":"original"},"Original export"],["option",{"value":"text"},"AI-optimized TXT"],["option",{"value":"json"},"AI-optimized JSON"],["option",{"value":"ask"},"Ask / optimized configuration"]]]);
+    section.insertBefore(copyLabel,section.children[3]||null);
+    const copyHint=make(["p",{"class":"hint"},"Optimized Copy uses verified API history, preserves complete messages and never submits anything to an AI service. Configure modes, budget and optional context in Export → Copy for ChatGPT."]);
+    copyLabel.after(copyHint);
     const summaryLabel=document.createElement("label");summaryLabel.className="row";
     const summaryCheckbox=document.createElement("input");summaryCheckbox.type="checkbox";summaryCheckbox.id="showChatSummaryButton";
     summaryLabel.append(summaryCheckbox,document.createTextNode(" Show Summarize Chat button (local, no AI)"));
@@ -50,6 +54,23 @@
       }catch(error){status.textContent=String(error?.message||error);}
       finally{check.disabled=clear.disabled=false;}
     }
+    const permissionTitle=document.createElement('h3');permissionTitle.textContent='Resumable chat export storage (this device)';
+    const permissionHint=document.createElement('p');permissionHint.className='hint';permissionHint.textContent='Allow local, resumable captures for all chats on this device. This choice is not backed up or synced. Revoking stops access and new captures; existing saved captures can be cleared separately below. Without permission, API exports use bounded in-memory retrieval.';
+    const permissionStatus=document.createElement('p');permissionStatus.className='hint';permissionStatus.setAttribute('role','status');
+    const permissionAllow=document.createElement('button');permissionAllow.type='button';permissionAllow.textContent='Allow resumable storage';
+    const permissionRevoke=document.createElement('button');permissionRevoke.type='button';permissionRevoke.textContent='Revoke permission';
+    async function permission(value){
+      permissionAllow.disabled=permissionRevoke.disabled=true;
+      try{
+        const r=await call(value?'permission-set':'permission-status',value?{value}:{});
+        permissionStatus.textContent=r.state==='granted'?'Allowed on this device.':r.state==='denied'?'Not allowed on this device.':r.state==='unconfirmed'?'Permission write not confirmed; resumable storage is disabled for this session. Retry the choice.':'Not decided yet. The first supported API export will ask once.';
+        permissionAllow.disabled=r.state==='granted';permissionRevoke.disabled=r.state==='denied';
+      }catch(e){permissionStatus.textContent='Local permission unavailable in this runtime: '+String(e?.message||e);permissionAllow.disabled=permissionRevoke.disabled=false;}
+    }
+    permissionAllow.addEventListener('click',()=>permission('granted'));permissionRevoke.addEventListener('click',()=>permission('denied'));
+    const permissionButtons=document.createElement('div');permissionButtons.className='button-row';permissionButtons.append(permissionAllow,permissionRevoke);
+    box.append(permissionTitle,permissionHint,permissionButtons,permissionStatus);
+    void permission();
     check.addEventListener('click',()=>run(false));clear.addEventListener('click',()=>run(true));
     buttons.append(check,clear);box.append(title,hint,buttons,status);section.append(box);
   }
@@ -81,6 +102,8 @@
   loaders["chatExportIncludeImageLinks"] = settings => { setChecked("chatExportIncludeImageLinks", settings.chatExportIncludeImageLinks === true); };
   readers["chatExportHistoryMode"] = () => value("chatExportHistoryMode", "api");
   loaders["chatExportHistoryMode"] = settings => { setValue("chatExportHistoryMode", settings.chatExportHistoryMode === "native" ? "native" : "api"); };
+  readers["chatExportCopyAction"] = () => value("chatExportCopyAction", "original");
+  loaders["chatExportCopyAction"] = settings => { setValue("chatExportCopyAction", ["original","text","json","ask"].includes(settings.chatExportCopyAction)?settings.chatExportCopyAction:"original"); };
   readers["chatExportDefaultFormat"] = () => value("chatExportDefaultFormat", "text");
   loaders["chatExportDefaultFormat"] = settings => { setValue("chatExportDefaultFormat", settings.chatExportDefaultFormat || "text"); };
   readers["chatExportHtmlLayout"] = () => value("chatExportHtmlLayout", "bubbles");

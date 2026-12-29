@@ -697,6 +697,8 @@ DS.ISSUE_OOC_TEMPLATES = [
     chatExportIncludeAvatars: true,
     chatExportIncludeImageLinks: false,
     chatExportDefaultFormat: "text",
+    chatExportCopyAction: "original",
+    chatExportOptimizedPreferences: {},
     chatExportHtmlLayout: "bubbles",
     showOocTools: false,
     oocTemplates: [

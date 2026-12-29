@@ -9,6 +9,19 @@ const advancedReportCopy = document.getElementById("advancedReportCopy");
 const advancedReportClear = document.getElementById("advancedReportClear");
 let reportLinks = [];
 let refreshVersion = 0;
+function normalizeReportLinks(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw Error("Invalid collector storage; saved list unchanged");
+  const links = new Set();
+  for (const item of value) {
+    let url;
+    try { url = new URL(String(item).trim()); } catch { throw Error("Unrecognized saved report link; list unchanged"); }
+    const match = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:chatbot|chat)\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i.exec(url.pathname);
+    if (url.protocol !== "https:" || !/^(?:www\.)?spicychat\.ai$/i.test(url.hostname) || url.port || url.username || url.password || !match) throw Error("Unrecognized saved report link; list unchanged");
+    links.add("https://spicychat.ai/chatbot/" + match[1].toLowerCase());
+  }
+  return [...links];
+}
 function reportPopupMessage(message) {
   if (typeof nativeAndroidOptionsStorage === "function" && nativeAndroidOptionsStorage()) {
     const operation = async () => {
@@ -16,13 +29,13 @@ function reportPopupMessage(message) {
       if (!result.ok) throw new Error(result.error || "Collector storage unavailable");
       const value = result.data[reportLinkKey];
       if (value !== undefined && !Array.isArray(value)) throw new Error("Invalid saved collector list");
-      const links = [...new Set((value || []).map(link => String(link).toLowerCase()).filter(link => /^https:\/\/spicychat\.ai\/chatbot\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(link)))];
+      const links = normalizeReportLinks(value);
       if (message.type === "DS_REPORT_LINK_GET") return {ok:true,links,count:links.length};
       if (message.type !== "DS_REPORT_LINK_CLEAR") throw new Error("Unsupported collector action");
       if (!await storageSetVerified({[reportLinkKey]:[]})) throw new Error("Clear could not be verified");
       return {ok:true,count:0};
     };
-    return navigator.locks?.request ? navigator.locks.request("dsq-android-report-links-v1",operation) : operation();
+    return navigator.locks?.request ? navigator.locks.request("dsq-android-report-links-v1",operation) : (message.type === "DS_REPORT_LINK_GET" ? operation() : Promise.reject(Error("Collector clear requires shared storage locking")));
   }
   return new Promise((resolve, reject) => {
     let done = false;
